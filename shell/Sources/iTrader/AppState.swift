@@ -38,6 +38,8 @@ struct AccountInfo: Identifiable, Equatable {
     /// 已存密码的明文长度，仅用于按真实长度绘制掩码圆点（密码本身不回传）
     let tqPasswordLength: Int
     let tradePasswordLength: Int
+    /// 仓位乘数：0 = 关闭（按服务器目标仓位 1:1 执行）
+    let lotMultiplier: Int
 
     var isSim: Bool { kind == "sim" }
 
@@ -56,7 +58,8 @@ struct AccountInfo: Identifiable, Equatable {
             hasTqPassword: dict["has_tq_password"] as? Bool ?? false,
             hasTradePassword: dict["has_trade_password"] as? Bool ?? false,
             tqPasswordLength: dict["tq_password_length"] as? Int ?? 0,
-            tradePasswordLength: dict["trade_password_length"] as? Int ?? 0
+            tradePasswordLength: dict["trade_password_length"] as? Int ?? 0,
+            lotMultiplier: dict["lot_multiplier"] as? Int ?? 0
         )
     }
 }

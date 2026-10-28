@@ -54,6 +54,8 @@ struct SimulationView: View {
     @State private var keptSymbols: [String] = []
     // 交易策略单选（服务器策略目录）
     @State private var selectedStrategy = ""
+    // 仓位乘数：0 = 关闭
+    @State private var lotMultiplier = ""
     // 测试连接进行中（按钮置灰）
     @State private var testing = false
     // 步骤 6 / 7 的说明弹窗（原步骤下方的提示行）
@@ -728,6 +730,10 @@ struct SimulationView: View {
                 passwordField
                 eyeButton
             }
+            HStack(spacing: 8) {
+                fieldLabel("乘数：")
+                AppTextField(placeholder: "0 = 禁用，输入正整数启用", text: $lotMultiplier, onCommit: saveAccountIfChanged)
+            }
             if !accountHint.isEmpty {
                 Text(accountHint)
                     .font(AppTheme.bodyFont)
@@ -1240,6 +1246,9 @@ struct SimulationView: View {
         if !sim.strategy.isEmpty {
             selectedStrategy = sim.strategy
         }
+        if lotMultiplier.isEmpty {
+            lotMultiplier = sim.lotMultiplier > 0 ? String(sim.lotMultiplier) : ""
+        }
     }
 
     private var hasOptions: Bool {
@@ -1266,7 +1275,9 @@ struct SimulationView: View {
         }
 
         let sim = appState.accounts.first(where: { $0.kind == "sim" })
-        guard sim?.tqAccount != account || !newPassword.isEmpty else {
+        let mult = Int(lotMultiplier.trimmingCharacters(in: .whitespaces)) ?? 0
+        let multChanged = (sim?.lotMultiplier ?? 0) != mult
+        guard sim?.tqAccount != account || !newPassword.isEmpty || multChanged else {
             accountHint = ""
             return
         }
@@ -1275,6 +1286,7 @@ struct SimulationView: View {
             "kind": "sim",
             "label": "模拟账户",
             "tq_account": account,
+            "lot_multiplier": max(0, mult),
         ]
         if let sim {
             params["account_id"] = sim.id

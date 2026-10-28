@@ -1,12 +1,14 @@
 from abc import ABC, abstractmethod
 from typing import Optional
 
-from .entities import StrategySignal
+from .entities import PositionChange, StrategySignal
 
 
 class TradingExecutor(ABC):
     @abstractmethod
-    async def set_target_position(self, symbol: str, target_position: int, account_id: str = "") -> None: ...
+    async def set_target_position(
+        self, symbol: str, target_position: int, account_id: str = ""
+    ) -> PositionChange: ...
 
     @abstractmethod
     async def close(self) -> None: ...

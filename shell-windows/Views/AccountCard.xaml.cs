@@ -317,6 +317,7 @@ public sealed partial class AccountCard : UserControl
             EnabledCheck.IsChecked = Account.Enabled;
             _selectedSymbol = Account.Symbols.FirstOrDefault() ?? "";
             _selectedStrategy = Account.Strategy;
+            LotMultiplierBox.Text = Account.LotMultiplier > 0 ? Account.LotMultiplier.ToString() : "";
         }
         finally
         {
@@ -393,6 +394,8 @@ public sealed partial class AccountCard : UserControl
         {
             parameters["strategy"] = _selectedStrategy;
         }
+        int.TryParse(LotMultiplierBox.Text.Trim(), out var lotMult);
+        parameters["lot_multiplier"] = Math.Max(0, lotMult);
 
         var error = await (State?.SaveAccountAsync(parameters) ?? Task.FromResult<string?>("应用状态未就绪"));
         if (error is not null)

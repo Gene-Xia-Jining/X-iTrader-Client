@@ -144,6 +144,7 @@ private struct AccountCardForm: View {
     @State private var enabled = true
     @State private var selectedSymbol = ""
     @State private var selectedStrategy = ""
+    @State private var lotMultiplier = ""
     @State private var alert: ActiveAlert?
 
     var body: some View {
@@ -163,6 +164,8 @@ private struct AccountCardForm: View {
                 symbolPicker
                 dimLabel("交易策略:")
                 strategyPicker
+                dimLabel("仓位乘数:")
+                AppTextField(placeholder: "0 = 关闭（按服务器目标仓位执行），输入正整数启用", text: $lotMultiplier)
                 HStack {
                     Spacer()
                     AppButton("保存") { save() }
@@ -340,6 +343,7 @@ private struct AccountCardForm: View {
             enabled = account.enabled
             selectedSymbol = account.symbols.first ?? ""
             selectedStrategy = account.strategy
+            lotMultiplier = account.lotMultiplier > 0 ? String(account.lotMultiplier) : ""
         } else if broker.isEmpty {
             // 新卡片默认选中第一个期货公司（对应 Qt checked_name）
             broker = names.first ?? ""
@@ -388,6 +392,8 @@ private struct AccountCardForm: View {
         if hasOptions && !selectedSymbol.isEmpty { params["symbols"] = [selectedSymbol] }
         // 空串是后端的「清除选择」语义，只有确实有选中值时才提交
         if !selectedStrategy.isEmpty { params["strategy"] = selectedStrategy }
+        let mult = Int(lotMultiplier.trimmingCharacters(in: .whitespaces)) ?? 0
+        params["lot_multiplier"] = max(0, mult)
 
         Task {
             await appState.runAction(method: "accounts.save", params: params)

@@ -10,7 +10,10 @@ from ..infrastructure.api.client import (
 )
 from ..infrastructure.api.db_token_store import DbTokenStore
 from ..infrastructure.config.config_service import ConfigService
-from ..infrastructure.db.repositories import SQLiteTradeCommandRepository
+from ..infrastructure.db.repositories import (
+    SQLitePositionStateRepository,
+    SQLiteTradeCommandRepository,
+)
 from ..infrastructure.security.device_identity import (
     DeviceIdentityStore,
     load_or_create_device_id,
@@ -43,6 +46,7 @@ class Bootstrap:
         self.event_bus = EventBus()
         self._config: Optional[TradingConfiguration] = None
         self._trade_repo: Optional[SQLiteTradeCommandRepository] = None
+        self._position_state_repo: Optional[SQLitePositionStateRepository] = None
         # 执行器单例：一个实例管理全部账户（每账户独立 TqApi 会话）
         self._trading_executor: Optional[TqSdkTradingExecutor] = None
         # 流客户端与引擎按账户各建一个：品种是账户属性，各自订阅自己的品种
@@ -167,6 +171,13 @@ class Bootstrap:
             await self._trade_repo.init()
         return self._trade_repo
 
+    async def init_position_state_repo(self) -> SQLitePositionStateRepository:
+        """仓位管理状态仓储（与交易记录同库，惰性创建）。"""
+        if self._position_state_repo is None:
+            self._position_state_repo = SQLitePositionStateRepository(self.db_path)
+            await self._position_state_repo.init()
+        return self._position_state_repo
+
     def build_trading_executor(self) -> TqSdkTradingExecutor:
         """惰性创建执行器：每个启用账户独立 TqApi 会话，共享一个执行器实例。
 
@@ -200,6 +211,7 @@ class Bootstrap:
         if account_id not in self._engines:
             trade_repo = await self.init_db()
             executor = self.build_trading_executor()
+            state_repo = await self.init_position_state_repo()
             self._engines[account_id] = TradingEngine(
                 deps=TradingEngineDeps(
                     config=self.config,
@@ -209,6 +221,8 @@ class Bootstrap:
                     trading_executor=executor,
                     event_bus=self.event_bus,
                     auto_trade=self.config.auto_trade,
+                    lot_multiplier=account.lot_multiplier,
+                    position_state_repo=state_repo,
                 )
             )
         # 命中缓存也要确认会话在：会话可能已被单独关闭（按类型停启、重置执行器），

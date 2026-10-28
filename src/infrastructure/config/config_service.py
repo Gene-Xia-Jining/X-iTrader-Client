@@ -115,6 +115,22 @@ class ConfigService:
                 db.execute("ALTER TABLE accounts DROP COLUMN sim_number")
             except sqlite3.OperationalError:
                 pass  # 列不存在，或旧 SQLite 不支持 DROP COLUMN（残留无害）
+            # 仓位管理乘数：0 = 关闭
+            try:
+                db.execute("ALTER TABLE accounts ADD COLUMN lot_multiplier INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass  # 列已存在
+            # 仓位管理状态表（按账户 + 品种独立记录），详见 doc/POSITION-SIZING.md
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS position_state (
+                    account_id  TEXT NOT NULL,
+                    symbol      TEXT NOT NULL,
+                    units       INTEGER NOT NULL DEFAULT 1,
+                    total_profit REAL NOT NULL DEFAULT 0,
+                    updated_at  INTEGER NOT NULL,
+                    PRIMARY KEY (account_id, symbol)
+                )
+            """)
             self._migrate_legacy_account(db)
             self._migrate_legacy_default_server_url(db)
             db.commit()
@@ -234,6 +250,7 @@ class ConfigService:
                 symbols=json.loads(row["symbols"]),
                 strategy=row["strategy"],
                 enabled=bool(row["enabled"]),
+                lot_multiplier=int(row["lot_multiplier"]) if "lot_multiplier" in row.keys() else 0,
             )
             for row in rows
         ]
@@ -245,8 +262,8 @@ class ConfigService:
                 """
                 INSERT INTO accounts (
                     id, kind, label, tq_account, tq_password, broker,
-                    trade_account, trade_password, symbols, strategy, enabled
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    trade_account, trade_password, symbols, strategy, enabled, lot_multiplier
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     kind = excluded.kind,
                     label = excluded.label,
@@ -257,7 +274,8 @@ class ConfigService:
                     trade_password = excluded.trade_password,
                     symbols = excluded.symbols,
                     strategy = excluded.strategy,
-                    enabled = excluded.enabled
+                    enabled = excluded.enabled,
+                    lot_multiplier = excluded.lot_multiplier
                 """,
                 (
                     account.id,
@@ -271,6 +289,7 @@ class ConfigService:
                     json.dumps(account.symbols, ensure_ascii=False),
                     account.strategy,
                     int(account.enabled),
+                    int(account.lot_multiplier),
                 ),
             )
             db.commit()

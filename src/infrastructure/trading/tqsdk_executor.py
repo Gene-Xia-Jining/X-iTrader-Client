@@ -1,10 +1,11 @@
 import asyncio
+import math
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from ...domain.entities import Account
+from ...domain.entities import Account, PositionChange
 from ...domain.services import TradingExecutor
 
 
@@ -374,18 +375,24 @@ class TqSdkTradingExecutor(TradingExecutor):
         underlying = getattr(api.get_quote(symbol), "underlying_symbol", "") or ""
         return underlying or symbol
 
-    async def set_target_position(self, symbol: str, target_position: int, account_id: str = "") -> None:
+    async def set_target_position(
+        self, symbol: str, target_position: int, account_id: str = ""
+    ) -> PositionChange:
         """把账户在 symbol 上的持仓调到 target_position，并等到真正成交。
 
         tqsdk 的 TargetPosTask 只在每次 wait_update 时推进一步（报单、追价、撤单
         重下都在那一步里发生），单次 wait_update 并不代表下单成功。这里持续推进
         直到持仓到位、委托报错或超时，任何一个非成功结局都抛异常，交由上层把
         信号记为失败——否则界面会显示「交易执行成功」而账户里根本没有单子。
+
+        返回值：本次调仓的实际持仓影响 PositionChange（含平仓盈亏与平仓手数），
+        供上层仓位管理状态机结算一单。若本次未平仓（开仓/同向调仓/已到位），
+        closed_profit 为 None。
         """
         if not account_id:
             raise ValueError("account_id 不能为空")
 
-        def _set():
+        def _set() -> PositionChange:
             session = self._sessions[account_id]
             api = session.api
             order_symbol = self._tradable_symbol(api, symbol)
@@ -396,6 +403,24 @@ class TqSdkTradingExecutor(TradingExecutor):
                 for oid in api.get_order(account=session.account_obj)
                 if not oid.startswith("_")
             }
+
+            # 调仓前快照：用于判断本次调仓是否平掉了持仓、平仓盈亏是多少。
+            # 必须在 set_target_volume 之前读，否则报单后价格变动会改变浮盈
+            pos_obj = api.get_position(order_symbol)
+            init_pos = int(getattr(pos_obj, "pos", 0) or 0)
+            init_profit: Optional[float] = None
+            closed_vol = 0
+            if init_pos > 0 and target_position <= 0:
+                # 多头被平掉（平仓到 0 或反手为空）：取旧多头相对开仓价的浮动盈亏
+                val = getattr(pos_obj, "float_profit_long", None)
+                init_profit = float(val) if val is not None and not math.isnan(val) else 0.0
+                closed_vol = int(getattr(pos_obj, "pos_long", 0) or 0)
+            elif init_pos < 0 and target_position >= 0:
+                # 空头被平掉（平仓到 0 或反手为多）：取旧空头相对开仓价的浮动盈亏
+                val = getattr(pos_obj, "float_profit_short", None)
+                init_profit = float(val) if val is not None and not math.isnan(val) else 0.0
+                closed_vol = int(getattr(pos_obj, "pos_short", 0) or 0)
+
             task = self._get_task(session, symbol, order_symbol)
             task.set_target_volume(target_position)
 
@@ -403,9 +428,13 @@ class TqSdkTradingExecutor(TradingExecutor):
             try:
                 while True:
                     api.wait_update(deadline=min(deadline, time.time() + 1))
-                    # 先看持仓：已到位就不必再管委托（目标为当前持仓时不会产生新单）
+                    # 先看持仓：已到位就不必再管委托
                     if self._position_reached(api, order_symbol, target_position):
-                        return
+                        return PositionChange(
+                            closed_profit=init_profit if closed_vol > 0 else None,
+                            closed_volume=closed_vol,
+                            final_position=target_position,
+                        )
                     error = self._order_error(
                         api, session.account_obj, order_symbol, seen_orders
                     )
@@ -425,7 +454,7 @@ class TqSdkTradingExecutor(TradingExecutor):
                 raise
 
         # _submit 同步等结果，放线程里避免阻塞后端事件循环
-        await asyncio.to_thread(self._submit, account_id, _set, self._fill_timeout + 30)
+        return await asyncio.to_thread(self._submit, account_id, _set, self._fill_timeout + 30)
 
     def _cancel_task(self, session: _AccountSession, symbol: str, task, api) -> None:
         """撤掉调仓任务及其未成交委托；清理失败不能掩盖原始错误，故只吞自己的异常。"""

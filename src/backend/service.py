@@ -579,6 +579,15 @@ class BackendService:
 
         account_id = params.get("account_id") or ("legacy" if kind == "sim" else "legacy-live")
         existing = self.bootstrap.config_service.get_account(account_id)
+        lot_multiplier_raw = params.get("lot_multiplier")
+        if lot_multiplier_raw is not None:
+            try:
+                lot_multiplier = max(0, int(lot_multiplier_raw))
+            except (ValueError, TypeError):
+                lot_multiplier = 0
+        else:
+            lot_multiplier = existing.lot_multiplier if existing else 0
+
         account = Account(
             id=account_id,
             kind=kind,
@@ -591,6 +600,7 @@ class BackendService:
             symbols=symbols if symbols is not None else (list(existing.symbols) if existing else []),
             strategy=strategy if strategy is not None else (existing.strategy if existing else ""),
             enabled=params.get("enabled", existing.enabled if existing else True),
+            lot_multiplier=lot_multiplier,
         )
         self.bootstrap.save_account(account)
         await self._on_accounts_changed()
@@ -603,6 +613,42 @@ class BackendService:
         self.bootstrap.delete_account(account_id)
         await self._on_accounts_changed()
         return {}
+
+    async def position_state_get(self, params: dict) -> dict:
+        """查询某账户品种当前的仓位管理状态（units / total_profit）。"""
+        account_id = (params.get("account_id") or "").strip()
+        symbol = (params.get("symbol") or "").strip()
+        if not account_id or not symbol:
+            raise ValueError("account_id 和 symbol 不能为空")
+        repo = await self.bootstrap.init_position_state_repo()
+        state = await repo.get(account_id, symbol)
+        return {
+            "account_id": state.account_id,
+            "symbol": state.symbol,
+            "units": state.units,
+            "total_profit": state.total_profit,
+            "updated_at": state.updated_at,
+        }
+
+    async def position_state_reset(self, params: dict) -> dict:
+        """手动复位某账户品种的仓位管理状态（units 回到 1，total_profit 归零）。"""
+        account_id = (params.get("account_id") or "").strip()
+        symbol = (params.get("symbol") or "").strip()
+        if not account_id or not symbol:
+            raise ValueError("account_id 和 symbol 不能为空")
+        repo = await self.bootstrap.init_position_state_repo()
+        state = await repo.reset(account_id, symbol)
+        self._log(
+            f"手动复位仓位状态: {account_id} {symbol} → 1 单位，累计盈亏归零",
+            LogLevel.INFO,
+        )
+        return {
+            "account_id": state.account_id,
+            "symbol": state.symbol,
+            "units": state.units,
+            "total_profit": state.total_profit,
+            "updated_at": state.updated_at,
+        }
 
     async def trading_records(self, params: dict) -> dict:
         """查询账户当日交易数据：资金、持仓、委托、成交。
@@ -1437,6 +1483,8 @@ def build_routes(service: BackendService) -> dict:
         "engine.set_auto_trade": set_auto_trade,
         "engine.status": engine_status,
         "trading.records": service.trading_records,
+        "position.state.get": service.position_state_get,
+        "position.state.reset": service.position_state_reset,
         "update.check": service.update_check,
         "update.download": service.update_download,
         "update.cancel": update_cancel,

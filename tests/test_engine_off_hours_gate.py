@@ -13,6 +13,7 @@ import unittest
 
 from src.application.trading_engine import TradingEngine, TradingEngineDeps
 from src.domain.entities import (
+    PositionChange,
     StrategySignal,
     TradeCommandStatus,
     TradingConfiguration,
@@ -40,6 +41,7 @@ class _FakeExecutor(TradingExecutor):
 
     async def set_target_position(self, symbol, target_position, account_id=""):
         self.calls.append((symbol, target_position, account_id))
+        return PositionChange(final_position=target_position)
 
     async def close(self):
         pass

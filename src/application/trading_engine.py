@@ -1,9 +1,10 @@
 import asyncio
 import datetime
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Optional
 
 from ..domain.entities import (
+    PositionState,
     StrategySignal,
     TradeCommand,
     TradeCommandStatus,
@@ -21,11 +22,13 @@ from ..domain.events import (
     TradingStoppedEvent,
 )
 from ..domain.repositories import (
+    PositionStateRepository,
     StrategyStreamClient,
     TradeCommandRepository,
 )
 from ..domain.services import TradingExecutor
 from ..domain.trading_hours import beijing_now, in_trading_period
+from .position_sizing import next_units, target_volume
 
 
 @dataclass
@@ -39,6 +42,9 @@ class TradingEngineDeps:
     auto_trade: bool = False
     # 交易时段门控的时钟；默认北京时间当前时刻，测试可注入固定时刻
     clock: Callable[[], datetime.datetime] = beijing_now
+    # 仓位管理：乘数 0 = 关闭（按服务器目标仓位 1:1 执行）
+    lot_multiplier: int = 0
+    position_state_repo: Optional[PositionStateRepository] = None
 
 
 class TradingEngine:
@@ -54,6 +60,9 @@ class TradingEngine:
         self._server_connected = False
         # 交易时段判断用的时钟，测试可替换（生产用北京时间当前时刻）
         self._clock = deps.clock
+        # 仓位管理：乘数与持久化状态。乘数为 0 时整条路径跳过，行为与改动前一致
+        self._lot_multiplier = deps.lot_multiplier
+        self._position_state_repo = deps.position_state_repo
 
     @property
     def is_running(self) -> bool:
@@ -180,28 +189,81 @@ class TradingEngine:
             )
             return
 
+        # 仓位管理：把服务器的方向基准换算成实际手数。乘数为 0 时原样透传，
+        # 与未开启本功能完全一致（含 0 = 平仓）。
+        actual_target = signal.target_position
+        state: Optional[PositionState] = None
+        if self._lot_multiplier > 0 and self._position_state_repo is not None:
+            state = await self._position_state_repo.get(self.account_id, signal.symbol)
+            actual_target = target_volume(
+                signal.target_position, state.units, self._lot_multiplier
+            )
+            if actual_target != signal.target_position:
+                self._log(
+                    f"仓位换算: 信号 {signal.target_position} → 实际 {actual_target} 手"
+                    f"（{state.units} 单位 × 乘数 {self._lot_multiplier}）",
+                    LogLevel.INFO,
+                )
+
         try:
             await self.trade_repo.set_status(
-                self.account_id, signal.id, TradeCommandStatus.EXECUTING
+                self.account_id,
+                signal.id,
+                TradeCommandStatus.EXECUTING,
+                actual_target=actual_target,
             )
-            await self.trading_executor.set_target_position(
-                signal.symbol, signal.target_position, self.account_id
+            change = await self.trading_executor.set_target_position(
+                signal.symbol, actual_target, self.account_id
             )
             await self.trade_repo.set_status(
-                self.account_id, signal.id, TradeCommandStatus.EXECUTED
+                self.account_id,
+                signal.id,
+                TradeCommandStatus.EXECUTED,
+                actual_target=actual_target,
             )
             self.event_bus.publish(
                 TradeExecutedEvent(
-                    symbol=signal.symbol, target_position=signal.target_position
+                    symbol=signal.symbol, target_position=actual_target
                 )
             )
             self._log(
-                f"交易执行成功: {signal.symbol} 仓位 {signal.target_position}",
+                f"交易执行成功: {signal.symbol} 仓位 {actual_target}",
                 LogLevel.SUCCESS,
             )
+            # 只有真正平掉了持仓才算一单结束：同向调仓、加仓、以及持仓早已到位
+            # 都不会推进单位数，否则一次没平仓的调仓会把仓位白涨一格
+            await self._settle_if_closed(signal, state, change)
         except Exception as e:
             await self.trade_repo.set_status(
                 self.account_id, signal.id, TradeCommandStatus.FAILED, error=str(e)
             )
             self.event_bus.publish(TradeFailedEvent(symbol=signal.symbol, error=str(e)))
             self._log(f"交易执行失败: {e}", LogLevel.ERROR)
+
+    async def _settle_if_closed(self, signal, state, change) -> None:
+        """平仓后按累计盈亏推进单位数；未平仓则什么都不做。
+
+        结算失败不能影响「交易已成功」的结论（单子确实成交了），因此这里
+        只记日志不抛——但状态未推进会在日志里留下明确痕迹，不会静默。
+        """
+        if state is None or change is None or not change.closed_volume:
+            return
+        try:
+            decision = next_units(state.units, state.total_profit, change.closed_profit)
+            await self._position_state_repo.save(
+                PositionState(
+                    account_id=self.account_id,
+                    symbol=signal.symbol,
+                    units=decision.units,
+                    total_profit=decision.total_profit,
+                    updated_at=0,
+                )
+            )
+            self._log(
+                f"本单结算: {signal.symbol} 盈亏 {change.closed_profit:+.2f}"
+                f"（{change.closed_volume} 手）｜{decision.reason}"
+                f"，下一单 {decision.units} 单位",
+                LogLevel.INFO,
+            )
+        except Exception as e:
+            self._log(f"仓位状态结算失败: {e}", LogLevel.ERROR)

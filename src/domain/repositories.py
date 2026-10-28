@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from typing import Optional
 
-from .entities import TradeCommand, TradeCommandStatus
+from .entities import PositionState, TradeCommand, TradeCommandStatus
 
 class TradeCommandRepository(ABC):
     @abstractmethod
@@ -49,4 +49,17 @@ class TradeHistoryRepository(ABC):
     def query_trades(
         self, account_id: str, date_range: str = "today", limit: int = 500
     ) -> list[dict]: ...
+
+
+class PositionStateRepository(ABC):
+    """仓位管理状态（units / total_profit）持久化仓储。"""
+
+    @abstractmethod
+    async def get(self, account_id: str, symbol: str) -> PositionState: ...
+
+    @abstractmethod
+    async def save(self, state: PositionState) -> None: ...
+
+    @abstractmethod
+    async def reset(self, account_id: str, symbol: str) -> PositionState: ...
 

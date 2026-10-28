@@ -179,6 +179,8 @@ public sealed partial class SimulationPage : Page
     private StackPanel PasswordMask = null!;
     private PasswordBox PasswordHidden = null!;
     private TextBox PasswordShown = null!;
+    private TextBlock LotMultiplierLabel = null!;
+    private TextBox LotMultiplierBox = null!;
     private Button EyeButton = null!;
     private TextBlock AccountHint = null!;
     /// <summary>弹窗内的「测试连接」结果：ContentDialog 打开时不能再叠一层对话框，只能就地显示</summary>
@@ -305,6 +307,14 @@ public sealed partial class SimulationPage : Page
         Grid.SetColumn(PasswordFrame, 1);
         passwordRow.Children.Add(PasswordFrame);
 
+        LotMultiplierBox = new TextBox { PlaceholderText = "0 = 禁用，输入正整数启用", MinHeight = 36, VerticalAlignment = VerticalAlignment.Center };
+        var multRow = new Grid { ColumnSpacing = 8 };
+        multRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        multRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        multRow.Children.Add(LotMultiplierLabel = AccountFieldLabel("乘数："));
+        Grid.SetColumn(LotMultiplierBox, 1);
+        multRow.Children.Add(LotMultiplierBox);
+
         AccountHint = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
         // 测试结果落在内容区最下方一行、靠左；系统按钮行（测试连接 / 关闭）在其下方贴右
         TestHint = new TextBlock
@@ -322,6 +332,7 @@ public sealed partial class SimulationPage : Page
         content.Children.Add(_accountDivider = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 1 });
         content.Children.Add(phoneRow);
         content.Children.Add(passwordRow);
+        content.Children.Add(multRow);
         content.Children.Add(AccountHint);
         content.Children.Add(TestHint);
 
@@ -351,6 +362,8 @@ public sealed partial class SimulationPage : Page
         PasswordShown.LostFocus += (_, _) => SaveAccountIfChanged();
         PasswordHidden.KeyDown += (_, e) => OnCommitKey(e, SaveAccountIfChanged);
         PasswordShown.KeyDown += (_, e) => OnCommitKey(e, SaveAccountIfChanged);
+        LotMultiplierBox.LostFocus += (_, _) => SaveAccountIfChanged();
+        LotMultiplierBox.KeyDown += (_, e) => OnCommitKey(e, SaveAccountIfChanged);
 
         PasswordHidden.PasswordChanged += (_, _) => UpdatePasswordMask();
         PasswordShown.TextChanged += (_, _) => UpdatePasswordMask();
@@ -935,7 +948,7 @@ public sealed partial class SimulationPage : Page
         FaqChevron.Foreground = Brush(Palette.Primary);
         RenderFaq();
 
-        foreach (var label in new[] { PhoneLabel, PasswordLabel })
+        foreach (var label in new[] { PhoneLabel, PasswordLabel, LotMultiplierLabel })
         {
             label.Foreground = Brush(Palette.Ink);
             label.FontSize = 15;
@@ -943,6 +956,9 @@ public sealed partial class SimulationPage : Page
         PhoneBox.Background = Brush(Palette.InputBg);
         PhoneBox.BorderBrush = Brush(Palette.Hairline);
         PhoneBox.Foreground = Brush(Palette.Ink);
+        LotMultiplierBox.Background = Brush(Palette.InputBg);
+        LotMultiplierBox.BorderBrush = Brush(Palette.Hairline);
+        LotMultiplierBox.Foreground = Brush(Palette.Ink);
         ServerBox.Background = Brush(Palette.InputBg);
         ServerBox.BorderBrush = Brush(Palette.Hairline);
         PasswordFrame.Background = Brush(Palette.InputBg);
@@ -1093,7 +1109,9 @@ public sealed partial class SimulationPage : Page
         }
 
         var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
-        if (sim is not null && sim.TqAccount == account && password.Length == 0)
+        int.TryParse(LotMultiplierBox.Text.Trim(), out var lotMult);
+        var multChanged = (sim?.LotMultiplier ?? 0) != lotMult;
+        if (sim is not null && sim.TqAccount == account && password.Length == 0 && !multChanged)
         {
             SetAccountHint("", isError: false);
             return;
@@ -1104,6 +1122,7 @@ public sealed partial class SimulationPage : Page
             ["kind"] = "sim",
             ["label"] = "模拟账户",
             ["tq_account"] = account,
+            ["lot_multiplier"] = Math.Max(0, lotMult),
         };
         if (sim is not null)
         {
@@ -2023,6 +2042,10 @@ public sealed partial class SimulationPage : Page
             if (sim.Strategy.Length > 0 && _selectedStrategy.Length == 0)
             {
                 _selectedStrategy = sim.Strategy;
+            }
+            if (LotMultiplierBox.Text.Length == 0 && sim.LotMultiplier > 0)
+            {
+                LotMultiplierBox.Text = sim.LotMultiplier.ToString();
             }
         }
         finally

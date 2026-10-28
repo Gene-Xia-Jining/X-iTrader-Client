@@ -101,6 +101,8 @@ public sealed class AccountInfo
     /// <summary>已存密码的明文长度，仅用于按真实长度绘制掩码圆点（密码本身不回传）</summary>
     public int TqPasswordLength { get; init; }
     public int TradePasswordLength { get; init; }
+    /// <summary>仓位乘数：0 = 关闭（按服务器目标仓位 1:1 执行）</summary>
+    public int LotMultiplier { get; init; }
 
     public bool IsSim => Kind == "sim";
 
@@ -125,6 +127,7 @@ public sealed class AccountInfo
             HasTradePassword = dict["has_trade_password"]?.GetValue<bool>() ?? false,
             TqPasswordLength = dict["tq_password_length"]?.GetValue<int>() ?? 0,
             TradePasswordLength = dict["trade_password_length"]?.GetValue<int>() ?? 0,
+            LotMultiplier = dict["lot_multiplier"]?.GetValue<int>() ?? 0,
         };
     }
 }

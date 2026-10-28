@@ -6,8 +6,12 @@ from typing import Optional
 
 import aiosqlite
 
-from ...domain.entities import TradeCommand, TradeCommandStatus
-from ...domain.repositories import TradeCommandRepository, TradeHistoryRepository
+from ...domain.entities import PositionState, TradeCommand, TradeCommandStatus
+from ...domain.repositories import (
+    PositionStateRepository,
+    TradeCommandRepository,
+    TradeHistoryRepository,
+)
 
 _BEIJING = timezone(timedelta(hours=8))
 
@@ -44,7 +48,16 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
                 ON trade_commands(status)
             """)
             await self._migrate_account_id(db)
+            await self._migrate_actual_target(db)
             await db.commit()
+
+    @staticmethod
+    async def _migrate_actual_target(db) -> None:
+        """为 trade_commands 表补实际调仓手数列（实际下发 target_position）。"""
+        cursor = await db.execute("PRAGMA table_info(trade_commands)")
+        columns = {row[1] for row in await cursor.fetchall()}
+        if "actual_target" not in columns:
+            await db.execute("ALTER TABLE trade_commands ADD COLUMN actual_target INTEGER")
 
     @staticmethod
     async def _migrate_account_id(db) -> None:
@@ -107,8 +120,8 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
             await db.execute(
                 """
                 INSERT INTO trade_commands (
-                    account_id, id, symbol, side, price, target_position, received_at, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    account_id, id, symbol, side, price, target_position, received_at, status, actual_target
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     command.account_id,
@@ -119,6 +132,7 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
                     command.target_position,
                     command.received_at,
                     command.status.value,
+                    command.actual_target,
                 ),
             )
             await db.commit()
@@ -145,6 +159,7 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
                 executed_at=row["executed_at"],
                 order_id=row["order_id"],
                 error=row["error"],
+                actual_target=row["actual_target"] if "actual_target" in row.keys() else None,
             )
 
     async def set_status(
@@ -154,22 +169,39 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
         status: TradeCommandStatus,
         error: Optional[str] = None,
         order_id: Optional[str] = None,
+        actual_target: Optional[int] = None,
     ) -> None:
         async with aiosqlite.connect(self.db_path) as db:
             if status == TradeCommandStatus.EXECUTING:
-                await db.execute(
-                    "UPDATE trade_commands SET status = ? WHERE account_id = ? AND id = ?",
-                    (status.value, account_id, command_id),
-                )
+                if actual_target is not None:
+                    await db.execute(
+                        "UPDATE trade_commands SET status = ?, actual_target = ? WHERE account_id = ? AND id = ?",
+                        (status.value, actual_target, account_id, command_id),
+                    )
+                else:
+                    await db.execute(
+                        "UPDATE trade_commands SET status = ? WHERE account_id = ? AND id = ?",
+                        (status.value, account_id, command_id),
+                    )
             elif status == TradeCommandStatus.EXECUTED:
-                await db.execute(
-                    """
-                    UPDATE trade_commands
-                    SET status = ?, executed_at = ?, order_id = ?
-                    WHERE account_id = ? AND id = ?
-                    """,
-                    (status.value, int(time.time()), order_id, account_id, command_id),
-                )
+                if actual_target is not None:
+                    await db.execute(
+                        """
+                        UPDATE trade_commands
+                        SET status = ?, executed_at = ?, order_id = ?, actual_target = ?
+                        WHERE account_id = ? AND id = ?
+                        """,
+                        (status.value, int(time.time()), order_id, actual_target, account_id, command_id),
+                    )
+                else:
+                    await db.execute(
+                        """
+                        UPDATE trade_commands
+                        SET status = ?, executed_at = ?, order_id = ?
+                        WHERE account_id = ? AND id = ?
+                        """,
+                        (status.value, int(time.time()), order_id, account_id, command_id),
+                    )
             elif status == TradeCommandStatus.FAILED:
                 if error is None:
                     raise ValueError("错误信息不能为空")
@@ -365,4 +397,76 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
                     }
                 )
             return results
+
+
+class SQLitePositionStateRepository(PositionStateRepository):
+    """仓位管理状态 SQLite 仓储。
+
+    表结构详见 doc/POSITION-SIZING.md。读不到时返回初始状态（units=1, total_profit=0），
+    不强制调用方先做存在性校验。
+    """
+
+    def __init__(self, db_path: str):
+        self.db_path = db_path
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+
+    async def init(self) -> None:
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS position_state (
+                    account_id  TEXT NOT NULL,
+                    symbol      TEXT NOT NULL,
+                    units       INTEGER NOT NULL DEFAULT 1,
+                    total_profit REAL NOT NULL DEFAULT 0,
+                    updated_at  INTEGER NOT NULL,
+                    PRIMARY KEY (account_id, symbol)
+                )
+            """)
+            await db.commit()
+
+    async def get(self, account_id: str, symbol: str) -> PositionState:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT * FROM position_state WHERE account_id = ? AND symbol = ? LIMIT 1",
+                (account_id, symbol),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                return PositionState(account_id=account_id, symbol=symbol, units=1, total_profit=0.0, updated_at=0)
+            return PositionState(
+                account_id=row["account_id"],
+                symbol=row["symbol"],
+                units=int(row["units"]),
+                total_profit=float(row["total_profit"]),
+                updated_at=int(row["updated_at"]),
+            )
+
+    async def save(self, state: PositionState) -> None:
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                INSERT INTO position_state (account_id, symbol, units, total_profit, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(account_id, symbol) DO UPDATE SET
+                    units = excluded.units,
+                    total_profit = excluded.total_profit,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    state.account_id,
+                    state.symbol,
+                    state.units,
+                    state.total_profit,
+                    int(time.time()),
+                ),
+            )
+            await db.commit()
+
+    async def reset(self, account_id: str, symbol: str) -> PositionState:
+        """用户或异常时手动复位仓位状态到初值。"""
+        state = PositionState(account_id=account_id, symbol=symbol, units=1, total_profit=0.0, updated_at=int(time.time()))
+        await self.save(state)
+        return state
+
 
