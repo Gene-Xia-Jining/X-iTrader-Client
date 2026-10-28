@@ -179,8 +179,6 @@ public sealed partial class SimulationPage : Page
     private StackPanel PasswordMask = null!;
     private PasswordBox PasswordHidden = null!;
     private TextBox PasswordShown = null!;
-    private TextBlock LotMultiplierLabel = null!;
-    private TextBox LotMultiplierBox = null!;
     private Button EyeButton = null!;
     private TextBlock AccountHint = null!;
     /// <summary>弹窗内的「测试连接」结果：ContentDialog 打开时不能再叠一层对话框，只能就地显示</summary>
@@ -248,6 +246,8 @@ public sealed partial class SimulationPage : Page
                 SaveServerIfChanged();
             }
         };
+        LotMultiplierBox.LostFocus += (_, _) => SaveMultiplierIfChanged();
+        LotMultiplierBox.KeyDown += (_, e) => OnCommitKey(e, SaveMultiplierIfChanged);
     }
 
     // -------- 第 3 步的账号弹窗（手机号 / 密码，输入完成即保存）--------
@@ -307,14 +307,6 @@ public sealed partial class SimulationPage : Page
         Grid.SetColumn(PasswordFrame, 1);
         passwordRow.Children.Add(PasswordFrame);
 
-        LotMultiplierBox = new TextBox { PlaceholderText = "0 = 禁用，输入正整数启用", MinHeight = 36, VerticalAlignment = VerticalAlignment.Center };
-        var multRow = new Grid { ColumnSpacing = 8 };
-        multRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        multRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        multRow.Children.Add(LotMultiplierLabel = AccountFieldLabel("乘数："));
-        Grid.SetColumn(LotMultiplierBox, 1);
-        multRow.Children.Add(LotMultiplierBox);
-
         AccountHint = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
         // 测试结果落在内容区最下方一行、靠左；系统按钮行（测试连接 / 关闭）在其下方贴右
         TestHint = new TextBlock
@@ -332,7 +324,6 @@ public sealed partial class SimulationPage : Page
         content.Children.Add(_accountDivider = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 1 });
         content.Children.Add(phoneRow);
         content.Children.Add(passwordRow);
-        content.Children.Add(multRow);
         content.Children.Add(AccountHint);
         content.Children.Add(TestHint);
 
@@ -362,8 +353,6 @@ public sealed partial class SimulationPage : Page
         PasswordShown.LostFocus += (_, _) => SaveAccountIfChanged();
         PasswordHidden.KeyDown += (_, e) => OnCommitKey(e, SaveAccountIfChanged);
         PasswordShown.KeyDown += (_, e) => OnCommitKey(e, SaveAccountIfChanged);
-        LotMultiplierBox.LostFocus += (_, _) => SaveAccountIfChanged();
-        LotMultiplierBox.KeyDown += (_, e) => OnCommitKey(e, SaveAccountIfChanged);
 
         PasswordHidden.PasswordChanged += (_, _) => UpdatePasswordMask();
         PasswordShown.TextChanged += (_, _) => UpdatePasswordMask();
@@ -948,7 +937,7 @@ public sealed partial class SimulationPage : Page
         FaqChevron.Foreground = Brush(Palette.Primary);
         RenderFaq();
 
-        foreach (var label in new[] { PhoneLabel, PasswordLabel, LotMultiplierLabel })
+        foreach (var label in new[] { PhoneLabel, PasswordLabel })
         {
             label.Foreground = Brush(Palette.Ink);
             label.FontSize = 15;
@@ -959,6 +948,7 @@ public sealed partial class SimulationPage : Page
         LotMultiplierBox.Background = Brush(Palette.InputBg);
         LotMultiplierBox.BorderBrush = Brush(Palette.Hairline);
         LotMultiplierBox.Foreground = Brush(Palette.Ink);
+        LotMultiplierHint.Foreground = Brush(Palette.Dim);
         ServerBox.Background = Brush(Palette.InputBg);
         ServerBox.BorderBrush = Brush(Palette.Hairline);
         PasswordFrame.Background = Brush(Palette.InputBg);
@@ -1236,6 +1226,73 @@ public sealed partial class SimulationPage : Page
         await ShowInfoAsync(
             "服务器地址",
             "这是 iTrader 智能交易服务器的地址，与顶栏「服务器状态」弹窗是同一份配置，输入完成（回车或点到别处）即时保存生效。");
+    }
+
+    // -------- 第 8 步：仓位乘数 --------
+
+    private async void OnLotMultiplierHelpClick(object sender, RoutedEventArgs e)
+    {
+        await ShowInfoAsync(
+            "仓位乘数",
+            "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1。\n\n"
+            + "例如乘数填 2，第一单下 2 手；此后每平一单结算一次——"
+            + "累计盈利时单位数复位为 1；累计亏损时，本单赚则加一个乘数，本单亏则保持不变。\n\n"
+            + "填 0 表示关闭本功能，按服务器目标仓位 1:1 执行（1 手）。"
+            + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。");
+    }
+
+    /// <summary>乘数输入完成即保存：只提交 lot_multiplier，其余字段沿用已有值。</summary>
+    private async void SaveMultiplierIfChanged()
+    {
+        var text = LotMultiplierBox.Text.Trim();
+        if (LotMultiplierBox.Text != text)
+        {
+            LotMultiplierBox.Text = text;
+        }
+        if (!int.TryParse(text, out var mult) || mult < 0)
+        {
+            mult = 0;
+        }
+        var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
+        if (sim is null)
+        {
+            // 账户尚未建立：值留在输入框里，随第 3 步首次保存一并提交
+            HideLotMultiplierHint();
+            return;
+        }
+        if (sim.LotMultiplier == mult)
+        {
+            HideLotMultiplierHint();
+            return;
+        }
+
+        var parameters = new JsonObject
+        {
+            ["kind"] = "sim",
+            ["account_id"] = sim.Id,
+            ["lot_multiplier"] = mult,
+        };
+        var error = await State.SaveAccountAsync(parameters);
+        if (error is null)
+        {
+            ShowLotMultiplierHint("已保存", isError: false);
+        }
+        else
+        {
+            ShowLotMultiplierHint(error, isError: true);
+        }
+    }
+
+    private void ShowLotMultiplierHint(string message, bool isError)
+    {
+        LotMultiplierHint.Text = message;
+        LotMultiplierHint.Foreground = isError ? Brush(Palette.Danger) : Brush(Palette.Success);
+        LotMultiplierHint.Visibility = Visibility.Visible;
+    }
+
+    private void HideLotMultiplierHint()
+    {
+        LotMultiplierHint.Visibility = Visibility.Collapsed;
     }
 
     // -------- Token（未申请时直接提交；已申请过则查看申请记录）--------

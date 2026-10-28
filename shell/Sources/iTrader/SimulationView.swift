@@ -56,6 +56,11 @@ struct SimulationView: View {
     @State private var selectedStrategy = ""
     // 仓位乘数：0 = 关闭
     @State private var lotMultiplier = ""
+    // 步骤 8 的说明弹窗与保存结果提示
+    @State private var showMultiplierHelp = false
+    @State private var multiplierHelpHover = false
+    @State private var multiplierHint = ""
+    @State private var multiplierHintError = false
     // 测试连接进行中（按钮置灰）
     @State private var testing = false
     // 步骤 6 / 7 的说明弹窗（原步骤下方的提示行）
@@ -223,6 +228,8 @@ struct SimulationView: View {
                     strategyPicker
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+
+                multiplierRow
             }
             .padding(20)
         }
@@ -730,10 +737,6 @@ struct SimulationView: View {
                 passwordField
                 eyeButton
             }
-            HStack(spacing: 8) {
-                fieldLabel("乘数：")
-                AppTextField(placeholder: "0 = 禁用，输入正整数启用", text: $lotMultiplier, onCommit: saveAccountIfChanged)
-            }
             if !accountHint.isEmpty {
                 Text(accountHint)
                     .font(AppTheme.bodyFont)
@@ -1216,6 +1219,71 @@ struct SimulationView: View {
             ])
             if !appState.lastActionError.isEmpty {
                 alert = .inputError(appState.lastActionError)
+            }
+        }
+    }
+
+    // MARK: - 步骤 8 仓位乘数（标题 + 输入框 + 问号同排；输入完成即保存）
+
+    private var multiplierRow: some View {
+        HStack(spacing: 8) {
+            guideLabel("8，仓位乘数：")
+                .layoutPriority(1)
+            AppTextField(
+                placeholder: "0 = 关闭",
+                text: $lotMultiplier,
+                onCommit: saveMultiplierIfChanged
+            )
+            .frame(width: 110)
+            helpButton(
+                multiplierHelpText,
+                isPresented: $showMultiplierHelp,
+                isHovering: $multiplierHelpHover
+            )
+            if !multiplierHint.isEmpty {
+                Text(multiplierHint)
+                    .font(AppTheme.dimFont)
+                    .foregroundColor(multiplierHintError ? Color(hex: 0xE3342F) : Color(hex: 0x34C759))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// 步骤 8 问号弹窗文案：说明乘数怎么用、和单位数的关系
+    private var multiplierHelpText: String {
+        "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1。\n\n"
+        + "例如乘数填 2，第一单下 2 手；此后每平一单结算一次——"
+        + "累计盈利时单位数复位为 1；累计亏损时，本单赚则加一个乘数，本单亏则保持不变。\n\n"
+        + "填 0 表示关闭本功能，按服务器目标仓位 1:1 执行（1 手）。"
+        + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。"
+    }
+
+    /// 乘数输入完成即保存：只提交 lot_multiplier，其余字段沿用已有值
+    private func saveMultiplierIfChanged() {
+        let text = lotMultiplier.trimmingCharacters(in: .whitespaces)
+        if lotMultiplier != text { lotMultiplier = text }
+        let mult = max(0, Int(text) ?? 0)
+        guard let sim = appState.accounts.first(where: { $0.kind == "sim" }) else {
+            // 账户尚未建立：值留在输入框里，随第 3 步首次保存一并提交
+            multiplierHint = ""
+            return
+        }
+        guard sim.lotMultiplier != mult else {
+            multiplierHint = ""
+            return
+        }
+        Task {
+            await appState.runAction(method: "accounts.save", params: [
+                "kind": "sim",
+                "account_id": sim.id,
+                "lot_multiplier": mult,
+            ])
+            if appState.lastActionError.isEmpty {
+                multiplierHint = "已保存"
+                multiplierHintError = false
+            } else {
+                multiplierHint = appState.lastActionError
+                multiplierHintError = true
             }
         }
     }

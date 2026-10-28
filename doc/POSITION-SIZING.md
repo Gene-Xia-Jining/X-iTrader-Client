@@ -161,12 +161,16 @@ ALTER TABLE trade_commands ADD COLUMN actual_target INTEGER;
 | `src/application/position_sizing.py` | **新增**：纯函数状态机 `next_units()`，便于单测 |
 | `src/application/trading_engine.py` | 调仓前换算手数；调仓成功后按返回值结算 |
 | `src/infrastructure/trading/tqsdk_executor.py` | `set_target_position` 返回结算信息 |
-| `src/backend/service.py` | `accounts.save` 透传 `lot_multiplier`；状态查询 RPC |
-| `shell/`、`shell-windows/` | 账户表单增加乘数输入；展示 `U` 与累计盈亏 |
+| `src/backend/service.py` | `accounts.save` 透传 `lot_multiplier`；`position.state.get` / `position.state.reset` |
+| `shell/`、`shell-windows/` | 模拟页「快速开始」第 8 步增加乘数输入（实盘账户卡片同样有该字段） |
+
+乘数入口位置：模拟交易页「快速开始」的第 8 步（快速开始现为 8 步）。账号信息弹窗
+（第 3 步）只保留手机号与密码；已建账户时在第 8 步改乘数即单独提交 `lot_multiplier`，
+账户尚未建立时值暂留在输入框，随第 3 步首次保存一并提交。
 
 ### 5.1 执行器返回值
 
-`set_target_position` 目前返回 `None`。改为返回一个结果对象：
+`set_target_position` 原先返回 `None`，现改为返回一个结果对象：
 
 ```python
 @dataclass

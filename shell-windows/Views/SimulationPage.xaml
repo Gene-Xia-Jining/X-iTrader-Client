@@ -126,6 +126,17 @@
                             </Grid>
                             <TextBlock x:Name="StrategyHint" FontSize="13" TextWrapping="Wrap" Visibility="Collapsed" />
                         </StackPanel>
+
+                        <!-- 步骤 8：仓位乘数（标题 + 输入框 + 问号同排；输入完成即保存） -->
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock x:Name="Step8" Text="8，仓位乘数：" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <TextBox x:Name="LotMultiplierBox" Width="110" MinHeight="36"
+                                     PlaceholderText="0 = 关闭" />
+                            <Button x:Name="LotMultiplierHelpButton" Content="?" Click="OnLotMultiplierHelpClick"
+                                    Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
+                            <TextBlock x:Name="LotMultiplierHint" FontSize="13" TextWrapping="Wrap" MaxWidth="360"
+                                       VerticalAlignment="Center" Visibility="Collapsed" />
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 
