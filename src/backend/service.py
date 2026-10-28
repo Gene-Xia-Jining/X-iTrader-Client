@@ -1207,10 +1207,9 @@ class BackendService:
             finally:
                 self._engines.pop(account_id, None)
                 self._engine_tasks.pop(account_id, None)
-                if self.bootstrap._trading_executor is not None and hasattr(
-                    self.bootstrap._trading_executor, "close_session"
-                ):
-                    self.bootstrap._trading_executor.close_session(account_id)
+                # 引擎、流客户端、执行器会话一起丢弃：只关会话不清引擎缓存，
+                # 下次启动会命中旧引擎跳过 ensure_session，调仓时报「未知账户」
+                self.bootstrap.drop_engine(account_id)
         if stopped:
             if not self._engines:
                 self._log("自动交易已停止", LogLevel.INFO)

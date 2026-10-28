@@ -252,6 +252,43 @@ class TradingTimeQueryTest(unittest.TestCase):
         self.assertIsNone(executor.trading_time("KQ.m@SHFE.rb", "acc"))
 
 
+class CloseSessionTest(unittest.TestCase):
+    """close_session 必须真的把 TqApi 关掉，而不是只从字典里抹掉记录。"""
+
+    def test_close_session_closes_api(self):
+        api = _FakeApi()
+        executor = TqSdkTradingExecutor(accounts=[], auths={})
+        executor._sessions = {"acc": _FakeSession(api)}
+        # 真实 _submit 按 account_id 查 _sessions 取 loop：先 pop 再投递会抛
+        # 「未知账户」，close 就永远不会执行。替身保留这条约束。
+        def submit(account_id, fn, timeout=None):
+            assert account_id in executor._sessions, "投递时会话必须还在字典里"
+            return fn()
+
+        executor._submit = submit
+        executor.close_session("acc")
+        self.assertTrue(api.closed, "会话移除前必须先投递 api.close()")
+        self.assertNotIn("acc", executor._sessions)
+
+    def test_close_session_unknown_is_noop(self):
+        executor = TqSdkTradingExecutor(accounts=[], auths={})
+        executor._sessions = {}
+        executor.close_session("missing")
+
+    def test_close_session_tolerates_submit_failure(self):
+        """关闭失败也要清掉会话记录，否则下次会误以为它还在。"""
+        api = _FakeApi()
+        executor = TqSdkTradingExecutor(accounts=[], auths={})
+        executor._sessions = {"acc": _FakeSession(api)}
+
+        def boom(account_id, fn, timeout=None):
+            raise RuntimeError("执行器已关闭")
+
+        executor._submit = boom
+        executor.close_session("acc")
+        self.assertNotIn("acc", executor._sessions)
+
+
 def executor_symbol(api, symbol):
     return TqSdkTradingExecutor._tradable_symbol(api, symbol)
 

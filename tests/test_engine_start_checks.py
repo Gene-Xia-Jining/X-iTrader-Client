@@ -291,6 +291,74 @@ class EngineStartPreflightTest(unittest.TestCase):
         self.assertEqual(str(error), "问题一；问题二")
 
 
+class EngineRestartSessionTest(unittest.TestCase):
+    """停掉自动交易再开启，执行器会话必须重新建立。
+
+    只关执行器会话、不清引擎缓存时，下次 build_engine 命中旧引擎直接返回，
+    ensure_session 不会被调用，之后每次调仓都报「未知账户: legacy」。
+    """
+
+    def test_restart_after_stop_rebuilds_session(self):
+        service = _make_service()
+        service.bootstrap.save_account(_sim_account())
+        ensured: list[str] = []
+
+        class _Executor:
+            def __init__(self):
+                self.sessions: list[str] = []
+
+            def ensure_session(self, account, auth):
+                ensured.append(account.id)
+                # 与真实执行器一致：已就绪就直接返回，不重复建会话
+                if account.id not in self.sessions:
+                    self.sessions.append(account.id)
+
+            def close_session(self, account_id):
+                self.sessions.remove(account_id)
+
+            def close(self):
+                pass
+
+        executor = _Executor()
+        service.bootstrap._trading_executor = executor
+
+        async def run():
+            await service.bootstrap.build_engine("legacy")
+            await service.stop_engines(["legacy"])
+            await service.bootstrap.build_engine("legacy")
+
+        with patch("src.application.trading_engine.TradingEngine.start", new=_fake_engine_start):
+            asyncio.run(run())
+
+        self.assertEqual(ensured, ["legacy", "legacy"], "重启必须重建会话")
+        self.assertEqual(executor.sessions, ["legacy"], "重启后会话应在位")
+
+    def test_build_engine_revives_missing_session(self):
+        """即使引擎缓存还在，会话缺失时也要补建，而不是带着空会话继续跑。"""
+        service = _make_service()
+        service.bootstrap.save_account(_sim_account())
+        ensured: list[str] = []
+
+        class _Executor:
+            def ensure_session(self, account, auth):
+                ensured.append(account.id)
+
+            def close_session(self, account_id):
+                pass
+
+            def close(self):
+                pass
+
+        service.bootstrap._trading_executor = _Executor()
+
+        async def run():
+            await service.bootstrap.build_engine("legacy")
+            await service.bootstrap.build_engine("legacy")
+
+        asyncio.run(run())
+        self.assertEqual(ensured, ["legacy", "legacy"], "命中缓存也要确认会话在位")
+
+
 class EngineStartProgressTest(unittest.TestCase):
     """预检/启动各阶段要广播进度，否则壳只能显示「检查中」无从判断卡在哪。"""
 

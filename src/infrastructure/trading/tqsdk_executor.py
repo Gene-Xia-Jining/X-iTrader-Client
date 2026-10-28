@@ -263,10 +263,13 @@ class TqSdkTradingExecutor(TradingExecutor):
 
     def close_session(self, account_id: str) -> None:
         """关闭单个账户的会话（支持多账户按需停止）。"""
-        session = self._sessions.pop(account_id, None)
+        session = self._sessions.get(account_id)
         if session is None:
             return
         try:
+            # 必须在移除会话之前投递：_submit 是按 account_id 查 _sessions 取
+            # loop 的，先 pop 会让它抛「未知账户」，api.close() 静默不执行，
+            # 旧 TqApi 连接（含登录态）就永远留着。
             self._submit(
                 account_id,
                 lambda api=session.api: api.close(),
@@ -274,6 +277,8 @@ class TqSdkTradingExecutor(TradingExecutor):
             )
         except Exception:
             pass
+        finally:
+            self._sessions.pop(account_id, None)
 
     def _start_session(
         self, account: Account, auth: tuple[Optional[str], Optional[str]]

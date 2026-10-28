@@ -200,8 +200,6 @@ class Bootstrap:
         if account_id not in self._engines:
             trade_repo = await self.init_db()
             executor = self.build_trading_executor()
-            if hasattr(executor, "ensure_session"):
-                executor.ensure_session(account, (account.tq_account, account.tq_password))
             self._engines[account_id] = TradingEngine(
                 deps=TradingEngineDeps(
                     config=self.config,
@@ -213,7 +211,25 @@ class Bootstrap:
                     auto_trade=self.config.auto_trade,
                 )
             )
+        # 命中缓存也要确认会话在：会话可能已被单独关闭（按类型停启、重置执行器），
+        # 缺了它每次调仓都会报「未知账户」。ensure_session 幂等，已就绪直接返回
+        executor = self._trading_executor
+        if executor is not None and hasattr(executor, "ensure_session"):
+            executor.ensure_session(account, (account.tq_account, account.tq_password))
         return self._engines[account_id]
+
+    def drop_engine(self, account_id: str) -> None:
+        """丢弃该账户的引擎、流客户端与执行器会话，下次 build_engine 全新建。
+
+        三者必须一起丢：build_engine 命中缓存就直接返回旧引擎、跳过
+        ensure_session，而此时会话已被关掉，后续每次调仓都会报「未知账户」。
+        流客户端同样要丢，否则账户改了品种/策略后仍按旧配置订阅。
+        """
+        self._engines.pop(account_id, None)
+        self._stream_clients.pop(account_id, None)
+        executor = self._trading_executor
+        if executor is not None and hasattr(executor, "close_session"):
+            executor.close_session(account_id)
 
     async def stop_all(self) -> None:
         """停止全部账户引擎。执行器由 shutdown 统一关闭。"""
