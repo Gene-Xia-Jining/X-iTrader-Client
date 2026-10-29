@@ -54,13 +54,19 @@ struct SimulationView: View {
     @State private var keptSymbols: [String] = []
     // 交易策略单选（服务器策略目录）
     @State private var selectedStrategy = ""
-    // 仓位乘数：0 = 关闭
-    @State private var lotMultiplier = ""
+    // 仓位乘数：默认 1；减到 0 表示关闭仓位管理
+    @State private var lotMultiplier = "1"
+    @FocusState private var multiplierFocused: Bool
     // 步骤 8 的说明弹窗与保存结果提示
     @State private var showMultiplierHelp = false
     @State private var multiplierHelpHover = false
     @State private var multiplierHint = ""
     @State private var multiplierHintError = false
+    /// 加减号按钮的悬停态：按下即改值并保存，因此不需要输入框失焦才生效
+    @State private var multiplierMinusHover = false
+    @State private var multiplierPlusHover = false
+    /// 乘数保存请求在途：此时不让 accounts 刷新回填，避免刚点出来的值被旧值盖掉
+    @State private var multiplierSaving = false
     // 测试连接进行中（按钮置灰）
     @State private var testing = false
     // 步骤 6 / 7 的说明弹窗（原步骤下方的提示行）
@@ -1223,18 +1229,13 @@ struct SimulationView: View {
         }
     }
 
-    // MARK: - 步骤 8 仓位乘数（标题 + 输入框 + 问号同排；输入完成即保存）
+    // MARK: - 步骤 8 仓位乘数（标题 + 加减步进框 + 问号同排；改值即保存）
 
     private var multiplierRow: some View {
         HStack(spacing: 8) {
-            guideLabel("8，仓位乘数：")
+            guideLabel("8，选择仓位乘数：")
                 .layoutPriority(1)
-            AppTextField(
-                placeholder: "0 = 关闭",
-                text: $lotMultiplier,
-                onCommit: saveMultiplierIfChanged
-            )
-            .frame(width: 110)
+            multiplierStepper
             helpButton(
                 multiplierHelpText,
                 isPresented: $showMultiplierHelp,
@@ -1249,6 +1250,65 @@ struct SimulationView: View {
         }
     }
 
+    /// 左减号 / 右加号的步进框：中间仍可直接输入，回车或失焦同样保存
+    private var multiplierStepper: some View {
+        HStack(spacing: 0) {
+            stepButton("−", hovered: $multiplierMinusHover) { stepMultiplier(by: -1) }
+            TextField("", text: $lotMultiplier)
+                .textFieldStyle(.plain)
+                .font(AppTheme.bodyFont)
+                .multilineTextAlignment(.center)
+                .foregroundColor(AppTheme.ink(scheme))
+                .frame(width: 44)
+                .focused($multiplierFocused)
+                .onSubmit { saveMultiplierIfChanged() }
+            stepButton("+", hovered: $multiplierPlusHover) { stepMultiplier(by: 1) }
+        }
+        .frame(height: 36)
+        .background(AppTheme.inputBg(scheme))
+        .cornerRadius(8)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(
+                    multiplierFocused ? AppTheme.primary(scheme) : AppTheme.hairline(scheme),
+                    lineWidth: 1
+                )
+        )
+        .onChange(of: multiplierFocused) { isFocused in
+            if !isFocused { saveMultiplierIfChanged() }
+        }
+    }
+
+    private func stepButton(
+        _ title: String,
+        hovered: Binding<Bool>,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(AppTheme.ink(scheme))
+                .frame(width: 32, height: 34)
+                .background(hovered.wrappedValue ? AppTheme.sidebarHover(scheme) : Color.clear)
+                .cornerRadius(7)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+        .onHover { hovered.wrappedValue = $0 }
+    }
+
+    /// 步进一格：下限 0（= 关闭仓位管理），不设上限；改完立即保存
+    private func stepMultiplier(by delta: Int) {
+        let text = lotMultiplier.trimmingCharacters(in: .whitespaces)
+        // 空框按默认值 1 起算，与失焦时的规范化保持一致
+        let current = text.isEmpty ? 1 : max(0, Int(text) ?? 0)
+        let next = max(0, current + delta)
+        guard next != current || text != String(next) else { return }
+        lotMultiplier = String(next)
+        saveMultiplierIfChanged()
+    }
+
     /// 步骤 8 问号弹窗文案：说明乘数怎么用、和单位数的关系
     private var multiplierHelpText: String {
         "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1。\n\n"
@@ -1258,11 +1318,14 @@ struct SimulationView: View {
         + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。"
     }
 
-    /// 乘数输入完成即保存：只提交 lot_multiplier，其余字段沿用已有值
+    /// 乘数改值即保存（加减号、回车、失焦）：只提交 lot_multiplier，其余字段沿用已有值
     private func saveMultiplierIfChanged() {
-        let text = lotMultiplier.trimmingCharacters(in: .whitespaces)
+        var text = lotMultiplier.trimmingCharacters(in: .whitespaces)
+        // 清空输入框视作回到默认值 1；想关闭仓位管理请显式减/填到 0
+        if text.isEmpty { text = "1" }
         if lotMultiplier != text { lotMultiplier = text }
         let mult = max(0, Int(text) ?? 0)
+        if lotMultiplier != String(mult) { lotMultiplier = String(mult) }
         guard let sim = appState.accounts.first(where: { $0.kind == "sim" }) else {
             // 账户尚未建立：值留在输入框里，随第 3 步首次保存一并提交
             multiplierHint = ""
@@ -1272,19 +1335,31 @@ struct SimulationView: View {
             multiplierHint = ""
             return
         }
+        // 已有保存在途：这次不并发发请求，循环结束后会比对框里的最新值再补一次
+        guard !multiplierSaving else { return }
+        multiplierSaving = true
         Task {
-            await appState.runAction(method: "accounts.save", params: [
-                "kind": "sim",
-                "account_id": sim.id,
-                "lot_multiplier": mult,
-            ])
-            if appState.lastActionError.isEmpty {
+            var target = mult
+            while true {
+                await appState.runAction(method: "accounts.save", params: [
+                    "kind": "sim",
+                    "account_id": sim.id,
+                    "lot_multiplier": target,
+                ])
+                if !appState.lastActionError.isEmpty {
+                    multiplierHint = appState.lastActionError
+                    multiplierHintError = true
+                    break
+                }
                 multiplierHint = "已保存"
                 multiplierHintError = false
-            } else {
-                multiplierHint = appState.lastActionError
-                multiplierHintError = true
+                // 连点加减号：保存期间框里可能又变了，补存到与框内一致为止
+                let latestText = lotMultiplier.trimmingCharacters(in: .whitespaces)
+                let latest = latestText.isEmpty ? 1 : max(0, Int(latestText) ?? 0)
+                if latest == target { break }
+                target = latest
             }
+            multiplierSaving = false
         }
     }
 
@@ -1314,8 +1389,9 @@ struct SimulationView: View {
         if !sim.strategy.isEmpty {
             selectedStrategy = sim.strategy
         }
-        if lotMultiplier.isEmpty {
-            lotMultiplier = sim.lotMultiplier > 0 ? String(sim.lotMultiplier) : ""
+        // 乘数跟随已存值：输入中或保存请求在途时都不回填，避免把刚点出来的值冲掉
+        if !multiplierFocused && !multiplierSaving {
+            lotMultiplier = String(max(0, sim.lotMultiplier))
         }
     }
 
@@ -1343,7 +1419,8 @@ struct SimulationView: View {
         }
 
         let sim = appState.accounts.first(where: { $0.kind == "sim" })
-        let mult = Int(lotMultiplier.trimmingCharacters(in: .whitespaces)) ?? 0
+        let multText = lotMultiplier.trimmingCharacters(in: .whitespaces)
+        let mult = multText.isEmpty ? 1 : max(0, Int(multText) ?? 0)
         let multChanged = (sim?.lotMultiplier ?? 0) != mult
         guard sim?.tqAccount != account || !newPassword.isEmpty || multChanged else {
             accountHint = ""

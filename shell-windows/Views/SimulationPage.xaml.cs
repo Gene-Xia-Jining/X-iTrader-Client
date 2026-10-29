@@ -65,6 +65,10 @@ public sealed partial class SimulationPage : Page
     /// <summary>上一次从配置回填的服务器地址：输入框未被编辑时才跟随配置刷新</summary>
     private string _lastConfigServerUrl = "";
     private bool _filling;
+    /// <summary>乘数保存请求在途数：此时不从账户回填，避免点加减号后刚设的值被旧值盖掉</summary>
+    private int _multiplierSaving;
+    /// <summary>乘数保存串行化：连点加减号时保证后发的值最后落库，而不是被先发的响应覆盖</summary>
+    private readonly SemaphoreSlim _multiplierSaveLock = new(1, 1);
 
     /// <summary>品种/策略胶囊的重建签名：数据或选中态变化才重建，避免频繁刷界面</summary>
     private string _symbolKey = "";
@@ -246,8 +250,23 @@ public sealed partial class SimulationPage : Page
                 SaveServerIfChanged();
             }
         };
-        LotMultiplierBox.LostFocus += (_, _) => SaveMultiplierIfChanged();
+        LotMultiplierBox.LostFocus += (_, _) =>
+        {
+            LotMultiplierFrame.BorderBrush = Brush(Palette.Hairline);
+            SaveMultiplierIfChanged();
+        };
+        LotMultiplierBox.GotFocus += (_, _) => LotMultiplierFrame.BorderBrush = Brush(Palette.Primary);
         LotMultiplierBox.KeyDown += (_, e) => OnCommitKey(e, SaveMultiplierIfChanged);
+        SetupStepButtonHover(LotMultiplierMinus);
+        SetupStepButtonHover(LotMultiplierPlus);
+    }
+
+    /// <summary>加减号按钮的悬停底色：默认模板的 PointerOver 灰底会盖掉主题色，这里自己管。</summary>
+    private void SetupStepButtonHover(Button button)
+    {
+        button.PointerEntered += (_, _) => button.Background = Brush(Palette.SidebarHover);
+        button.PointerExited += (_, _) =>
+            button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
     // -------- 第 3 步的账号弹窗（手机号 / 密码，输入完成即保存）--------
@@ -897,11 +916,18 @@ public sealed partial class SimulationPage : Page
         Card.Background = Brush(Palette.Card);
         Card.BorderBrush = Brush(Palette.Hairline);
 
-        foreach (var text in new[] { Intro, Step1, Step2, Step3, Step4, Step5, Step6, Step7 })
+        foreach (var text in new[] { Intro, Step1, Step2, Step3, Step4, Step5, Step6, Step7, Step8 })
         {
             text.Foreground = Brush(Palette.Ink);
             text.FontSize = 15;
         }
+        // 步进框：外描边单色，加减号与数字同色（聚焦时才变主题蓝）
+        LotMultiplierFrame.BorderBrush = Brush(Palette.Hairline);
+        LotMultiplierFrame.Background = Brush(Palette.InputBg);
+        LotMultiplierMinus.Foreground = Brush(Palette.Ink);
+        LotMultiplierPlus.Foreground = Brush(Palette.Ink);
+        LotMultiplierMinus.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        LotMultiplierPlus.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         // 问号按钮的悬停底与描边随主题
         SymbolHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         ServerHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -945,8 +971,7 @@ public sealed partial class SimulationPage : Page
         PhoneBox.Background = Brush(Palette.InputBg);
         PhoneBox.BorderBrush = Brush(Palette.Hairline);
         PhoneBox.Foreground = Brush(Palette.Ink);
-        LotMultiplierBox.Background = Brush(Palette.InputBg);
-        LotMultiplierBox.BorderBrush = Brush(Palette.Hairline);
+        LotMultiplierBox.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         LotMultiplierBox.Foreground = Brush(Palette.Ink);
         LotMultiplierHint.Foreground = Brush(Palette.Dim);
         ServerBox.Background = Brush(Palette.InputBg);
@@ -1099,7 +1124,7 @@ public sealed partial class SimulationPage : Page
         }
 
         var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
-        int.TryParse(LotMultiplierBox.Text.Trim(), out var lotMult);
+        var lotMult = ParseMultiplier(LotMultiplierBox.Text.Length == 0 ? "1" : LotMultiplierBox.Text);
         var multChanged = (sim?.LotMultiplier ?? 0) != lotMult;
         if (sim is not null && sim.TqAccount == account && password.Length == 0 && !multChanged)
         {
@@ -1230,6 +1255,38 @@ public sealed partial class SimulationPage : Page
 
     // -------- 第 8 步：仓位乘数 --------
 
+    private void OnLotMultiplierMinusClick(object sender, RoutedEventArgs e) => StepMultiplier(-1);
+
+    private void OnLotMultiplierPlusClick(object sender, RoutedEventArgs e) => StepMultiplier(1);
+
+    /// <summary>步进一格：下限 0（= 关闭仓位管理），不设上限；改完立即保存。</summary>
+    private void StepMultiplier(int delta)
+    {
+        // 空框按默认值 1 起算，与失焦时的规范化保持一致
+        var current = ParseMultiplier(LotMultiplierBox.Text);
+        var next = Math.Max(0, current + delta);
+        if (next == current && LotMultiplierBox.Text.Trim() == next.ToString())
+        {
+            return;
+        }
+        LotMultiplierBox.Text = next.ToString();
+        SaveMultiplierIfChanged();
+    }
+
+    /// <summary>
+    /// 解析输入框里的乘数：留空按默认值 1（新账户的初始值），
+    /// 非数字或负数按 0（= 关闭仓位管理）回落，避免脏值被写进账户。
+    /// </summary>
+    private static int ParseMultiplier(string? text)
+    {
+        var trimmed = (text ?? "").Trim();
+        if (trimmed.Length == 0)
+        {
+            return 1;
+        }
+        return int.TryParse(trimmed, out var value) ? Math.Max(0, value) : 0;
+    }
+
     private async void OnLotMultiplierHelpClick(object sender, RoutedEventArgs e)
     {
         await ShowInfoAsync(
@@ -1241,45 +1298,59 @@ public sealed partial class SimulationPage : Page
             + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。");
     }
 
-    /// <summary>乘数输入完成即保存：只提交 lot_multiplier，其余字段沿用已有值。</summary>
+    /// <summary>乘数改值即保存（加减号 / 回车 / 失焦）：只提交 lot_multiplier，其余字段沿用已有值。</summary>
     private async void SaveMultiplierIfChanged()
     {
-        var text = LotMultiplierBox.Text.Trim();
-        if (LotMultiplierBox.Text != text)
+        NormalizeMultiplierText();
+        _multiplierSaving++;
+        // 连点加减号会连发多次保存：排队发送，保证最后落库的是框里的最新值
+        await _multiplierSaveLock.WaitAsync();
+        try
         {
-            LotMultiplierBox.Text = text;
-        }
-        if (!int.TryParse(text, out var mult) || mult < 0)
-        {
-            mult = 0;
-        }
-        var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
-        if (sim is null)
-        {
-            // 账户尚未建立：值留在输入框里，随第 3 步首次保存一并提交
-            HideLotMultiplierHint();
-            return;
-        }
-        if (sim.LotMultiplier == mult)
-        {
-            HideLotMultiplierHint();
-            return;
-        }
+            var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
+            if (sim is null)
+            {
+                // 账户尚未建立：值留在输入框里，随第 3 步首次保存一并提交
+                HideLotMultiplierHint();
+                return;
+            }
+            var mult = ParseMultiplier(LotMultiplierBox.Text);
+            if (sim.LotMultiplier == mult)
+            {
+                HideLotMultiplierHint();
+                return;
+            }
 
-        var parameters = new JsonObject
-        {
-            ["kind"] = "sim",
-            ["account_id"] = sim.Id,
-            ["lot_multiplier"] = mult,
-        };
-        var error = await State.SaveAccountAsync(parameters);
-        if (error is null)
-        {
-            ShowLotMultiplierHint("已保存", isError: false);
+            var parameters = new JsonObject
+            {
+                ["kind"] = "sim",
+                ["account_id"] = sim.Id,
+                ["lot_multiplier"] = mult,
+            };
+            var error = await State.SaveAccountAsync(parameters);
+            if (error is null)
+            {
+                ShowLotMultiplierHint("已保存", isError: false);
+            }
+            else
+            {
+                ShowLotMultiplierHint(error, isError: true);
+            }
         }
-        else
+        finally
         {
-            ShowLotMultiplierHint(error, isError: true);
+            _multiplierSaveLock.Release();
+            _multiplierSaving--;
+        }
+    }
+
+    /// <summary>规范化输入框内容并回显：去空白、空串回到默认值 1、负数/非法回落 0。</summary>
+    private void NormalizeMultiplierText()
+    {
+        var display = ParseMultiplier(LotMultiplierBox.Text).ToString();
+        if (LotMultiplierBox.Text != display)
+        {
+            LotMultiplierBox.Text = display;
         }
     }
 
@@ -2100,9 +2171,9 @@ public sealed partial class SimulationPage : Page
             {
                 _selectedStrategy = sim.Strategy;
             }
-            if (LotMultiplierBox.Text.Length == 0 && sim.LotMultiplier > 0)
+            if (_multiplierSaving == 0 && LotMultiplierBox.FocusState == FocusState.Unfocused)
             {
-                LotMultiplierBox.Text = sim.LotMultiplier.ToString();
+                LotMultiplierBox.Text = Math.Max(0, sim.LotMultiplier).ToString();
             }
         }
         finally

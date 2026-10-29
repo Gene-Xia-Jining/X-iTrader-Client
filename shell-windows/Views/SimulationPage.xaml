@@ -5,6 +5,38 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:XTrader.Shell.Views">
 
+    <Page.Resources>
+        <!--
+          步进按钮（仓位乘数的加减号）：模板退化成纯 Border + ContentPresenter。
+          默认模板的 PointerOver/Pressed 会叠加主题灰底，盖掉代码按 Palette 设的悬停色
+          （与 App.xaml 里 CapsuleButtonStyle 同一个坑）。
+        -->
+        <Style x:Key="StepperButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="MinWidth" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+
     <Grid>
         <ScrollViewer>
             <StackPanel x:Name="Root" Padding="24" Spacing="16">
@@ -127,11 +159,26 @@
                             <TextBlock x:Name="StrategyHint" FontSize="13" TextWrapping="Wrap" Visibility="Collapsed" />
                         </StackPanel>
 
-                        <!-- 步骤 8：仓位乘数（标题 + 输入框 + 问号同排；输入完成即保存） -->
+                        <!-- 步骤 8：仓位乘数（标题 + 左减右加减步进框 + 问号同排；改值即保存） -->
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="Step8" Text="8，仓位乘数：" VerticalAlignment="Center" TextWrapping="Wrap" />
-                            <TextBox x:Name="LotMultiplierBox" Width="110" MinHeight="36"
-                                     PlaceholderText="0 = 关闭" />
+                            <TextBlock x:Name="Step8" Text="8，选择仓位乘数：" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <Border x:Name="LotMultiplierFrame" BorderThickness="1" CornerRadius="8" MinHeight="36">
+                                <StackPanel Orientation="Horizontal" Spacing="0">
+                                    <Button x:Name="LotMultiplierMinus" Content="−" Click="OnLotMultiplierMinusClick"
+                                            Style="{StaticResource StepperButtonStyle}" />
+                                    <TextBox x:Name="LotMultiplierBox" Width="46" MinHeight="34" Text="1"
+                                             TextAlignment="Center" BorderThickness="0" Background="Transparent"
+                                             Padding="0" VerticalContentAlignment="Center">
+                                        <!-- 默认模板在悬停/聚焦态会换成主题底色，盖住外层步进框的边框 -->
+                                        <TextBox.Resources>
+                                            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                        </TextBox.Resources>
+                                    </TextBox>
+                                    <Button x:Name="LotMultiplierPlus" Content="+" Click="OnLotMultiplierPlusClick"
+                                            Style="{StaticResource StepperButtonStyle}" />
+                                </StackPanel>
+                            </Border>
                             <Button x:Name="LotMultiplierHelpButton" Content="?" Click="OnLotMultiplierHelpClick"
                                     Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
                             <TextBlock x:Name="LotMultiplierHint" FontSize="13" TextWrapping="Wrap" MaxWidth="360"
