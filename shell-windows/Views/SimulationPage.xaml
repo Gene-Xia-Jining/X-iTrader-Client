@@ -71,10 +71,10 @@
 
                         <!-- 胶囊：点文字打开下载链接弹窗（样式同第 3 步） -->
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="Step1" Text="1，" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <TextBlock x:Name="Step1" Text="1，安装快期客户端：" TextWrapping="Wrap" VerticalAlignment="Center" />
                             <Border x:Name="DownloadCapsule" BorderThickness="1" CornerRadius="15"
                                     Padding="12,0" MinHeight="30">
-                                <Button x:Name="DownloadButton" Content="下载快期客户端"
+                                <Button x:Name="DownloadButton" Content="下载"
                                         Click="OnDownloadClick" BorderThickness="0"
                                         Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="13" />
                             </Border>

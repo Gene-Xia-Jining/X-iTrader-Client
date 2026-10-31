@@ -197,8 +197,8 @@ struct SimulationView: View {
                 guideLabel("在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：")
 
                 HStack(spacing: 8) {
-                    guideLabel("1，")
-                    entryCapsule("下载快期客户端") { showDownloadLinks = true }
+                    guideLabel("1，安装快期客户端：")
+                    entryCapsule("下载") { showDownloadLinks = true }
                 }
 
                 guideLabelWithLink("2，在快期客户端或天勤官网注册：", "https://account.shinnytech.com/")
