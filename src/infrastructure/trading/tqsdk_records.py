@@ -316,7 +316,7 @@ def _trade_rows(
     trades,
     account: Optional[Account] = None,
     api=None,
-    positions_map: Optional[dict] = None,
+    history_trades: Optional[list[dict]] = None,
 ) -> list[dict]:
     # 先按时间升序排序以进行 FIFO 平仓盈亏匹配
     raw_list = []
@@ -345,6 +345,35 @@ def _trade_rows(
     # 计算单笔平仓盈亏
     open_pools: dict[str, dict[str, list[dict]]] = {}  # symbol -> {"BUY": [...], "SELL": [...]}
     multipliers_cache: dict[str, float] = {}
+
+    # 平昨仓的开仓成本不在当日成交里（tqsdk 只给当日数据）：先把跨日历史按时间
+    # 升序重放进 FIFO 池，历史平仓先行消耗历史开仓，剩余部分即昨仓，当日平仓在
+    # 其上继续配对。不能用"当前持仓开仓价"兜底——反手后当前持仓已是另一笔仓，
+    # 会把盈亏算错甚至随持仓漂移。
+    if history_trades:
+        for t in sorted(history_trades, key=lambda r: r.get("trade_time") or ""):
+            h_sym = t.get("symbol") or ""
+            h_offset = t.get("offset") or ""
+            h_direction = t.get("direction") or ""
+            if not h_sym or h_direction not in ("BUY", "SELL"):
+                continue
+            if h_sym not in open_pools:
+                open_pools[h_sym] = {"BUY": [], "SELL": []}
+            if h_offset == "OPEN":
+                h_price = _number(t.get("price"))
+                h_vol = int(t.get("volume") or 0)
+                if h_price is not None and h_vol > 0:
+                    open_pools[h_sym][h_direction].append({"price": h_price, "volume": h_vol})
+            elif h_offset in ("CLOSE", "CLOSETODAY", "CLOSEYESTERDAY"):
+                pool = open_pools[h_sym]["BUY" if h_direction == "SELL" else "SELL"]
+                remaining = int(t.get("volume") or 0)
+                while pool and remaining > 0:
+                    head = pool[0]
+                    take = min(head["volume"], remaining)
+                    head["volume"] -= take
+                    remaining -= take
+                    if head["volume"] <= 0:
+                        pool.pop(0)
 
     for row in raw_list:
         sym = row["symbol"]
@@ -382,20 +411,8 @@ def _trade_rows(
                 if head["volume"] <= 0:
                     pool.pop(0)
 
-            # 若开仓池已用尽但仍有平仓手数（平昨仓），尝试从持仓均价拿开仓价
-            if remaining_to_close > 0 and positions_map:
-                pos = positions_map.get(sym)
-                if pos:
-                    fallback_price = (
-                        _number(getattr(pos, "open_price_long", None))
-                        if target_direction == "BUY"
-                        else _number(getattr(pos, "open_price_short", None))
-                    )
-                    if fallback_price is not None:
-                        matched_cost += fallback_price * remaining_to_close
-                        matched_volume += remaining_to_close
-                        remaining_to_close = 0
-
+            # 开仓池配不满（历史记录缺失的平昨仓）时保持 None：宁可显示为空，
+            # 也不能拿不相干的价格硬算出误导用户的盈亏。
             if matched_volume > 0 and price is not None:
                 avg_open_price = matched_cost / matched_volume
                 # 平多：(平仓价 - 开仓价) * 手数 * 乘数
@@ -415,7 +432,32 @@ def _trade_rows(
     return raw_list
 
 
-def _build_snapshot_dict(account: Account, api, acc) -> dict:
+def _load_history_for_replay(
+    history_repo, account_id: str, trade_map
+) -> Optional[list[dict]]:
+    """读取跨日历史成交（排除当日 trade_id），供 _trade_rows 的 FIFO 池预热。
+
+    当日成交按 trade_id 排除而非按日期切分：夜盘翻日时同一笔成交会同时
+    出现在库与 get_trade() 里，按日期切会重复计入。查询失败返回 None，
+    退化为只按当日成交配对（当日开平仍然正确）。
+    """
+    if history_repo is None or not account_id:
+        return None
+    day_trades = list(trade_map.values()) if trade_map else []
+    if not day_trades:
+        return None
+    try:
+        day_ids = {_text(t.trade_id) for t in day_trades}
+        all_rows = history_repo.query_trades(account_id, date_range="all", limit=100000)
+        return [r for r in all_rows if r.get("trade_id") not in day_ids]
+    except Exception as e:
+        _logger.warning("加载历史成交用于平仓盈亏回放失败: %s", e)
+        return None
+
+
+def _build_snapshot_dict(
+    account: Account, api, acc, history_trades: Optional[list[dict]] = None
+) -> dict:
     pos_map = api.get_position()
     trade_map = api.get_trade()
     return {
@@ -425,7 +467,7 @@ def _build_snapshot_dict(account: Account, api, acc) -> dict:
         "account": _account_snapshot(acc),
         "positions": _position_rows(pos_map, api=api, trades=trade_map),
         "orders": _order_rows(api.get_order(), account=account),
-        "trades": _trade_rows(trade_map, account=account, api=api, positions_map=pos_map),
+        "trades": _trade_rows(trade_map, account=account, api=api, history_trades=history_trades),
     }
 
 
@@ -457,7 +499,12 @@ def fetch_account_records(
         while _number(acc.balance) is None and time.time() < deadline:
             api.wait_update(deadline=deadline)
 
-        snapshot = _build_snapshot_dict(account, api, acc)
+        snapshot = _build_snapshot_dict(
+            account,
+            api,
+            acc,
+            history_trades=_load_history_for_replay(history_repo, account.id, api.get_trade()),
+        )
         if history_repo is not None and snapshot.get("trades"):
             try:
                 history_repo.save_trades(account.id, snapshot["trades"])
@@ -501,6 +548,10 @@ class AccountRecordsWatcher:
         self._snapshot: Optional[dict] = None
         self._error: str = ""
         self._fingerprint = self._calc_fingerprint(account)
+        # 跨日历史成交缓存：快照每次数据变化都重建，而历史集合只在交易日
+        # 翻面（当日成交重置）时才变化，按当日最早成交的 trade_id 做缓存键。
+        self._history_cache: Optional[list[dict]] = None
+        self._history_cache_key: Optional[str] = None
         self._thread = threading.Thread(
             target=self._run,
             name=f"records-watcher-{account.id}",
@@ -617,8 +668,29 @@ class AccountRecordsWatcher:
                     break
                 time.sleep(0.5)
 
+    def _cached_history(self, trade_map) -> Optional[list[dict]]:
+        """带缓存的 _load_history_for_replay。
+
+        查询失败不更新缓存键，下个刷新周期自动重试，避免把瞬时异常缓存一整天。
+        """
+        if self._history_repo is None:
+            return None
+        day_trades = list(trade_map.values())
+        if not day_trades:
+            return None
+        first = min(day_trades, key=lambda t: getattr(t, "trade_date_time", 0) or 0)
+        key = _text(getattr(first, "trade_id", None))
+        if key and key != self._history_cache_key:
+            loaded = _load_history_for_replay(self._history_repo, self.account.id, trade_map)
+            if loaded is not None:
+                self._history_cache = loaded
+                self._history_cache_key = key
+        return self._history_cache
+
     def _refresh_and_notify(self, api, acc) -> None:
-        new_snapshot = _build_snapshot_dict(self.account, api, acc)
+        new_snapshot = _build_snapshot_dict(
+            self.account, api, acc, history_trades=self._cached_history(api.get_trade())
+        )
         with self._snapshot_lock:
             old_snapshot = self._snapshot
             if old_snapshot == new_snapshot:

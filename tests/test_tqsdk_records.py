@@ -159,6 +159,20 @@ class OrderRowsTest(unittest.TestCase):
 
 
 class TradeRowsTest(unittest.TestCase):
+    @staticmethod
+    def _sa_trade(tid, direction, offset, price, t_s):
+        return FakeEntity(
+            trade_id=tid,
+            order_id="o-" + tid,
+            exchange_id="CZCE",
+            instrument_id="SA701",
+            direction=direction,
+            offset=offset,
+            price=price,
+            volume=1,
+            trade_date_time=t_s * 10**9,
+        )
+
     def test_trade_rows(self):
         trades = {
             "t1": FakeEntity(
@@ -177,6 +191,92 @@ class TradeRowsTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["offset_text"], "开仓")
         self.assertEqual(rows[0]["trade_time"], "2024-01-01 08:00:30.000")
+
+    def test_cross_day_close_matches_history_open(self):
+        """平昨仓须用历史开仓成本配对，不能误用反手后新仓的成本。
+
+        复现 454f5fd3 案例：10-21 开多 944，10-29 平昨仓卖 973 后反手开空，
+        当日 11:05 又反手开多 982。旧逻辑 fallback 拿到"当前多头 982"的
+        开仓价，把本应 +580 的盈利算成 -180。
+        """
+        history = [
+            {
+                "symbol": "CZCE.SA701",
+                "direction": "BUY",
+                "offset": "OPEN",
+                "price": 944.0,
+                "volume": 1,
+                "trade_time": "2026-10-21 22:00:00.985",
+            }
+        ]
+        trades = {
+            "t1": self._sa_trade("t1", "SELL", "CLOSE", 973.0, 100),
+            "t2": self._sa_trade("t2", "SELL", "OPEN", 973.0, 101),
+            "t3": self._sa_trade("t3", "BUY", "CLOSE", 982.0, 200),
+            "t4": self._sa_trade("t4", "BUY", "OPEN", 982.0, 201),
+        }
+        rows = _trade_rows(trades, history_trades=history)
+        by_id = {r["trade_id"]: r for r in rows}
+        # 平昨仓 944 多头：(973 - 944) * 1 * 20 = +580
+        self.assertEqual(by_id["t1"]["realized_profit"], 580.0)
+        # 当日开空 973 平 982：(973 - 982) * 20 = -180
+        self.assertEqual(by_id["t3"]["realized_profit"], -180.0)
+
+    def test_cross_day_reversal_without_remaining_position(self):
+        """昨仓平掉后反手开空、当前已无多头持仓时，历史回放仍能算出盈亏。
+
+        复现 a5b8f5a9 案例：10-29 开多 982，10-30 平昨仓卖 961 后反手开空，
+        旧逻辑取不到 open_price_long 导致盈亏永远为空。
+        """
+        history = [
+            {
+                "symbol": "CZCE.SA701",
+                "direction": "BUY",
+                "offset": "OPEN",
+                "price": 982.0,
+                "volume": 1,
+                "trade_time": "2026-10-29 11:05:14.058",
+            }
+        ]
+        trades = {
+            "t1": self._sa_trade("t1", "SELL", "CLOSE", 961.0, 300),
+            "t2": self._sa_trade("t2", "SELL", "OPEN", 961.0, 301),
+        }
+        rows = _trade_rows(trades, history_trades=history)
+        by_id = {r["trade_id"]: r for r in rows}
+        # (961 - 982) * 1 * 20 = -420
+        self.assertEqual(by_id["t1"]["realized_profit"], -420.0)
+
+    def test_history_close_consumes_history_pool(self):
+        """历史平仓要先消耗历史池，只把未平部分留给当日配对。"""
+        history = [
+            {
+                "symbol": "CZCE.SA701",
+                "direction": "BUY",
+                "offset": "OPEN",
+                "price": 950.0,
+                "volume": 2,
+                "trade_time": "2026-10-20 10:00:00.000",
+            },
+            {
+                "symbol": "CZCE.SA701",
+                "direction": "SELL",
+                "offset": "CLOSE",
+                "price": 955.0,
+                "volume": 1,
+                "trade_time": "2026-10-20 11:00:00.000",
+            },
+        ]
+        trades = {"t1": self._sa_trade("t1", "SELL", "CLOSE", 960.0, 400)}
+        rows = _trade_rows(trades, history_trades=history)
+        # 池中剩 1 手 950 的昨仓：(960 - 950) * 1 * 20 = +200
+        self.assertEqual(rows[0]["realized_profit"], 200.0)
+
+    def test_close_without_history_is_none(self):
+        """历史缺失时保持 None：宁可显示为空，也不能拿错误成本硬算。"""
+        trades = {"t1": self._sa_trade("t1", "SELL", "CLOSE", 973.0, 100)}
+        rows = _trade_rows(trades, history_trades=None)
+        self.assertIsNone(rows[0]["realized_profit"])
 
 
 class AccountSnapshotTest(unittest.TestCase):
