@@ -20,13 +20,20 @@ enum ChartPalette {
 // MARK: - 工具函数
 
 enum ChartTool {
-    /// 品种码：KQ.m@CFFEX.IH → CFFEX.IH；实际合约 CFFEX.IH2412 → CFFEX.IH。
-    /// K 线是主连、成交是实际合约，二者按品种码对齐（与后端 _extract_variety 同规则）
+    /// 品种码：KQ.m@CZCE.SA / CZCE.SA505 / SA → SA（取最后一段的字母前缀，
+    /// 与后端 _extract_variety 同规则：裸码、主连、实际合约归一到同一品种码）。
+    /// K 线是主连、成交是实际合约，二者按品种码对齐
     static func variety(_ symbol: String) -> String {
-        var s = symbol
-        if s.hasPrefix("KQ.m@") || s.hasPrefix("KQ.i@") { s = String(s.dropFirst(5)) }
-        while let last = s.last, last.isNumber { s.removeLast() }
-        return s
+        let code = symbol.split(separator: ".").last.map(String.init) ?? symbol
+        var letters = ""
+        for ch in code {
+            if ch.isLetter {
+                letters.append(ch)
+            } else if !letters.isEmpty {
+                break
+            }
+        }
+        return letters
     }
 
     /// 成交类型文案：开多 / 开空 / 平多 / 平空（多=红、空=绿的配色口径）
@@ -128,6 +135,9 @@ struct MarketChartView: View {
             chartBody
         }
         .background(ChartPalette.background)
+        // 圆角对齐 Windows 端行情区 Host（CornerRadius=14）；裁剪须在弹层 overlay 之前，
+        // 否则品种选择弹层的遮罩四角会被裁圆
+        .clipShape(RoundedRectangle(cornerRadius: 14))
         .onAppear {
             appState.subscribeKlines()
             if appState.simTradeHistory.isEmpty { appState.fetchSimTradeHistory() }
@@ -666,6 +676,7 @@ struct TradeDetailTable: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ChartPalette.background)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     // ---- 数据装配：类型 / 盈亏% / 逐笔余额 ----

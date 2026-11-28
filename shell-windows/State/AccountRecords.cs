@@ -260,21 +260,27 @@ public sealed class ChartTradeMark
 public static class ChartTool
 {
     /// <summary>
-    /// 品种码：KQ.m@CFFEX.IH → CFFEX.IH；实际合约 CFFEX.IH2412 → CFFEX.IH。
-    /// K 线是主连、成交是实际合约，二者按品种码对齐（与后端 _extract_variety 同规则）。
+    /// 品种码：KQ.m@CZCE.SA / CZCE.SA505 / SA → SA（取最后一段的字母前缀，
+    /// 与后端 _extract_variety 同规则：裸码、主连、实际合约归一到同一品种码）。
+    /// K 线是主连、成交是实际合约，二者按品种码对齐。
     /// </summary>
     public static string Variety(string symbol)
     {
-        var s = symbol;
-        if (s.StartsWith("KQ.m@") || s.StartsWith("KQ.i@"))
+        var parts = symbol.Split('.');
+        var code = parts.Length > 0 ? parts[^1] : symbol;
+        var letters = new System.Text.StringBuilder();
+        foreach (var ch in code)
         {
-            s = s[5..];
+            if (char.IsLetter(ch))
+            {
+                letters.Append(ch);
+            }
+            else if (letters.Length > 0)
+            {
+                break;
+            }
         }
-        while (s.Length > 0 && char.IsDigit(s[^1]))
-        {
-            s = s[..^1];
-        }
-        return s;
+        return letters.ToString();
     }
 
     /// <summary>成交类型：开多 / 开空 / 平多 / 平空（多=红、空=绿的配色口径）</summary>
