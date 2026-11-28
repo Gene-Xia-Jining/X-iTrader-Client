@@ -63,18 +63,25 @@ enum ChartTool {
         String(format: "%+.0f", v)
     }
 
-    /// 后端 trade_time（"yyyy-MM-dd HH:mm:ss"，北京时间）→ 毫秒时间戳
-    private static let tradeTimeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
-        return f
+    /// 后端 trade_time（"yyyy-MM-dd HH:mm:ss[.SSS]"，北京时间）→ 毫秒时间戳。
+    /// 天勤成交时间带毫秒段（见后端 _time_text），精确解析失败再退无毫秒格式
+    private static let tradeTimeFormatters: [DateFormatter] = {
+        ["yyyy-MM-dd HH:mm:ss.SSS", "yyyy-MM-dd HH:mm:ss"].map { format in
+            let f = DateFormatter()
+            f.dateFormat = format
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+            return f
+        }
     }()
 
     static func parseTradeTime(_ text: String) -> Int64? {
-        guard let date = tradeTimeFormatter.date(from: text) else { return nil }
-        return Int64(date.timeIntervalSince1970 * 1000)
+        for formatter in tradeTimeFormatters {
+            if let date = formatter.date(from: text) {
+                return Int64(date.timeIntervalSince1970 * 1000)
+            }
+        }
+        return nil
     }
 }
 

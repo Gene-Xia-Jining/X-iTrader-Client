@@ -314,12 +314,14 @@ public static class ChartTool
     /// <summary>盈亏带符号格式：+300 / -340</summary>
     public static string FormatProfit(double v) => $"{v:+0;-0;+0}";
 
-    /// <summary>后端 trade_time（yyyy-MM-dd HH:mm:ss，北京时间）→ 毫秒时间戳</summary>
+    /// <summary>后端 trade_time（yyyy-MM-dd HH:mm:ss[.FFF]，北京时间）→ 毫秒时间戳</summary>
     public static long? ParseTradeTime(string text)
     {
-        // 中国无夏令时，固定 +8 偏移（同后端 _time_text 口径），不依赖系统时区
+        // 中国无夏令时，固定 +8 偏移（同后端 _time_text 口径），不依赖系统时区。
+        // 天勤成交时间带毫秒段（22:00:00.807），精确解析失败再退无毫秒格式
         if (!DateTimeOffset.TryParseExact(
-                text, "yyyy-MM-dd HH:mm:ss",
+                text,
+                new[] { "yyyy-MM-dd HH:mm:ss.FFF", "yyyy-MM-dd HH:mm:ss" },
                 System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.AssumeUniversal,
                 out var parsed))
