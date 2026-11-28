@@ -120,6 +120,11 @@ class KlineWatcher:
             if changed:
                 self._generation += 1
         if changed:
+            # 旧快照属于上一个请求：立即作废，让 get_snapshot 等新截面
+            # 而不是把旧品种数据当响应返回（否则壳端以为没反应）
+            with self._snapshot_lock:
+                self._snapshot = None
+            self._ready_event.clear()
             self._wake_event.set()
 
     def current_request(self) -> tuple[str, str]:
@@ -149,6 +154,7 @@ class KlineWatcher:
 
         while not self._stopped:
             api = None
+            switched = False
             try:
                 with self._request_lock:
                     symbol = self._symbol
@@ -189,6 +195,7 @@ class KlineWatcher:
                             generation != self._generation
                         )
                     if request_changed:
+                        switched = True
                         break  # 重建会话以切换订阅
                     changed = api.wait_update(deadline=time.time() + _PUSH_INTERVAL)
                     now = time.time()
@@ -208,7 +215,11 @@ class KlineWatcher:
                     except Exception:
                         pass
 
-            # 异常或切换订阅后稍作退避（可被 stop 打断）
+            if self._stopped:
+                break
+            if switched:
+                # 切换订阅立即重建；只有异常才退避，否则换品种要白等 5 秒
+                continue
             for _ in range(10):
                 if self._stopped:
                     break
@@ -216,8 +227,9 @@ class KlineWatcher:
 
     def _publish(self, symbol: str, duration: str, bars: list[dict], full: bool = False) -> None:
         """更新内存快照并触发广播回调。"""
-        if not full and symbol != self.current_request()[0]:
-            # 请求已切换到别的品种：旧会话的迟到增量直接丢弃，不污染新快照
+        if (symbol, duration) != self.current_request():
+            # 请求已切换：旧会话（含首截面 full）的迟到发布直接丢弃，
+            # 不覆盖新请求的快照（品种与周期都要一致，防跨周期混入）
             return
         with self._snapshot_lock:
             if full:

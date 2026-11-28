@@ -108,7 +108,7 @@ struct SimulationView: View {
                     balance: appState.cachedRecords["sim"]?.first?.account.balance,
                     varietyCode: ChartTool.variety(appState.klineSymbol)
                 )
-                .frame(width: 420)
+                .frame(width: 600)
                 .frame(maxHeight: .infinity)
             }
         }

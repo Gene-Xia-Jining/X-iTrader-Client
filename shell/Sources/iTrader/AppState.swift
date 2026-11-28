@@ -812,6 +812,9 @@ final class AppState: ObservableObject {
     func setKlineRequest(symbol: String? = nil, duration: String? = nil) {
         if let symbol, !symbol.isEmpty { klineSymbol = symbol }
         if let duration { klineDuration = duration }
+        // 切换即清空旧数据：旧品种 K 线不该继续显示，图表立即转加载态
+        klineBars = []
+        klineError = ""
         subscribeKlines()
     }
 

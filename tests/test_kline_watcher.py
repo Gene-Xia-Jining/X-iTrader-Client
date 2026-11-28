@@ -137,8 +137,44 @@ class KlineWatcherTest(unittest.TestCase):
                 {"datetime": 2, "open": 2.0, "high": 2.0, "low": 2.0, "close": 2.0, "volume": 2.0},
             ])
             snap = watcher.get_snapshot(0.01)
-            # 品种切换重建会话中快照仍指向旧数据，但迟到增量未混入
-            self.assertTrue(all(b["datetime"] == 1 for b in snap["bars"]))
+            # 品种切换后旧快照立即作废，迟到增量也未混入
+            self.assertEqual(snap["bars"], [])
+        finally:
+            watcher.stop()
+
+    def test_stale_full_publish_after_switch_is_dropped(self):
+        """切换请求瞬间旧会话的首截面 full 发布不得覆盖新请求的空快照。"""
+        watcher = KlineWatcher(("user", "pass"))
+        try:
+            watcher.set_request("KQ.m@CFFEX.IH", "15m")
+            watcher._publish("KQ.m@CFFEX.IH", "15m", [
+                {"datetime": 1, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0},
+            ], full=True)
+            watcher.set_request("KQ.m@SHFE.rb", "15m")
+            # 旧会话线程尚未察觉切换，把旧品种首截面（full）发布出来
+            watcher._publish("KQ.m@CFFEX.IH", "15m", [
+                {"datetime": 1, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0},
+                {"datetime": 2, "open": 2.0, "high": 2.0, "low": 2.0, "close": 2.0, "volume": 2.0},
+            ], full=True)
+            snap = watcher.get_snapshot(0.01)
+            self.assertEqual(snap["bars"], [])
+            self.assertEqual(snap["symbol"], "KQ.m@SHFE.rb")
+        finally:
+            watcher.stop()
+
+    def test_same_symbol_duration_switch_drops_stale_bars(self):
+        """同品种切周期：旧周期的迟到发布不得混入新周期快照。"""
+        watcher = KlineWatcher(("user", "pass"))
+        try:
+            watcher.set_request("KQ.m@CFFEX.IH", "15m")
+            watcher.set_request("KQ.m@CFFEX.IH", "1d")
+            # 旧 15m 会话的发布（symbol 相同、duration 旧）必须被丢弃
+            watcher._publish("KQ.m@CFFEX.IH", "15m", [
+                {"datetime": 1, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0},
+            ], full=True)
+            snap = watcher.get_snapshot(0.01)
+            self.assertEqual(snap["bars"], [])
+            self.assertEqual(snap["duration"], "1d")
         finally:
             watcher.stop()
 

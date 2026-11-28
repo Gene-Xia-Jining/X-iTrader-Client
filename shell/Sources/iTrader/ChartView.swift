@@ -650,12 +650,16 @@ struct TradeDetailTable: View {
                 .foregroundColor(ChartPalette.infoText)
                 .padding(12)
 
-            headerRow
-
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(rows, id: \.trade.id) { row in
-                        dataRow(row)
+            // 表头与数据行包进横向滚动（表头随横向同步移动、纵向固定），列总宽超出右栏时不裁切
+            ScrollView(.horizontal) {
+                VStack(alignment: .leading, spacing: 0) {
+                    headerRow
+                    ScrollView(.vertical) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(rows, id: \.trade.id) { row in
+                                dataRow(row)
+                            }
+                        }
                     }
                 }
             }

@@ -1286,6 +1286,10 @@ public sealed class AppState : INotifyPropertyChanged
         {
             KlineDuration = duration;
         }
+        // 切换即清空旧数据：旧品种 K 线不该继续显示，图表立即转加载态
+        KlineBars = [];
+        KlineError = "";
+        KlinesUpdated?.Invoke();
         SubscribeKlines();
     }
 
