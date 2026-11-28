@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -38,18 +37,6 @@ internal sealed class KlineChart : Grid
 
     private readonly AppState _state;
     private readonly Canvas _plot = new();
-    private readonly TextBlock _infoText = new()
-    {
-        FontSize = 12,
-        FontWeight = Microsoft.UI.Text.FontWeights.Medium,
-        HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(0, 0, 12, 0),
-    };
-    private readonly TextBlock _symbolLabel = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _periodLabel = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _symbolButton = new();
-    private readonly Button _periodButton = new();
     private readonly TextBlock _overlayText = new()
     {
         FontSize = 12,
@@ -74,65 +61,21 @@ internal sealed class KlineChart : Grid
     private int _pressOffset;
     private int _panLastOffset = -1;
 
-    /// <summary>品种胶囊点击：页面层接住并弹行情品种选择弹层</summary>
-    public event Action? SymbolPickerRequested;
+    /// <summary>
+    /// OHLC 信息行内容变化：信息行已升格为页面级工具条（品种/周期/明细标题同排），
+    /// 悬停/最新根数据仍由本控件解析，经此回调推给页面渲染。
+    /// main = 时间 + OHLC + 量 + 持仓段；floatProfit 单独给出供页面红绿着色。
+    /// </summary>
+    public event Action<string, double?>? InfoRowChanged;
 
     public KlineChart(AppState state)
     {
         _state = state;
         Background = new SolidColorBrush(FromHex(BackgroundHex));
 
-        // ---- 顶部信息行：品种胶囊 + 周期菜单 | 悬停/最新根 OHLC + 持仓 ----
-        _symbolButton.Content = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children =
-            {
-                _symbolLabel,
-                new TextBlock { Text = "▾", FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(DimColor) },
-            },
-        };
-        StyleHelper.SetupCapsuleChip(_symbolButton);
-        _symbolButton.Click += (_, _) => SymbolPickerRequested?.Invoke();
-
-        _periodButton.Content = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children =
-            {
-                _periodLabel,
-                new TextBlock { Text = "▾", FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(DimColor) },
-            },
-        };
-        StyleHelper.SetupCapsuleChip(_periodButton);
-        var periodMenu = new MenuFlyout();
-        foreach (var duration in KlineDuration.All)
-        {
-            var item = new MenuFlyoutItem { Text = duration.Title };
-            var captured = duration;
-            item.Click += (_, _) => _state.SetKlineRequest(duration: captured.Code);
-            periodMenu.Items.Add(item);
-        }
-        _periodButton.Flyout = periodMenu;
-
-        var infoRow = new Grid
-        {
-            Height = 30,
-            ColumnSpacing = 10,
-            Margin = new Thickness(12, 0, 0, 0),
-        };
-        infoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        infoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        infoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        infoRow.Children.Add(_symbolButton);
-        Grid.SetColumn(_periodButton, 1);
-        infoRow.Children.Add(_periodButton);
-        Grid.SetColumn(_infoText, 2);
-        infoRow.Children.Add(_infoText);
-
         // ---- 图区：Canvas + 错误/空态覆盖 + 右上角缩放控件 ----
+        // 品种 / 周期 / OHLC 信息行已上移到页面级行情工具条（见 SimulationPage），
+        // 本控件只保留 K 线绘图区与悬停解析。
         _plot.SizeChanged += (_, e) =>
         {
             _plotWidth = e.NewSize.Width;
@@ -165,10 +108,6 @@ internal sealed class KlineChart : Grid
         _plot.PointerCaptureLost += OnPlotPointerReleased;
         _plot.PointerExited += (_, _) => { _hoverIndex = null; UpdateInfoRow(); };
 
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Children.Add(infoRow);
-        Grid.SetRow(chartArea, 1);
         Children.Add(chartArea);
     }
 
@@ -225,10 +164,6 @@ internal sealed class KlineChart : Grid
         UpdateInfoRow();
         _plot.Children.Clear();
         _overlayText.Visibility = Visibility.Collapsed;
-
-        var duration = KlineDuration.FromCode(_state.KlineDuration);
-        _periodLabel.Text = duration.Title;
-        _symbolLabel.Text = SymbolShortLabel();
 
         if (!string.IsNullOrEmpty(_state.KlineError))
         {
@@ -579,7 +514,7 @@ internal sealed class KlineChart : Grid
         Redraw();
     }
 
-    /// <summary>信息行：悬停根（或最新根）的时间与 OHLC + 持仓段（浮盈按红绿着色）</summary>
+    /// <summary>信息行：悬停根（或最新根）的时间与 OHLC + 持仓段，推给页面级工具条渲染</summary>
     private void UpdateInfoRow()
     {
         var bars = _state.KlineBars;
@@ -592,43 +527,25 @@ internal sealed class KlineChart : Grid
             bar = _hoverIndex is { } idx && offset + idx < bars.Count ? bars[offset + idx] : bars[^1];
         }
 
-        _infoText.Inlines.Clear();
+        var parts = new List<string>();
         if (bar is not null)
         {
             var time = DateTimeOffset.FromUnixTimeMilliseconds(bar.Datetime).AddHours(8).DateTime;
             var format = duration == KlineDuration.Day ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm";
-            var parts = new List<string> { time.ToString(format, CultureInfo.InvariantCulture) };
+            parts.Add(time.ToString(format, CultureInfo.InvariantCulture));
             if (bar.Open is { } o) parts.Add($"O {ChartTool.FormatPrice(o)}");
             if (bar.High is { } h) parts.Add($"H {ChartTool.FormatPrice(h)}");
             if (bar.Low is { } l) parts.Add($"L {ChartTool.FormatPrice(l)}");
             if (bar.Close is { } c) parts.Add($"C {ChartTool.FormatPrice(c)}");
             if (bar.Volume is { } v) parts.Add($"量 {ChartTool.FormatVolume(v)}");
-            _infoText.Inlines.Add(new Run { Text = string.Join("  ", parts), Foreground = new SolidColorBrush(InfoColor) });
         }
         var position = _state.GetCachedRecords("sim").FirstOrDefault()?.Positions
             .FirstOrDefault(p => ChartTool.Variety(p.Symbol) == ChartTool.Variety(_state.KlineSymbol) && p.Volume > 0);
         if (position is not null)
         {
-            _infoText.Inlines.Add(new Run { Text = $"    持 {position.Volume} {(position.Direction == "BUY" ? "多" : "空")}", Foreground = new SolidColorBrush(InfoColor) });
-            if (position.FloatProfit is { } profit)
-            {
-                _infoText.Inlines.Add(new Run
-                {
-                    Text = $"  浮 {ChartTool.FormatProfit(profit)}",
-                    Foreground = new SolidColorBrush(profit >= 0 ? UpColor : DownColor),
-                });
-            }
+            parts.Add($"    持 {position.Volume} {(position.Direction == "BUY" ? "多" : "空")}");
         }
-    }
-
-    /// <summary>信息行左侧品种短文案：代码 | 中文名（同设计稿「SA | 纯碱」）</summary>
-    private string SymbolShortLabel()
-    {
-        var symbol = _state.KlineSymbol;
-        var variety = ChartTool.Variety(symbol);
-        return _state.ServerSymbolNames.TryGetValue(symbol, out var name) && name.Length > 0
-            ? $"{variety} | {name}"
-            : variety;
+        InfoRowChanged?.Invoke(string.Join("  ", parts), position?.FloatProfit);
     }
 }
 

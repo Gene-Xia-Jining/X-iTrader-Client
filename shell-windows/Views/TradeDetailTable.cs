@@ -22,14 +22,6 @@ internal sealed class TradeDetailTable : Grid
         ("盈亏", 64), ("盈亏%", 64), ("手续费", 60), ("余额", 64),
     ];
 
-    private readonly TextBlock _title = new()
-    {
-        Text = "逐笔交易明细",
-        FontSize = 12,
-        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        Foreground = new SolidColorBrush(StyleHelper.FromHex("#FFD8DCE6")),
-        Margin = new Thickness(12, 12, 12, 8),
-    };
     private readonly Grid _header = new();
     private readonly StackPanel _body = new();
 
@@ -46,13 +38,12 @@ internal sealed class TradeDetailTable : Grid
         Background = new SolidColorBrush(StyleHelper.FromHex("#FF2A2E39"));
 
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        Children.Add(_title);
+        // 标题「逐笔交易明细（N 笔）」已上移到页面级行情工具条（见 SimulationPage）
 
         BuildHeader();
-        Grid.SetRow(_header, 1);
+        Grid.SetRow(_header, 0);
         Children.Add(_header);
 
         var scroll = new ScrollViewer
@@ -61,7 +52,7 @@ internal sealed class TradeDetailTable : Grid
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
-        Grid.SetRow(scroll, 2);
+        Grid.SetRow(scroll, 1);
         Children.Add(scroll);
     }
 
@@ -91,7 +82,6 @@ internal sealed class TradeDetailTable : Grid
         _lastBalance = balance;
         _lastVariety = varietyCode;
         var rows = TradeDetailBuilder.Build(trades, varietyCode, balance);
-        _title.Text = $"逐笔交易明细（{rows.Count} 笔）";
         _body.Children.Clear();
 
         foreach (var row in rows)

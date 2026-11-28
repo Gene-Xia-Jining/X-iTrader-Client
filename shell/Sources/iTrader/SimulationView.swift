@@ -100,12 +100,23 @@ struct SimulationView: View {
     @State private var chartJumpTarget: Int64?
     @State private var chartJumpToken = 0
 
+    // 行情工具条：三区可拖隐形条（项与布局模型见 ChartView.swift），OHLC 悬停数据由 K 线图上报
+    @ObservedObject private var klineToolbarOrder = KlineToolbarOrderStore.shared
+    @State private var klineHoveredBar: KlineBar?
+    @State private var showKlineSymbolPicker = false
+
     var body: some View {
         VStack(spacing: 12) {
             entryRow
+            klineToolbar
             HStack(alignment: .top, spacing: 12) {
-                MarketChartView(appState: appState, jumpTarget: chartJumpTarget, jumpToken: chartJumpToken)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MarketChartView(
+                    appState: appState,
+                    jumpTarget: chartJumpTarget,
+                    jumpToken: chartJumpToken,
+                    onHoveredBarChange: { klineHoveredBar = $0 }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 TradeDetailTable(
                     trades: appState.simTradeHistory,
                     balance: appState.cachedRecords["sim"]?.first?.account.balance,
@@ -163,6 +174,18 @@ struct SimulationView: View {
                 symbolPickerOverlay
             }
         }
+        // 行情品种选择弹层（由行情工具条的品种胶囊打开）：声明在最后，盖住其他弹层
+        .overlay {
+            if showKlineSymbolPicker {
+                KlineSymbolPickerOverlay(
+                    symbols: klineChartSymbols,
+                    selected: appState.klineSymbol,
+                    labelFor: { appState.displaySymbol($0) },
+                    onSelect: { appState.setKlineRequest(symbol: $0) },
+                    onClose: { showKlineSymbolPicker = false }
+                )
+            }
+        }
     }
 
     // ---- 页顶入口胶囊行：打开四类弹窗 ----
@@ -175,6 +198,162 @@ struct SimulationView: View {
             entryCapsule("常见问题") { self.dialog = .faq }
             Spacer()
         }
+    }
+
+    // ---- 行情工具条：隐形三区（左 品种+周期 / 中 OHLC / 右 明细标题），项可拖动重排 ----
+    // 高度对齐上方入口胶囊行（30）；项的摆放持久化在 KlineToolbarOrderStore，
+    // 拖动机制复用顶栏 PillStrip（不启用空白拖窗 / 双击缩放）。
+
+    private var klineToolbar: some View {
+        PillStrip(
+            lead: klineToolbarOrder.zoneItems(.lead),
+            center: klineToolbarOrder.zoneItems(.center),
+            trailing: klineToolbarOrder.zoneItems(.trailing),
+            content: { item in
+                klineToolbarItem(item)
+                    // 统一项高：区内顶对齐时文本与胶囊的垂直中心仍一致
+                    .frame(minHeight: 24, alignment: .center)
+            },
+            onMove: { item, zone, index in
+                klineToolbarOrder.move(item, to: zone, visibleIndex: index,
+                                       visibleZone: klineToolbarOrder.zoneItems(zone))
+            }
+        )
+            .frame(height: 30)
+    }
+
+    @ViewBuilder
+    private func klineToolbarItem(_ item: KlineToolbarItem) -> some View {
+        switch item {
+        case .symbol:
+            klineSymbolButton
+        case .period:
+            klinePeriodMenu
+        case .infoText:
+            klineInfoText
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .lineLimit(1)
+                .foregroundColor(AppTheme.dim(scheme))
+        case .detailTitle:
+            Text(klineDetailTitle)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(AppTheme.primary(scheme))
+        }
+    }
+
+    /// 品种胶囊：点击弹行情品种选择弹层（与交易品种选择共用列表与弹窗形态）
+    private var klineSymbolButton: some View {
+        Button { showKlineSymbolPicker = true } label: {
+            HStack(spacing: 6) {
+                Text(klineShortSymbolLabel)
+                    .font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(AppTheme.dim(scheme))
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(AppTheme.primary(scheme).opacity(0.08))
+            .cornerRadius(6)
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+        .help("选择行情品种")
+    }
+
+    /// 品种短文案：代码 | 中文名（与设计稿「SA | 纯碱」一致）
+    private var klineShortSymbolLabel: String {
+        let symbol = appState.klineSymbol
+        if let name = appState.serverSymbolNames[symbol], !name.isEmpty {
+            return "\(klineVarietyCode) | \(name)"
+        }
+        return klineVarietyCode
+    }
+
+    private var klineVarietyCode: String { ChartTool.variety(appState.klineSymbol) }
+
+    /// 周期菜单（日线 / 60 / 30 / 15 / 5 分钟）
+    private var klinePeriodMenu: some View {
+        Menu {
+            ForEach(KlineDuration.allCases) { d in
+                Button(d.title) {
+                    appState.setKlineRequest(duration: d.rawValue)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(klineCurrentDuration.title)
+                    .font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(AppTheme.dim(scheme))
+            }
+            .foregroundColor(AppTheme.primary(scheme))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .pointerCursor()
+    }
+
+    private var klineCurrentDuration: KlineDuration {
+        KlineDuration(rawValue: appState.klineDuration) ?? .m15
+    }
+
+    /// 悬停根（或最新根）的时间与 OHLC + 持仓段（悬停数据由 K 线图经 onHoveredBarChange 上报）
+    private var klineInfoText: Text {
+        let bar = klineHoveredBar ?? appState.klineBars.last
+        var parts: [String] = []
+        if let bar {
+            parts.append(klineTimeText(bar.datetime))
+            if let o = bar.open { parts.append("O \(ChartTool.formatPrice(o))") }
+            if let h = bar.high { parts.append("H \(ChartTool.formatPrice(h))") }
+            if let l = bar.low { parts.append("L \(ChartTool.formatPrice(l))") }
+            if let c = bar.close { parts.append("C \(ChartTool.formatPrice(c))") }
+            if let v = bar.volume { parts.append("量 \(ChartTool.formatVolume(v))") }
+        }
+        var text = Text(parts.joined(separator: "  "))
+        if let pos = klineMatchedPosition {
+            text = text + Text("    持 \(pos.volume) \(pos.direction == "BUY" ? "多" : "空")")
+            if let profit = pos.floatProfit {
+                text = text + Text("  浮 \(ChartTool.formatProfit(profit))")
+                    .foregroundColor(profit >= 0 ? ChartPalette.up : ChartPalette.down)
+            }
+        }
+        return text
+    }
+
+    /// 当前品种的持仓（工具条「持 N 多 / 浮 ±x」）
+    private var klineMatchedPosition: PositionRecord? {
+        appState.cachedRecords["sim"]?.first?.positions.first {
+            ChartTool.variety($0.symbol) == klineVarietyCode && $0.volume > 0
+        }
+    }
+
+    private func klineTimeText(_ ms: Int64) -> String {
+        Self.klineTimeFormatter.dateFormat = klineCurrentDuration == .day ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm"
+        return Self.klineTimeFormatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+    }
+
+    private static let klineTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        return f
+    }()
+
+    /// 明细标题计数：按当前品种过滤的历史成交笔数（与 TradeDetailTable 的行过滤同规则）
+    private var klineDetailTitle: String {
+        let count = appState.simTradeHistory.filter { ChartTool.variety($0.symbol) == klineVarietyCode }.count
+        return "逐笔交易明细（\(count) 笔）"
+    }
+
+    /// 行情可选品种：服务器品种在前；当前订阅品种不在列表则置于首位
+    private var klineChartSymbols: [String] {
+        var list = appState.serverSymbols
+        if !list.contains(appState.klineSymbol) {
+            list.insert(appState.klineSymbol, at: 0)
+        }
+        return list
     }
 
     // ---- 入口弹窗：遮罩 + 卡片（点遮罩空白关闭）----

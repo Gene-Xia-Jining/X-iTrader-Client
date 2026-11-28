@@ -158,6 +158,10 @@ struct MarketChartView: View {
     var jumpTarget: Int64? = nil
     var jumpToken: Int = 0
 
+    /// 悬停根变化上报：OHLC 信息行已升格为页面级工具条（见 SimulationView），
+    /// 悬停数据仍在图内，经此回调推给工具条展示
+    var onHoveredBarChange: ((KlineBar?) -> Void)? = nil
+
     // 缩放状态：蜡烛宽度（点）。适应 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = 8
     private let defaultCandleWidth: CGFloat = 8
@@ -171,7 +175,6 @@ struct MarketChartView: View {
     @State private var panBase: (offset: Int, x: CGFloat)?
     @State private var hoverX: CGFloat?
     @State private var chartSize: CGSize = .zero
-    @State private var showSymbolPicker = false
 
     // 布局常量（照设计稿比例）
     private let axisWidth: CGFloat = 58       // 右侧价格/成交量标注区
@@ -179,158 +182,47 @@ struct MarketChartView: View {
     private let leftInset: CGFloat = 8        // 蜡烛区左缘留白
 
     var body: some View {
-        VStack(spacing: 0) {
-            infoRow
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-            chartBody
-        }
-        .background(ChartPalette.background)
-        // 圆角对齐 Windows 端行情区 Host（CornerRadius=14）；裁剪须在弹层 overlay 之前，
-        // 否则品种选择弹层的遮罩四角会被裁圆
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .onAppear {
-            appState.subscribeKlines()
-            if appState.simTradeHistory.isEmpty { appState.fetchSimTradeHistory() }
-        }
-        // 连接就绪 / 成交变动时的补拉
-        .onChange(of: appState.connState) { state in
-            if state == .connected && appState.klineBars.isEmpty { appState.subscribeKlines() }
-        }
-        .onChange(of: appState.recordsRevision) { _ in
-            appState.fetchSimTradeHistory()
-        }
-        // 品种/周期切换即数据换血：视口回跟随最新并清掉旧焦点
-        .onChange(of: appState.klineSymbol) { _ in resetView() }
-        .onChange(of: appState.klineDuration) { _ in resetView() }
-        // 明细表单击 → 目标 K 线移到视口中央并高亮
-        .onChange(of: jumpToken) { _ in
-            guard let target = jumpTarget else { return }
-            jump(to: target)
-        }
-        .overlay {
-            if showSymbolPicker {
-                KlineSymbolPickerOverlay(
-                    symbols: chartSymbols,
-                    selected: appState.klineSymbol,
-                    labelFor: { appState.displaySymbol($0) },
-                    onSelect: { appState.setKlineRequest(symbol: $0) },
-                    onClose: { showSymbolPicker = false }
-                )
+        chartBody
+            .background(ChartPalette.background)
+            // 圆角对齐 Windows 端行情区 Host（CornerRadius=14）
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .onAppear {
+                appState.subscribeKlines()
+                if appState.simTradeHistory.isEmpty { appState.fetchSimTradeHistory() }
             }
-        }
-    }
-
-    // ---- 顶部信息行：品种胶囊 + 周期 | 时间 O H L C 量 + 持仓 ----
-
-    private var infoRow: some View {
-        HStack(spacing: 10) {
-            symbolButton
-            periodMenu
-
-            Spacer(minLength: 12)
-            infoText
-                .lineLimit(1)
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 30)
-        .foregroundColor(ChartPalette.infoText)
-    }
-
-    /// 品种胶囊：点击弹行情品种选择弹层（与交易品种选择共用列表与弹窗形态）
-    private var symbolButton: some View {
-        Button { showSymbolPicker = true } label: {
-            HStack(spacing: 6) {
-                Text(shortSymbolLabel)
-                    .font(.system(size: 12, weight: .semibold))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(ChartPalette.dimText)
+            // 连接就绪 / 成交变动时的补拉
+            .onChange(of: appState.connState) { state in
+                if state == .connected && appState.klineBars.isEmpty { appState.subscribeKlines() }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(ChartPalette.infoText.opacity(0.08))
-            .cornerRadius(6)
-        }
-        .buttonStyle(.plain)
-        .pointerCursor()
-        .help("选择行情品种")
+            .onChange(of: appState.recordsRevision) { _ in
+                appState.fetchSimTradeHistory()
+            }
+            // 品种/周期切换即数据换血：视口回跟随最新并清掉旧焦点
+            .onChange(of: appState.klineSymbol) { _ in resetView() }
+            .onChange(of: appState.klineDuration) { _ in resetView() }
+            // 悬停根推给工具条：hover 位移或数据更新（悬停中内容会变）都补报
+            .onChange(of: hoverX) { _ in reportHoveredBar() }
+            .onChange(of: appState.klineBars) { _ in
+                if hoverX != nil { reportHoveredBar() }
+            }
+            // 明细表单击 → 目标 K 线移到视口中央并高亮
+            .onChange(of: jumpToken) { _ in
+                guard let target = jumpTarget else { return }
+                jump(to: target)
+            }
     }
 
-    /// 信息行左侧的品种短文案：代码 | 中文名（与设计稿「SA | 纯碱」一致）
-    private var shortSymbolLabel: String {
-        let symbol = appState.klineSymbol
-        if let name = appState.serverSymbolNames[symbol], !name.isEmpty {
-            return "\(varietyCode) | \(name)"
-        }
-        return varietyCode
+    private func reportHoveredBar() {
+        onHoveredBarChange?(hoverX == nil ? nil : hoveredBar)
     }
+
+    // ---- 图区 ----
 
     private var varietyCode: String { ChartTool.variety(appState.klineSymbol) }
-
-    /// 周期菜单（日线 / 60 / 30 / 15 / 5 分钟）
-    private var periodMenu: some View {
-        Menu {
-            ForEach(KlineDuration.allCases) { d in
-                Button(d.title) {
-                    appState.setKlineRequest(duration: d.rawValue)
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(currentDuration.title)
-                    .font(.system(size: 12, weight: .semibold))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(ChartPalette.dimText)
-            }
-            .foregroundColor(ChartPalette.infoText)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .pointerCursor()
-    }
 
     private var currentDuration: KlineDuration {
         KlineDuration(rawValue: appState.klineDuration) ?? .m15
     }
-
-    /// 悬停根（或最新根）的时间与 OHLC + 持仓段
-    private var infoText: Text {
-        let bar = hoveredBar ?? appState.klineBars.last
-        var parts: [String] = []
-        if let bar {
-            parts.append(timeText(bar.datetime))
-            if let o = bar.open { parts.append("O \(ChartTool.formatPrice(o))") }
-            if let h = bar.high { parts.append("H \(ChartTool.formatPrice(h))") }
-            if let l = bar.low { parts.append("L \(ChartTool.formatPrice(l))") }
-            if let c = bar.close { parts.append("C \(ChartTool.formatPrice(c))") }
-            if let v = bar.volume { parts.append("量 \(ChartTool.formatVolume(v))") }
-        }
-        var text = Text(parts.joined(separator: "  "))
-        if let pos = matchedPosition {
-            text = text + Text("    持 \(pos.volume) \(pos.direction == "BUY" ? "多" : "空")")
-            if let profit = pos.floatProfit {
-                text = text + Text("  浮 \(ChartTool.formatProfit(profit))")
-                    .foregroundColor(profit >= 0 ? ChartPalette.up : ChartPalette.down)
-            }
-        }
-        return text
-    }
-
-    private func timeText(_ ms: Int64) -> String {
-        Self.timeFormatter.dateFormat = currentDuration == .day ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm"
-        return Self.timeFormatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
-    }
-
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
-        return f
-    }()
-
-    // ---- 图区 ----
 
     private var chartBody: some View {
         GeometryReader { geo in
@@ -723,15 +615,6 @@ struct MarketChartView: View {
 
     // ---- 数据切片 ----
 
-    /// 行情可选品种：服务器品种在前；当前订阅品种不在列表则置于首位
-    private var chartSymbols: [String] {
-        var list = appState.serverSymbols
-        if !list.contains(appState.klineSymbol) {
-            list.insert(appState.klineSymbol, at: 0)
-        }
-        return list
-    }
-
     /// 当前品种相关的成交标记（模拟账户全部历史成交，按品种码过滤）
     private var tradeMarks: [ChartTradeMark] {
         ChartTradeMark.marks(from: appState.simTradeHistory, varietyCode: varietyCode)
@@ -743,13 +626,6 @@ struct MarketChartView: View {
     }
 
     private var lastOpenPrice: Double? { lastOpenMark?.price }
-
-    /// 当前品种的持仓（信息行「持 N 多 / 浮 ±x」）
-    private var matchedPosition: PositionRecord? {
-        appState.cachedRecords["sim"]?.first?.positions.first {
-            ChartTool.variety($0.symbol) == varietyCode && $0.volume > 0
-        }
-    }
 }
 
 extension KlineDuration {
@@ -762,6 +638,125 @@ extension KlineDuration {
         case .m15: return 900
         case .m5: return 300
         }
+    }
+}
+
+// MARK: - 行情工具条（隐形三区：项可拖动重排，布局存 UserDefaults）
+
+/// 行情工具条可排序项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
+enum KlineToolbarItem: String, CaseIterable, Codable, Identifiable {
+    case symbol       // 品种胶囊
+    case period       // 周期菜单
+    case infoText     // 悬停 / 最新根 OHLC + 持仓
+    case detailTitle  // 逐笔交易明细标题
+
+    var id: String { rawValue }
+
+    /// 默认三区：品种与周期贴左、OHLC 居中、明细标题贴右。
+    static let defaultLead: [KlineToolbarItem] = [.symbol, .period]
+    static let defaultCenter: [KlineToolbarItem] = [.infoText]
+    static let defaultTrailing: [KlineToolbarItem] = [.detailTitle]
+
+    static var defaultArrangement: (order: [KlineToolbarItem], leadEnd: Int, centerEnd: Int) {
+        (defaultLead + defaultCenter + defaultTrailing,
+         defaultLead.count, defaultLead.count + defaultCenter.count)
+    }
+
+    /// 去重 + 补缺失：旧档缺项追加到尾部（与顶栏 TopBarPill.sanitized 同规则）。
+    static func sanitized(_ order: [KlineToolbarItem]) -> [KlineToolbarItem] {
+        var seen = Set<KlineToolbarItem>()
+        var clean = order.filter { seen.insert($0).inserted }
+        for item in allCases where !seen.contains(item) { clean.append(item) }
+        return clean
+    }
+}
+
+/// 行情工具条三区顺序仓库：照顶栏 TopBarOrderStore，一份全局序 + 两个分界。
+@MainActor
+final class KlineToolbarOrderStore: ObservableObject {
+    @Published private(set) var order: [KlineToolbarItem]
+    @Published private(set) var leadEnd: Int
+    @Published private(set) var centerEnd: Int
+
+    private let defaults: UserDefaults
+    private let storageKey = "sim.klineToolbarOrder.v1"
+
+    static let shared = KlineToolbarOrderStore()
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let restored: (order: [KlineToolbarItem], leadEnd: Int, centerEnd: Int)
+        var seeded = false
+        if let data = defaults.data(forKey: storageKey),
+           let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            restored = (snapshot.order, snapshot.lead, snapshot.center)
+        } else {
+            restored = KlineToolbarItem.defaultArrangement
+            seeded = true
+        }
+        let clean = KlineToolbarItem.sanitized(restored.order)
+        let lead = min(max(restored.leadEnd, 0), clean.count)
+        let center = min(max(restored.centerEnd, lead), clean.count)
+        order = clean
+        leadEnd = lead
+        centerEnd = center
+        if seeded { save() } // 默认顺序立即落盘，不拖动也留下存档
+    }
+
+    func zoneItems(_ zone: ToolbarZone) -> [KlineToolbarItem] {
+        switch zone {
+        case .lead: return Array(order.prefix(leadEnd))
+        case .center: return Array(order.dropFirst(leadEnd).prefix(centerEnd - leadEnd))
+        case .trailing: return Array(order.dropFirst(centerEnd))
+        }
+    }
+
+    /// 把 item 落到目标区可见项的第 visibleIndex 位（与 TopBarOrderStore.move 同逻辑）。
+    func move(_ item: KlineToolbarItem, to zone: ToolbarZone, visibleIndex: Int, visibleZone: [KlineToolbarItem]) {
+        let anchors = visibleZone.filter { $0 != item }
+        guard let oldPos = order.firstIndex(of: item) else { return }
+        var next = order
+        next.remove(at: oldPos)
+        var lead = leadEnd - (oldPos < leadEnd ? 1 : 0)
+        var center = centerEnd - (oldPos < centerEnd ? 1 : 0)
+
+        let insertAt: Int
+        if visibleIndex < anchors.count, let pos = next.firstIndex(of: anchors[visibleIndex]) {
+            insertAt = pos
+        } else if let last = anchors.last, let pos = next.firstIndex(of: last) {
+            insertAt = pos + 1
+        } else {
+            switch zone {
+            case .lead: insertAt = lead
+            case .center: insertAt = center
+            case .trailing: insertAt = next.count
+            }
+        }
+
+        switch zone {
+        case .lead: lead += 1; center += 1
+        case .center: center += 1
+        case .trailing: break
+        }
+        next.insert(item, at: min(insertAt, next.count))
+
+        guard next != order || lead != leadEnd || center != centerEnd else { return }
+        order = next
+        leadEnd = lead
+        centerEnd = center
+        save()
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(Snapshot(order: order, lead: leadEnd, center: centerEnd))
+        else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+
+    private struct Snapshot: Codable {
+        var order: [KlineToolbarItem]
+        var lead: Int
+        var center: Int
     }
 }
 
@@ -795,12 +790,8 @@ struct TradeDetailTable: View {
     ]
 
     var body: some View {
+        // 标题「逐笔交易明细（N 笔）」已上移到页面级行情工具条（见 SimulationView）
         VStack(alignment: .leading, spacing: 0) {
-            Text("逐笔交易明细（\(rows.count) 笔）")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(ChartPalette.infoText)
-                .padding(12)
-
             // 表头与数据行包进横向滚动（表头随横向同步移动、纵向固定），列总宽超出右栏时不裁切
             ScrollView(.horizontal) {
                 VStack(alignment: .leading, spacing: 0) {

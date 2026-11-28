@@ -40,6 +40,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -55,8 +56,26 @@
                     CornerRadius="17" MinHeight="34" Padding="20,0" />
         </StackPanel>
 
+        <!--
+          行情工具条：隐形三区（左 品种+周期 / 中 OHLC / 右 明细标题），
+          高度对齐上方入口胶囊行（34）。控件在代码里建，内容随 K 线事件刷新。
+        -->
+        <Grid Grid.Row="1" x:Name="KlineToolbar" Height="34" Margin="24,0,24,8" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="KlineToolbarLead" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" />
+            <TextBlock x:Name="KlineInfoText" Grid.Column="1" FontSize="12" FontWeight="Medium"
+                       HorizontalAlignment="Right" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="KlineDetailTitle" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
+                       VerticalAlignment="Center" />
+        </Grid>
+
         <!-- 主体：实时行情（左 K 线图 + 右逐笔交易明细），控件在代码里建 -->
-        <Grid Grid.Row="1" Margin="24,8,24,16" ColumnSpacing="12">
+        <Grid Grid.Row="2" Margin="24,0,24,16" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <!-- 688 = 明细表 8 列总宽 664 + 左右内边距，恰好放下全部列不横向滚动 -->

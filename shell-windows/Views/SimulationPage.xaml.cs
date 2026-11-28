@@ -89,6 +89,12 @@ public sealed partial class SimulationPage : Page
     /// <summary>行情区：K 线图与逐笔明细表（控件在构造时建，事件驱动重绘）</summary>
     private KlineChart? _klineChart;
     private TradeDetailTable? _tradeDetail;
+    // 行情工具条左区的品种 / 周期胶囊（文案随品种周期切换刷新）
+    private Button? _klineSymbolChip;
+    private Button? _klinePeriodChip;
+    // 浮盈红绿（与 K 线图同款：正=红、负=绿）
+    private static readonly SolidColorBrush _profitUp = new(StyleHelper.FromHex("#FFE0524D"));
+    private static readonly SolidColorBrush _profitDown = new(StyleHelper.FromHex("#FF4EB87A"));
 
     // -------- 常见问题（弹窗内只列问题，点问题弹窗看详细）--------
 
@@ -889,7 +895,6 @@ public sealed partial class SimulationPage : Page
             return;
         }
         _klineChart = new KlineChart(State);
-        _klineChart.SymbolPickerRequested += ShowKlineSymbolDialog;
         KlineChartHost.Child = _klineChart;
 
         _tradeDetail = new TradeDetailTable();
@@ -897,22 +902,157 @@ public sealed partial class SimulationPage : Page
         // 明细表单击 → K 线图跳到该成交对应的根并高亮
         _tradeDetail.RowClicked += ms => _klineChart?.JumpTo(ms);
 
+        BuildKlineToolbar();
+
         // K 线事件由 AppState 的 Post 投递到 UI 线程，直接重绘即可
-        State.KlinesUpdated += () => _klineChart?.Redraw();
+        State.KlinesUpdated += () =>
+        {
+            _klineChart?.Redraw();
+            RefreshKlineToolbarLabels();
+        };
         State.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(AppState.SimTradeHistory))
             {
                 _tradeDetail?.Render(State.SimTradeHistory, SimAccountBalance(), ChartTool.Variety(State.KlineSymbol));
+                RefreshKlineDetailTitle();
             }
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点
             else if (args.PropertyName is nameof(AppState.KlineSymbol) or nameof(AppState.KlineDuration))
             {
                 _klineChart?.ResetView();
+                RefreshKlineToolbarLabels();
             }
         };
         _klineChart.Redraw();
+        RefreshKlineToolbarLabels();
+        RefreshKlineDetailTitle();
         _tradeDetail.Render(State.SimTradeHistory, SimAccountBalance(), ChartTool.Variety(State.KlineSymbol));
+    }
+
+    // -------- 行情工具条（隐形三区：左 品种+周期 / 中 OHLC / 右 明细标题）--------
+
+    /// <summary>构建工具条左区的品种胶囊与周期菜单（对齐 mac 壳的页面层胶囊形态）</summary>
+    private void BuildKlineToolbar()
+    {
+        var symbolButton = new Button { Click = OnKlineSymbolChipClick };
+        SetupKlineToolbarChip(symbolButton);
+        symbolButton.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children =
+            {
+                new TextBlock { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = "▾", FontSize = 10, VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        _klineSymbolChip = symbolButton;
+        KlineToolbarLead.Children.Add(symbolButton);
+
+        var periodButton = new Button();
+        SetupKlineToolbarChip(periodButton);
+        periodButton.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children =
+            {
+                new TextBlock { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = "▾", FontSize = 10, VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        var periodMenu = new MenuFlyout();
+        foreach (var duration in KlineDuration.All)
+        {
+            var item = new MenuFlyoutItem { Text = duration.Title };
+            var captured = duration;
+            item.Click += (_, _) => State.SetKlineRequest(duration: captured.Code);
+            periodMenu.Items.Add(item);
+        }
+        periodButton.Flyout = periodMenu;
+        _klinePeriodChip = periodButton;
+        KlineToolbarLead.Children.Add(periodButton);
+
+        // OHLC 悬停/最新根数据由 K 线图解析，这里只负责渲染（浮盈段红绿着色）
+        _klineChart!.InfoRowChanged += (main, floatProfit) =>
+        {
+            KlineInfoText.Inlines.Clear();
+            KlineInfoText.Inlines.Add(new Run { Text = main });
+            if (floatProfit is { } profit)
+            {
+                KlineInfoText.Inlines.Add(new Run
+                {
+                    Text = $"  浮 {ChartTool.FormatProfit(profit)}",
+                    Foreground = new SolidColorBrush(profit >= 0 ? _profitUp : _profitDown),
+                });
+            }
+        };
+    }
+
+    /// <summary>刷新品种胶囊与周期菜单的文案（品种/周期切换、进入页面时调用）</summary>
+    private void RefreshKlineToolbarLabels()
+    {
+        if (State is null || _klineSymbolChip is null || _klinePeriodChip is null)
+        {
+            return;
+        }
+        var symbol = State.KlineSymbol;
+        var variety = ChartTool.Variety(symbol);
+        var label = State.ServerSymbolNames.TryGetValue(symbol, out var name) && name.Length > 0
+            ? $"{variety} | {name}"
+            : variety;
+        if (_klineSymbolChip.Content is StackPanel panel && panel.Children[0] is TextBlock text)
+        {
+            text.Text = label;
+        }
+        if (_klinePeriodChip.Content is StackPanel periodPanel && periodPanel.Children[0] is TextBlock periodText)
+        {
+            periodText.Text = KlineDuration.FromCode(State.KlineDuration).Title;
+        }
+    }
+
+    /// <summary>明细标题计数：按当前品种过滤的历史成交笔数（与明细表行过滤同规则）</summary>
+    private void RefreshKlineDetailTitle()
+    {
+        if (State is null)
+        {
+            return;
+        }
+        var variety = ChartTool.Variety(State.KlineSymbol);
+        var count = State.SimTradeHistory.Count(t => ChartTool.Variety(t.Symbol) == variety);
+        KlineDetailTitle.Text = $"逐笔交易明细（{count} 笔）";
+    }
+
+    /// <summary>工具条品种胶囊 → 行情品种选择弹层（与 K 线图共用弹层）</summary>
+    private void OnKlineSymbolChipClick(object sender, RoutedEventArgs e) => ShowKlineSymbolDialog();
+
+    /// <summary>
+    /// 行情工具条胶囊（品种/周期）：主题色淡底，对齐 mac 壳页面层的胶囊
+    /// （AppTheme.primary 淡底 + primary 文字）。主题切换由 ApplyPalette 重刷。
+    /// </summary>
+    private void SetupKlineToolbarChip(Button button)
+    {
+        var p = Palette.Primary;
+        button.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(20, p.R, p.G, p.B));
+        button.BorderThickness = new Thickness(0);
+        button.CornerRadius = new CornerRadius(6);
+        button.Padding = new Thickness(10, 3, 10, 3);
+        button.MinHeight = 24;
+        button.Foreground = new SolidColorBrush(p);
+    }
+
+    /// <summary>主题切换时重刷行情工具条胶囊的配色（ApplyPalette 调用）</summary>
+    private void ApplyKlineToolbarPalette()
+    {
+        if (_klineSymbolChip is { } symbol)
+        {
+            SetupKlineToolbarChip(symbol);
+        }
+        if (_klinePeriodChip is { } period)
+        {
+            SetupKlineToolbarChip(period);
+        }
     }
 
     /// <summary>模拟账户当前权益（明细表余额列以它反推初始资金回放）</summary>
@@ -1026,6 +1166,9 @@ public sealed partial class SimulationPage : Page
             button.BorderThickness = new Thickness(1);
             button.Foreground = Brush(Palette.Ink);
         }
+
+        // 行情工具条胶囊：主题色淡底随主题重刷
+        ApplyKlineToolbarPalette();
 
         // 入口弹窗卡片：外观随主题
         DialogCard.Background = Brush(Palette.Card);
