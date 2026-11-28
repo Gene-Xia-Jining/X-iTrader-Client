@@ -12,13 +12,13 @@ struct LogLine: Identifiable {
     let level: String
     let message: String
 
-    /// 日志配色随主题（对应 Qt viewmodels 的 log_colors）
+    /// 日志配色随主题（对应 Qt viewmodels 的 log_colors，取 HUD 语义色）
     func color(for scheme: ColorScheme) -> Color {
         switch level {
-        case "ERROR": return scheme == .dark ? Color(hex: 0xFF453A) : Color(hex: 0xC5241F)
-        case "WARNING": return scheme == .dark ? Color(hex: 0xFFD60A) : Color(hex: 0xB8780A)
-        case "SUCCESS": return scheme == .dark ? Color(hex: 0x30D158) : Color(hex: 0x1D9552)
-        default: return scheme == .dark ? .white : Color(hex: 0x1D1D1F)
+        case "ERROR": return AppTheme.danger(scheme)
+        case "WARNING": return AppTheme.warning(scheme)
+        case "SUCCESS": return AppTheme.success(scheme)
+        default: return AppTheme.ink(scheme)
         }
     }
 }

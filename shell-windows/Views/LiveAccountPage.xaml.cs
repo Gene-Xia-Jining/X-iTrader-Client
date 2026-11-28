@@ -297,7 +297,7 @@ public sealed partial class LiveAccountPage : Page
         };
 
         BrokerHint.Inlines.Clear();
-        BrokerHint.FontSize = 13;
+        BrokerHint.FontSize = 12;
         BrokerHint.FontWeight = FontWeights.Normal;
         BrokerHint.Inlines.Add(new Run
         {

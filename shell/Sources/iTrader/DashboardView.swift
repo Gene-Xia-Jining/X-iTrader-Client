@@ -307,7 +307,7 @@ struct DashboardView: View {
 
         let fg: Color = !canToggle
             ? AppTheme.dim(scheme).opacity(0.4)
-            : (isRunning ? .white : AppTheme.ink(scheme))
+            : (isRunning ? AppTheme.primaryForeground(scheme) : AppTheme.ink(scheme))
 
         let bg: Color = !canToggle
             ? .clear

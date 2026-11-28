@@ -60,7 +60,7 @@
                             </Border>
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
                                         Margin="14,0">
-                                <TextBlock x:Name="VersionText" Text="-" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock x:Name="VersionText" Text="-" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <Ellipse x:Name="VersionBadge"
                                          Width="7" Height="7"
                                          VerticalAlignment="Top"
@@ -85,7 +85,7 @@
                             ToolTipService.ToolTip="点击查看服务器信息">
                         <TextBlock x:Name="ServerStatusText"
                                    Text="服务器：未连接"
-                                   FontSize="15"
+                                   FontSize="12"
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center" />
                     </Button>

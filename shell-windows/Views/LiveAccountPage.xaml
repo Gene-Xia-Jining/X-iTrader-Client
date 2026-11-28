@@ -8,7 +8,7 @@
         <StackPanel x:Name="Root" Padding="24" Spacing="16">
             <!-- 标题常驻：切到「账户信息」tab 也能看出这是实盘交易页 -->
             <StackPanel Spacing="4">
-                <TextBlock x:Name="PageTitle" Text="实盘交易" FontSize="22" FontWeight="SemiBold" />
+                <TextBlock x:Name="PageTitle" Text="实盘交易" FontSize="16" FontWeight="SemiBold" />
                 <TextBlock x:Name="Subtitle"
                            Text="添加多个实盘账户，每个账户独立选择期货公司与品种，保存后即时生效。" />
             </StackPanel>

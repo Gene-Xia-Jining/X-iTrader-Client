@@ -211,7 +211,7 @@ public sealed partial class TokenManagePage : Page
         panel.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 13,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = Brush(Palette.Dim),
             VerticalAlignment = VerticalAlignment.Center,
@@ -236,7 +236,7 @@ public sealed partial class TokenManagePage : Page
             var block = new TextBlock
             {
                 Text = text,
-                FontSize = 13,
+                FontSize = 12,
                 Foreground = foreground ?? textColor,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -277,7 +277,7 @@ public sealed partial class TokenManagePage : Page
             var inUse = new TextBlock
             {
                 Text = "使用中",
-                FontSize = 13,
+                FontSize = 12,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = Brush(Palette.Success),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -302,7 +302,7 @@ public sealed partial class TokenManagePage : Page
             Content = new TextBlock
             {
                 Text = "切换",
-                FontSize = 13,
+                FontSize = 12,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = Brush(canSwitch ? Palette.Primary : Palette.Dim),
             },

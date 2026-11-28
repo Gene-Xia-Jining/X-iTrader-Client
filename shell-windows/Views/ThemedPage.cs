@@ -98,7 +98,7 @@ public sealed class ThemedPage
             ? Palette.Primary
             : (isHovering ? Palette.Dim : Palette.Hairline));
         tab.BorderThickness = new Thickness(1);
-        tab.Foreground = new SolidColorBrush(isOn ? Microsoft.UI.Colors.White : Palette.Ink);
+        tab.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink);
         tab.FontWeight = isOn ? FontWeights.SemiBold : FontWeights.Normal;
     }
 
@@ -114,20 +114,20 @@ public sealed class ThemedPage
         capsule.BorderBrush = new SolidColorBrush(isOn
             ? Palette.Primary
             : (isHovering ? Palette.Dim : Palette.Hairline));
-        tab.Foreground = new SolidColorBrush(isOn ? Microsoft.UI.Colors.White : Palette.Ink);
+        tab.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink);
         tab.FontWeight = isOn ? FontWeights.SemiBold : FontWeights.Normal;
-        helpIcon.Foreground = new SolidColorBrush(isOn ? Microsoft.UI.Colors.White : Palette.Primary);
+        helpIcon.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Primary);
         helpRing.BorderBrush = new SolidColorBrush(
             isOn ? Windows.UI.Color.FromArgb(115, 255, 255, 255) : Palette.Hairline);
     }
 
-    /// <summary>日志/等宽文本的配色（对应 Swift 的 logColors）。</summary>
+    /// <summary>日志/等宽文本的配色（对应 Swift 的 logColors，取 HUD 语义色）。</summary>
     public static Windows.UI.Color LogLevelColor(string level, bool dark) => level switch
     {
-        "ERROR" => dark ? Hex(0xFF453A) : Hex(0xC5241F),
-        "WARNING" => dark ? Hex(0xFFD60A) : Hex(0xB8780A),
-        "SUCCESS" => dark ? Hex(0x30D158) : Hex(0x1D9552),
-        _ => dark ? Microsoft.UI.Colors.White : Hex(0x1D1D1F),
+        "ERROR" => dark ? Hex(0xE16F6F) : Hex(0xDB2624),
+        "WARNING" => dark ? Hex(0xFACC4A) : Hex(0xE59E0A),
+        "SUCCESS" => dark ? Hex(0x4AC975) : Hex(0x218C54),
+        _ => dark ? Hex(0xD8DADE) : Hex(0x171512),
     };
 
     public static Windows.UI.Color Hex(uint value) => Windows.UI.Color.FromArgb(

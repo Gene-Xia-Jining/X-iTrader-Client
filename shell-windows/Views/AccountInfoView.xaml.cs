@@ -365,7 +365,7 @@ public sealed partial class AccountInfoView : UserControl
         var label = new TextBlock
         {
             Text = text,
-            FontSize = 13,
+            FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Center,
             Foreground = Brush(Palette.Dim),
             Margin = new Thickness(0, 12, 0, 12),
@@ -389,7 +389,7 @@ public sealed partial class AccountInfoView : UserControl
             head = new TextBlock
             {
                 Text = record.Label,
-                FontSize = 15,
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brush(Palette.Ink),
             };
@@ -405,7 +405,7 @@ public sealed partial class AccountInfoView : UserControl
             body.Children.Add(new TextBlock
             {
                 Text = $"读取失败: {record.Error}",
-                FontSize = 13,
+                FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = Brush(Palette.Danger),
             });
@@ -459,7 +459,7 @@ public sealed partial class AccountInfoView : UserControl
             var cell = new StackPanel { Spacing = 3 };
 
             var headPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-            headPanel.Children.Add(new TextBlock { Text = title, FontSize = 13, Foreground = Brush(Palette.Dim), VerticalAlignment = VerticalAlignment.Center });
+            headPanel.Children.Add(new TextBlock { Text = title, FontSize = 12, Foreground = Brush(Palette.Dim), VerticalAlignment = VerticalAlignment.Center });
             if (!string.IsNullOrEmpty(help))
             {
                 headPanel.Children.Add(CreateHelpButton(title, help));
@@ -469,7 +469,7 @@ public sealed partial class AccountInfoView : UserControl
             cell.Children.Add(new TextBlock
             {
                 Text = value,
-                FontSize = 15,
+                FontSize = 12,
                 FontWeight = FontWeights.Medium,
                 Foreground = Brush(color ?? Palette.Ink),
             });
@@ -554,7 +554,7 @@ public sealed partial class AccountInfoView : UserControl
         head.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 15,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(Palette.Ink),
             VerticalAlignment = VerticalAlignment.Center,
@@ -564,7 +564,7 @@ public sealed partial class AccountInfoView : UserControl
             head.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 13,
+                FontSize = 12,
                 Foreground = Brush(Palette.Dim),
                 VerticalAlignment = VerticalAlignment.Center,
             });
@@ -611,7 +611,7 @@ public sealed partial class AccountInfoView : UserControl
             body.Children.Add(new TextBlock
             {
                 Text = empty,
-                FontSize = 13,
+                FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Foreground = Brush(Palette.Dim),
                 Margin = new Thickness(0, 14, 0, 14),
@@ -669,7 +669,7 @@ public sealed partial class AccountInfoView : UserControl
                 summaryPanel.Children.Add(new TextBlock
                 {
                     Text = summary,
-                    FontSize = 13,
+                    FontSize = 12,
                     Foreground = Brush(Palette.Dim),
                 });
                 if (summaryHighlight is { } hl)
@@ -677,7 +677,7 @@ public sealed partial class AccountInfoView : UserControl
                     summaryPanel.Children.Add(new TextBlock
                     {
                         Text = hl.Text,
-                        FontSize = 13,
+                        FontSize = 12,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = Brush(hl.Color ?? Palette.Ink),
                     });
@@ -724,7 +724,7 @@ public sealed partial class AccountInfoView : UserControl
                 headerPanel.Children.Add(new TextBlock
                 {
                     Text = cell.Text,
-                    FontSize = 13,
+                    FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = Brush(cell.Color ?? Palette.Dim),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -773,7 +773,7 @@ public sealed partial class AccountInfoView : UserControl
                 element = new TextBlock
                 {
                     Text = cell.Text,
-                    FontSize = 13,
+                    FontSize = 12,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     TextAlignment = spec.Align == HorizontalAlignment.Right ? TextAlignment.Right : TextAlignment.Left,
                     HorizontalAlignment = spec.Align,
@@ -1061,7 +1061,7 @@ public sealed partial class AccountInfoView : UserControl
             {
                 Style = SegmentSliceStyle(),
                 Content = label,
-                FontSize = 13,
+                FontSize = 12,
                 Padding = new Thickness(10, 4, 10, 4),
                 CornerRadius = new CornerRadius(10),
                 Background = isSelected ? Brush(Palette.Soft) : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -1240,14 +1240,14 @@ public sealed partial class AccountInfoView : UserControl
         var labelBlock = new TextBlock
         {
             Text = label,
-            FontSize = 13,
+            FontSize = 12,
             Foreground = Brush(Palette.Dim),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var valueBlock = new TextBlock
         {
             Text = value,
-            FontSize = isBold ? 14 : 13,
+            FontSize = isBold ? 14 : 12,
             FontWeight = isBold ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = Brush(color ?? Palette.Ink),
             HorizontalAlignment = HorizontalAlignment.Right,

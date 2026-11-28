@@ -23,28 +23,28 @@
 
             <StackPanel x:Name="BrokerRows" Spacing="6" />
 
-            <TextBlock x:Name="TradeAccountLabel" Text="资金账号:" FontSize="13" />
+            <TextBlock x:Name="TradeAccountLabel" Text="资金账号:" FontSize="12" />
             <TextBox x:Name="TradeAccountBox" PlaceholderText="资金账号 (实盘必填)" MinHeight="36" />
-            <TextBlock x:Name="TradePasswordLabel" Text="交易密码:" FontSize="13" />
+            <TextBlock x:Name="TradePasswordLabel" Text="交易密码:" FontSize="12" />
             <PasswordBox x:Name="TradePasswordBox" PlaceholderText="交易密码 (实盘必填)" MinHeight="36" />
-            <TextBlock x:Name="TqAccountLabel" Text="快期账号:" FontSize="13" />
+            <TextBlock x:Name="TqAccountLabel" Text="快期账号:" FontSize="12" />
             <TextBox x:Name="TqAccountBox" PlaceholderText="快期账号" MinHeight="36" />
-            <TextBlock x:Name="TqPasswordLabel" Text="快期密码:" FontSize="13" />
+            <TextBlock x:Name="TqPasswordLabel" Text="快期密码:" FontSize="12" />
             <PasswordBox x:Name="TqPasswordBox" PlaceholderText="快期密码" MinHeight="36" />
 
-            <TextBlock x:Name="SymbolLabel" Text="交易品种:" FontSize="13" />
+            <TextBlock x:Name="SymbolLabel" Text="交易品种:" FontSize="12" />
             <StackPanel Spacing="6">
                 <views:WrapPanel x:Name="SymbolPanel" Spacing="10" />
-                <TextBlock x:Name="SymbolHint" FontSize="13" TextWrapping="Wrap" />
+                <TextBlock x:Name="SymbolHint" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
 
-            <TextBlock x:Name="StrategyLabel" Text="交易策略:" FontSize="13" />
+            <TextBlock x:Name="StrategyLabel" Text="交易策略:" FontSize="12" />
             <StackPanel Spacing="6">
                 <views:WrapPanel x:Name="StrategyPanel" Spacing="10" />
-                <TextBlock x:Name="StrategyHint" FontSize="13" TextWrapping="Wrap" />
+                <TextBlock x:Name="StrategyHint" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
 
-            <TextBlock x:Name="LotMultiplierLabel" Text="仓位乘数:" FontSize="13" />
+            <TextBlock x:Name="LotMultiplierLabel" Text="仓位乘数:" FontSize="12" />
             <TextBox x:Name="LotMultiplierBox" PlaceholderText="0 = 关闭（按服务器目标仓位执行），输入正整数启用" MinHeight="36" />
 
             <Button Content="保存" Click="OnSaveClick" HorizontalAlignment="Right" />

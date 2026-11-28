@@ -746,7 +746,7 @@ struct SimulationView: View {
             if !accountHint.isEmpty {
                 Text(accountHint)
                     .font(AppTheme.bodyFont)
-                    .foregroundColor(accountHasError ? Color(hex: 0xE3342F) : Color(hex: 0x34C759))
+                    .foregroundColor(accountHasError ? AppTheme.danger(scheme) : AppTheme.success(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -755,7 +755,7 @@ struct SimulationView: View {
                 if !testHint.isEmpty {
                     Text(testHint)
                         .font(AppTheme.bodyFont)
-                        .foregroundColor(testHintError ? Color(hex: 0xE3342F) : Color(hex: 0x34C759))
+                        .foregroundColor(testHintError ? AppTheme.danger(scheme) : AppTheme.success(scheme))
                         .fixedSize(horizontal: false, vertical: true)
                         // 长错误文案先占空间换行，不去挤右侧两个按钮
                         .layoutPriority(1)
@@ -1244,7 +1244,7 @@ struct SimulationView: View {
             if !multiplierHint.isEmpty {
                 Text(multiplierHint)
                     .font(AppTheme.dimFont)
-                    .foregroundColor(multiplierHintError ? Color(hex: 0xE3342F) : Color(hex: 0x34C759))
+                    .foregroundColor(multiplierHintError ? AppTheme.danger(scheme) : AppTheme.success(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

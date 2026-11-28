@@ -7,7 +7,7 @@
     <ScrollViewer>
         <StackPanel x:Name="Root" Spacing="16" Padding="24">
             <StackPanel Spacing="4">
-                <TextBlock x:Name="PageTitle" Text="Token 管理" FontSize="22" FontWeight="SemiBold" />
+                <TextBlock x:Name="PageTitle" Text="Token 管理" FontSize="16" FontWeight="SemiBold" />
                 <TextBlock x:Name="Subtitle" Text="申请、刷新并查看服务器审批状态。" />
             </StackPanel>
 
@@ -36,7 +36,7 @@
                             <TextBlock x:Name="TokenStatusText" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="StatusHint"
                                        Text="提交申请后等待服务器审批，可通过刷新状态查看进度"
-                                       FontSize="13" TextWrapping="Wrap" />
+                                       FontSize="12" TextWrapping="Wrap" />
                         </StackPanel>
                     </Grid>
 
@@ -54,7 +54,7 @@
             <Border x:Name="RecordsCard" BorderThickness="1" CornerRadius="18" Padding="20">
                 <StackPanel Spacing="12">
                     <TextBlock x:Name="RecordsTitle" Text="申请记录" FontWeight="SemiBold" />
-                    <TextBlock x:Name="EmptyHint" Text="暂无申请记录" FontSize="13"
+                    <TextBlock x:Name="EmptyHint" Text="暂无申请记录" FontSize="12"
                                Visibility="Collapsed" />
                     <StackPanel x:Name="RecordsPanel" Spacing="0" />
                 </StackPanel>

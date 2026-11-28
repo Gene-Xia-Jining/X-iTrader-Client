@@ -62,7 +62,7 @@ public sealed partial class SettingsPage : Page
 
         ProxyLabel.Foreground = Brush(Palette.Ink);
         ProxyHint.Foreground = Brush(Palette.Dim);
-        ProxyHint.FontSize = 13;
+        ProxyHint.FontSize = 12;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)

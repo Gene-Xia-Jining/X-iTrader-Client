@@ -326,11 +326,11 @@ public sealed partial class SimulationPage : Page
         Grid.SetColumn(PasswordFrame, 1);
         passwordRow.Children.Add(PasswordFrame);
 
-        AccountHint = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
+        AccountHint = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
         // 测试结果落在内容区最下方一行、靠左；系统按钮行（测试连接 / 关闭）在其下方贴右
         TestHint = new TextBlock
         {
-            FontSize = 13,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -425,7 +425,7 @@ public sealed partial class SimulationPage : Page
         AccountEditorButton.Content = new TextBlock
         {
             Text = title,
-            FontSize = 13,
+            FontSize = 12,
             Foreground = Brush(color),
         };
     }
@@ -492,7 +492,7 @@ public sealed partial class SimulationPage : Page
         SymbolPanel = new WrapPanel { Spacing = 10 };
         SymbolHint = new TextBlock
         {
-            FontSize = 13,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
             Visibility = Visibility.Collapsed,
@@ -503,7 +503,7 @@ public sealed partial class SimulationPage : Page
         {
             var chip = new Button
             {
-                FontSize = 13,
+                FontSize = 12,
                 MinHeight = 30,
                 Padding = new Thickness(14, 0, 14, 0),
                 CornerRadius = new CornerRadius(15),
@@ -608,7 +608,7 @@ public sealed partial class SimulationPage : Page
             chip.Background = new SolidColorBrush(isOn ? Palette.Primary : Microsoft.UI.Colors.Transparent);
             chip.BorderBrush = new SolidColorBrush(isOn ? Palette.Primary : Palette.Hairline);
             chip.BorderThickness = new Thickness(1);
-            chip.Foreground = new SolidColorBrush(isOn ? Microsoft.UI.Colors.White : Palette.Ink);
+            chip.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink);
             chip.FontWeight = isOn ? FontWeights.SemiBold : FontWeights.Normal;
         }
     }
@@ -667,7 +667,7 @@ public sealed partial class SimulationPage : Page
         grid.Children.Add(new TextBlock
         {
             Text = item.Question,
-            FontSize = 15,
+            FontSize = 12,
             Foreground = Brush(Palette.Ink),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
@@ -707,7 +707,7 @@ public sealed partial class SimulationPage : Page
         var question = new TextBlock
         {
             Text = item.Question,
-            FontSize = 15,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = Brush(Palette.Ink),
             TextWrapping = TextWrapping.Wrap,
@@ -716,7 +716,7 @@ public sealed partial class SimulationPage : Page
         var close = new Button
         {
             Content = "关闭",
-            FontSize = 13,
+            FontSize = 12,
             MinHeight = 32,
             Padding = new Thickness(14, 0, 14, 0),
             CornerRadius = new CornerRadius(8),
@@ -736,7 +736,7 @@ public sealed partial class SimulationPage : Page
         content.Children.Add(new TextBlock
         {
             Text = item.Answer,
-            FontSize = 15,
+            FontSize = 12,
             Foreground = Brush(Palette.Dim),
             TextWrapping = TextWrapping.Wrap,
             // 答案多为长段落，默认行距偏挤；26 ≈ 15px 自然行高 + 6，与 mac 的 lineSpacing(6) 对齐
@@ -919,7 +919,7 @@ public sealed partial class SimulationPage : Page
         foreach (var text in new[] { Intro, Step1, Step2, Step3, Step4, Step5, Step6, Step7, Step8 })
         {
             text.Foreground = Brush(Palette.Ink);
-            text.FontSize = 15;
+            text.FontSize = 12;
         }
         // 步进框：外描边单色，加减号与数字同色（聚焦时才变主题蓝）
         LotMultiplierFrame.BorderBrush = Brush(Palette.Hairline);
@@ -966,7 +966,7 @@ public sealed partial class SimulationPage : Page
         foreach (var label in new[] { PhoneLabel, PasswordLabel })
         {
             label.Foreground = Brush(Palette.Ink);
-            label.FontSize = 15;
+            label.FontSize = 12;
         }
         PhoneBox.Background = Brush(Palette.InputBg);
         PhoneBox.BorderBrush = Brush(Palette.Hairline);
@@ -1496,7 +1496,7 @@ public sealed partial class SimulationPage : Page
             TokenRequestButton.Content = new TextBlock
             {
                 Text = title,
-                FontSize = 13,
+                FontSize = 12,
                 Foreground = Brush(capsuleColor),
             };
         }
@@ -1514,14 +1514,14 @@ public sealed partial class SimulationPage : Page
     {
         TokenRecordsStatus = new TextBlock
         {
-            FontSize = 13,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
         };
         TokenRecordsEmptyHint = new TextBlock
         {
             Text = "暂无申请记录",
-            FontSize = 13,
+            FontSize = 12,
             Visibility = Visibility.Collapsed,
         };
         TokenRecordsPanel = new StackPanel { Spacing = 0 };
@@ -1549,7 +1549,7 @@ public sealed partial class SimulationPage : Page
         var title = new TextBlock
         {
             Text = "Token 申请记录",
-            FontSize = 20,
+            FontSize = 16,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -1564,7 +1564,7 @@ public sealed partial class SimulationPage : Page
         var refresh = new Button
         {
             Content = "刷新状态",
-            FontSize = 13,
+            FontSize = 12,
             MinHeight = 32,
             Padding = new Thickness(14, 0, 14, 0),
             CornerRadius = new CornerRadius(8),
@@ -1573,7 +1573,7 @@ public sealed partial class SimulationPage : Page
         var close = new Button
         {
             Content = "关闭",
-            FontSize = 13,
+            FontSize = 12,
             MinHeight = 32,
             Padding = new Thickness(14, 0, 14, 0),
             CornerRadius = new CornerRadius(8),
@@ -1654,7 +1654,7 @@ public sealed partial class SimulationPage : Page
         var number = new TextBlock
         {
             Text = index.ToString(),
-            FontSize = 13,
+            FontSize = 12,
             Foreground = Brush(Palette.Dim),
             TextAlignment = TextAlignment.Right,
         };
@@ -1664,7 +1664,7 @@ public sealed partial class SimulationPage : Page
         detail.Children.Add(new TextBlock
         {
             Text = record.Description.Length == 0 ? "（无说明）" : record.Description,
-            FontSize = 13,
+            FontSize = 12,
             Foreground = Brush(Palette.Ink),
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
@@ -1673,7 +1673,7 @@ public sealed partial class SimulationPage : Page
         {
             Text = "申请 " + (record.CreatedAt?.ToString("yyyy-MM-dd HH:mm") ?? "—")
                 + (record.ExpiresAt is { } expires ? "，过期 " + expires.ToString("yyyy-MM-dd HH:mm") : ""),
-            FontSize = 13,
+            FontSize = 12,
             Foreground = Brush(Palette.Dim),
         });
         Grid.SetColumn(detail, 1);
@@ -1682,7 +1682,7 @@ public sealed partial class SimulationPage : Page
         var status = new TextBlock
         {
             Text = record.StatusText,
-            FontSize = 13,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = Brush(record.Status switch
             {
@@ -1727,9 +1727,9 @@ public sealed partial class SimulationPage : Page
     private void BuildDownloadDialog()
     {
         // ContentDialog 自身宽度有上限，App Store 那行链接较长，允许换行而不是被裁掉
-        LinkMobile = new TextBlock { IsTextSelectionEnabled = true, FontSize = 13, TextWrapping = TextWrapping.Wrap };
-        LinkAppStore = new TextBlock { IsTextSelectionEnabled = true, FontSize = 13, TextWrapping = TextWrapping.Wrap };
-        LinkWindows = new TextBlock { IsTextSelectionEnabled = true, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        LinkMobile = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        LinkAppStore = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        LinkWindows = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
 
         var links = new StackPanel { Spacing = 6 };
         links.Children.Add(LinkMobile);
@@ -1752,14 +1752,14 @@ public sealed partial class SimulationPage : Page
         var title = new TextBlock
         {
             Text = "下载快期客户端",
-            FontSize = 20,
+            FontSize = 16,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var close = new Button
         {
             Content = "关闭",
-            FontSize = 13,
+            FontSize = 12,
             MinHeight = 32,
             Padding = new Thickness(14, 0, 14, 0),
             CornerRadius = new CornerRadius(8),
@@ -1843,7 +1843,7 @@ public sealed partial class SimulationPage : Page
     private void SetLink(TextBlock block, string prefix, string url)
     {
         block.Inlines.Clear();
-        block.FontSize = 13;
+        block.FontSize = 12;
         block.Inlines.Add(new Run { Text = prefix, Foreground = Brush(Palette.Dim) });
         block.Inlines.Add(CreateHyperlink(url));
     }
@@ -1977,7 +1977,7 @@ public sealed partial class SimulationPage : Page
                 SymbolPanel.Children.Add(new TextBlock
                 {
                     Text = "该分类下暂无可选品种",
-                    FontSize = 13,
+                    FontSize = 12,
                     Foreground = Brush(Palette.Dim),
                 });
             }
@@ -2017,7 +2017,7 @@ public sealed partial class SimulationPage : Page
             Style = WrapPanel.CapsuleStyle(),
             Background = new SolidColorBrush(isOn ? Palette.Primary : Microsoft.UI.Colors.Transparent),
             BorderBrush = new SolidColorBrush(isOn ? Palette.Primary : Palette.Hairline),
-            Foreground = new SolidColorBrush(isOn ? Microsoft.UI.Colors.White : Palette.Ink),
+            Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink),
         };
         if (tooltip is not null)
         {

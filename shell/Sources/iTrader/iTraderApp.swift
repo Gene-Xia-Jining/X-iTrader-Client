@@ -12,18 +12,22 @@ struct iTraderApp: App {
             RootView()
                 .environmentObject(appState)
                 .environment(\.dynamicTypeSize, .xLarge)
-                .frame(minWidth: 0, minHeight: 620)
+                .frame(minWidth: 980, minHeight: 640)
+                .ignoresSafeArea(edges: .top)
+                .windowChrome(.main)
                 .onAppear {
                     appState.start()
                     appDelegate.appState = appState
                 }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1020, height: 760)
         .windowResizability(.contentMinSize)
     }
 }
 
-// MARK: - App Delegate：菜单栏图标（左键唤回主窗口 / 右键菜单）+ Dock 图标点击唤回
+// MARK: - App Delegate：菜单栏图标 + Dock 唤回 + 自绘标题行的窗口装扮
+// 窗口装扮部分照搬 X-iTrader-Server 的 AppDelegate。
 
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
@@ -31,7 +35,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // RootView.onAppear 注入，"退出后端"菜单项复用 AppState 的 RPC 退出
     weak var appState: AppState?
 
+    /// 自己留一份可达引用：@NSApplicationDelegateAdaptor 不保证
+    /// NSApp.delegate 就是这个实例，标题行跨层调用一律走这里。
+    static weak var current: AppDelegate?
+
+    /// 主窗口引用，由 WindowChromeAccessor 装配时登记。
+    weak var mainWindow: NSWindow?
+
     private var statusItem: NSStatusItem?
+
+    override init() {
+        super.init()
+        Self.current = self
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
@@ -41,6 +57,121 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             forEventClass: AEEventClass(kInternetEventClass),
             andEventID: AEEventID(kAEGetURL)
         )
+        // 窗口露出/激活时 AppKit 会重排标题栏，单次隐藏红绿灯可能被冲掉，
+        // 每次露出补一遍才稳（幂等）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowChromeChanged(_:)),
+            name: NSWindow.didChangeOcclusionStateNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowChromeChanged(_:)),
+            name: NSWindow.didBecomeKeyNotification, object: nil
+        )
+    }
+
+    // ---- 自绘标题行的窗口装扮（照搬 server applyWindowChrome）----
+
+    /// 隐藏系统标题栏与红绿灯，内容铺到窗口顶端。
+    func applyWindowChrome(_ window: NSWindow) {
+        let required: NSWindow.StyleMask = [.fullSizeContentView, .resizable]
+        if !window.styleMask.isSuperset(of: required) {
+            window.styleMask.insert(required)
+        }
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        // fullSizeContentView 下 AppKit 仍保留顶部约 28pt 的系统拖动语义，
+        // 必须关掉，否则拖自绘标题行时窗口会被两套拖动语义同时带走。
+        window.isMovable = false
+        window.isMovableByWindowBackground = false
+        // 窗口自身透明：整窗 behindWindow 毛玻璃要直接合成桌面壁纸，
+        // 窗口背景色必须先让位（否则实色盖住壁纸，玻璃效果看不见）。
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        hideStandardButtons(window)
+    }
+
+    /// 露出/激活时补一遍红绿灯隐藏。这里不能碰 styleMask：这些通知在
+    /// AppKit 的视觉原子变更事务里发出，同步改 styleMask 会重入崩溃。
+    @objc private func windowChromeChanged(_ note: Notification) {
+        guard let window = note.object as? NSWindow, window === mainWindow else { return }
+        hideStandardButtons(window)
+        window.isMovable = false
+        window.isMovableByWindowBackground = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+    }
+
+    private func hideStandardButtons(_ window: NSWindow) {
+        window.standardWindowButton(.closeButton)?.isHidden = true
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
+    }
+
+    // ---- 自绘标题行的缩放状态跨启动持久化 ----
+
+    /// 放大时记下放大前的还原框，下次启动若仍是放大态就把窗口重新铺满可视区，
+    /// 双击再还原回这个框。NSRect 不直接 Codable，拆成四个 Double。
+    private struct ZoomState: Codable {
+        var isZoomed: Bool
+        var x: Double
+        var y: Double
+        var width: Double
+        var height: Double
+
+        init(isZoomed: Bool, frame: NSRect) {
+            self.isZoomed = isZoomed
+            self.x = Double(frame.origin.x)
+            self.y = Double(frame.origin.y)
+            self.width = Double(frame.width)
+            self.height = Double(frame.height)
+        }
+
+        var normalFrame: NSRect {
+            NSRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+        }
+    }
+
+    private static let zoomKey = "window.zoomState.main"
+
+    private func loadZoomState() -> ZoomState? {
+        guard let data = UserDefaults.standard.data(forKey: Self.zoomKey),
+              let state = try? JSONDecoder().decode(ZoomState.self, from: data)
+        else { return nil }
+        return state
+    }
+
+    private func saveZoomState(_ state: ZoomState?) {
+        guard let state else {
+            UserDefaults.standard.removeObject(forKey: Self.zoomKey)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        UserDefaults.standard.set(data, forKey: Self.zoomKey)
+    }
+
+    /// 自绘标题行的放大/还原。红绿灯已隐藏，系统的 performZoom 不再可用，
+    /// 自己记还原框实现同一语义；状态落盘，重启后仍保持放大态。
+    func toggleWindowZoom(_ window: NSWindow) {
+        let state = loadZoomState()
+        if let state, state.isZoomed {
+            // 还原：回到放大前记下的普通框。
+            window.setFrame(state.normalFrame, display: true, animate: true)
+            saveZoomState(nil)
+        } else {
+            // 放大：记下当前普通框，再铺满当前屏幕可视区。
+            let current = state?.normalFrame ?? window.frame
+            saveZoomState(ZoomState(isZoomed: true, frame: current))
+            let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+            window.setFrame(visible, display: true, animate: true)
+        }
+    }
+
+    /// 窗口装配完成后恢复启动前的缩放态：放大态按当前屏幕重新铺满。
+    /// 由 WindowChromeAccessor 在登记窗口引用后调用。
+    func restoreWindowZoom(_ window: NSWindow) {
+        guard let state = loadZoomState(), state.isZoomed else { return }
+        let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+        window.setFrame(visible, display: true, animate: false)
     }
 
     // ---- 菜单栏图标 ----
@@ -99,7 +230,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// orderFrontRegardless 兜底保证即使激活被系统拒绝，窗口也强制排到最前可见。
     func showMainWindow() {
         // 排除 NSPanel 等辅助窗口，只找真正的业务主窗口
-        let window = NSApp.windows.first { !($0 is NSPanel) && $0.canBecomeKey }
+        let window = mainWindow ?? NSApp.windows.first { !($0 is NSPanel) && $0.canBecomeKey }
         window?.deminiaturize(nil)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -146,7 +277,7 @@ enum AppRoute: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - 根布局：head 栏 + 侧边栏 + 页面 + 底部状态栏（对应 Qt MainWindow）
+// MARK: - 根布局：自绘标题行（药丸顶栏）+ 侧栏 + 页面（HUD 毛玻璃外观）
 
 struct RootView: View {
     @EnvironmentObject var appState: AppState
@@ -160,8 +291,6 @@ struct RootView: View {
     @AppStorage(Self.themePrefKey) private var dark: Bool = RootView.systemIsDark
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
-    @State private var showAutoTradeHelp = false
-    @State private var autoTradeHovering = false
     /// 「发现新版本」确认框；非空即弹出
     @State private var updatePrompt: UpdatePrompt?
     /// 本次点击触发的检查是否还在等结果：只有用户主动点出来的新版本才弹确认框，
@@ -171,21 +300,29 @@ struct RootView: View {
     @State private var versionHint: String?
     /// 瞬时提示的序号：定时清除时用它判定期间是否已有新提示
     @State private var versionHintToken = 0
-    /// 服务器状态胶囊的悬停态（胶囊本身即弹窗入口，不再单独放问号）
-    @State private var serverPillHovering = false
-    /// 版本胶囊的悬停态
-    @State private var versionPillHovering = false
 
     var body: some View {
         VStack(spacing: 0) {
-            headBar
+            TitleBarRow {
+                TopBar(
+                    appState: appState,
+                    dark: $dark,
+                    showServerInfo: $showServerInfo,
+                    versionHint: $versionHint,
+                    awaitingUpdatePrompt: $awaitingUpdatePrompt,
+                    updatePrompt: $updatePrompt,
+                    onQuit: confirmQuit
+                )
+            }
             HStack(spacing: 0) {
                 sidebar
                 page
             }
         }
-        .background(AppTheme.canvas(scheme))
+        .hudWindowBase()
+        .background(HUDTheme.hudBackground(scheme == .dark))
         .preferredColorScheme(dark ? .dark : .light)
+        .environmentObject(TopBarOrderStore.shared)
         .sheet(isPresented: startBlockedBinding) {
             StartBlockedSheet(issues: appState.startBlockedIssues) {
                 appState.startBlockedIssues = []
@@ -235,54 +372,7 @@ struct RootView: View {
         )
     }
 
-    // ---- 顶部栏：品牌标题 + 自动交易/主题/退出（QFrame#head）----
-
-    /// 启动检查期间按钮显示当前阶段文案（如「自动交易：天勤握手 1/2…」），
-    /// 让用户知道预检里的天勤握手在跑，而不是以为按钮没反应
-    private var startButtonTitle: String {
-        if appState.startChecking {
-            let text = appState.startProgressText
-            return text.isEmpty ? "自动交易：检查中…" : "自动交易：\(text)"
-        }
-        return appState.engineStatus.tradingActive ? "自动交易：开" : "自动交易：关"
-    }
-
-    private var headBar: some View {
-        HStack(spacing: 12) {
-            versionPill
-            serverStatusPill
-            Spacer()
-            autoTradePill
-            AppButton(dark ? "浅色" : "深色", variant: .secondary, onChrome: true) { dark.toggle() }
-            // 刷新服务器品种与策略（模拟/实盘页共用），获取中置灰防重复点击
-            AppButton(
-                "刷新",
-                variant: .secondary,
-                disabled: appState.symbolsFetching || appState.strategiesFetching,
-                onChrome: true
-            ) {
-                appState.fetchSymbols()
-                appState.fetchStrategies()
-            }
-            AppButton("退出", variant: .danger) { confirmQuit() }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .background(AppTheme.chrome(scheme))
-        .overlay(alignment: .top) {
-            // 标题栏（红绿灯那一行）与顶栏同为 chrome 底色，不画线会连成一片。
-            // 线位于窗口最顶端，放开命中测试免得1px 高度吃掉标题栏的拖动热区
-            Rectangle()
-                .fill(AppTheme.hairline(scheme))
-                .frame(height: 1)
-                .allowsHitTesting(false)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(AppTheme.hairline(scheme)).frame(height: 1)
-        }
-    }
-
-    /// Qt 版退出前确认：自动交易运行中需二次确认
+    /// Qt 版退出前确认：自动交易运行中需二次确认（顶栏「退出」药丸与菜单共用）
     private func confirmQuit() {
         if appState.engineStatus.tradingActive {
             let alert = NSAlert()
@@ -295,18 +385,18 @@ struct RootView: View {
         NSApp.terminate(nil)
     }
 
-    // ---- 侧边栏：宽度按最长导航标题自适应（QFrame#sidebar）----
+    // ---- 侧边栏：宽度按最长导航标题自适应（对齐 server SidebarView）----
 
-    /// 侧栏宽度 = 最宽标题 + 胶囊左右内边距（24×2）+ 侧栏左右留白（14×2）。
+    /// 侧栏宽度 = 最宽标题 + 胶囊左右内边距（13×2）+ 侧栏左右留白（14×2）。
     /// 标题固定，用 NSFont 度量一次即可；不依赖 SwiftUI 的弹性分配
     /// （否则 maxWidth: .infinity 的按钮会被 HStack 拉伸、挤占页面区）。
     private static let sidebarWidth: CGFloat = {
-        let font = NSFont.systemFont(ofSize: 15)
+        let font = NSFont.systemFont(ofSize: 12)
         let textWidth = AppRoute.visibleCases
             .map { ($0.title as NSString).size(withAttributes: [.font: font]).width }
             .max() ?? 0
         // +2 吸收 SwiftUI 与 NSFont 之间的字距差异，避免最长标题被压到换行
-        return ceil(textWidth) + 2 + 48 + 28
+        return ceil(textWidth) + 2 + 26 + 28
     }()
 
     private var sidebar: some View {
@@ -326,9 +416,9 @@ struct RootView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 18)
         .frame(width: Self.sidebarWidth, alignment: .topLeading)
-        .background(AppTheme.canvas(scheme))
+        .background(HUDTheme.hudTopBar(scheme == .dark))
         .overlay(alignment: .trailing) {
-            Rectangle().fill(AppTheme.hairline(scheme)).frame(width: 1)
+            Rectangle().fill(HUDTheme.border(scheme == .dark)).frame(width: 1)
         }
     }
 
@@ -344,85 +434,212 @@ struct RootView: View {
         }
     }
 
-    // ---- 底部状态栏已移除：服务器状态以胶囊形式并入顶栏左侧 ----
+    // ---- 版本胶囊的瞬时提示（由 TopBar 点击触发，RootView 统一定时清除）----
 
-    private var serverConnected: Bool {
-        appState.engineStatus.serverOnline
+    /// 终态提示（已是最新 / 更新失败）显示几秒后回到版本号
+    private func showVersionHint(_ text: String) {
+        versionHint = text
+        versionHintToken += 1
+        let token = versionHintToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            guard token == versionHintToken else { return }
+            versionHint = nil
+        }
+    }
+}
+
+// MARK: - 顶栏：三区可排序药丸（窗控 / 服务器状态 / 自动交易·刷新·版本·主题）
+// 照搬 server TopBar：PillStrip 承载，区之间空白拖窗、双击缩放。
+
+struct TopBar: View {
+    @ObservedObject var appState: AppState
+    @Binding var dark: Bool
+    @Binding var showServerInfo: Bool
+    @Binding var versionHint: String?
+    @Binding var awaitingUpdatePrompt: Bool
+    @Binding var updatePrompt: UpdatePrompt?
+    let onQuit: () -> Void
+
+    @EnvironmentObject private var order: TopBarOrderStore
+    @Environment(\.colorScheme) private var scheme
+    /// 窗口动作（拖窗/缩放/全屏/最小化），由本视图持有供 PillStrip 回调。
+    @State private var actions = TitleBarActions(kind: .main)
+    /// 自动交易使用说明：右键胶囊弹出
+    @State private var showAutoTradeHelp = false
+
+    /// 本视图直接作为标题行的药丸内容：三区药丸可拖动排序并持久化，
+    /// 区之间空白拖动窗口、双击缩放。
+    var body: some View {
+        PillStrip(
+            lead: order.leadZone,
+            center: order.centerZone,
+            trailing: order.trailingZone,
+            content: { pillView(for: $0) },
+            onMove: { item, zone, index in
+                order.move(item, to: zone, visibleIndex: index,
+                           visibleZone: order.zoneItems(zone))
+            },
+            onBlankDragBegin: { actions.beginDrag() },
+            onBlankDragMove: { _ in actions.moveDrag() },
+            onBlankDragEnd: { actions.endDrag() },
+            onBlankDoubleTap: { actions.toggleZoom() }
+        )
+        .frame(maxWidth: .infinity)
     }
 
-    /// 服务器状态胶囊：尺寸与「自动交易」按钮一致（高 36、圆角 18）。
-    /// 整颗胶囊即入口，点击弹出服务器信息（地址、连通性、探测方式）。
-    private var serverStatusPill: some View {
-        let color = serverConnected ? AppTheme.statusGreen : AppTheme.statusRed
-        return Button { showServerInfo = true } label: {
-            Text("服务器：\(serverConnected ? "已连接" : "未连接")")
-                .font(AppTheme.bodyFont.weight(.semibold))
-                .foregroundColor(color)
-                .padding(.horizontal, 22)
-                .frame(minHeight: 36)
-                .background(serverPillHovering ? AppTheme.sidebarHover(scheme) : .clear)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18)
-                        .stroke(serverPillHovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-                )
-                .cornerRadius(18)
-                .contentShape(Rectangle())
+    /// 药丸项 → 视图。每个 case 对应一个药丸。
+    @ViewBuilder
+    private func pillView(for item: TopBarPill) -> some View {
+        switch item {
+        case .minimize:
+            BarPill(title: "最小化", systemImage: "minus.circle") { actions.minimize() }
+        case .zoom:
+            BarPill(title: "全屏", systemImage: "rectangle.expand.diagonal") { actions.toggleFullScreen() }
+        case .quit:
+            BarPill(title: "退出", systemImage: "power", destructive: true) { onQuit() }
+        case .server:
+            serverPill
+        case .autoTrade:
+            autoTradePill
+        case .refresh:
+            BarPill(title: "刷新", systemImage: "arrow.clockwise") {
+                appState.fetchSymbols()
+                appState.fetchStrategies()
+            }
+            .disabled(appState.symbolsFetching || appState.strategiesFetching)
+            .opacity(appState.symbolsFetching || appState.strategiesFetching ? 0.5 : 1)
+        case .version:
+            versionPill
+        case .theme:
+            BarPill(title: dark ? "浅色" : "深色",
+                    systemImage: dark ? "sun.max" : "moon.fill") { dark.toggle() }
         }
-        .buttonStyle(.plain)
-        .onHover { serverPillHovering = $0 }
-        .pointerCursor()
+    }
+
+    // ---- 服务器状态胶囊 ----
+
+    private var serverConnected: Bool { appState.engineStatus.serverOnline }
+
+    /// 整颗胶囊即入口，点击弹出服务器信息（地址、连通性、探测方式）。
+    private var serverPill: some View {
+        BarPill(
+            title: "服务器：\(serverConnected ? "已连接" : "未连接")",
+            systemImage: serverConnected ? "checkmark.circle.fill" : "xmark.circle.fill",
+            tint: serverConnected ? AppTheme.success(scheme) : AppTheme.danger(scheme)
+        ) {
+            showServerInfo = true
+        }
         .help("点击查看服务器信息")
     }
 
-    /// 版本胶囊：平时显示当前版本；点击即检查更新，发现新版本弹确认框。
+    // ---- 自动交易胶囊 ----
+
+    /// 启动检查期间按钮显示当前阶段文案（如「自动交易：天勤握手 1/2…」），
+    /// 让用户知道预检里的天勤握手在跑，而不是以为按钮没反应
+    private var startButtonTitle: String {
+        if appState.startChecking {
+            let text = appState.startProgressText
+            return text.isEmpty ? "自动交易：检查中…" : "自动交易：\(text)"
+        }
+        return appState.engineStatus.tradingActive ? "自动交易：开" : "自动交易：关"
+    }
+
+    private var autoTradePill: some View {
+        let active = appState.engineStatus.tradingActive
+        let checking = appState.startChecking
+        let disabled = appState.connState != .connected || checking
+        let progressDone = checking && appState.startProgressPct >= 100
+
+        return BarPill(
+            title: startButtonTitle,
+            systemImage: active ? "bolt.fill" : "bolt",
+            tint: active ? AppTheme.success(scheme)
+                : (checking ? AppTheme.warning(scheme) : nil),
+            isActive: active || progressDone
+        ) {
+            guard !disabled else { return }
+            appState.toggleTrading(!active)
+        }
+        .disabled(disabled)
+        // 启动进度：整颗胶囊从左向右被绿色填满，走满即衔接开启态（同 server 版本药丸的填充做法）
+        .overlay(alignment: .leading) {
+            startProgressFill
+                .clipShape(Capsule())
+                .allowsHitTesting(false)
+        }
+        // 使用说明改为右键弹出：菜单项触发 popover，左键点击语义不变
+        .contextMenu {
+            Button("使用说明") { showAutoTradeHelp = true }
+        }
+        .popover(isPresented: $showAutoTradeHelp, arrowEdge: .bottom) {
+            Text(autoTradeHelpText)
+                .font(AppTheme.dimFont)
+                .lineSpacing(5)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 340, alignment: .leading)
+                .padding(12)
+        }
+        .help(disabled ? "连接服务器后可用" : "点击开启或关闭自动交易；右键查看使用说明")
+    }
+
+    /// 启动进度填充：pct=-1（如停止操作）不填充，只显示文字。
+    /// 走满后转实色，与开启态无缝衔接。
+    @ViewBuilder
+    private var startProgressFill: some View {
+        if appState.startChecking, appState.startProgressPct >= 0 {
+            let done = appState.startProgressPct >= 100
+            GeometryReader { geo in
+                Rectangle()
+                    // 未走满时压低不透明度，让覆盖其上的文字保持可读；
+                    // 走满后转实色，与开启态无缝衔接
+                    .fill(AppTheme.success(scheme).opacity(done ? 1 : 0.55))
+                    .frame(width: geo.size.width * CGFloat(appState.startProgressPct) / 100)
+            }
+        }
+    }
+
+    // ---- 版本胶囊 ----
+
+    /// 版本药丸：平时显示当前版本；点击即检查更新，发现新版本弹确认框。
     /// 下载中胶囊本身随进度从左向右填充，此时点击即取消下载。
     private var versionPill: some View {
-        Button { handleVersionPillClick() } label: {
-            HStack(spacing: 6) {
-                Text(versionPillText)
-                    .font(AppTheme.bodyFont.weight(.semibold))
-                    .foregroundColor(versionPillColor)
-                    .contentShape(Rectangle())
-                if appState.updateBadgeVisible {
-                    Circle()
-                        .fill(AppTheme.danger(scheme))
-                        .frame(width: 7, height: 7)
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
-            // 进度直接填在胶囊底色上（整颗从左向右），文字仍在上层保持可读；
-            // 悬停底色后加，落在填充下层
-            .background { downloadProgressFill }
-            .background(versionPillHovering ? AppTheme.sidebarHover(scheme) : Color.clear)
-            .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(versionPillHovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-            )
-            // 裁剪到胶囊形状：否则填充的右边缘在半途会露出直角，与圆角胶囊打架
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .contentShape(Rectangle())
+        BarPill(
+            title: versionPillText,
+            systemImage: versionPillIcon,
+            tint: versionPillColor,
+            isActive: versionPillActive
+        ) {
+            handleVersionPillClick()
         }
-        .buttonStyle(.plain)
-        .onHover { versionPillHovering = $0 }
-        .pointerCursor()
+        // 下载进度填充：裁成胶囊形状，盖在药丸底上
+        .overlay(alignment: .leading) {
+            downloadProgressFill
+                .clipShape(Capsule())
+                .allowsHitTesting(false)
+        }
+        // 有新版本未安装时亮红点（启动静默检查只亮红点，不打断用户）
+        .overlay(alignment: .topTrailing) {
+            if appState.updateBadgeVisible {
+                Circle()
+                    .fill(AppTheme.danger(scheme))
+                    .frame(width: 7, height: 7)
+                    .offset(x: -8, y: 6)
+            }
+        }
         .help(versionPillTooltip)
     }
 
-    /// 下载进度：整颗胶囊从左向右被填充，宽度即完成百分比（同自动交易开关的启动进度）。
-    /// 填充压低不透明度，让覆盖其上的版本号/百分比文字保持可读——版本胶囊的文字
-    /// 随阶段变色（不转白），走满也不转实色，否则末段文字会糊在填充里。
-    /// 总量未知（-1）时不填充，只显示文案。
-    @ViewBuilder
-    private var downloadProgressFill: some View {
-        if case .downloading = appState.updatePhase, appState.updateProgress >= 0 {
-            GeometryReader { geo in
-                Rectangle()
-                    .fill(AppTheme.primary(scheme).opacity(0.55))
-                    .frame(width: geo.size.width * CGFloat(appState.updateProgress) / 100)
-            }
-            .allowsHitTesting(false)
+    private var versionPillIcon: String {
+        switch appState.updatePhase {
+        case .available: return "arrow.up.circle.badge"
+        case .downloading, .ready: return "arrow.down.circle"
+        default: return "info.circle"
         }
+    }
+
+    private var versionPillActive: Bool {
+        if case .available = appState.updatePhase { return true }
+        return false
     }
 
     /// 胶囊文案：更新流程各阶段优先，其次是几秒内的终态提示，最后是版本号
@@ -447,6 +664,8 @@ struct RootView: View {
             return versionHint == nil ? AppTheme.dim(scheme) : AppTheme.danger(scheme)
         case .latest:
             return versionHint == nil ? AppTheme.dim(scheme) : AppTheme.success(scheme)
+        case .available:
+            return AppTheme.primary(scheme)
         default:
             return AppTheme.dim(scheme)
         }
@@ -462,8 +681,22 @@ struct RootView: View {
         }
     }
 
+    /// 下载进度：整颗胶囊从左向右被填充，宽度即完成百分比。
+    /// 填充压低不透明度，让覆盖其上的版本号/百分比文字保持可读。
+    /// 总量未知（-1）时不填充，只显示文案。
+    @ViewBuilder
+    private var downloadProgressFill: some View {
+        if case .downloading = appState.updatePhase, appState.updateProgress >= 0 {
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(AppTheme.primary(scheme).opacity(0.55))
+                    .frame(width: geo.size.width * CGFloat(appState.updateProgress) / 100)
+            }
+        }
+    }
+
     /// 点击版本胶囊：下载中表示取消，其余情况发起检查（已知有新版本则直接确认框）。
-    /// 检查结果由 onChange(updatePhase) 接手。
+    /// 检查结果由 RootView 的 onChange(updatePhase) 接手。
     private func handleVersionPillClick() {
         switch appState.updatePhase {
         case .downloading:
@@ -485,97 +718,6 @@ struct RootView: View {
         }
     }
 
-    /// 终态提示（已是最新 / 更新失败）显示几秒后回到版本号
-    private func showVersionHint(_ text: String) {
-        versionHint = text
-        versionHintToken += 1
-        let token = versionHintToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-            guard token == versionHintToken else { return }
-            versionHint = nil
-        }
-    }
-
-    /// 自动交易胶囊：外观同 AppButton（开关语义色），问号放在胶囊内部右侧
-    private var autoTradePill: some View {
-        let active = appState.engineStatus.tradingActive
-        let checking = appState.startChecking
-        let disabled = appState.connState != .connected || checking
-        // 进度填充是绿色，走完即自动交易开启态的同一个绿：文字在填充上要能读，
-        // 所以进行中用 ink（浅色深字/深色白字），填满后与开启态一致转白字
-        let progressDone = checking && appState.startProgressPct >= 100
-        let fg: Color = progressDone
-            ? .white
-            : (checking
-                ? AppTheme.ink(scheme)
-                : (disabled
-                    ? (scheme == .dark ? Color(hex: 0x86868B) : Color(hex: 0xCCCCCC))
-                    : (active ? .white : AppTheme.primary(scheme))))
-        let bg: Color = disabled
-            ? (active ? AppTheme.hairline(scheme) : .clear)
-            : (active ? (autoTradeHovering ? AppTheme.successHover(scheme) : AppTheme.success(scheme))
-                      : (autoTradeHovering ? AppTheme.sidebarHover(scheme) : .clear))
-        let border: Color = disabled
-            ? (active ? .clear : AppTheme.divider(scheme))
-            : (active ? .clear : (autoTradeHovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme)))
-
-        return HStack(spacing: 6) {
-            Button { appState.toggleTrading(!active) } label: {
-                Text(startButtonTitle)
-                    .font(AppTheme.bodyFont.weight(.semibold))
-                    .foregroundColor(fg)
-                    // 宽度随文案自适应（留出最长的阶段文案即可，不额外占位）
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(disabled)
-            .onHover { autoTradeHovering = $0 }
-            .pointerCursor()
-
-            AppHelpButton(
-                text: autoTradeHelpText,
-                isPresented: $showAutoTradeHelp,
-                isOn: active || progressDone
-            )
-        }
-        .padding(.leading, 18)
-        .padding(.trailing, 12)
-        .frame(minHeight: 36)
-        // 进度直接填在胶囊底色上（整颗从左向右），文字仍在上层保持可读
-        .background {
-            ZStack(alignment: .leading) {
-                bg
-                startProgressFill
-            }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(border, lineWidth: active || disabled ? 0 : 1)
-        )
-        // 裁剪到胶囊形状：否则填充的右边缘在半途会露出直角，与圆角胶囊打架
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-    }
-
-    /// 启动进度：整颗胶囊从左向右被绿色填满，宽度即完成百分比。
-    /// 走满后与「自动交易：开」的实色绿完全一致，视觉上直接过渡到开启态。
-    /// pct=-1（如停止操作）不填充，只显示文字。
-    @ViewBuilder
-    private var startProgressFill: some View {
-        if appState.startChecking, appState.startProgressPct >= 0 {
-            let done = appState.startProgressPct >= 100
-            GeometryReader { geo in
-                Rectangle()
-                    // 未走满时压低不透明度，让覆盖其上的文字保持可读；
-                    // 走满后转实色，与开启态无缝衔接
-                    .fill(AppTheme.success(scheme).opacity(done ? 1 : 0.55))
-                    .frame(width: geo.size.width * CGFloat(appState.startProgressPct) / 100)
-            }
-            .allowsHitTesting(false)
-        }
-    }
-
     /// 与后端 _preflight_start_checks 的实际检查项逐条对应，改预检时同步这里
     private let autoTradeHelpText = """
         开启后客户端接收服务器推送的交易信号并自动下单。
@@ -586,10 +728,9 @@ struct RootView: View {
         """
 }
 
-// MARK: - 侧边栏导航按钮（SidebarButton：高 36、胶囊、文字左对齐）
-/// 外观对齐页内分段胶囊（如模拟交易页的「快速开始 / 账户信息」）：
-/// 选中为实心主题蓝 + 白字半粗，未选中为透明底 + 发丝描边，
-/// 悬停时底色与描边各提一档（同 AppButton.secondary 的悬停约定）。
+// MARK: - 侧边栏导航按钮（对齐 server：高 32、圆角 8、文字左对齐）
+/// 选中为实心中性主色 + primaryForeground 半粗，未选中为透明底，
+/// 悬停时浮现 pearl 底与描边。
 private struct SidebarNavButton: View {
     let title: String
     let isSelected: Bool
@@ -598,22 +739,20 @@ private struct SidebarNavButton: View {
     @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
 
-    /// 胶囊圆角取按钮高度的一半（36 / 2），与顶栏「自动交易」胶囊一致
-    private static let cornerRadius: CGFloat = 18
-
     var body: some View {
         Button(action: action) {
             Text(title)
                 .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
-                .foregroundColor(isSelected ? .white : AppTheme.dim(scheme))
-                .padding(.horizontal, 24)
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .foregroundColor(isSelected ? AppTheme.primaryForeground(scheme) : AppTheme.dim(scheme))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 13)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                 .background(backgroundColor)
                 .overlay(
-                    RoundedRectangle(cornerRadius: Self.cornerRadius)
-                        .stroke(borderColor, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8).stroke(borderColor, lineWidth: 1)
                 )
-                .cornerRadius(Self.cornerRadius)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -621,15 +760,16 @@ private struct SidebarNavButton: View {
     }
 
     private var backgroundColor: Color {
-        if isSelected { return AppTheme.sidebarSelected(scheme) }
+        if isSelected { return AppTheme.primary(scheme) }
         return hovering ? AppTheme.sidebarHover(scheme) : .clear
     }
 
     private var borderColor: Color {
-        if isSelected { return AppTheme.sidebarSelected(scheme) }
-        return hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme)
+        if isSelected { return AppTheme.primary(scheme) }
+        return hovering ? AppTheme.dim(scheme).opacity(0.5) : .clear
     }
 }
+
 // MARK: - 服务器信息弹窗
 
 /// 点击顶栏服务器状态胶囊后弹出的信息面板。
@@ -738,13 +878,13 @@ private struct ServerInfoSheet: View {
         Button { showEditor = true } label: {
             Text("编辑")
                 .font(AppTheme.dimFont.weight(.semibold))
-                .foregroundColor(AppTheme.primary(scheme))
+                .foregroundColor(AppTheme.ink(scheme))
                 .padding(.horizontal, 14)
-                .frame(minHeight: 30)
+                .frame(minHeight: 28)
                 .overlay(
-                    Capsule().stroke(AppTheme.hairline(scheme), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8).stroke(AppTheme.hairline(scheme), lineWidth: 1)
                 )
-                .contentShape(Capsule())
+                .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .pointerCursor()
@@ -914,7 +1054,8 @@ private enum ServerAlert: Identifiable {
 
     var message: String {
         switch self {
-        case .inputError(let msg), .testResult(let msg): return msg
+        case .inputError: return "输入错误"
+        case .testResult(let msg): return msg
         }
     }
 }
@@ -970,7 +1111,7 @@ private struct StartBlockedSheet: View {
                         .padding(.vertical, 8)
                         .padding(.horizontal, 12)
                         .background(AppTheme.soft(scheme))
-                        .cornerRadius(10)
+                        .cornerRadius(8)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -992,7 +1133,7 @@ private struct StartBlockedSheet: View {
 // MARK: - 更新确认框
 
 /// 「发现新版本」确认框的数据。`id` 让 SwiftUI 在内容变化时重建弹窗。
-private struct UpdatePrompt: Identifiable {
+struct UpdatePrompt: Identifiable {
     let id = UUID()
     let version: String
     let hasPatch: Bool

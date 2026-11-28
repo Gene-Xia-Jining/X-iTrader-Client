@@ -1,40 +1,91 @@
 import SwiftUI
 
-// MARK: - 设计令牌（对应 src/presentation/theme.py：Apple 风格明暗两套）
+// MARK: - 设计令牌（照搬 X-iTrader-Server 的 Theme.swift：HUD 明暗两套）
+// 浅色=暖羊皮卷、深色=蓝灰石板；主色刻意取中性色（浅近黑 / 深浅灰），
+// 对齐系统工具的 primary。API 名与旧 Apple 风格令牌一致，视图层无需改动。
 
 enum AppTheme {
-    // 表面色
-    static func canvas(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x272729) : Color(hex: 0xF5F5F7) }
-    static func chrome(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x252527) : Color(hex: 0xFFFFFF) }
-    static func card(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x272729) : Color(hex: 0xFFFFFF) }
-    static func hairline(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x3A3A3C) : Color(hex: 0xE0E0E0) }
-    static func divider(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x3A3A3C) : Color(hex: 0xF0F0F0) }
-    static func ink(_ s: ColorScheme) -> Color { s == .dark ? Color.white : Color(hex: 0x1D1D1F) }
-    static func dim(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x86868B) : Color(hex: 0x7A7A7A) }
-    static func primary(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x2997FF) : Color(hex: 0x0066CC) }
-    static func primaryHover(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x4AA3FF) : Color(hex: 0x0071E3) }
-    static func danger(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0xFF453A) : Color(hex: 0xE3342F) }
-    static func dangerHover(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0xFF5A50) : Color(hex: 0xC5241F) }
-    static func success(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x30D158) : Color(hex: 0x34C759) }
-    static func successHover(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x46DD6A) : Color(hex: 0x30D158) }
-    static func inputBg(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x2A2A2C) : Color(hex: 0xFFFFFF) }
-    static func sidebarHover(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x303032) : Color(hex: 0xF0F0F0) }
-    /// 侧栏选中态：主题蓝底 + 白字（与 Windows 壳的 Palette.SidebarSelected 对齐）
-    static func sidebarSelected(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x2997FF) : Color(hex: 0x0066CC) }
-    static func logBg(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x252527) : Color(hex: 0xFAFAFC) }
-    static func soft(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0x2A2A2C) : Color(hex: 0xFAFAFC) }
-    static func warning(_ s: ColorScheme) -> Color { s == .dark ? Color(hex: 0xFFD60A) : Color(hex: 0xB8780A) }
+    // ---- 主色：primary 实底 / 描边 / 激活态通用 ----
+    static func primary(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.87, green: 0.885, blue: 0.91)
+                   : Color(red: 0.14, green: 0.125, blue: 0.10)
+    }
+    /// 主色 hover：系统工具用 primary/90
+    static func primaryHover(_ s: ColorScheme) -> Color { primary(s).opacity(0.9) }
+    /// 主色底上的文字
+    static func primaryForeground(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.115, green: 0.128, blue: 0.150)
+                   : Color(red: 0.955, green: 0.945, blue: 0.92)
+    }
 
-    // 固定色
+    // ---- 文本 ----
+    static func ink(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.846, green: 0.856, blue: 0.872)
+                   : Color(red: 0.09, green: 0.082, blue: 0.07)
+    }
+    static func dim(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.642, green: 0.656, blue: 0.676)
+                   : Color(red: 0.43, green: 0.408, blue: 0.365)
+    }
+
+    // ---- 底色 ----
+    static func canvas(_ s: ColorScheme) -> Color { background(s) }
+    /// 区块容器底（与标题行同档，比内容区浅一档）
+    static func chrome(_ s: ColorScheme) -> Color { HUDTheme.topBar(s == .dark) }
+    static func background(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.278, green: 0.302, blue: 0.349)
+                   : Color(red: 0.969, green: 0.949, blue: 0.894)
+    }
+    /// 卡片底（亮于内容一档）
+    static func card(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.313, green: 0.337, blue: 0.384)
+                   : Color(red: 0.984, green: 0.972, blue: 0.937)
+    }
+    /// 表头/软底/选中态（暗于内容一档）
+    static func pearl(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.234, green: 0.258, blue: 0.305)
+                   : Color(red: 0.925, green: 0.898, blue: 0.827)
+    }
+    static func hairline(_ s: ColorScheme) -> Color { border(s) }
+    static func divider(_ s: ColorScheme) -> Color { border(s) }
+    static func border(_ s: ColorScheme) -> Color {
+        s == .dark ? Color.white.opacity(0.10)
+                   : Color(red: 0.845, green: 0.815, blue: 0.745)
+    }
+    static func inputBg(_ s: ColorScheme) -> Color { card(s) }
+    static func sidebarHover(_ s: ColorScheme) -> Color { pearl(s) }
+    static func sidebarSelected(_ s: ColorScheme) -> Color { primary(s) }
+    static func logBg(_ s: ColorScheme) -> Color { pearl(s) }
+    static func soft(_ s: ColorScheme) -> Color { pearl(s) }
+
+    // ---- 语义色 ----
+    static func success(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.29, green: 0.79, blue: 0.46)
+                   : Color(red: 0.13, green: 0.55, blue: 0.33)
+    }
+    /// success hover：对齐系统工具 primary/90 的做法
+    static func successHover(_ s: ColorScheme) -> Color { success(s).opacity(0.9) }
+    static func danger(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.882, green: 0.435, blue: 0.435)
+                   : Color(red: 0.86, green: 0.15, blue: 0.14)
+    }
+    static func warning(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.98, green: 0.80, blue: 0.29)
+                   : Color(red: 0.90, green: 0.62, blue: 0.04)
+    }
+
+    // 固定色（红涨绿跌，不随主色板改动）
     static let link = Color(hex: 0x007AFF)
     static let statusGreen = Color(hex: 0x2ECC71)
     static let statusRed = Color(hex: 0xE74C3C)
 
-    // 字号（QSS 像素值：正文 15、辅助 13、标题 22/600、指标 26/600、日志 12 等宽）
-    static let bodyFont = Font.system(size: 15)
-    static let dimFont = Font.system(size: 13)
-    static let titleFont = Font.system(size: 22, weight: .semibold)
-    static let metricFont = Font.system(size: 26, weight: .semibold)
+    // 字号（照搬 server：正文 12、标题 16、head 14、small 11、等宽 12）
+    static let titleFont = Font.system(size: 16, weight: .semibold)
+    static let headFont = Font.system(size: 14, weight: .semibold)
+    static let bodyFont = Font.system(size: 12)
+    static let dimFont = Font.system(size: 12)
+    static let smallFont = Font.system(size: 11)
+    static let metricFont = Font.system(size: 16, weight: .semibold)
     static let monoFont = Font.system(size: 12, design: .monospaced)
 }
 
@@ -62,7 +113,7 @@ struct HairlineDivider: View {
     }
 }
 
-/// 白色圆角卡片（QFrame#card：radius 18、1px 发丝边框）
+/// 圆角卡片（radius 8、1px 发丝边框，对齐 server 组件族）
 struct AppCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     let content: Content
@@ -74,9 +125,9 @@ struct AppCard<Content: View>: View {
     var body: some View {
         content
             .background(AppTheme.card(scheme))
-            .cornerRadius(18)
+            .cornerRadius(8)
             .overlay(
-                RoundedRectangle(cornerRadius: 18)
+                RoundedRectangle(cornerRadius: 8)
                     .stroke(AppTheme.hairline(scheme), lineWidth: 1)
             )
     }
@@ -111,30 +162,30 @@ struct AppHelpButton: View {
 
     private var fgColor: Color {
         if isOn {
-            return .white
+            return AppTheme.primaryForeground(scheme)
         }
-        return isHovering ? AppTheme.primaryHover(scheme) : AppTheme.primary(scheme)
+        return isHovering ? AppTheme.ink(scheme) : AppTheme.dim(scheme)
     }
 
     private var bgColor: Color {
         if !isHovering { return .clear }
         if isOn {
-            return Color.white.opacity(0.25)
+            return AppTheme.primaryForeground(scheme).opacity(0.25)
         }
-        return AppTheme.primary(scheme).opacity(scheme == .dark ? 0.22 : 0.12)
+        return AppTheme.pearl(scheme)
     }
 
     private var borderColor: Color {
         if isOn {
-            return Color.white.opacity(isHovering ? 0.8 : 0.45)
+            return AppTheme.primaryForeground(scheme).opacity(isHovering ? 0.8 : 0.45)
         }
-        return isHovering ? AppTheme.primary(scheme) : AppTheme.hairline(scheme)
+        return isHovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme)
     }
 
     var body: some View {
         Button { isPresented = true } label: {
             Text("?")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(fgColor)
                 .frame(width: 18, height: 18)
                 .background(bgColor)
@@ -170,13 +221,13 @@ struct MetricHelpButton: View {
         } label: {
             Text("?")
                 .font(.system(size: 10, weight: .bold))
-                .foregroundColor(isHovering ? AppTheme.primaryHover(scheme) : AppTheme.dim(scheme))
+                .foregroundColor(isHovering ? AppTheme.ink(scheme) : AppTheme.dim(scheme))
                 .frame(width: 14, height: 14)
-                .background(isHovering ? AppTheme.primary(scheme).opacity(scheme == .dark ? 0.25 : 0.12) : Color.clear)
+                .background(isHovering ? AppTheme.pearl(scheme) : Color.clear)
                 .clipShape(Circle())
                 .overlay(
                     Circle()
-                        .stroke(isHovering ? AppTheme.primary(scheme) : AppTheme.dim(scheme).opacity(0.4), lineWidth: 1)
+                        .stroke(isHovering ? AppTheme.dim(scheme) : AppTheme.dim(scheme).opacity(0.4), lineWidth: 1)
                 )
                 .contentShape(Circle())
         }
@@ -203,7 +254,7 @@ struct MetricHelpButton: View {
     }
 }
 
-/// 页内分段 tab（等高胶囊，选中态实心，与侧栏选中态同风格）。
+/// 页内分段 tab（等高胶囊，选中态实心主色，与侧栏选中态同风格）。
 /// 模拟交易页与实盘交易页的「快速开始 / 账户信息 / 历史成交」切换共用这一套外观。
 struct CapsuleTabBar<Tab: Hashable, Trailing: View>: View {
     let tabs: [Tab]
@@ -256,22 +307,22 @@ private struct CapsuleTabItem<Trailing: View>: View {
         HStack(spacing: 6) {
             Text(title)
                 .font(AppTheme.bodyFont.weight(isOn ? .semibold : .regular))
-                .foregroundColor(isOn ? .white : AppTheme.ink(scheme))
+                .foregroundColor(isOn ? AppTheme.primaryForeground(scheme) : AppTheme.ink(scheme))
 
             if hasTrailing {
                 trailingView()
             }
         }
-        .padding(.leading, 20)
-        .padding(.trailing, hasTrailing ? 12 : 20)
-        .frame(minHeight: 34)
+        .padding(.leading, 13)
+        .padding(.trailing, hasTrailing ? 8 : 13)
+        .frame(minHeight: 32)
         .background(bgColor)
         .overlay(
-            RoundedRectangle(cornerRadius: 17)
+            RoundedRectangle(cornerRadius: 8)
                 .stroke(borderColor, lineWidth: 1)
         )
-        .cornerRadius(17)
-        .contentShape(RoundedRectangle(cornerRadius: 17))
+        .cornerRadius(8)
+        .contentShape(RoundedRectangle(cornerRadius: 8))
         .onHover { hovering = $0 }
         .pointerCursor()
         .onTapGesture {
@@ -290,7 +341,7 @@ private struct CapsuleTabItem<Trailing: View>: View {
         if isOn {
             return AppTheme.primary(scheme)
         }
-        return hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme)
+        return hovering ? AppTheme.dim(scheme).opacity(0.5) : Color.clear
     }
 }
 
@@ -324,19 +375,20 @@ struct PageContainer<Content: View>: View {
     }
 }
 
-/// 主题按钮（QSS QPushButton 胶囊样式及行内小按钮覆盖样式）
+/// 主题按钮（对齐 server AppButton：圆角 8、12 号字，primary 实心中性主色、
+/// secondary 描边透明底、danger 浅底红字）
 struct AppButton: View {
     enum Variant { case primary, secondary, danger, success, flat }
     enum Size {
-        case regular   // 头部/页面级：高 36、胶囊圆角 18、水平 22、15px
-        case inline    // 卡片行内：高 36、圆角 8、水平 14、13px
+        case regular   // 页面级：高 32、圆角 8、水平 16
+        case inline    // 卡片行内：高 28、圆角 8、水平 8
     }
 
     let title: String
     var variant: Variant = .primary
     var size: Size = .regular
     var disabled = false
-    /// 放在顶栏（chrome 白底）上：悬停底色提一档，否则与底色几乎无差别
+    /// 兼容旧调用点（旧顶栏 chrome 底的悬停提档）；HUD 主题下无差异，忽略
     var onChrome = false
     let action: () -> Void
 
@@ -362,62 +414,66 @@ struct AppButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(size == .regular ? AppTheme.bodyFont.weight(.semibold) : AppTheme.dimFont.weight(.semibold))
+                .font(AppTheme.bodyFont.weight(.semibold))
                 .foregroundColor(fgColor)
-                .padding(.horizontal, size == .regular ? 22 : 14)
-                .frame(minWidth: size == .regular ? 0 : 0, minHeight: 36)
-                .background(bgColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .stroke(borderColor, lineWidth: borderWidth)
-                )
-                .cornerRadius(cornerRadius)
+                .padding(.horizontal, size == .regular ? 16 : 8)
+                .frame(minHeight: size == .regular ? 32 : 28)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .opacity(disabled ? 0.5 : 1)
+        .background(
+            RoundedRectangle(cornerRadius: 8).fill(bgColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(borderColor, lineWidth: borderWidth)
+        )
         .onHover { hovering = $0 }
         .pointerCursor()
     }
 
-    private var cornerRadius: CGFloat { size == .regular ? 18 : 8 }
-
-    // QSS disabled：文字 #cccccc/#86868b；secondary 底透明、边框降一档
-    private var disabledColor: Color { scheme == .dark ? Color(hex: 0x86868B) : Color(hex: 0xCCCCCC) }
-
     private var fgColor: Color {
-        if disabled { return disabledColor }
         switch variant {
-        case .primary, .danger, .success:
-            return .white
-        case .secondary, .flat:
-            return variant == .flat
-                ? AppTheme.dim(scheme)
-                : AppTheme.primary(scheme)
+        case .primary, .success:
+            return AppTheme.primaryForeground(scheme)
+        case .danger:
+            return AppTheme.danger(scheme)
+        case .secondary:
+            return AppTheme.ink(scheme)
+        case .flat:
+            return AppTheme.dim(scheme)
         }
     }
 
     private var bgColor: Color {
-        if disabled { return variant == .secondary || variant == .flat ? .clear : AppTheme.hairline(scheme) }
+        if hovering && !disabled {
+            switch variant {
+            case .primary, .success:
+                return AppTheme.primaryHover(scheme)
+            case .danger:
+                return AppTheme.danger(scheme).opacity(0.18)
+            case .secondary, .flat:
+                return AppTheme.pearl(scheme)
+            }
+        }
         switch variant {
-        case .primary:
-            return hovering ? AppTheme.primaryHover(scheme) : AppTheme.primary(scheme)
+        case .primary, .success:
+            return AppTheme.primary(scheme)
         case .danger:
-            return hovering ? AppTheme.dangerHover(scheme) : AppTheme.danger(scheme)
-        case .success:
-            return hovering ? AppTheme.successHover(scheme) : AppTheme.success(scheme)
-        case .secondary:
-            // 顶栏是 chrome 底色，canvas 与它几乎同色（#F5F5F7 vs #FFFFFF），
-            // 悬停等于没反应；顶栏的按钮改走侧栏那档更明显的 hover 底色
-            return hovering ? (onChrome ? AppTheme.sidebarHover(scheme) : AppTheme.canvas(scheme)) : .clear
-        case .flat:
-            return hovering ? AppTheme.sidebarHover(scheme) : .clear
+            return AppTheme.danger(scheme).opacity(0.10)
+        case .secondary, .flat:
+            return .clear
         }
     }
 
     private var borderColor: Color {
-        if disabled { return variant == .secondary ? AppTheme.divider(scheme) : .clear }
         if variant == .secondary {
-            return hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme)
+            return hovering && !disabled ? AppTheme.dim(scheme).opacity(0.5) : AppTheme.border(scheme)
+        }
+        if (variant == .danger || variant == .success) && hovering && !disabled {
+            return (variant == .danger ? AppTheme.danger(scheme) : AppTheme.success(scheme)).opacity(0.5)
         }
         return .clear
     }
@@ -425,7 +481,7 @@ struct AppButton: View {
     private var borderWidth: CGFloat { variant == .secondary ? 1 : 0 }
 }
 
-/// 单行输入框（QLineEdit：radius 8、1px 边框、padding 9x12、高 36）
+/// 单行输入框（圆角 8、1px 边框、高 32）
 struct AppTextField: View {
     let placeholder: String
     var secure = false
@@ -450,7 +506,7 @@ struct AppTextField: View {
         .font(AppTheme.bodyFont)
         .foregroundColor(AppTheme.ink(scheme))
         .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: 36)
+        .frame(maxWidth: .infinity, minHeight: 32)
         .background(AppTheme.inputBg(scheme))
         .cornerRadius(8)
         .overlay(

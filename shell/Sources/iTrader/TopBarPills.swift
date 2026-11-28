@@ -1,0 +1,396 @@
+import SwiftUI
+
+// MARK: - 顶栏药丸三区排列（照搬 X-iTrader-Server 的 TopBarOrder.swift + PillStrip）
+
+/// 三个区：左贴边、居中、右贴边。区之间空白可拖窗。
+enum ToolbarZone: CaseIterable, Hashable {
+    case lead, center, trailing
+}
+
+/// 标题行可排序的药丸项。字符串 rawValue 直接落 JSON，新增项由 sanitized 补齐。
+/// 客户端项：窗控三枚 + 服务器状态 + 自动交易 / 刷新 / 版本 / 主题。
+enum TopBarPill: String, CaseIterable, Codable, Identifiable {
+    case minimize, zoom, quit
+    case server
+    case autoTrade, refresh, version, theme
+
+    var id: String { rawValue }
+
+    /// 默认三区：窗控贴左、状态居中、动作贴右。
+    static let defaultLead: [TopBarPill] = [.minimize, .zoom, .quit]
+    static let defaultCenter: [TopBarPill] = [.server]
+    static let defaultTrailing: [TopBarPill] = [.autoTrade, .refresh, .version, .theme]
+    static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
+
+    static var defaultArrangement: (order: [TopBarPill], leadEnd: Int, centerEnd: Int) {
+        (defaults, defaultLead.count, defaultLead.count + defaultCenter.count)
+    }
+
+    /// 去重 + 补缺失：旧档缺项追加到尾部，位置由用户后续拖动决定。
+    static func sanitized(_ order: [TopBarPill]) -> [TopBarPill] {
+        var seen = Set<TopBarPill>()
+        var clean = order.filter { seen.insert($0).inserted }
+        for item in allCases where !seen.contains(item) { clean.append(item) }
+        return clean
+    }
+}
+
+/// 三区顺序仓库：一份全局序 + 两个分界，UserDefaults 里一个 JSON Data。
+/// 跨区拖动只挪分界；存全量顺序，运行/信号等动态项按状态显示不影响存档。
+@MainActor
+final class TopBarOrderStore: ObservableObject {
+    @Published private(set) var order: [TopBarPill]
+    @Published private(set) var leadEnd: Int
+    @Published private(set) var centerEnd: Int
+
+    private let defaults: UserDefaults
+    private let storageKey = "window.topBarPillOrder.v1"
+
+    static let shared = TopBarOrderStore()
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let restored: (order: [TopBarPill], leadEnd: Int, centerEnd: Int)
+        var migrated = false
+        if let data = defaults.data(forKey: storageKey),
+           let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            restored = (snapshot.order, snapshot.lead, snapshot.center)
+        } else {
+            restored = TopBarPill.defaultArrangement
+            migrated = true
+        }
+        let clean = TopBarPill.sanitized(restored.order)
+        let lead = min(max(restored.leadEnd, 0), clean.count)
+        let center = min(max(restored.centerEnd, lead), clean.count)
+        order = clean
+        leadEnd = lead
+        centerEnd = center
+        if migrated { save() } // 默认顺序立即落盘，不拖动也留下存档
+    }
+
+    var leadZone: [TopBarPill] { Array(order.prefix(leadEnd)) }
+    var centerZone: [TopBarPill] { Array(order.dropFirst(leadEnd).prefix(centerEnd - leadEnd)) }
+    var trailingZone: [TopBarPill] { Array(order.dropFirst(centerEnd)) }
+
+    func zoneItems(_ zone: ToolbarZone) -> [TopBarPill] {
+        switch zone {
+        case .lead: return leadZone
+        case .center: return centerZone
+        case .trailing: return trailingZone
+        }
+    }
+
+    /// 把 item 落到目标区可见项的第 visibleIndex 位（插到该位之前）。
+    /// 可见切片是全量的子集（动态项可能不显示），这里映射回全局序。
+    func move(_ item: TopBarPill, to zone: ToolbarZone, visibleIndex: Int, visibleZone: [TopBarPill]) {
+        let anchors = visibleZone.filter { $0 != item }
+        guard let oldPos = order.firstIndex(of: item) else { return }
+        var next = order
+        next.remove(at: oldPos)
+        // 摘掉被拖项后，它原位置之后的分界前移。
+        var lead = leadEnd - (oldPos < leadEnd ? 1 : 0)
+        var center = centerEnd - (oldPos < centerEnd ? 1 : 0)
+
+        let insertAt: Int
+        if visibleIndex < anchors.count, let pos = next.firstIndex(of: anchors[visibleIndex]) {
+            insertAt = pos
+        } else if let last = anchors.last, let pos = next.firstIndex(of: last) {
+            insertAt = pos + 1
+        } else {
+            switch zone {
+            case .lead: insertAt = lead
+            case .center: insertAt = center
+            case .trailing: insertAt = next.count
+            }
+        }
+
+        // 落进哪个区，那个区的分界扩一格。
+        switch zone {
+        case .lead: lead += 1; center += 1
+        case .center: center += 1
+        case .trailing: break
+        }
+        next.insert(item, at: min(insertAt, next.count))
+
+        guard next != order || lead != leadEnd || center != centerEnd else { return }
+        order = next
+        leadEnd = lead
+        centerEnd = center
+        save()
+    }
+
+    func reset() {
+        let arrangement = TopBarPill.defaultArrangement
+        order = arrangement.order
+        leadEnd = arrangement.leadEnd
+        centerEnd = arrangement.centerEnd
+        save()
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(Snapshot(order: order, lead: leadEnd, center: centerEnd))
+        else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+
+    private struct Snapshot: Codable {
+        var order: [TopBarPill]
+        var lead: Int
+        var center: Int
+    }
+}
+
+// MARK: - 三区药丸条：拖动排序 + 空白拖窗
+
+/// 帧缓存盒子：不进 @State，让位动画期间 preference 每帧回流只写这里，
+/// 不触发整条药丸条重算（渲染风暴的坑）。
+private final class PillFrameBox {
+    var value: [String: CGRect] = [:]
+}
+
+private struct PillFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] { [:] }
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+private struct PillZoneFramesKey: PreferenceKey {
+    static var defaultValue: [ToolbarZone: CGRect] { [:] }
+    static func reduce(value: inout [ToolbarZone: CGRect], nextValue: () -> [ToolbarZone: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// 一行三区药丸。手势挂在稳定容器上（不挂单项，避免重排重建时手势失效）：
+/// 起点落在药丸上 → 横向拖动重排；落在区空白 → 拖窗；双击空白 → 缩放。
+/// 纯点击（<4pt）留给 Button。
+struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View where Item.ID == String {
+    let lead: [Item]
+    let center: [Item]
+    let trailing: [Item]
+    let content: (Item) -> Content
+    /// 落位：项、目标区、区内可见序（不含被拖项）。调用方映射回全局序。
+    let onMove: (Item, ToolbarZone, Int) -> Void
+
+    var onBlankDragBegin: (() -> Void)?
+    var onBlankDragMove: ((CGSize) -> Void)?
+    var onBlankDragEnd: (() -> Void)?
+    var onBlankDoubleTap: (() -> Void)?
+
+    @State private var dragging: Item?
+    @State private var isBlankDragging = false
+    @State private var dragTranslation: CGSize = .zero
+    @State private var dragStartFrame: CGRect?
+    @State private var frameBox = PillFrameBox()
+    @State private var zoneFrameBox: [ToolbarZone: CGRect] = [:]
+    @State private var space = UUID().uuidString
+
+    private let spacing: CGFloat = 6
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            zoneStack { ForEach(lead) { cell($0) } }
+                .layoutPriority(1)
+                .background(zoneFrameReader(.lead))
+            Spacer(minLength: spacing)
+            zoneStack { ForEach(center) { cell($0) } }
+                .layoutPriority(2)
+                .background(zoneFrameReader(.center))
+            Spacer(minLength: spacing)
+            zoneStack { ForEach(trailing) { cell($0) } }
+                .background(zoneFrameReader(.trailing))
+        }
+        .coordinateSpace(name: space)
+        .onPreferenceChange(PillFramesKey.self) { frameBox.value = $0 }
+        .onPreferenceChange(PillZoneFramesKey.self) { zoneFrameBox = $0 }
+        // contentShape 把药丸之间的空白也纳入命中，否则双击空白区进不了容器手势。
+        // highPriorityGesture 与 onTapGesture(count:2) 不冲突：DragGesture 有 4pt
+        // 最小距离，双击不产生位移。
+        .contentShape(Rectangle())
+        .highPriorityGesture(dragGesture)
+        .onTapGesture(count: 2) { onBlankDoubleTap?() }
+        .overlay(alignment: .topLeading) { dragLayer }
+        .animation(.spring(duration: 0.28, bounce: 0.12), value: lead.map(\.id))
+        .animation(.spring(duration: 0.28, bounce: 0.12), value: center.map(\.id))
+        .animation(.spring(duration: 0.28, bounce: 0.12), value: trailing.map(\.id))
+    }
+
+    @ViewBuilder
+    private func zoneStack<C: View>(@ViewBuilder items: () -> C) -> some View {
+        HStack(spacing: spacing) { items() }
+    }
+
+    private func cell(_ item: Item) -> some View {
+        content(item)
+            // 被拖的那份原位隐身并禁用：松手时 Button 不会把这次拖当点击。
+            .opacity(dragging == item ? 0 : 1)
+            .animation(nil, value: dragging == item)
+            .disabled(dragging == item)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: PillFramesKey.self,
+                        value: [item.id: geo.frame(in: .named(space))]
+                    )
+                }
+            )
+    }
+
+    private func zoneFrameReader(_ zone: ToolbarZone) -> some View {
+        GeometryReader { geo in
+            Color.clear.preference(
+                key: PillZoneFramesKey.self,
+                value: [zone: geo.frame(in: .named(space))]
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var dragLayer: some View {
+        if let dragging, let frame = dragStartFrame {
+            content(dragging)
+                .fixedSize(horizontal: true, vertical: false)
+                .scaleEffect(1.03)
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                .position(
+                    x: frame.midX + dragTranslation.width,
+                    y: frame.midY + dragTranslation.height
+                )
+                .allowsHitTesting(false)
+                .transaction { $0.animation = nil }
+        }
+    }
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(space))
+            .onChanged { value in
+                if isBlankDragging {
+                    onBlankDragMove?(value.translation)
+                    return
+                }
+                if dragging == nil {
+                    if item(at: value.startLocation) == nil {
+                        guard onBlankDragBegin != nil else { return }
+                        isBlankDragging = true
+                        onBlankDragBegin?()
+                        onBlankDragMove?(value.translation)
+                        return
+                    }
+                    // 只接管横向拖动；纵向留给外层。
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    guard let hit = item(at: value.startLocation) else { return }
+                    dragging = hit
+                    dragStartFrame = frameBox.value[hit.id]
+                }
+                guard let item = dragging else { return }
+                dragTranslation = value.translation
+                reorder(item: item, at: value.location)
+            }
+            .onEnded { value in
+                if isBlankDragging {
+                    isBlankDragging = false
+                    onBlankDragEnd?()
+                    return
+                }
+                if let item = dragging {
+                    reorder(item: item, at: value.location)
+                }
+                dragging = nil
+                dragTranslation = .zero
+                dragStartFrame = nil
+            }
+    }
+
+    private func item(at point: CGPoint) -> Item? {
+        allItems.first { item in
+            guard let f = frameBox.value[item.id] else { return false }
+            return f.contains(point)
+        }
+    }
+
+    private var allItems: [Item] { lead + center + trailing }
+
+    /// 落位：指针压着某项就在那个区数越过几枚中点；离所有项都远就按空白锚定区。
+    private func reorder(item: Item, at point: CGPoint) {
+        if let nearest = nearestItem(to: point), let frame = frameBox.value[nearest.id] {
+            let dx = max(frame.minX - point.x, 0, point.x - frame.maxX)
+            let dy = max(frame.minY - point.y, 0, point.y - frame.maxY)
+            if hypot(dx, dy) <= 32 {
+                let zone = zone(of: nearest)
+                let siblings = items(in: zone).filter { $0 != item }
+                let passed = siblings.prefix { sibling in
+                    guard let f = frameBox.value[sibling.id] else { return false }
+                    return passedBy(point, frame: f)
+                }.count
+                onMove(item, zone, passed)
+                return
+            }
+        }
+        dropInBlank(item: item, at: point)
+    }
+
+    private func passedBy(_ point: CGPoint, frame: CGRect) -> Bool {
+        if point.y > frame.maxY { return true }
+        if point.y < frame.minY { return false }
+        return point.x > frame.midX
+    }
+
+    private func dropInBlank(item: Item, at point: CGPoint) {
+        let leadItems = items(in: .lead).filter { $0 != item }
+        let centerItems = items(in: .center).filter { $0 != item }
+        let trailingItems = items(in: .trailing).filter { $0 != item }
+
+        let leadAnchor = leadItems.last.flatMap { frameBox.value[$0.id]?.maxX }
+            ?? zoneFrameBox[.lead]?.maxX
+        let trailingAnchor = trailingItems.first.flatMap { frameBox.value[$0.id]?.minX }
+            ?? zoneFrameBox[.trailing]?.minX
+        let centerAnchor: CGFloat?
+        if let first = centerItems.first, let last = centerItems.last,
+           let minX = frameBox.value[first.id]?.minX, let maxX = frameBox.value[last.id]?.maxX {
+            centerAnchor = (minX + maxX) / 2
+        } else if let leadAnchor, let trailingAnchor {
+            centerAnchor = (leadAnchor + trailingAnchor) / 2
+        } else {
+            centerAnchor = zoneFrameBox[.center]?.midX
+        }
+
+        var candidates: [(zone: ToolbarZone, distance: CGFloat)] = []
+        if let leadAnchor { candidates.append((.lead, abs(point.x - leadAnchor))) }
+        if let centerAnchor { candidates.append((.center, abs(point.x - centerAnchor))) }
+        if let trailingAnchor { candidates.append((.trailing, abs(point.x - trailingAnchor))) }
+        if candidates.isEmpty {
+            if let leadAnchor { candidates.append((point.x < leadAnchor ? .lead : .center, 0)) }
+            else if let trailingAnchor { candidates.append((point.x < trailingAnchor ? .center : .trailing, 0)) }
+            else { return }
+        }
+        let zone = candidates.min(by: { $0.distance < $1.distance })!.zone
+        onMove(item, zone, items(in: zone).filter { $0 != item }.count)
+    }
+
+    private func nearestItem(to point: CGPoint) -> Item? {
+        var best: (item: Item, distance: CGFloat)?
+        for item in allItems {
+            guard let frame = frameBox.value[item.id] else { continue }
+            let dx = max(frame.minX - point.x, 0, point.x - frame.maxX)
+            let dy = max(frame.minY - point.y, 0, point.y - frame.maxY)
+            let distance = hypot(dx, dy)
+            if best == nil || distance < best!.distance { best = (item, distance) }
+        }
+        return best?.item
+    }
+
+    private func zone(of item: Item) -> ToolbarZone {
+        if lead.contains(item) { return .lead }
+        if center.contains(item) { return .center }
+        return .trailing
+    }
+
+    private func items(in zone: ToolbarZone) -> [Item] {
+        switch zone {
+        case .lead: return lead
+        case .center: return center
+        case .trailing: return trailing
+        }
+    }
+}

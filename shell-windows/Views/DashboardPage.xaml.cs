@@ -426,7 +426,7 @@ public sealed partial class DashboardPage : Page
         grid.Children.Add(new TextBlock
         {
             Text = item.Question,
-            FontSize = 15,
+            FontSize = 12,
             Foreground = Brush(Palette.Ink),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
@@ -466,7 +466,7 @@ public sealed partial class DashboardPage : Page
         var question = new TextBlock
         {
             Text = item.Question,
-            FontSize = 15,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(Palette.Ink),
             TextWrapping = TextWrapping.Wrap,
@@ -475,7 +475,7 @@ public sealed partial class DashboardPage : Page
         var close = new Button
         {
             Content = "关闭",
-            FontSize = 13,
+            FontSize = 12,
             MinHeight = 32,
             Padding = new Thickness(14, 0, 14, 0),
             CornerRadius = new CornerRadius(8),
@@ -495,7 +495,7 @@ public sealed partial class DashboardPage : Page
         content.Children.Add(new TextBlock
         {
             Text = item.Answer,
-            FontSize = 15,
+            FontSize = 12,
             Foreground = Brush(Palette.Dim),
             TextWrapping = TextWrapping.Wrap,
             // 答案多为长段落，默认行距偏挤；26 ≈ 15px 自然行高 + 6，与 mac 的 lineSpacing(6) 对齐
@@ -596,7 +596,7 @@ public sealed partial class DashboardPage : Page
         var handle = new TextBlock
         {
             Text = "≡",
-            FontSize = 15,
+            FontSize = 12,
             Foreground = Brush(Palette.Dim),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -606,7 +606,7 @@ public sealed partial class DashboardPage : Page
         var title = new TextBlock
         {
             Text = DashboardSummary.TitleOf(kind),
-            FontSize = 15,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(Palette.Ink),
             VerticalAlignment = VerticalAlignment.Center,
@@ -623,7 +623,7 @@ public sealed partial class DashboardPage : Page
             Child = new TextBlock
             {
                 Text = $"{summary.ConfiguredCount} 个账户",
-                FontSize = 13,
+                FontSize = 12,
                 Foreground = Brush(Palette.Dim),
             },
         };
@@ -667,7 +667,7 @@ public sealed partial class DashboardPage : Page
         {
             pillBorder.Background = Brush(Palette.Success);
             pillBorder.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            pillText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+            pillText.Foreground = Brush(Palette.PrimaryForeground);
         }
         else
         {
@@ -743,13 +743,13 @@ public sealed partial class DashboardPage : Page
             cell.Children.Add(new TextBlock
             {
                 Text = title,
-                FontSize = 13,
+                FontSize = 12,
                 Foreground = Brush(Palette.Dim),
             });
             cell.Children.Add(new TextBlock
             {
                 Text = value,
-                FontSize = 15,
+                FontSize = 12,
                 FontWeight = i == 0 ? FontWeights.SemiBold : FontWeights.Medium,
                 Foreground = Brush(color),
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -786,7 +786,7 @@ public sealed partial class DashboardPage : Page
         return new TextBlock
         {
             Text = text,
-            FontSize = 13,
+            FontSize = 12,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = Brush(failed.Count > 0 ? Palette.Danger : Palette.Dim),
         };
@@ -804,7 +804,7 @@ public sealed partial class DashboardPage : Page
         head.Children.Add(new TextBlock
         {
             Text = "当前持仓",
-            FontSize = 13,
+            FontSize = 12,
             FontWeight = FontWeights.Medium,
             Foreground = Brush(Palette.Dim),
             VerticalAlignment = VerticalAlignment.Center,
@@ -887,7 +887,7 @@ public sealed partial class DashboardPage : Page
             body.Children.Add(new TextBlock
             {
                 Text = empty,
-                FontSize = 13,
+                FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Foreground = Brush(Palette.Dim),
                 Margin = new Thickness(0, 14, 0, 14),
@@ -976,7 +976,7 @@ public sealed partial class DashboardPage : Page
                 headerPanel.Children.Add(new TextBlock
                 {
                     Text = cell.Text,
-                    FontSize = 13,
+                    FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = Brush(Palette.Dim),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -990,7 +990,7 @@ public sealed partial class DashboardPage : Page
             var tb = new TextBlock
             {
                 Text = cell.Text,
-                FontSize = 13,
+                FontSize = 12,
                 FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal,
                 Foreground = header
                     ? Brush(Palette.Dim)

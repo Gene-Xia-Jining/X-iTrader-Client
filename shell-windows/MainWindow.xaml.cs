@@ -86,6 +86,10 @@ public sealed partial class MainWindow : Window
         Title = "iTrader 智能交易系统";
         SetInitialSize(1020, 760);
 
+        // 整窗毛玻璃底：DesktopAcrylic 直接合成窗口后面的桌面壁纸
+        // （对齐 mac 壳的 behindWindow 玻璃；骨架半透明层在 ApplyThemeToChrome）
+        SystemBackdrop = new DesktopAcrylicBackdrop();
+
         var savedTheme = ShellPrefs.Get(ThemePrefKey);
         IsDark = savedTheme is not null
             ? savedTheme is "1" or "true"
@@ -158,7 +162,7 @@ public sealed partial class MainWindow : Window
             var label = new TextBlock
             {
                 Text = title,
-                FontSize = 15,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
             };
 
@@ -199,8 +203,8 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// 按当前路由与悬停状态刷新导航项配色。
     ///
-    /// 外观对齐页内分段胶囊（如模拟交易页的「快速开始/账户信息」）：选中为实心主题蓝 + 白字半粗、
-    /// 描边同色；未选中为透明底 + 发丝描边，悬停时底色与描边各提一档。
+    /// 外观对齐 mac 壳的 SidebarNavButton（server 风格）：选中为实心中性主色 + 主色底文字半粗、
+    /// 描边同色；未选中为透明底，悬停时浮现 pearl 底与描边。
     /// </summary>
     private void ApplyNavItemState(string tag)
     {
@@ -213,7 +217,7 @@ public sealed partial class MainWindow : Window
         var palette = ThemeTokens.For(IsDark);
         var selected = tag == _currentTag;
         var hovering = _hoveredTags.Contains(tag);
-        _navLabels[index].Foreground = new SolidColorBrush(selected ? Microsoft.UI.Colors.White : palette.Dim);
+        _navLabels[index].Foreground = new SolidColorBrush(selected ? palette.PrimaryForeground : palette.Dim);
         _navLabels[index].FontWeight = selected
             ? Microsoft.UI.Text.FontWeights.SemiBold
             : Microsoft.UI.Text.FontWeights.Normal;
@@ -224,7 +228,7 @@ public sealed partial class MainWindow : Window
         _navItems[index].BorderBrush = new SolidColorBrush(
             selected
                 ? palette.SidebarSelected
-                : hovering ? palette.Dim : palette.Hairline);
+                : hovering ? palette.Dim : Microsoft.UI.Colors.Transparent);
     }
 
     /// <summary>供页面内按钮切换导航（如仪表盘的「配置设置」）。</summary>
@@ -447,14 +451,14 @@ public sealed partial class MainWindow : Window
             row.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 13,
+                FontSize = 12,
                 Foreground = new SolidColorBrush(palette.Dim),
                 VerticalAlignment = VerticalAlignment.Top,
             });
             var valueText = new TextBlock
             {
                 Text = value,
-                FontSize = 15,
+                FontSize = 12,
                 Foreground = new SolidColorBrush(valueColor),
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = selectable,
@@ -491,7 +495,7 @@ public sealed partial class MainWindow : Window
         var editButton = new Button
         {
             Content = "编辑",
-            FontSize = 13,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = new SolidColorBrush(palette.Primary),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -542,7 +546,7 @@ public sealed partial class MainWindow : Window
         var closeButton = new Button
         {
             Content = "关闭",
-            FontSize = 13,
+            FontSize = 12,
             MinHeight = 32,
             Padding = new Thickness(14, 0, 14, 0),
             CornerRadius = new CornerRadius(8),
@@ -564,7 +568,7 @@ public sealed partial class MainWindow : Window
         content.Children.Add(new TextBlock
         {
             Text = "客户端从该服务器获取交易品种、交易策略与交易信号。",
-            FontSize = 13,
+            FontSize = 12,
             Foreground = new SolidColorBrush(palette.Dim),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 10, 0, 0),
@@ -605,7 +609,7 @@ public sealed partial class MainWindow : Window
         var serverBox = new TextBox
         {
             Text = _state.Config.ServerUrl,
-            FontSize = 15,
+            FontSize = 12,
             PlaceholderText = "https://itrader.redboil.us.ci",
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -638,7 +642,7 @@ public sealed partial class MainWindow : Window
         // 测试结果就地显示在地址下方：ContentDialog 打开期间不能再叠一个 ContentDialog
         var testResult = new TextBlock
         {
-            FontSize = 13,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Visibility = Visibility.Collapsed,
             Margin = new Thickness(0, 6, 0, 0),
@@ -682,7 +686,7 @@ public sealed partial class MainWindow : Window
         content.Children.Add(new TextBlock
         {
             Text = "这是 iTrader 智能交易服务器的地址，需与服务器部署地址一致。输入完成（回车或点到别处）即时保存生效。",
-            FontSize = 13,
+            FontSize = 12,
             Foreground = new SolidColorBrush(palette.Dim),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 0),
@@ -736,7 +740,7 @@ public sealed partial class MainWindow : Window
             || (_state?.StartChecking == true && _state.StartProgressPct >= 100);
         if (isOn)
         {
-            AutoTradeHelpIcon.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+            AutoTradeHelpIcon.Foreground = new SolidColorBrush(palette.PrimaryForeground);
             AutoTradeHelpRing.BorderBrush = new SolidColorBrush(
                 _autoTradeHelpHovering ? Windows.UI.Color.FromArgb(204, 255, 255, 255) : Windows.UI.Color.FromArgb(115, 255, 255, 255));
             AutoTradeHelpRing.Background = new SolidColorBrush(
@@ -1019,7 +1023,7 @@ public sealed partial class MainWindow : Window
         {
             var palette = ThemeTokens.For(IsDark);
             AutoTradeToggle.Foreground = new SolidColorBrush(
-                _state.StartProgressPct >= 100 ? Microsoft.UI.Colors.White : palette.Ink);
+                _state.StartProgressPct >= 100 ? palette.PrimaryForeground : palette.Ink);
         }
         else
         {
@@ -1107,8 +1111,10 @@ public sealed partial class MainWindow : Window
     {
         var palette = ThemeTokens.For(IsDark);
         RootGrid.RequestedTheme = IsDark ? ElementTheme.Dark : ElementTheme.Light;
-        RootGrid.Background = new SolidColorBrush(palette.Canvas);
-        TopBar.Background = new SolidColorBrush(palette.Chrome);
+        // HUD 骨架层：半透明叠在 Acrylic 毛玻璃上，浓度对齐 mac HUDTheme
+        // （background 0.30/0.66、titleBar 0.55/0.40、topBar 0.52/0.62）
+        RootGrid.Background = new SolidColorBrush(WithAlpha(palette.Canvas, IsDark ? 168 : 77));
+        TopBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, IsDark ? 102 : 140));
         TopBar.BorderBrush = new SolidColorBrush(palette.Hairline);
         ServerPill.BorderBrush = new SolidColorBrush(palette.Hairline);
         ServerPill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -1132,13 +1138,17 @@ public sealed partial class MainWindow : Window
         RefreshVersionPill();
 
         // 侧栏底色与分割线，导航项配色随之重算（选中/未选中/悬停都依主题取色）
-        Sidebar.Background = new SolidColorBrush(palette.Canvas);
+        Sidebar.Background = new SolidColorBrush(WithAlpha(palette.TopBar, IsDark ? 158 : 133));
         Sidebar.BorderBrush = new SolidColorBrush(palette.Hairline);
         foreach (var (tag, _) in _navRoutes)
         {
             ApplyNavItemState(tag);
         }
     }
+
+    /// <summary>给不透明语义色加 HUD 骨架层浓度</summary>
+    private static Windows.UI.Color WithAlpha(Windows.UI.Color color, byte alpha) =>
+        Windows.UI.Color.FromArgb(alpha, color.R, color.G, color.B);
 }
 
 /// <summary>页面导航参数：状态、路由标签、宿主窗口（供主题与唤窗）。</summary>

@@ -64,7 +64,7 @@ public sealed partial class AccountCard : UserControl
                  })
         {
             label.Foreground = new SolidColorBrush(palette.Dim);
-            label.FontSize = 13;
+            label.FontSize = 12;
         }
         SymbolHint.Foreground = new SolidColorBrush(palette.Dim);
         StrategyHint.Foreground = new SolidColorBrush(palette.Dim);
@@ -76,7 +76,7 @@ public sealed partial class AccountCard : UserControl
             if (row.Children.FirstOrDefault() is TextBlock prefix)
             {
                 prefix.Foreground = new SolidColorBrush(palette.Dim);
-                prefix.FontSize = 13;
+                prefix.FontSize = 12;
             }
             foreach (var radio in row.Children.OfType<RadioButton>())
             {
@@ -120,7 +120,7 @@ public sealed partial class AccountCard : UserControl
             row.Children.Add(new TextBlock
             {
                 Text = $"{group}:",
-                FontSize = 13,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
             });
             foreach (var name in brokers)
@@ -179,7 +179,7 @@ public sealed partial class AccountCard : UserControl
                 Style = WrapPanel.CapsuleStyle(),
                 Background = new SolidColorBrush(isOn ? palette.Primary : Microsoft.UI.Colors.Transparent),
                 BorderBrush = new SolidColorBrush(isOn ? palette.Primary : palette.Hairline),
-                Foreground = new SolidColorBrush(isOn ? Microsoft.UI.Colors.White : palette.Ink),
+                Foreground = new SolidColorBrush(isOn ? palette.PrimaryForeground : palette.Ink),
             };
             // 实盘品种为多选一单选语义：再次点击不会取消，只能换选
             button.Click += (_, _) =>
@@ -244,7 +244,7 @@ public sealed partial class AccountCard : UserControl
                 Style = WrapPanel.CapsuleStyle(),
                 Background = new SolidColorBrush(isOn ? palette.Primary : Microsoft.UI.Colors.Transparent),
                 BorderBrush = new SolidColorBrush(isOn ? palette.Primary : palette.Hairline),
-                Foreground = new SolidColorBrush(isOn ? Microsoft.UI.Colors.White : palette.Ink),
+                Foreground = new SolidColorBrush(isOn ? palette.PrimaryForeground : palette.Ink),
             };
             ToolTipService.SetToolTip(button, strategy.Description.Length == 0 ? null : strategy.Description);
             // 与品种一致：单选语义，点击只换选，不取消

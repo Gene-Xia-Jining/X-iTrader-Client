@@ -4,21 +4,29 @@ using Windows.UI;
 namespace XTrader.Shell.Theme;
 
 /// <summary>
-/// 设计令牌（对应 mac 壳的 Theme.swift / Qt 的 theme.py：Apple 风格明暗两套）。
+/// 设计令牌（对应 mac 壳的 Theme.swift：照搬 X-iTrader-Server 的 HUD 明暗两套）。
 ///
+/// 浅色=暖羊皮卷、深色=蓝灰石板；主色刻意取中性色（浅近黑 / 深浅灰）。
 /// 这里是 C# 侧的单一来源：视图通过 <see cref="Palette"/> 按当前深浅色取色。
 /// 值与 Swift 侧逐项对齐，保证两端观感一致。
 /// </summary>
 public sealed class Palette
 {
     public required Color Canvas { get; init; }
+    /// <summary>标题行底（mac TitleBarRow 的 titleBar 档，比侧栏暗一档）</summary>
+    public required Color TitleBar { get; init; }
+    /// <summary>区块容器底（mac Theme.swift 的 chrome=topBar 档）</summary>
     public required Color Chrome { get; init; }
+    /// <summary>侧栏底（mac SidebarView 的 topBar 档）</summary>
+    public required Color TopBar { get; init; }
     public required Color Card { get; init; }
     public required Color Hairline { get; init; }
     public required Color Divider { get; init; }
     public required Color Ink { get; init; }
     public required Color Dim { get; init; }
     public required Color Primary { get; init; }
+    /// <summary>主色实底上的文字</summary>
+    public required Color PrimaryForeground { get; init; }
     public required Color PrimaryHover { get; init; }
     public required Color Danger { get; init; }
     public required Color Success { get; init; }
@@ -43,49 +51,55 @@ internal static class ThemeTokens
 
     private static readonly Palette Light = new()
     {
-        Canvas = Hex(0xF5F5F7),
-        Chrome = Hex(0xFFFFFF),
-        Card = Hex(0xFFFFFF),
-        Hairline = Hex(0xE0E0E0),
-        Divider = Hex(0xF0F0F0),
-        Ink = Hex(0x1D1D1F),
-        Dim = Hex(0x7A7A7A),
-        Primary = Hex(0x0066CC),
-        PrimaryHover = Hex(0x0071E3),
-        Danger = Hex(0xE3342F),
-        Success = Hex(0x34C759),
-        SuccessHover = Hex(0x30D158),
-        InputBg = Hex(0xFFFFFF),
-        SidebarHover = Hex(0xF0F0F0),
-        SidebarSelected = Hex(0x0066CC),
-        LogBg = Hex(0xFAFAFC),
-        Soft = Hex(0xFAFAFC),
-        Warning = Hex(0xB8780A),
+        Canvas = Hex(0xF7F2E4),
+        TitleBar = Hex(0xD4CAB3),
+        Chrome = Hex(0xE0D8C3),
+        TopBar = Hex(0xE0D8C3),
+        Card = Hex(0xFBF8EF),
+        Hairline = Hex(0xD8D0BE),
+        Divider = Hex(0xD8D0BE),
+        Ink = Hex(0x171512),
+        Dim = Hex(0x6E6860),
+        Primary = Hex(0x242019),
+        PrimaryForeground = Hex(0xF4F1EB),
+        PrimaryHover = Hex(0x39352D),
+        Danger = Hex(0xDB2624),
+        Success = Hex(0x218C54),
+        SuccessHover = Hex(0x369662),
+        InputBg = Hex(0xFBF8EF),
+        SidebarHover = Hex(0xECE5D3),
+        SidebarSelected = Hex(0x242019),
+        LogBg = Hex(0xECE5D3),
+        Soft = Hex(0xECE5D3),
+        Warning = Hex(0xE59E0A),
     };
 
     private static readonly Palette Dark = new()
     {
-        Canvas = Hex(0x272729),
-        Chrome = Hex(0x252527),
-        Card = Hex(0x272729),
-        Hairline = Hex(0x3A3A3C),
-        Divider = Hex(0x3A3A3C),
-        Ink = Microsoft.UI.Colors.White,
-        Dim = Hex(0x86868B),
-        Primary = Hex(0x2997FF),
-        PrimaryHover = Hex(0x4AA3FF),
-        Danger = Hex(0xFF453A),
-        Success = Hex(0x30D158),
-        SuccessHover = Hex(0x46DD6A),
-        InputBg = Hex(0x2A2A2C),
-        SidebarHover = Hex(0x303032),
-        SidebarSelected = Hex(0x2997FF),
-        LogBg = Hex(0x252527),
-        Soft = Hex(0x2A2A2C),
-        Warning = Hex(0xFFD60A),
+        Canvas = Hex(0x474D59),
+        TitleBar = Hex(0x1A1E25),
+        Chrome = Hex(0x2E333E),
+        TopBar = Hex(0x2E333E),
+        Card = Hex(0x505662),
+        Hairline = Color.FromArgb(26, 255, 255, 255),
+        Divider = Color.FromArgb(26, 255, 255, 255),
+        Ink = Hex(0xD8DADE),
+        Dim = Hex(0xA4A8AC),
+        Primary = Hex(0xDEE2E8),
+        PrimaryForeground = Hex(0x1E2126),
+        PrimaryHover = Hex(0xCFD3DA),
+        Danger = Hex(0xE16F6F),
+        Success = Hex(0x4AC975),
+        SuccessHover = Hex(0x4ABD72),
+        InputBg = Hex(0x505662),
+        SidebarHover = Hex(0x3C424E),
+        SidebarSelected = Hex(0xDEE2E8),
+        LogBg = Hex(0x3C424E),
+        Soft = Hex(0x3C424E),
+        Warning = Hex(0xFACC4A),
     };
 
-    /// <summary>固定语义色（不随主题）</summary>
+    /// <summary>固定语义色（不随主题；红涨绿跌）</summary>
     internal static Color StatusGreen { get; } = Hex(0x2ECC71);
     internal static Color StatusRed { get; } = Hex(0xE74C3C);
     internal static Color Link { get; } = Hex(0x007AFF);
