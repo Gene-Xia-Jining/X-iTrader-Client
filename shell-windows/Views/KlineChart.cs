@@ -14,7 +14,7 @@ namespace XTrader.Shell.Views;
 /// 行情 K 线图（固定深色底，不随主题切换）：顶部信息行 + 蜡烛主图 + 成交量副图 +
 /// 底部时间轴 + 右上角缩放控件，外观按设计稿逐像素复刻。
 ///
-/// 客户端只画 K 线原始数据与本账户成交标记（开仓价虚线 / 平仓盈亏点），
+/// 客户端只画 K 线原始数据与本账户成交标记（开仓价虚线 / 开平交易连线），
 /// 不做任何策略指标计算。数据与订阅状态来自 <see cref="AppState"/>，数据到达后调
 /// <see cref="Redraw"/>；绘制元素每次清空重建（约千级 Shape，事件节流 ~1 秒一次，可承受）。
 /// </summary>
@@ -387,48 +387,8 @@ internal sealed class KlineChart : Grid
             });
         }
 
-        // ---- 成交点标记：平仓画圆圈并标盈亏；开仓由开仓价虚线指示，不画箭头 ----
-        foreach (var mark in marks)
-        {
-            int? markIndex = null;
-            for (var i = 0; i < visible.Count; i++)
-            {
-                var start = visible[i].Datetime;
-                var end = i + 1 < visible.Count ? visible[i + 1].Datetime : start + duration.Seconds * 1000L;
-                if (mark.TimeMs >= start && mark.TimeMs < end)
-                {
-                    markIndex = i;
-                    break;
-                }
-            }
-            if (markIndex is not { } idx)
-            {
-                continue;
-            }
-            var x = X(idx);
-            var color = new SolidColorBrush(mark.IsLong ? UpColor : DownColor);
-            var y = PriceY(mark.Price);
-            _plot.Children.Add(new Ellipse
-            {
-                Width = 7,
-                Height = 7,
-                Stroke = color,
-                StrokeThickness = 1.5,
-                RenderTransform = new TranslateTransform { X = x - 3.5, Y = y - 3.5 },
-            });
-            if (mark.Profit is { } profit)
-            {
-                _plot.Children.Add(new TextBlock
-                {
-                    Text = ChartTool.FormatProfit(profit),
-                    FontSize = 9,
-                    Foreground = new SolidColorBrush(profit >= 0 ? UpColor : DownColor),
-                    RenderTransform = new TranslateTransform { X = x - 20, Y = y + 8 },
-                });
-            }
-        }
-
         // ---- 明细表跳转焦点：顶部时间标签 + 一条虚线延伸到该根最高点上方 ----
+        // 成交点标记不再绘制（圆圈/盈亏/箭头都去掉，与 server 回测图一致，只留开→平连线与开仓价虚线）
         if (_focusTimeMs is { } focusMs && bars.Count > 0)
         {
             var idx = ChartTool.GlobalBarIndex(bars, focusMs);
@@ -460,7 +420,7 @@ internal sealed class KlineChart : Grid
                 });
                 var guideTop = tagY + tagHeight + 2;
                 var guideBottom = visible[idx - start].High is { } h
-                    ? Math.Max(guideTop + 4, PriceY(h) - 6)
+                    ? Math.Max(guideTop + 4, PriceY(h) - 18)
                     : guideTop + 20;
                 _plot.Children.Add(new Line
                 {

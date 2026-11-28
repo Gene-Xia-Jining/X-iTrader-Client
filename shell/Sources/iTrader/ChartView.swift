@@ -513,26 +513,6 @@ struct MarketChartView: View {
                 )
             }
 
-            // 成交点标记：平仓为小圆圈并标盈亏；开仓不画箭头，位置由开仓价虚线指示
-            for mark in tradeMarks {
-                guard let idx = index(ofTimeMs: mark.timeMs, in: visible) else { continue }
-                let x = xIndex(idx)
-                let color = mark.isLong ? ChartPalette.up : ChartPalette.down
-                let y = yPrice(mark.price)
-                var circle = Path()
-                circle.addEllipse(in: CGRect(x: x - 3.5, y: y - 3.5, width: 7, height: 7))
-                ctx.stroke(circle, with: .color(color), lineWidth: 1.5)
-                if let profit = mark.profit {
-                    ctx.draw(
-                        Text(ChartTool.formatProfit(profit))
-                            .font(.system(size: 9).monospacedDigit())
-                            .foregroundColor(profit >= 0 ? ChartPalette.up : ChartPalette.down),
-                        at: CGPoint(x: x, y: y + 12),
-                        anchor: .center
-                    )
-                }
-            }
-
             // 明细表跳转焦点：顶部时间标签 + 一条虚线延伸到该根最高点上方，
             // 指示目标蜡烛但不压住 K 线本体与成交量区（与 server 回测图一致）
             if let focusTime = focusTimeMs,
@@ -554,7 +534,7 @@ struct MarketChartView: View {
                 )
                 let guideTop = tagRect.maxY + 2
                 let guideBottom = visible[focusIdx - start].high
-                    .map { max(guideTop + 4, yPrice($0) - 6) } ?? guideTop + 20
+                    .map { max(guideTop + 4, yPrice($0) - 18) } ?? guideTop + 20
                 var guide = Path()
                 guide.move(to: CGPoint(x: fx, y: guideTop))
                 guide.addLine(to: CGPoint(x: fx, y: guideBottom))
