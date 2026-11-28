@@ -578,7 +578,8 @@ final class AppState: ObservableObject {
                 var merged: [Int64: KlineBar] = [:]
                 for bar in klineBars { merged[bar.datetime] = bar }
                 for bar in bars { merged[bar.datetime] = bar }
-                klineBars = merged.values.sorted { $0.datetime < $1.datetime }.suffix(300).map { $0 }
+                // 滚动窗口上限与后端 KLINE_COUNT（4000）一致：保证跳转能回看成交历史区间
+                klineBars = merged.values.sorted { $0.datetime < $1.datetime }.suffix(4000).map { $0 }
             }
             klineError = ""
         case "trading_records_updated":

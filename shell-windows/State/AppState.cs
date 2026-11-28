@@ -901,13 +901,13 @@ public sealed class AppState : INotifyPropertyChanged
                     }
                     else
                     {
-                        // 增量只带尾部两根：按 datetime 去重合并，保留最新 300 根
+                        // 增量只带尾部两根：按 datetime 去重合并；窗口上限与后端 KLINE_COUNT（4000）一致
                         var merged = KlineBars.ToDictionary(b => b.Datetime);
                         foreach (var bar in bars)
                         {
                             merged[bar.Datetime] = bar;
                         }
-                        KlineBars = merged.Values.OrderBy(b => b.Datetime).TakeLast(300).ToList();
+                        KlineBars = merged.Values.OrderBy(b => b.Datetime).TakeLast(4000).ToList();
                     }
                     KlineError = "";
                     KlinesUpdated?.Invoke();

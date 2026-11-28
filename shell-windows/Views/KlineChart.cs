@@ -32,7 +32,6 @@ internal sealed class KlineChart : Grid
     private const double VolumeHeight = 96;
     private const double TimeAxisHeight = 22;
     private const double LeftInset = 8;
-    private const int MaxBars = 300;
 
     private const double DefaultCandleWidth = 8;
     private const double MinCandleWidth = 3;
