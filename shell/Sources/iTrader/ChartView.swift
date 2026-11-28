@@ -175,7 +175,6 @@ struct MarketChartView: View {
 
     // 布局常量（照设计稿比例）
     private let axisWidth: CGFloat = 58       // 右侧价格/成交量标注区
-    private let volumeHeight: CGFloat = 96    // 成交量副图高
     private let timeAxisHeight: CGFloat = 22  // 底部时间轴
     private let leftInset: CGFloat = 8        // 蜡烛区左缘留白
 
@@ -391,6 +390,8 @@ struct MarketChartView: View {
         Canvas { ctx, canvasSize in
             let width = canvasSize.width
             let height = canvasSize.height
+            // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
+            let volumeHeight = (height - timeAxisHeight) * 0.24
             let priceAreaBottom = height - volumeHeight - timeAxisHeight
             let plotWidth = width - axisWidth
 
@@ -409,6 +410,9 @@ struct MarketChartView: View {
                 if let h = bar.high { priceHigh = max(priceHigh, CGFloat(h)) }
                 if let l = bar.low { priceLow = min(priceLow, CGFloat(l)) }
             }
+            // 价格轴标注取可见 K 线本身的裸高低（不含开仓价与连线端点，与 server 回测图一致）
+            let candleHigh = priceHigh
+            let candleLow = priceLow
             if let openPrice = lastOpenPrice {
                 priceHigh = max(priceHigh, CGFloat(openPrice))
                 priceLow = min(priceLow, CGFloat(openPrice))
@@ -443,8 +447,8 @@ struct MarketChartView: View {
 
             var gridPath = Path()
 
-            // 价格网格与右轴标注（上下两档，对应可见区最高/最低价）
-            for value in [priceHigh, priceLow] {
+            // 价格网格与右轴标注（上下两档，对应可见区 K 线本身的最高/最低价）
+            for value in [candleHigh, candleLow] {
                 let y = yPrice(Double(value))
                 gridPath.move(to: CGPoint(x: 0, y: y))
                 gridPath.addLine(to: CGPoint(x: plotWidth, y: y))
@@ -825,10 +829,10 @@ struct TradeDetailTable: View {
     // 单击选中的行（跳图反馈；跳转状态由图表侧持有）
     @State private var selectedId: String?
 
-    // 列宽（总宽超出右栏时横向滚动，与设计稿一致）
+    // 列宽（总宽超出右栏时横向滚动，与设计稿一致）；时间列须完整放下毫秒级成交时间
     private let columns: [(title: String, width: CGFloat)] = [
-        ("合约", 92), ("类型", 56), ("时间", 150), ("价格", 64),
-        ("盈亏", 64), ("盈亏%", 64), ("手续费", 60), ("余额", 64), ("备注", 56),
+        ("合约", 92), ("类型", 56), ("时间", 200), ("价格", 64),
+        ("盈亏", 64), ("盈亏%", 64), ("手续费", 60), ("余额", 64),
     ]
 
     var body: some View {
@@ -935,7 +939,6 @@ struct TradeDetailTable: View {
                      width: width(of: "手续费"), color: ChartPalette.dimText)
             textCell(row.balance.map { String(format: "%.0f", $0) } ?? "",
                      width: width(of: "余额"))
-            textCell("", width: width(of: "备注"))
         }
         .padding(.horizontal, 12)
         .frame(height: 34)

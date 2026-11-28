@@ -29,7 +29,6 @@ internal sealed class KlineChart : Grid
 
     // 与设计稿一致的比例
     private const double AxisWidth = 58;
-    private const double VolumeHeight = 96;
     private const double TimeAxisHeight = 22;
     private const double LeftInset = 8;
 
@@ -246,7 +245,9 @@ internal sealed class KlineChart : Grid
         }
 
         var plotWidth = _plotWidth - AxisWidth;
-        var priceAreaBottom = _plotHeight - VolumeHeight - TimeAxisHeight;
+        // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
+        var volumeHeight = (_plotHeight - TimeAxisHeight) * 0.24;
+        var priceAreaBottom = _plotHeight - volumeHeight - TimeAxisHeight;
         if (plotWidth <= 0 || priceAreaBottom <= 40)
         {
             return;
@@ -268,6 +269,8 @@ internal sealed class KlineChart : Grid
             if (bar.High is { } h) priceHigh = Math.Max(priceHigh, h);
             if (bar.Low is { } l) priceLow = Math.Min(priceLow, l);
         }
+        // 价格轴标注取可见 K 线本身的裸高低（不含开仓价与连线端点，与 server 回测图一致）
+        double candleHigh = priceHigh, candleLow = priceLow;
         if (lastOpen is not null)
         {
             priceHigh = Math.Max(priceHigh, lastOpen.Price);
@@ -293,8 +296,8 @@ internal sealed class KlineChart : Grid
         double PriceY(double p) => 6 + (priceHigh - p) / (priceHigh - priceLow) * (priceAreaBottom - 12);
         double X(int i) => LeftInset + i * _candleWidth + _candleWidth / 2;
 
-        // ---- 价格网格与右轴两档标注（可见区最高/最低价）----
-        foreach (var value in new[] { priceHigh, priceLow })
+        // ---- 价格网格与右轴两档标注（可见区 K 线本身的最高/最低价）----
+        foreach (var value in new[] { candleHigh, candleLow })
         {
             var y = PriceY(value);
             _plot.Children.Add(new Line { X1 = 0, Y1 = y, X2 = plotWidth, Y2 = y, Stroke = new SolidColorBrush(FromHex("#12FFFFFF")), StrokeThickness = 1 });

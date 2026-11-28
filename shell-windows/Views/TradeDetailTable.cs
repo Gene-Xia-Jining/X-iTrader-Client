@@ -8,18 +8,18 @@ namespace XTrader.Shell.Views;
 
 /// <summary>
 /// 逐笔交易明细表（行情区右侧栏，外观按设计稿复刻）：合约/类型/时间/价格/盈亏/
-/// 盈亏%/手续费/余额/备注 九列，窄栏放不下时横向滚动。数据装配见
+/// 盈亏%/手续费/余额 八列，窄栏放不下时横向滚动。数据装配见
 /// <see cref="TradeDetailBuilder.Build"/>，行元素每次清空重建。
 /// </summary>
 internal sealed class TradeDetailTable : Grid
 {
     private const double RowHeight = 34;
 
-    // 列宽（总宽超出右栏时横向滚动，与设计稿一致）
+    // 列宽（总宽超出右栏时横向滚动，与设计稿一致）；时间列须完整放下毫秒级成交时间
     private static readonly (string Title, double Width)[] Columns =
     [
-        ("合约", 92), ("类型", 56), ("时间", 150), ("价格", 64),
-        ("盈亏", 64), ("盈亏%", 64), ("手续费", 60), ("余额", 64), ("备注", 56),
+        ("合约", 92), ("类型", 56), ("时间", 200), ("价格", 64),
+        ("盈亏", 64), ("盈亏%", 64), ("手续费", 60), ("余额", 64),
     ];
 
     private readonly TextBlock _title = new()
@@ -124,7 +124,6 @@ internal sealed class TradeDetailTable : Grid
                 row.ProfitPercent is { } q ? (q >= 0 ? up : down) : info);
             AddCell(grid, 6, row.Trade.Commission is { } c ? $"{c:0}" : "0", dim);
             AddCell(grid, 7, row.Balance is { } b ? $"{b:0}" : "", info);
-            AddCell(grid, 8, "", info);
 
             _body.Children.Add(grid);
         }
