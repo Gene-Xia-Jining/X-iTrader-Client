@@ -111,8 +111,8 @@ public sealed partial class MainWindow : Window
         // （此时后端已由 updater 重启，旧壳的连接早已断开）
         _state.ExitRequested += ExitShellSilently;
 
-        // 初始页面：第一个导航项
-        NavigateTo(_routes[0].Tag);
+        // 初始页面：恢复上次打开的页面（存档无效或为隐藏路由时回退仪表盘）
+        NavigateTo(LastRouteTag());
 
         // 系统托盘：左键唤窗，右键菜单
         _tray = new TrayIcon(
@@ -151,8 +151,8 @@ public sealed partial class MainWindow : Window
     ///
     /// 不用 NavigationView：它的面板宽度是固定值（OpenPaneLength），且选中态由
     /// 主题资源控制、是系统灰底。这里用 Button + 纯边框模板手写（见 App.xaml 的
-    /// SidebarNavItemStyle），横向排在顶栏中列、互斥选中，选中态用
-    /// Palette.SidebarSelected（主题蓝）。保留 Button 是为了键盘焦点与激活。
+    /// SidebarNavItemStyle），横向排在顶栏中列、互斥选中；选中态与悬停同一套
+    /// 淡底，选中以半粗字重区分。保留 Button 是为了键盘焦点与激活。
     /// </summary>
     private void BuildNav()
     {
@@ -201,8 +201,8 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// 按当前路由与悬停状态刷新导航项配色。
     ///
-    /// 外观对齐 mac 壳的 SidebarNavButton（server 风格）：选中为实心中性主色 + 主色底文字半粗、
-    /// 描边同色；未选中为透明底，悬停时浮现 pearl 底与描边。
+    /// 外观对齐 mac 壳的 NavPill：选中与悬停同一套淡底（SidebarHover 底 + Dim 描边），
+    /// 选中以半粗字重区分；未选中为透明底。
     /// </summary>
     private void ApplyNavItemState(string tag)
     {
@@ -215,22 +215,29 @@ public sealed partial class MainWindow : Window
         var palette = ThemeTokens.For(IsDark);
         var selected = tag == _currentTag;
         var hovering = _hoveredTags.Contains(tag);
-        _navLabels[index].Foreground = new SolidColorBrush(selected ? palette.PrimaryForeground : palette.Dim);
+        _navLabels[index].Foreground = new SolidColorBrush(palette.Dim);
         _navLabels[index].FontWeight = selected
             ? Microsoft.UI.Text.FontWeights.SemiBold
             : Microsoft.UI.Text.FontWeights.Normal;
         _navItems[index].Background = new SolidColorBrush(
-            selected
-                ? palette.SidebarSelected
-                : hovering ? palette.SidebarHover : Microsoft.UI.Colors.Transparent);
+            selected || hovering
+                ? palette.SidebarHover
+                : Microsoft.UI.Colors.Transparent);
         _navItems[index].BorderBrush = new SolidColorBrush(
-            selected
-                ? palette.SidebarSelected
-                : hovering ? palette.Dim : Microsoft.UI.Colors.Transparent);
+            selected || hovering
+                ? palette.Dim
+                : Microsoft.UI.Colors.Transparent);
     }
 
     /// <summary>供页面内按钮切换导航（如仪表盘的「配置设置」）。</summary>
     public void NavigateToTag(string tag) => NavigateTo(tag);
+
+    /// <summary>持久化键：上次打开的页面，重启后恢复（与 mac 壳同键名）</summary>
+    private const string LastRouteKey = "ui_last_route";
+
+    /// <summary>读上次打开的页面；存档缺失、无效或为隐藏路由时回退仪表盘</summary>
+    private static string LastRouteTag() =>
+        Array.Find(_navRoutes, r => r.Tag == ShellPrefs.Get(LastRouteKey)).Tag ?? "dashboard";
 
     private void NavigateTo(string tag)
     {
@@ -253,6 +260,8 @@ public sealed partial class MainWindow : Window
         }
 
         _currentTag = tag;
+        // 记住打开的页面，重启后恢复
+        ShellPrefs.Set(LastRouteKey, tag);
         foreach (var (routeTag, _) in _navRoutes)
         {
             ApplyNavItemState(routeTag);

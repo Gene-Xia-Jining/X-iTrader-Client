@@ -284,6 +284,17 @@ struct RootView: View {
     @EnvironmentObject var appState: AppState
     @State private var selection: AppRoute = .dashboard
     private static let themePrefKey = "theme_is_dark"
+    /// 上次打开的页面：重启后恢复，不再每次都落回仪表盘
+    private static let lastRouteKey = "ui_last_route"
+
+    init() {
+        // 恢复上次页面；存档缺失、无效或为隐藏路由（token）时保持默认仪表盘
+        if let saved = UserDefaults.standard.string(forKey: Self.lastRouteKey),
+           let route = AppRoute(rawValue: saved),
+           AppRoute.visibleCases.contains(route) {
+            _selection = State(initialValue: route)
+        }
+    }
 
     private static var systemIsDark: Bool {
         NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -388,6 +399,7 @@ struct RootView: View {
     /// 切到模拟/实盘页时自动拉取品种（对应 Qt _switch_page 的 on_fetch_symbols）
     private func switchRoute(_ route: AppRoute) {
         selection = route
+        UserDefaults.standard.set(route.rawValue, forKey: Self.lastRouteKey)
         if route == .sim || route == .live {
             appState.fetchSymbols()
             appState.fetchStrategies()
@@ -711,8 +723,8 @@ struct TopBar: View {
 }
 
 // MARK: - 顶栏导航药丸（原侧栏按钮移入顶栏中区：胶囊形态，互斥选中）
-/// 选中为实心中性主色 + primaryForeground 半粗，未选中为透明底，
-/// 悬停时浮现淡底——与顶栏其他药丸同一视觉语言。
+/// 选中与悬停同一套淡底，选中以半粗字重区分；未选中为透明底，
+/// 与顶栏其他药丸同一视觉语言。
 private struct NavPill: View {
     let title: String
     let isSelected: Bool
@@ -725,7 +737,7 @@ private struct NavPill: View {
         Button(action: action) {
             Text(title)
                 .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
-                .foregroundColor(isSelected ? AppTheme.primaryForeground(scheme) : HUDTheme.mutedForeground(scheme == .dark))
+                .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 13)
@@ -741,9 +753,7 @@ private struct NavPill: View {
 
     @ViewBuilder
     private var background: some View {
-        if isSelected {
-            Capsule().fill(AppTheme.primary(scheme))
-        } else if hovering {
+        if isSelected || hovering {
             Capsule().fill(HUDTheme.foreground(scheme == .dark).opacity(0.06))
         }
     }
