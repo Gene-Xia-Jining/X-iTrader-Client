@@ -130,8 +130,7 @@ struct VerifiedTqCredentials: Equatable {
 }
 
 /// token 申请记录（服务器 /api/tokens/requests 返回项）
-struct TokenRecord: Identifiable, Equatable {
-    let id: String
+struct TokenRecord: Identifiable, Equatable {    let id: String
     let description: String
     let status: String
     let createdAt: Date?
@@ -164,6 +163,62 @@ struct TokenRecord: Identifiable, Equatable {
             useCount: (dict["use_count"] as? NSNumber)?.intValue ?? 0,
             claimable: dict["claimable"] as? Bool ?? false
         )
+    }
+}
+
+/// K 线单根数据（后端 klines RPC 的 bars 契约；datetime 为毫秒时间戳）
+struct KlineBar: Equatable {
+    let datetime: Int64
+    let open: Double?
+    let high: Double?
+    let low: Double?
+    let close: Double?
+    let volume: Double?
+
+    static func from(_ dict: [String: Any]) -> KlineBar? {
+        guard let dt = dict["datetime"] as? NSNumber else { return nil }
+        return KlineBar(
+            datetime: dt.int64Value,
+            open: (dict["open"] as? NSNumber)?.doubleValue,
+            high: (dict["high"] as? NSNumber)?.doubleValue,
+            low: (dict["low"] as? NSNumber)?.doubleValue,
+            close: (dict["close"] as? NSNumber)?.doubleValue,
+            volume: (dict["volume"] as? NSNumber)?.doubleValue
+        )
+    }
+}
+
+/// 行情区订阅默认值与持久化回读（品种默认上证50股指期货主连，周期默认 15 分钟）
+enum KlineBarDefaults {
+    static let defaultSymbol = "KQ.m@CFFEX.IH"
+    static let defaultDuration = KlineDuration.m15.rawValue
+
+    static var symbol: String {
+        UserDefaults.standard.string(forKey: "kline.symbol") ?? defaultSymbol
+    }
+    static var duration: String {
+        UserDefaults.standard.string(forKey: "kline.duration") ?? defaultDuration
+    }
+}
+
+/// 行情区周期档位（与后端 DURATIONS 一一对应）
+enum KlineDuration: String, CaseIterable, Identifiable {
+    case day = "1d"
+    case hour = "1h"
+    case m30 = "30m"
+    case m15 = "15m"
+    case m5 = "5m"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .day: return "日线"
+        case .hour: return "60分钟线"
+        case .m30: return "30分钟线"
+        case .m15: return "15分钟线"
+        case .m5: return "5分钟线"
+        }
     }
 }
 
@@ -281,6 +336,16 @@ final class AppState: ObservableObject {
     @Published var recordsRevision: Int = 0
     /// 本地内存中各类别账户的交易记录缓存（kind -> [AccountRecords]）
     @Published var cachedRecords: [String: [AccountRecords]] = [:]
+    // K 线行情（模拟页行情区，直连天勤）：订阅状态与最新序列
+    @Published var klineSymbol: String = KlineBarDefaults.symbol {
+        didSet { UserDefaults.standard.set(klineSymbol, forKey: "kline.symbol") }
+    }
+    @Published var klineDuration: String = KlineBarDefaults.duration {
+        didSet { UserDefaults.standard.set(klineDuration, forKey: "kline.duration") }
+    }
+    @Published var klineBars: [KlineBar] = []
+    @Published var klineError = ""
+    @Published var klineLoading = false
 
     private var backend: BackendProcess?
     private var client: RpcClient?
@@ -500,6 +565,21 @@ final class AppState: ObservableObject {
             recordsRevision += 1
         case "trade_failed":
             appendLog(level: "ERROR", message: "交易失败: \(data["symbol"] ?? "?") \(data["error"] ?? "")")
+        case "klines":
+            // K 线推送：只接受与当前订阅一致的迟到事件（切换请求后的旧增量丢弃）
+            let symbol = data["symbol"] as? String ?? ""
+            let duration = data["duration"] as? String ?? ""
+            guard symbol == klineSymbol, duration == klineDuration else { break }
+            let bars = (data["bars"] as? [[String: Any]] ?? []).compactMap(KlineBar.from)
+            if data["full"] as? Bool == true {
+                klineBars = bars
+            } else {
+                var merged: [Int64: KlineBar] = [:]
+                for bar in klineBars { merged[bar.datetime] = bar }
+                for bar in bars { merged[bar.datetime] = bar }
+                klineBars = merged.values.sorted { $0.datetime < $1.datetime }.suffix(300).map { $0 }
+            }
+            klineError = ""
         case "trading_records_updated":
             if let kind = data["kind"] as? String,
                let recordDict = data["record"] as? [String: Any],
@@ -700,6 +780,60 @@ final class AppState: ObservableObject {
             return "\(symbol)｜\(name)"
         }
         return symbol
+    }
+
+    // -------- K 线行情（模拟页行情区，直连天勤） --------
+
+    /// 订阅 K 线：品种 / 周期变化时调用；重复调用同请求等价于重新拉取快照
+    func subscribeKlines() {
+        guard !klineSymbol.isEmpty, connState == .connected else { return }
+        klineLoading = true
+        Task {
+            defer { klineLoading = false }
+            do {
+                let resp = try await call(
+                    method: "klines.subscribe",
+                    params: ["symbol": klineSymbol, "duration": klineDuration]
+                )
+                // 期间请求可能又切换了：只接受与当前请求一致的响应
+                let symbol = resp["symbol"] as? String ?? ""
+                let duration = resp["duration"] as? String ?? ""
+                guard symbol == klineSymbol, duration == klineDuration else { return }
+                klineBars = (resp["bars"] as? [[String: Any]] ?? []).compactMap(KlineBar.from)
+                klineError = resp["error"] as? String ?? ""
+            } catch {
+                klineBars = []
+                klineError = error.localizedDescription
+            }
+        }
+    }
+
+    /// 切换订阅目标（品种 / 周期）；选择持久化，重启后回到上次查看的品种与周期
+    func setKlineRequest(symbol: String? = nil, duration: String? = nil) {
+        if let symbol, !symbol.isEmpty { klineSymbol = symbol }
+        if let duration { klineDuration = duration }
+        subscribeKlines()
+    }
+
+    /// 模拟账户的全部历史成交（行情区右侧「逐笔交易明细」与 K 线标记共用）。
+    /// trade_executed / trading_records_updated 到达时界面触发重取。
+    @Published var simTradeHistory: [TradeRecord] = []
+
+    func fetchSimTradeHistory() {
+        Task {
+            do {
+                let resp = try await call(
+                    method: "trading.records",
+                    params: ["kind": "sim", "date_range": "all"]
+                )
+                let accounts = resp["accounts"] as? [[String: Any]] ?? []
+                let trades = accounts.first.flatMap { $0["trades"] as? [[String: Any]] } ?? []
+                simTradeHistory = trades.compactMap(TradeRecord.from)
+                    .sorted { ($0.tradeTime) < ($1.tradeTime) }
+            } catch {
+                simTradeHistory = []
+            }
+        }
     }
 
     func testTqAuth(account: String, password: String, accountId: String? = nil) async -> String {

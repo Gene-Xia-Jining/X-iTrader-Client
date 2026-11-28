@@ -1,31 +1,27 @@
 import SwiftUI
 
-/// 模拟交易页：7 步引导（快速开始）+ 模拟账户的交易记录，两个 tab 切换。
+/// 模拟交易页：主体是实时行情（K 线 + 逐笔明细），快速开始 / 账户信息 /
+/// 历史成交 / 常见问题四个模块收进弹窗，由页顶入口胶囊打开。
 struct SimulationView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.colorScheme) private var scheme
 
-    /// 三个 tab：「快速开始」是原来的 7 步引导，「账户信息」是资金、持仓与当日委托，「历史成交」是成交记录
-    private enum SimTab: String, CaseIterable {
-        case start
-        case records
-        case trades
+    /// 当前打开的入口弹窗（页顶四颗胶囊对应四类；一次只开一个）
+    private enum SimDialog: String, Identifiable {
+        case start, account, trades, faq
+        var id: String { rawValue }
 
         var title: String {
             switch self {
             case .start: return "快速开始"
-            case .records: return "账户信息"
+            case .account: return "账户信息"
             case .trades: return "历史成交"
+            case .faq: return "常见问题"
             }
         }
     }
 
-    /// tab 选择存在 UserDefaults，重启后回到上次查看的那一栏
-    private static let tabKey = "simulation.tab"
-    @State private var tab: SimTab = SimTab(
-        rawValue: UserDefaults.standard.string(forKey: SimulationView.tabKey) ?? ""
-    ) ?? .start
-    @State private var showTradesHelp = false
+    @State private var dialog: SimDialog?
 
     // 表单
     @State private var phone = ""
@@ -100,30 +96,23 @@ struct SimulationView: View {
     @State private var testHintError = false
     // 弹窗（对应 Qt QMessageBox）
     @State private var alert: ActiveAlert?
-    /// 常见问题展开状态与弹窗都在 FaqCardView 内部，键名保持原样以免丢掉用户已有偏好
-    private static let faqExpandedKey = "simulation.faqExpanded"
 
     var body: some View {
-        PageContainer {
-            tabBar
-
-            if tab == .start {
-                startGuide
-                FaqCardView(items: Self.faqItems, expandedKey: Self.faqExpandedKey)
-            } else if tab == .records {
-                AccountInfoView(
-                    kind: .sim,
-                    mode: .info,
-                    notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
+        VStack(spacing: 12) {
+            entryRow
+            HStack(alignment: .top, spacing: 12) {
+                MarketChartView(appState: appState)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                TradeDetailTable(
+                    trades: appState.simTradeHistory,
+                    balance: appState.cachedRecords["sim"]?.first?.account.balance,
+                    varietyCode: ChartTool.variety(appState.klineSymbol)
                 )
-            } else {
-                AccountInfoView(
-                    kind: .sim,
-                    mode: .trades,
-                    notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
-                )
+                .frame(width: 420)
+                .frame(maxHeight: .infinity)
             }
         }
+        .padding(16)
         .onAppear {
             fillFromAccount()
             fillServerUrl()
@@ -153,41 +142,112 @@ struct SimulationView: View {
         .sheet(isPresented: $showTokenRecords) {
             tokenRecordsDialog
         }
-        // 步骤 6 用自绘弹层而非 sheet：macOS 的 sheet 点空白处不会关闭
+        // 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）
+        .overlay {
+            if let dialog {
+                dialogContainer(for: dialog)
+            }
+        }
+        // 步骤 6 用自绘弹层而非 sheet：macOS 的 sheet 点空白处不会关闭。
+        // 声明在入口弹窗之后：快速开始弹窗里再开品种弹层时它要盖在卡片上面
         .overlay {
             if showSymbolPicker {
                 symbolPickerOverlay
             }
         }
-        .onChange(of: tab) { value in
-            UserDefaults.standard.set(value.rawValue, forKey: Self.tabKey)
-            // 切到账户信息/历史成交时把品种弹层一并收起，避免遮罩留在记录列表上
-            showSymbolPicker = false
+    }
+
+    // ---- 页顶入口胶囊行：打开四类弹窗 ----
+
+    private var entryRow: some View {
+        HStack(spacing: 12) {
+            entryCapsule("快速开始") { self.dialog = .start }
+            entryCapsule("账户信息") { self.dialog = .account }
+            entryCapsule("历史成交") { self.dialog = .trades }
+            entryCapsule("常见问题") { self.dialog = .faq }
+            Spacer()
         }
     }
 
-    // ---- 顶部 tab（等高胶囊，选中态实心，与侧栏选中态同风格）----
+    // ---- 入口弹窗：遮罩 + 卡片（点遮罩空白关闭）----
+    // 用自绘弹层而非 sheet：快速开始弹窗里还要再开品种弹层 / 账号编辑 sheet，
+    // sheet 套 sheet 的呈现冲突在 macOS 上不可靠
 
-    private var tabBar: some View {
-        CapsuleTabBar(
-            tabs: SimTab.allCases,
-            title: \.title,
-            selection: $tab,
-            hasTrailing: { $0 == .trades }
-        ) { item in
-            if item == .trades {
-                AppHelpButton(text: tradesHelpText, isPresented: $showTradesHelp, isOn: tab == .trades)
+    @ViewBuilder
+    private func dialogContainer(for dialog: SimDialog) -> some View {
+        GeometryReader { proxy in
+            ZStack {
+                Button { self.dialog = nil } label: {
+                    Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                dialogCard(for: dialog)
+                    .frame(maxHeight: proxy.size.height * 0.88)
             }
         }
     }
 
-    private let tradesHelpText = """
-    数据包含本地 SQLite 历史沉淀成交记录。
+    @ViewBuilder
+    private func dialogCard(for dialog: SimDialog) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text(dialog.title)
+                    .font(.system(size: 16))
+                    .foregroundColor(AppTheme.ink(scheme))
+                Spacer(minLength: 12)
+                AppButton("关闭", variant: .secondary, size: .inline) { self.dialog = nil }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
 
-    • 本地沉淀：快期账户通常仅保留当日实时成交推送，客户端将每笔成交自动持久化至本地 SQLite 数据库，跨交易日长期留存。
-    • 盈亏计算：自动按先进先出原则匹配开平仓，统计单笔平仓盈亏与累计平仓收益。
-    • 多维追溯：支持今日、30天、一年及全部日期筛选，点击任意成交行可查看合约与订单详细信息。
-    """
+            HairlineDivider()
+
+            switch dialog {
+            case .start:
+                ScrollView {
+                    startGuide
+                        .padding(16)
+                }
+            case .account:
+                AccountInfoView(
+                    kind: .sim,
+                    mode: .info,
+                    notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
+                )
+            case .trades:
+                AccountInfoView(
+                    kind: .sim,
+                    mode: .trades,
+                    notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
+                )
+            case .faq:
+                FaqDialog(items: Self.faqItems)
+            }
+        }
+        .frame(width: dialogWidth(dialog))
+        .background(AppTheme.card(scheme))
+        .cornerRadius(14)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(AppTheme.hairline(scheme), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.18), radius: 24, y: 10)
+        // 卡片整块吃掉点击：点在标题、留白处不穿透到遮罩
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture {}
+    }
+
+    private func dialogWidth(_ dialog: SimDialog) -> CGFloat {
+        switch dialog {
+        case .start: return 780
+        case .account, .trades: return 860
+        case .faq: return 560
+        }
+    }
 
     // MARK: - 快速开始（7 步引导）
 
@@ -1673,5 +1733,77 @@ struct SymbolCapsule: View {
     private var borderColor: Color {
         if isOn { return AppTheme.primary(scheme) }
         return hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme)
+    }
+}
+
+// MARK: - 常见问题弹窗（原展开卡片改为入口弹窗：只列问题，点问题弹答案）
+
+/// 问题列表弹窗：每行只显示问题，点击弹出答案详情（渲染规则与 FaqCardView 一致）
+struct FaqDialog: View {
+    let items: [FaqCardView.Item]
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var active: FaqCardView.Item?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    Button {
+                        active = item
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("\(index + 1). \(item.question)")
+                                .font(AppTheme.bodyFont)
+                                .foregroundColor(AppTheme.ink(scheme))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 12)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(AppTheme.dim(scheme))
+                        }
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    if index < items.count - 1 {
+                        HairlineDivider()
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .frame(maxHeight: 420)
+        .sheet(item: $active) { item in
+            detail(item)
+        }
+    }
+
+    /// 问答详情弹窗：问题作标题，答案按正文；「关闭」放标题行右侧（同 FaqCardView）
+    private func detail(_ item: FaqCardView.Item) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text(item.question)
+                    .font(AppTheme.bodyFont.weight(.semibold))
+                    .foregroundColor(AppTheme.ink(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
+                AppButton("关闭", variant: .secondary, size: .inline) {
+                    active = nil
+                }
+            }
+
+            HairlineDivider()
+
+            Text(item.answer)
+                .font(AppTheme.bodyFont)
+                .foregroundColor(AppTheme.dim(scheme))
+                .lineSpacing(6)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .padding(20)
+        .frame(width: 520)
     }
 }

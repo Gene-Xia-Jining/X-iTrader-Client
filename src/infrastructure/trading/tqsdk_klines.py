@@ -1,0 +1,252 @@
+"""K 线行情常驻会话：直连天勤订阅 K 线，供模拟页行情区显示。
+
+独立于交易引擎与记录监听：纯行情会话（不挂交易账户，只有 TqAuth 行情权限），
+凭据来自模拟账户配置。客户端只取 K 线原始数据，不做任何指标计算。
+"""
+
+import copy
+import logging
+import math
+import threading
+import time
+from typing import Callable, Optional
+
+_logger = logging.getLogger("tqsdk.klines")
+
+# 界面周期档位 → TqSdk duration_seconds（秒）
+DURATIONS: dict[str, int] = {
+    "1d": 86400,
+    "1h": 3600,
+    "30m": 1800,
+    "15m": 900,
+    "5m": 300,
+}
+DEFAULT_DURATION = "15m"
+
+# K 线根数：按行情区窗口宽度取约 300 根（含成交量副图），首次订阅全量返回
+KLINE_COUNT = 300
+
+# 增量推送节流：wait_update 变化后至少间隔该秒数才再广播一次
+_PUSH_INTERVAL = 1.0
+
+
+def _num(value) -> Optional[float]:
+    """DataFrame 单元格 → float；NaN / 无穷返回 None。"""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(f) or math.isinf(f):
+        return None
+    return f
+
+
+def bars_from_frame(klines) -> list[dict]:
+    """TqSdk K 线 DataFrame → JSON 行数组。
+
+    datetime 列是纳秒时间戳，转毫秒整数，与成交记录的时间口径对齐；
+    未就绪的行（NaN）原样保留字段为 None，由界面按需过滤。
+    """
+    bars: list[dict] = []
+    for row in klines.itertuples(index=False):
+        dt = _num(getattr(row, "datetime"))
+        if dt is None:
+            continue
+        bars.append(
+            {
+                "datetime": int(dt / 1_000_000),  # 纳秒 → 毫秒
+                "open": _num(getattr(row, "open")),
+                "high": _num(getattr(row, "high")),
+                "low": _num(getattr(row, "low")),
+                "close": _num(getattr(row, "close")),
+                "volume": _num(getattr(row, "volume")),
+            }
+        )
+    return bars
+
+
+class KlineWatcher:
+    """单个订阅请求的 K 线常驻监听会话。
+
+    独占一个守护线程运行 TqApi.wait_update()：
+    - 内存中维护当前品种 + 周期的 K 线序列；
+    - 有变化时节流广播（on_update 回调），每次带最后两根（覆盖当前根更新与新根出现）；
+    - 品种 / 周期切换由 set_request 记录新请求，线程检测到后重建会话；
+    - 断线后台退避重试，不影响主流程。
+    """
+
+    def __init__(
+        self,
+        auth: tuple[str, str],
+        on_update: Optional[Callable[[dict], None]] = None,
+    ):
+        self._auth = (auth[0], auth[1])
+        self._on_update = on_update
+        self._stopped = False
+
+        self._request_lock = threading.Lock()
+        self._symbol = ""
+        self._duration = DEFAULT_DURATION
+        # 会话代际：请求变化时递增，线程据此重建订阅
+        self._generation = 0
+        # 唤醒线程处理新请求（与「首截面就绪」分开，避免 ready 态被订阅动作污染）
+        self._wake_event = threading.Event()
+
+        self._ready_event = threading.Event()
+        self._snapshot_lock = threading.Lock()
+        self._snapshot: Optional[dict] = None
+        self._error = ""
+
+        self._thread = threading.Thread(target=self._run, name="kline-watcher", daemon=True)
+
+    @property
+    def fingerprint(self) -> tuple:
+        return self._auth
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stopped = True
+        self._ready_event.set()
+        self._wake_event.set()
+
+    def set_request(self, symbol: str, duration: str) -> None:
+        """切换订阅目标；与当前不一致时唤醒线程重建会话。"""
+        with self._request_lock:
+            changed = symbol != self._symbol or duration != self._duration
+            self._symbol = symbol
+            self._duration = duration
+            if changed:
+                self._generation += 1
+        if changed:
+            self._wake_event.set()
+
+    def current_request(self) -> tuple[str, str]:
+        with self._request_lock:
+            return self._symbol, self._duration
+
+    def get_snapshot(self, wait_timeout: float = 2.0) -> dict:
+        """获取最新 K 线快照；尚未就绪时最多等待 wait_timeout 秒。"""
+        if not self._ready_event.is_set():
+            self._ready_event.wait(timeout=wait_timeout)
+        with self._snapshot_lock:
+            if self._snapshot is not None:
+                return copy.deepcopy(self._snapshot)
+            symbol, duration = self.current_request()
+            return {
+                "symbol": symbol,
+                "duration": duration,
+                "bars": [],
+                "error": self._error or "正在连接天勤获取行情…",
+            }
+
+    # -------- 守护线程 --------
+
+    def _run(self) -> None:
+        from tqsdk import TqApi
+        from .tqsdk_records import get_shared_auth
+
+        while not self._stopped:
+            api = None
+            try:
+                with self._request_lock:
+                    symbol = self._symbol
+                    duration = self._duration
+                    generation = self._generation
+                if not symbol:
+                    # 还没有订阅请求，等待 set_request 唤醒
+                    self._wake_event.wait(timeout=1.0)
+                    self._wake_event.clear()
+                    continue
+
+                auth_obj = get_shared_auth(self._auth[0], self._auth[1])
+                api = TqApi(auth=auth_obj)
+                klines = api.get_kline_serial(
+                    symbol, DURATIONS.get(duration, DURATIONS[DEFAULT_DURATION]),
+                    data_length=KLINE_COUNT,
+                )
+
+                # 等待首截面：至少出现一根有效 K 线
+                deadline = time.time() + 20.0
+                while not self._stopped and time.time() < deadline:
+                    rows = bars_from_frame(klines.tail(1))
+                    if rows and rows[-1]["close"] is not None:
+                        break
+                    api.wait_update(deadline=min(deadline, time.time() + 1.0))
+                if self._stopped:
+                    break
+
+                self._error = ""
+                self._publish(symbol, duration, bars_from_frame(klines), full=True)
+                self._ready_event.set()
+
+                # 常驻收包推进循环：有变化时节流广播
+                last_push = 0.0
+                while not self._stopped:
+                    with self._request_lock:
+                        request_changed = (
+                            generation != self._generation
+                        )
+                    if request_changed:
+                        break  # 重建会话以切换订阅
+                    changed = api.wait_update(deadline=time.time() + _PUSH_INTERVAL)
+                    now = time.time()
+                    if changed and now - last_push >= _PUSH_INTERVAL:
+                        last_push = now
+                        # 最后两根：覆盖「当前根更新」与「刚出现的新根」两种情形
+                        self._publish(symbol, duration, bars_from_frame(klines.tail(2)))
+
+            except Exception as e:
+                _logger.warning("K 线行情监听异常 (%s %s): %s", symbol, duration, e)
+                self._error = str(e)
+                self._ready_event.set()
+            finally:
+                if api is not None:
+                    try:
+                        api.close()
+                    except Exception:
+                        pass
+
+            # 异常或切换订阅后稍作退避（可被 stop 打断）
+            for _ in range(10):
+                if self._stopped:
+                    break
+                time.sleep(0.5)
+
+    def _publish(self, symbol: str, duration: str, bars: list[dict], full: bool = False) -> None:
+        """更新内存快照并触发广播回调。"""
+        if not full and symbol != self.current_request()[0]:
+            # 请求已切换到别的品种：旧会话的迟到增量直接丢弃，不污染新快照
+            return
+        with self._snapshot_lock:
+            if full:
+                self._snapshot = {
+                    "symbol": symbol,
+                    "duration": duration,
+                    "bars": bars,
+                    "error": "",
+                }
+            else:
+                # 增量广播只带尾部两根，内存快照按 datetime 去重合并
+                snapshot = self._snapshot
+                if snapshot is not None and snapshot["symbol"] == symbol:
+                    merged = {
+                        b["datetime"]: b for b in snapshot["bars"]
+                    }
+                    for b in bars:
+                        merged[b["datetime"]] = b
+                    ordered = sorted(merged.values(), key=lambda b: b["datetime"])
+                    snapshot["bars"] = ordered[-KLINE_COUNT:]
+                    snapshot["error"] = ""
+
+        if self._on_update is not None and not self._stopped:
+            try:
+                self._on_update({
+                    "symbol": symbol,
+                    "duration": duration,
+                    "full": full,
+                    "bars": bars,
+                })
+            except Exception as e:
+                _logger.error("K 线更新广播回调异常: %s", e)

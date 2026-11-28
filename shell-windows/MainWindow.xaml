@@ -11,10 +11,16 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 顶部操作栏：版本胶囊 + 服务器状态 / 自动交易开关 / 深色浅色 / 刷新 / 退出。
+        <!-- 顶部操作栏：左区版本+服务器 / 中区页面导航（原侧栏移入） /
+             右区自动交易 / 深色浅色 / 刷新 / 退出。
              上下各一条发丝线：标题栏与顶栏同为白底，只有下边线会连成一片 -->
         <Border x:Name="TopBar" Grid.Row="0" BorderThickness="0,1,0,1" Padding="16,10">
             <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="10"
                             HorizontalAlignment="Left" VerticalAlignment="Center">
                     <!-- 版本胶囊：平时显示版本号；点击检查更新，发现新版本先确认。
@@ -90,7 +96,11 @@
                                    VerticalAlignment="Center" />
                     </Button>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+                <!-- 中区：页面导航（原侧栏按钮移入顶栏，互斥选中，BuildNav 动态填充） -->
+                <StackPanel x:Name="NavCenter" Grid.Column="1"
+                            Orientation="Horizontal" Spacing="10"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
                     <!-- 自动交易胶囊：胶囊底色本身随启动进度从左向右填充，
                          所以 Padding 放在内层 StackPanel、进度条置于最底层 -->
                     <Border x:Name="AutoTradePill"
@@ -157,27 +167,9 @@
             </Grid>
         </Border>
 
-        <!-- 主体：侧栏（宽度随导航文字自适应）+ 页面 -->
+        <!-- 主体：页面占满（导航已在顶栏中区） -->
         <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <!-- 侧栏不用 NavigationView：它的面板宽度是固定值，且选中态是系统灰底 -->
-            <Border x:Name="Sidebar" Grid.Column="0" BorderThickness="0,0,1,0">
-                <!--
-                  Auto 列：列宽取最宽标题，各按钮再 stretch 成等宽胶囊。
-                  行在 BuildNav 里按路由数量动态添加。
-                -->
-                <Grid x:Name="NavItems" Margin="14,18" RowSpacing="12" VerticalAlignment="Top">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                </Grid>
-            </Border>
-
-            <Frame x:Name="ContentFrame" Grid.Column="1" />
+            <Frame x:Name="ContentFrame" />
         </Grid>
     </Grid>
 </Window>

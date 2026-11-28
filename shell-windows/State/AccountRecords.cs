@@ -186,3 +186,211 @@ public sealed class AccountRecords
         };
     }
 }
+
+// MARK: - K 线行情模型（后端 klines RPC 契约）与图表工具
+
+/// <summary>K 线单根数据（datetime 为毫秒时间戳）</summary>
+public sealed class KlineBar
+{
+    public long Datetime { get; init; }
+    public double? Open { get; init; }
+    public double? High { get; init; }
+    public double? Low { get; init; }
+    public double? Close { get; init; }
+    public double? Volume { get; init; }
+
+    public static KlineBar? From(JsonObject dict)
+    {
+        if (dict["datetime"]?.GetValue<long>() is not { } dt)
+        {
+            return null;
+        }
+        return new KlineBar
+        {
+            Datetime = dt,
+            Open = JsonHelpers.Double(dict["open"]),
+            High = JsonHelpers.Double(dict["high"]),
+            Low = JsonHelpers.Double(dict["low"]),
+            Close = JsonHelpers.Double(dict["close"]),
+            Volume = JsonHelpers.Double(dict["volume"]),
+        };
+    }
+}
+
+/// <summary>行情区周期档位（与后端 DURATIONS 一一对应）</summary>
+public sealed class KlineDuration
+{
+    public static readonly KlineDuration Day = new("1d", "日线", 86_400);
+    public static readonly KlineDuration Hour = new("1h", "60分钟线", 3_600);
+    public static readonly KlineDuration M30 = new("30m", "30分钟线", 1_800);
+    public static readonly KlineDuration M15 = new("15m", "15分钟线", 900);
+    public static readonly KlineDuration M5 = new("5m", "5分钟线", 300);
+
+    public static readonly IReadOnlyList<KlineDuration> All = [Day, Hour, M30, M15, M5];
+    public const string Default = "15m";
+
+    public string Code { get; }
+    public string Title { get; }
+    public int Seconds { get; }
+
+    private KlineDuration(string code, string title, int seconds)
+    {
+        Code = code;
+        Title = title;
+        Seconds = seconds;
+    }
+
+    public static KlineDuration FromCode(string? code) =>
+        All.FirstOrDefault(d => d.Code == code) ?? M15;
+}
+
+/// <summary>画在 K 线上的成交标记（本单开仓价线 + 成交点）</summary>
+public sealed class ChartTradeMark
+{
+    public string Id { get; init; } = "";
+    public long TimeMs { get; init; }
+    public bool IsOpen { get; init; }
+    public bool IsLong { get; init; }
+    public double Price { get; init; }
+    public int Volume { get; init; }
+    public double? Profit { get; init; }
+}
+
+/// <summary>行情区图表与明细表共用的工具（品种码对齐 / 格式化）</summary>
+public static class ChartTool
+{
+    /// <summary>
+    /// 品种码：KQ.m@CFFEX.IH → CFFEX.IH；实际合约 CFFEX.IH2412 → CFFEX.IH。
+    /// K 线是主连、成交是实际合约，二者按品种码对齐（与后端 _extract_variety 同规则）。
+    /// </summary>
+    public static string Variety(string symbol)
+    {
+        var s = symbol;
+        if (s.StartsWith("KQ.m@") || s.StartsWith("KQ.i@"))
+        {
+            s = s[5..];
+        }
+        while (s.Length > 0 && char.IsDigit(s[^1]))
+        {
+            s = s[..^1];
+        }
+        return s;
+    }
+
+    /// <summary>成交类型：开多 / 开空 / 平多 / 平空（多=红、空=绿的配色口径）</summary>
+    public static (string Text, bool IsLong) TradeTypeText(string directionText, string offsetText)
+    {
+        var isBuy = directionText.Contains("买");
+        var isOpen = offsetText.Contains("开");
+        var isLong = isOpen ? isBuy : !isBuy;
+        return ($"{(isOpen ? "开" : "平")}{(isLong ? "多" : "空")}", isLong);
+    }
+
+    /// <summary>成交量格式：≥1万 显示 x.x万，否则整数（对齐设计稿 20.4万 / 63758）</summary>
+    public static string FormatVolume(double v) =>
+        v >= 10_000
+            ? (v / 10_000 >= 100 ? $"{(int)(v / 10_000)}万" : $"{v / 10_000:0.0}万")
+            : $"{(int)v}";
+
+    /// <summary>价格格式：一位小数（与设计稿 1007.0 一致）</summary>
+    public static string FormatPrice(double v) => $"{v:0.0}";
+
+    /// <summary>盈亏带符号格式：+300 / -340</summary>
+    public static string FormatProfit(double v) => $"{v:+0;-0;+0}";
+
+    /// <summary>后端 trade_time（yyyy-MM-dd HH:mm:ss，北京时间）→ 毫秒时间戳</summary>
+    public static long? ParseTradeTime(string text)
+    {
+        // 中国无夏令时，固定 +8 偏移（同后端 _time_text 口径），不依赖系统时区
+        if (!DateTimeOffset.TryParseExact(
+                text, "yyyy-MM-dd HH:mm:ss",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal,
+                out var parsed))
+        {
+            return null;
+        }
+        return parsed.ToUnixTimeMilliseconds();
+    }
+
+    /// <summary>成交记录 → K 线标记（按品种码过滤）</summary>
+    public static IReadOnlyList<ChartTradeMark> MarksFrom(IEnumerable<TradeRecord> trades, string varietyCode) =>
+        trades
+            .Where(t => Variety(t.Symbol) == varietyCode
+                        && t.Price is { } price
+                        && ParseTradeTime(t.TradeTime) is { } timeMs)
+            .Select(t =>
+            {
+                var (text, isLong) = TradeTypeText(t.DirectionText, t.OffsetText);
+                return new ChartTradeMark
+                {
+                    Id = t.Id,
+                    TimeMs = timeMs,
+                    IsOpen = text.StartsWith("开"),
+                    IsLong = isLong,
+                    Price = price,
+                    Volume = t.Volume,
+                    Profit = t.RealizedProfit,
+                };
+            })
+            .ToList();
+}
+
+/// <summary>逐笔交易明细表行：类型 / 盈亏% / 逐笔余额在装配时算好</summary>
+public sealed class TradeDetailRow
+{
+    public TradeRecord Trade { get; init; } = new();
+    public string TypeText { get; init; } = "";
+    public bool IsLong { get; init; }
+    public double? ProfitPercent { get; init; }
+    public double? Balance { get; init; }
+}
+
+/// <summary>逐笔明细装配：FIFO 开仓价池算盈亏%，权益反推初始资金逐笔回放余额</summary>
+public static class TradeDetailBuilder
+{
+    public static IReadOnlyList<TradeDetailRow> Build(
+        IEnumerable<TradeRecord> trades, string? varietyCode, double? balance)
+    {
+        var filtered = trades
+            .Where(t => varietyCode is null || ChartTool.Variety(t.Symbol) == varietyCode)
+            .ToList();
+
+        var pools = new Dictionary<bool, List<double>> { [true] = [], [false] = [] };
+        var hasEquity = balance is not null;
+        var balanceNow = (balance ?? 0) - filtered.Sum(t => (t.RealizedProfit ?? 0) - (t.Commission ?? 0));
+
+        var rows = new List<TradeDetailRow>();
+        foreach (var trade in filtered)
+        {
+            var (text, isLong) = ChartTool.TradeTypeText(trade.DirectionText, trade.OffsetText);
+            double? percent = null;
+            if (text.StartsWith("开"))
+            {
+                if (trade.Price is { } openPrice)
+                {
+                    pools[isLong].Add(openPrice);
+                }
+            }
+            else if (trade.Price is { } closePrice && pools[isLong].Count > 0)
+            {
+                var firstOpen = pools[isLong][0];
+                pools[isLong].RemoveAt(0);
+                if (firstOpen != 0)
+                {
+                    percent = (closePrice - firstOpen) / firstOpen * (isLong ? 1 : -1) * 100;
+                }
+            }
+            balanceNow += (trade.RealizedProfit ?? 0) - (trade.Commission ?? 0);
+            rows.Add(new TradeDetailRow
+            {
+                Trade = trade,
+                TypeText = text,
+                IsLong = isLong,
+                ProfitPercent = percent,
+                Balance = hasEquity ? balanceNow : null,
+            });
+        }
+        return rows;
+    }
+}

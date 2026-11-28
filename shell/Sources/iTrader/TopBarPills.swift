@@ -8,18 +8,32 @@ enum ToolbarZone: CaseIterable, Hashable {
 }
 
 /// 标题行可排序的药丸项。字符串 rawValue 直接落 JSON，新增项由 sanitized 补齐。
-/// 客户端项：窗控三枚 + 服务器状态 + 自动交易 / 刷新 / 版本 / 主题。
+/// 客户端项：窗控三枚 + 页面导航五枚（居中，互斥选中）+ 服务器状态 + 自动交易 / 刷新 / 版本 / 主题。
 enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     case minimize, zoom, quit
+    case navDashboard, navSim, navLive, navLog, navSettings
     case server
     case autoTrade, refresh, version, theme
 
     var id: String { rawValue }
 
-    /// 默认三区：窗控贴左、状态居中、动作贴右。
+    /// 导航药丸与侧栏路由一一对应；点击即切换页面（见 RootView）。
+    var route: AppRoute? {
+        switch self {
+        case .navDashboard: return .dashboard
+        case .navSim: return .sim
+        case .navLive: return .live
+        case .navLog: return .log
+        case .navSettings: return .settings
+        default: return nil
+        }
+    }
+
+    /// 默认三区：窗控贴左、页面导航居中、服务器与动作贴右。
+    /// 服务器状态胶囊并入右区：导航进驻中区后顶部宽度不够再放它。
     static let defaultLead: [TopBarPill] = [.minimize, .zoom, .quit]
-    static let defaultCenter: [TopBarPill] = [.server]
-    static let defaultTrailing: [TopBarPill] = [.autoTrade, .refresh, .version, .theme]
+    static let defaultCenter: [TopBarPill] = [.navDashboard, .navSim, .navLive, .navLog, .navSettings]
+    static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .refresh, .version, .theme]
     static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
 
     static var defaultArrangement: (order: [TopBarPill], leadEnd: Int, centerEnd: Int) {
@@ -44,7 +58,9 @@ final class TopBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    private let storageKey = "window.topBarPillOrder.v1"
+    /// v2：导航药丸进驻中区、服务器胶囊并入右区，默认排列整体变了，
+    /// 旧 v1 存档按新默认覆盖（拖动排序偏好随排列重构作废一次）。
+    private let storageKey = "window.topBarPillOrder.v2"
 
     static let shared = TopBarOrderStore()
 

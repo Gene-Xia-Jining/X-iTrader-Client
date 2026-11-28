@@ -192,7 +192,7 @@
             </Style>
 
             <!--
-              侧栏导航项：Button 退化成纯 Border + 文字，选中/悬停底色与描边由代码
+              顶栏中区导航项（原侧栏移入）：Button 退化成纯 Border + 文字，选中/悬停底色与描边由代码
               按 Palette 设置（外观对齐页内分段胶囊，如「快速开始/账户信息」）。
               保留 Button 是为了键盘焦点与 Space/Enter 激活，原生按钮模板会叠
               PointerOver/Pressed 灰底，盖掉主题色。
@@ -202,15 +202,11 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Padding" Value="13,0" />
                 <Setter Property="MinHeight" Value="32" />
-                <!-- 圆角 8 对齐 mac 壳 SidebarNavButton（server 风格） -->
-                <Setter Property="CornerRadius" Value="8" />
-                <!--
-                  Auto 列在测量阶段取各子项的 desired width（内边距 + 文字），
-                  排布阶段再把 Button 撑满列宽，因此各行胶囊等宽——与 mac 壳
-                  侧栏里 maxWidth: .infinity 的效果一致。
-                -->
-                <Setter Property="HorizontalAlignment" Value="Stretch" />
-                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <!-- 圆角 16 对齐顶栏药丸形态（导航已从侧栏移入顶栏中区） -->
+                <Setter Property="CornerRadius" Value="16" />
+                <!-- 顶栏中区横向排列：按内容宽，互斥选中由 ApplyNavItemState 控制底色 -->
+                <Setter Property="HorizontalAlignment" Value="Left" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
@@ -220,7 +216,7 @@
                                     CornerRadius="{TemplateBinding CornerRadius}"
                                     Padding="{TemplateBinding Padding}">
                                 <ContentPresenter Content="{TemplateBinding Content}"
-                                                  HorizontalAlignment="Left"
+                                                  HorizontalAlignment="Center"
                                                   VerticalAlignment="Center" />
                             </Border>
                         </ControlTemplate>

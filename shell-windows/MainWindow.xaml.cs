@@ -147,11 +147,11 @@ public sealed partial class MainWindow : Window
     // -------- 导航 --------
 
     /// <summary>
-    /// 自绘侧栏导航项。
+    /// 顶栏中区导航项（原侧栏移入）。
     ///
     /// 不用 NavigationView：它的面板宽度是固定值（OpenPaneLength），且选中态由
     /// 主题资源控制、是系统灰底。这里用 Button + 纯边框模板手写（见 App.xaml 的
-    /// SidebarNavItemStyle），宽度随最长标题撑开（列定义 Auto），选中态用
+    /// SidebarNavItemStyle），横向排在顶栏中列、互斥选中，选中态用
     /// Palette.SidebarSelected（主题蓝）。保留 Button 是为了键盘焦点与激活。
     /// </summary>
     private void BuildNav()
@@ -181,9 +181,7 @@ public sealed partial class MainWindow : Window
 
             _navItems.Add(item);
             _navLabels.Add(label);
-            NavItems.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Grid.SetRow(item, i);
-            NavItems.Children.Add(item);
+            NavCenter.Children.Add(item);
         }
     }
 
@@ -1137,9 +1135,7 @@ public sealed partial class MainWindow : Window
         // 版本胶囊与角标（文字/圆点配色随主题）
         RefreshVersionPill();
 
-        // 侧栏底色与分割线，导航项配色随之重算（选中/未选中/悬停都依主题取色）
-        Sidebar.Background = new SolidColorBrush(WithAlpha(palette.TopBar, IsDark ? 158 : 133));
-        Sidebar.BorderBrush = new SolidColorBrush(palette.Hairline);
+        // 导航项配色随主题重算（选中/未选中/悬停都依主题取色）
         foreach (var (tag, _) in _navRoutes)
         {
             ApplyNavItemState(tag);

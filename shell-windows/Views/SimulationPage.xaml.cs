@@ -74,22 +74,23 @@ public sealed partial class SimulationPage : Page
     private string _symbolKey = "";
     private string _strategyKey = "";
 
-    // -------- 三个 tab：快速开始（原 7 步引导）/ 账户信息（资金、持仓与当日委托）/ 历史成交（成交记录明细）--------
+    // -------- 四个入口弹窗：快速开始（原 7 步引导）/ 账户信息 / 历史成交 / 常见问题--------
 
-    private const string TabPrefKey = "simulation.tab";
+    /// <summary>当前打开的入口弹窗（页顶四颗胶囊对应四类；一次只开一个）</summary>
+    private DialogKind? _activeDialog;
 
-    private enum Tab { Start, Records, Trades }
+    private enum DialogKind { Start, Account, Trades, Faq }
 
-    private Tab _tab = Tab.Start;
-    private Tab? _hoveredTab;
-    /// <summary>「账户信息」tab 的主体：懒建一次，切走再切回沿用它自己的数据</summary>
+    /// <summary>「账户信息」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
     private AccountInfoView? _recordsView;
-    /// <summary>「历史成交」tab 的主体：懒建一次，切走再切回沿用它自己的数据</summary>
+    /// <summary>「历史成交」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
     private AccountInfoView? _tradesView;
 
-    // -------- 常见问题（展开状态存 ShellPrefs；展开后只列问题，点问题弹窗看详细）--------
+    /// <summary>行情区：K 线图与逐笔明细表（控件在构造时建，事件驱动重绘）</summary>
+    private KlineChart? _klineChart;
+    private TradeDetailTable? _tradeDetail;
 
-    private const string FaqPrefKey = "simulation.faqExpanded";
+    // -------- 常见问题（弹窗内只列问题，点问题弹窗看详细）--------
 
     /// <summary>单条问答：列表里只显示问题，答案在 ContentDialog 里展开</summary>
     private sealed record FaqItem(string Question, string Answer);
@@ -158,10 +159,15 @@ public sealed partial class SimulationPage : Page
             + "交易执行明细可以在本页「账户信息」tab 查看模拟账户，实盘账户在「实盘交易」页的「账户信息」tab 查看。"),
     ];
 
-    private bool _faqExpanded;
     /// <summary>问答详情弹窗：同一个 ContentDialog 不能并发 ShowAsync，重复点击直接忽略</summary>
     private ContentDialog? _faqDialog;
     private bool _faqDialogOpen;
+
+    // -------- 行情品种选择弹层（页面内遮罩层，与交易品种弹层同形态）--------
+
+    private readonly Dictionary<SymbolFilter, Button> _klineSymbolFilterButtons = [];
+    private SymbolFilter _klineSymbolFilter = SymbolFilter.All;
+    private double _klineSymbolMaxListHeight;
 
     // -------- 第 1 步的下载链接弹窗（控件在代码里构建，对应 mac 壳的 downloadLinks）--------
 
@@ -218,24 +224,9 @@ public sealed partial class SimulationPage : Page
         BuildAccountEditor();
         BuildSymbolDialog();
         BuildTokenRecordsDialog();
-        // 展开状态在构造时恢复：页面切走再回来不该被重置成收起
-        _faqExpanded = ShellPrefs.Get(FaqPrefKey) is "1";
+        BuildKlineSymbolDialog();
+        BuildMarketArea();
         RenderFaq();
-        _tab = ShellPrefs.Get(TabPrefKey) switch
-        {
-            "trades" => Tab.Trades,
-            "records" => Tab.Records,
-            _ => Tab.Start,
-        };
-        // 构造时就按上次的 tab 定好两栏的可见性，避免首帧闪一下引导卡片
-        ApplyTabStyles();
-
-        StartTab.PointerEntered += (_, _) => { _hoveredTab = Tab.Start; ApplyTabStyles(); };
-        StartTab.PointerExited += (_, _) => { if (_hoveredTab == Tab.Start) _hoveredTab = null; ApplyTabStyles(); };
-        RecordsTab.PointerEntered += (_, _) => { _hoveredTab = Tab.Records; ApplyTabStyles(); };
-        RecordsTab.PointerExited += (_, _) => { if (_hoveredTab == Tab.Records) _hoveredTab = null; ApplyTabStyles(); };
-        TradesTabCapsule.PointerEntered += (_, _) => { _hoveredTab = Tab.Trades; ApplyTabStyles(); };
-        TradesTabCapsule.PointerExited += (_, _) => { if (_hoveredTab == Tab.Trades) _hoveredTab = null; ApplyTabStyles(); };
 
         SetupCapsuleHover(DownloadCapsule);
         SetupCapsuleHover(AccountCapsule);
@@ -622,36 +613,132 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    // -------- 常见问题（展开后只列问题，点问题弹窗看详细）--------
+    // -------- 行情品种选择弹层（K 线订阅目标；与交易品种弹层同形态）--------
 
-    private void OnFaqHeaderTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    /// <summary>行情可选品种：服务器品种在前，当前订阅品种不在列表则置于首位</summary>
+    private List<string> KlineSymbols
     {
-        _faqExpanded = !_faqExpanded;
-        ShellPrefs.Set(FaqPrefKey, _faqExpanded ? "1" : "0");
-        RenderFaq();
+        get
+        {
+            var symbols = new List<string>();
+            if (State is not null)
+            {
+                if (!State.ServerSymbols.Contains(State.KlineSymbol))
+                {
+                    symbols.Add(State.KlineSymbol);
+                }
+                symbols.AddRange(State.ServerSymbols);
+            }
+            return symbols;
+        }
     }
 
-    /// <summary>按展开状态重建标题右侧的「展开 / 收起」与问题列表</summary>
+    /// <summary>
+    /// 行情品种弹层的控件只在构造时建一次：品类过滤器与遮罩行为（点空白 / Esc 关闭）
+    /// 与第 6 步交易品种弹层同一套规则，选中品种即切换 K 线订阅并关闭弹层。
+    /// </summary>
+    private void BuildKlineSymbolDialog()
+    {
+        foreach (var filter in SymbolFilters.All)
+        {
+            var chip = new Button
+            {
+                FontSize = 12,
+                MinHeight = 30,
+                Padding = new Thickness(14, 0, 14, 0),
+                CornerRadius = new CornerRadius(15),
+            };
+            var captured = filter;
+            chip.Click += (_, _) =>
+            {
+                _klineSymbolFilter = captured;
+                RenderKlineSymbolCapsules();
+            };
+            _klineSymbolFilterButtons[filter] = chip;
+            KlineSymbolFilterBar.Children.Add(chip);
+        }
+
+        // 点卡片外的遮罩空白即关闭：只处理命中的是遮罩本身（点到卡片不算）
+        KlineSymbolOverlay.Tapped += (_, args) =>
+        {
+            if (ReferenceEquals(args.OriginalSource, KlineSymbolOverlay))
+            {
+                HideKlineSymbolDialog();
+            }
+        };
+    }
+
+    private void ShowKlineSymbolDialog()
+    {
+        RenderKlineSymbolCapsules();
+        KlineSymbolOverlay.Visibility = Visibility.Visible;
+        KlineSymbolDialogClose.Focus(FocusState.Programmatic);
+    }
+
+    private void OnKlineSymbolDialogCloseClick(object sender, RoutedEventArgs e) => HideKlineSymbolDialog();
+
+    private void HideKlineSymbolDialog() => KlineSymbolOverlay.Visibility = Visibility.Collapsed;
+
+    /// <summary>按当前品类过滤器重建品种胶囊；选中态实心主题色（与交易品种弹层一致）</summary>
+    private void RenderKlineSymbolCapsules()
+    {
+        var symbols = KlineSymbols;
+        foreach (var (filter, chip) in _klineSymbolFilterButtons)
+        {
+            var isOn = _klineSymbolFilter == filter;
+            var text = $"{filter.Title()} {SymbolFilters.Count(filter, symbols)}";
+            if ((chip.Content as string) != text)
+            {
+                chip.Content = text;
+            }
+            chip.Background = new SolidColorBrush(isOn ? Palette.Primary : Microsoft.UI.Colors.Transparent);
+            chip.BorderBrush = new SolidColorBrush(isOn ? Palette.Primary : Palette.Hairline);
+            chip.BorderThickness = new Thickness(1);
+            chip.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink);
+            chip.FontWeight = isOn ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        KlineSymbolDialogBody.Children.Clear();
+        var panel = new WrapPanel { Spacing = 10 };
+        foreach (var symbol in symbols.Where(s => _klineSymbolFilter.Matches(s)))
+        {
+            var isOn = State is not null && State.KlineSymbol == symbol;
+            var capsule = new Button
+            {
+                Content = State?.DisplaySymbol(symbol) ?? symbol,
+                FontSize = 12,
+                MinHeight = 30,
+                Padding = new Thickness(14, 0, 14, 0),
+                CornerRadius = new CornerRadius(15),
+                Background = new SolidColorBrush(isOn ? Palette.Primary : Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(isOn ? Palette.Primary : Palette.Hairline),
+                Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink),
+            };
+            var captured = symbol;
+            capsule.Click += (_, _) =>
+            {
+                State?.SetKlineRequest(symbol: captured);
+                HideKlineSymbolDialog();
+            };
+            panel.Children.Add(capsule);
+        }
+        KlineSymbolDialogBody.Children.Add(panel);
+    }
+
+    // -------- 常见问题（弹窗内只列问题，点问题弹窗看详细）--------
+
+    /// <summary>重建问题列表（弹窗打开时整列展示，不再有展开/收起态）</summary>
     private void RenderFaq()
     {
-        FaqToggleText.Text = _faqExpanded ? "收起" : "展开";
-        FaqChevron.Glyph = _faqExpanded ? "\uE70E" : "\uE70D";
-        FaqBody.Visibility = _faqExpanded ? Visibility.Visible : Visibility.Collapsed;
         FaqBody.Children.Clear();
-
-        if (!_faqExpanded)
-        {
-            return;
-        }
-        // 标题行与列表之间、以及每两个问题之间各一条发丝线
-        FaqBody.Children.Add(BuildFaqDivider());
         for (var i = 0; i < FaqItems.Length; i++)
         {
             if (i > 0)
             {
                 FaqBody.Children.Add(BuildFaqDivider());
             }
-            FaqBody.Children.Add(BuildFaqRow(FaqItems[i]));
+            FaqBody.Children.Add(BuildFaqRow(FaqItems[i], i));
         }
     }
 
@@ -659,14 +746,14 @@ public sealed partial class SimulationPage : Page
         new() { Height = 1, Fill = Brush(Palette.Divider), Margin = new Thickness(0, 4, 0, 4) };
 
     /// <summary>一行问题：整行可点（问题较长时会换行），右侧一个右箭头提示可展开</summary>
-    private Button BuildFaqRow(FaqItem item)
+    private Button BuildFaqRow(FaqItem item, int index = 0)
     {
         var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 8, 0, 8) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(new TextBlock
         {
-            Text = item.Question,
+            Text = $"{index + 1}. {item.Question}",
             FontSize = 12,
             Foreground = Brush(Palette.Ink),
             TextWrapping = TextWrapping.Wrap,
@@ -782,78 +869,100 @@ public sealed partial class SimulationPage : Page
         {
             return;
         }
-        ApplyTabStyles();
         FillFromAccount();
         FillServerUrl();
         // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
         State.RefreshTokenStatus();
-        // 交易记录 / 历史成交 tab 每次进入都重新取数（TqSdk 只给当日快照）
-        if (_tab == Tab.Records)
-        {
-            EnsureRecordsView();
-            _recordsView?.Reload();
-        }
-        else if (_tab == Tab.Trades)
-        {
-            EnsureTradesView();
-            _tradesView?.Reload();
-        }
+        // 行情区：进入页面即订阅 K 线并拉历史成交（事件到达时控件自行重绘）
+        EnsureMarketArea();
+        State.SubscribeKlines();
+        State.FetchSimTradeHistory();
     }
 
-    // -------- tab --------
+    // -------- 行情区（左 K 线图 + 右逐笔交易明细）--------
 
-    private void OnStartTabClick(object sender, RoutedEventArgs e) => SwitchTab(Tab.Start);
-
-    private void OnRecordsTabClick(object sender, RoutedEventArgs e) => SwitchTab(Tab.Records);
-
-    private void OnTradesTabClick(object sender, RoutedEventArgs e) => SwitchTab(Tab.Trades);
-
-    private void OnTradesTabCapsuleTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => SwitchTab(Tab.Trades);
-
-    private async void OnTradesHelpTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    /// <summary>行情区控件在页面首次进入时创建（State 由导航参数注入）</summary>
+    private void EnsureMarketArea()
     {
-        // 问号在胶囊内部：吃掉这次点击，否则会冒泡到胶囊再切一次 tab
-        e.Handled = true;
-        await ShowInfoAsync(
-            "历史成交",
-            "数据包含本地 SQLite 历史沉淀成交记录。\n\n"
-            + "• 本地沉淀：快期账户通常仅保留当日实时成交推送，客户端将每笔成交自动持久化至本地 SQLite 数据库，跨交易日长期留存。\n"
-            + "• 盈亏计算：自动按先进先出原则匹配开平仓，统计单笔平仓盈亏与累计平仓收益。\n"
-            + "• 多维追溯：支持今日、30天、一年及全部日期筛选，点击任意成交行可查看合约与订单详细信息。");
-    }
-
-    private void SwitchTab(Tab tab)
-    {
-        if (_tab == tab)
+        if (State is null || _klineChart is not null)
         {
             return;
         }
-        _tab = tab;
-        ShellPrefs.Set(TabPrefKey, tab switch
+        _klineChart = new KlineChart(State);
+        _klineChart.SymbolPickerRequested += ShowKlineSymbolDialog;
+        KlineChartHost.Child = _klineChart;
+
+        _tradeDetail = new TradeDetailTable();
+        TradeDetailHost.Child = _tradeDetail;
+
+        // K 线事件由 AppState 的 Post 投递到 UI 线程，直接重绘即可
+        State.KlinesUpdated += () => _klineChart?.Redraw();
+        State.PropertyChanged += (_, args) =>
         {
-            Tab.Trades => "trades",
-            Tab.Records => "records",
-            _ => "start",
-        });
-        // 切到交易记录/历史成交时收起品种弹层，避免遮罩留在记录列表上
-        if (tab != Tab.Start)
+            if (args.PropertyName == nameof(AppState.SimTradeHistory))
+            {
+                _tradeDetail?.Render(State.SimTradeHistory, SimAccountBalance(), ChartTool.Variety(State.KlineSymbol));
+            }
+        };
+        _klineChart.Redraw();
+        _tradeDetail.Render(State.SimTradeHistory, SimAccountBalance(), ChartTool.Variety(State.KlineSymbol));
+    }
+
+    /// <summary>模拟账户当前权益（明细表余额列以它反推初始资金回放）</summary>
+    private double? SimAccountBalance() =>
+        State?.GetCachedRecords("sim").FirstOrDefault()?.Account.Balance;
+
+    // -------- 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）--------
+
+    private void OnStartDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Start);
+
+    private void OnAccountDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Account);
+
+    private void OnTradesDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Trades);
+
+    private void OnFaqDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Faq);
+
+    private void OnDialogCloseClick(object sender, RoutedEventArgs e) => HideDialog();
+
+    private void ShowDialog(DialogKind kind)
+    {
+        // 切弹窗时收起品种弹层，避免遮罩叠在记录列表上
+        HideSymbolDialog();
+        _activeDialog = kind;
+        DialogTitle.Text = kind switch
         {
-            HideSymbolDialog();
-        }
-        ApplyTabStyles();
-        if (tab == Tab.Records)
+            DialogKind.Start => "快速开始",
+            DialogKind.Account => "账户信息",
+            DialogKind.Trades => "历史成交",
+            DialogKind.Faq => "常见问题",
+            _ => "",
+        };
+        Card.Visibility = kind == DialogKind.Start ? Visibility.Visible : Visibility.Collapsed;
+        RecordsPanel.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
+        TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
+        FaqScroll.Visibility = kind == DialogKind.Faq ? Visibility.Visible : Visibility.Collapsed;
+        DialogOverlay.Visibility = Visibility.Visible;
+        if (kind == DialogKind.Account)
         {
+            // 账户信息每次打开都重新取数（TqSdk 只给当日快照）
             EnsureRecordsView();
             _recordsView?.Reload();
         }
-        else if (tab == Tab.Trades)
+        else if (kind == DialogKind.Trades)
         {
             EnsureTradesView();
             _tradesView?.Reload();
         }
+        DialogClose.Focus(FocusState.Programmatic);
     }
 
-    /// <summary>「账户信息」tab 的主体在本页第一次切过去时创建</summary>
+    private void HideDialog()
+    {
+        _activeDialog = null;
+        DialogOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>「账户信息」弹窗的主体在第一次打开时创建</summary>
     private void EnsureRecordsView()
     {
         if (_recordsView is not null)
@@ -868,7 +977,7 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>「历史成交」tab 的主体在本页第一次切过去时创建</summary>
+    /// <summary>「历史成交」弹窗的主体在第一次打开时创建</summary>
     private void EnsureTradesView()
     {
         if (_tradesView is not null)
@@ -881,17 +990,6 @@ public sealed partial class SimulationPage : Page
         {
             _tradesView.Refresh(State, Host.IsDark);
         }
-    }
-
-    private void ApplyTabStyles()
-    {
-        _theme.StyleCapsuleTab(StartTab, _tab == Tab.Start, _hoveredTab == Tab.Start);
-        _theme.StyleCapsuleTab(RecordsTab, _tab == Tab.Records, _hoveredTab == Tab.Records);
-        _theme.StyleCapsuleTabContainer(TradesTabCapsule, TradesTab, TradesHelpRing, TradesHelpIcon, _tab == Tab.Trades, _hoveredTab == Tab.Trades);
-        Card.Visibility = _tab == Tab.Start ? Visibility.Visible : Visibility.Collapsed;
-        FaqCard.Visibility = _tab == Tab.Start ? Visibility.Visible : Visibility.Collapsed;
-        RecordsPanel.Visibility = _tab == Tab.Records ? Visibility.Visible : Visibility.Collapsed;
-        TradesPanel.Visibility = _tab == Tab.Trades ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SetupCapsuleHover(Border capsule)
@@ -912,7 +1010,25 @@ public sealed partial class SimulationPage : Page
     {
         // 先切主题再上色：RequestedTheme 会重算模板资源，后设颜色才不会被覆盖
         Root.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
-        ApplyTabStyles();
+
+        // 页顶入口胶囊：透明底描边（无选中态，点开即弹窗）
+        foreach (var button in new[] { StartEntryButton, AccountEntryButton, TradesEntryButton, FaqEntryButton })
+        {
+            button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            button.BorderBrush = Brush(Palette.Hairline);
+            button.BorderThickness = new Thickness(1);
+            button.Foreground = Brush(Palette.Ink);
+        }
+
+        // 入口弹窗卡片：外观随主题
+        DialogCard.Background = Brush(Palette.Card);
+        DialogCard.BorderBrush = Brush(Palette.Hairline);
+        DialogTitle.Foreground = Brush(Palette.Ink);
+        DialogClose.Foreground = Brush(Palette.Primary);
+        DialogClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        DialogClose.BorderBrush = Brush(Palette.Hairline);
+        DialogDivider.Fill = Brush(Palette.Divider);
+
         Card.Background = Brush(Palette.Card);
         Card.BorderBrush = Brush(Palette.Hairline);
 
@@ -955,12 +1071,7 @@ public sealed partial class SimulationPage : Page
         StrategyHint.Foreground = Brush(Palette.Dim);
         UpdateAccountHint();
 
-        // 常见问题卡片：外观随主题，列表整体重建（分隔线与文字色都在渲染时取）
-        FaqCard.Background = Brush(Palette.Card);
-        FaqCard.BorderBrush = Brush(Palette.Hairline);
-        FaqTitle.Foreground = Brush(Palette.Ink);
-        FaqToggleText.Foreground = Brush(Palette.Primary);
-        FaqChevron.Foreground = Brush(Palette.Primary);
+        // 常见问题弹层：列表整体重建（分隔线与文字色都在渲染时取）
         RenderFaq();
 
         foreach (var label in new[] { PhoneLabel, PasswordLabel })
@@ -1003,6 +1114,14 @@ public sealed partial class SimulationPage : Page
         SymbolDialogClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         SymbolDialogClose.BorderBrush = Brush(Palette.Hairline);
         SymbolDialogDivider.Fill = Brush(Palette.Divider);
+
+        // 行情品种弹层与交易品种弹层同一套配色
+        KlineSymbolDialogCard.Background = Brush(Palette.Card);
+        KlineSymbolDialogCard.BorderBrush = Brush(Palette.Hairline);
+        KlineSymbolDialogClose.Foreground = Brush(Palette.Primary);
+        KlineSymbolDialogClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        KlineSymbolDialogClose.BorderBrush = Brush(Palette.Hairline);
+        KlineSymbolDialogDivider.Fill = Brush(Palette.Divider);
 
         foreach (var help in new[] { SymbolHelpButton, ServerHelpButton, TokenHelpButton })
         {

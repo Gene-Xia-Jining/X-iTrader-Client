@@ -14,6 +14,7 @@ import inspect
 import logging
 import os
 import shutil
+import threading
 from dataclasses import fields
 from pathlib import Path
 from typing import Any, Optional
@@ -44,6 +45,7 @@ from ..infrastructure.api.client import (
 )
 from ..infrastructure.proxy import apply_proxy_environment, server_host
 from ..infrastructure.trading.tqsdk_executor import test_account_session, test_tq_auth_connection
+from ..infrastructure.trading.tqsdk_klines import DEFAULT_DURATION, DURATIONS, KlineWatcher
 from ..infrastructure.trading.tqsdk_records import (
     AccountRecordsManager,
     fetch_account_records,
@@ -203,6 +205,10 @@ class BackendService:
             on_update=self._on_records_updated,
             history_repo=self._trade_history_repo,
         )
+        # K 线行情常驻会话（模拟页行情区）：纯行情 TqAuth 会话，凭据取自模拟账户，
+        # 按需懒启动；账户凭据变化时停掉旧会话，下次订阅重建
+        self._kline_watcher: Optional[KlineWatcher] = None
+        self._kline_lock = threading.Lock()
         # 服务器连通性：常驻心跳任务周期探测 /api/health，启动即连、断线自动恢复
         self._server_online = False
         # 最近一次探测失败的原因（在线时为空串），随 status 事件与 engine.status 下发
@@ -259,6 +265,10 @@ class BackendService:
     async def shutdown(self) -> None:
         await self.stop_engines()
         self._records_manager.close()
+        with self._kline_lock:
+            if self._kline_watcher is not None:
+                self._kline_watcher.stop()
+                self._kline_watcher = None
         # 进度爬行是常驻小任务，退出前收掉，避免事件循环关闭时留 pending 任务
         self._start_creep.stop()
         self._update_creep.stop()
@@ -739,9 +749,74 @@ class BackendService:
         return {"accounts": records}
 
 
+    # -------- K 线行情（模拟页行情区，直连天勤不走服务器） --------
+
+    def _kline_auth_account(self) -> Optional[Account]:
+        """K 线行情凭据来源：只需 TqAuth 行情权限。优先模拟账户，否则用任一启用账户的快期凭据。"""
+        usable = [
+            a for a in self.bootstrap.accounts
+            if a.enabled and a.tq_account and a.tq_password
+        ]
+        for acc in usable:
+            if acc.kind == "sim":
+                return acc
+        return usable[0] if usable else None
+
+    def _on_kline_updated(self, data: dict) -> None:
+        """K 线 watcher 推送到达（watcher 侧已按 ~1s 节流，每次带尾部两根）。"""
+        self._broadcast("klines", data)
+
+    async def klines_subscribe(self, params: dict) -> dict:
+        """订阅 K 线行情：返回当前快照（首次订阅含全量序列）。
+
+        品种 / 周期切换再次调用即可；重复调用同请求是幂等的。后续增量经
+        klines 事件推送。行情凭据来自模拟账户配置，未配置时明确报错，
+        由界面引导去「快速开始」补配置。
+        """
+        symbol = (params.get("symbol") or "").strip()
+        if not symbol:
+            raise ValueError("symbol 不能为空")
+        duration = (params.get("duration") or DEFAULT_DURATION).strip()
+        if duration not in DURATIONS:
+            duration = DEFAULT_DURATION
+
+        account = self._kline_auth_account()
+        if account is None:
+            raise ValueError("尚未配置模拟账户，请先在「快速开始」里保存账户")
+
+        with self._kline_lock:
+            watcher = self._kline_watcher
+            if watcher is not None and watcher.fingerprint != (account.tq_account, account.tq_password):
+                watcher.stop()
+                watcher = None
+                self._kline_watcher = None
+            if watcher is None:
+                watcher = KlineWatcher(
+                    (account.tq_account, account.tq_password),
+                    on_update=self._on_kline_updated,
+                )
+                self._kline_watcher = watcher
+                watcher.start()
+            watcher.set_request(symbol, duration)
+
+        # get_snapshot 内部等首截面是阻塞调用，放线程池避免卡事件循环
+        return await asyncio.to_thread(watcher.get_snapshot, 2.0)
+
+    def _stop_kline_watcher_if_credentials_changed(self) -> None:
+        """账户凭据变化后旧行情会话作废；下次 klines.subscribe 按新凭据重建。"""
+        account = self._kline_auth_account()
+        with self._kline_lock:
+            if self._kline_watcher is None:
+                return
+            expected = (account.tq_account, account.tq_password) if account else None
+            if expected is None or self._kline_watcher.fingerprint != expected:
+                self._kline_watcher.stop()
+                self._kline_watcher = None
+
     async def _on_accounts_changed(self) -> None:
         """配置或账户变更后的状态同步。引擎运行中不重建（下次启动生效）。"""
         self._records_manager.sync_accounts(self.bootstrap.accounts)
+        self._stop_kline_watcher_if_credentials_changed()
         self.event_bus.publish(ConfigChangedEvent())
         if any(e.is_running for e in self._engines.values()):
             self._log("配置已更新（下次启动生效）", LogLevel.WARNING)
@@ -1483,6 +1558,7 @@ def build_routes(service: BackendService) -> dict:
         "engine.set_auto_trade": set_auto_trade,
         "engine.status": engine_status,
         "trading.records": service.trading_records,
+        "klines.subscribe": service.klines_subscribe,
         "position.state.get": service.position_state_get,
         "position.state.reset": service.position_state_reset,
         "update.check": service.update_check,

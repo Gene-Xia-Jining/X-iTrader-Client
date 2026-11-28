@@ -38,183 +38,193 @@
     </Page.Resources>
 
     <Grid>
-        <ScrollViewer>
-            <StackPanel x:Name="Root" Padding="24" Spacing="16">
-                <!-- 三个 tab：快速开始（7 步引导）/ 账户信息（资金、持仓与当日委托）/ 历史成交（成交记录明细，问号在胶囊内），选中态记在 ShellPrefs -->
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Button x:Name="StartTab" Content="快速开始" Click="OnStartTabClick"
-                            CornerRadius="17" MinHeight="34" Padding="20,0" />
-                    <Button x:Name="RecordsTab" Content="账户信息" Click="OnRecordsTabClick"
-                            CornerRadius="17" MinHeight="34" Padding="20,0" />
-                    <Border x:Name="TradesTabCapsule" BorderThickness="1" CornerRadius="17"
-                            MinHeight="34" Padding="18,0,10,0" VerticalAlignment="Center"
-                            Tapped="OnTradesTabCapsuleTapped">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <Button x:Name="TradesTab" Content="历史成交" Click="OnTradesTabClick"
-                                    BorderThickness="0" Background="Transparent" Padding="0"
-                                    CornerRadius="0" FontSize="14" />
-                            <!-- 问号用 Border + TextBlock：Button 悬停会改浅灰底，破坏胶囊整体观感 -->
-                            <Border x:Name="TradesHelpRing" Width="18" Height="18" CornerRadius="9"
-                                    BorderThickness="1" VerticalAlignment="Center" Background="Transparent"
-                                    Tapped="OnTradesHelpTapped">
-                                <TextBlock x:Name="TradesHelpIcon" Text="?" FontSize="11" FontWeight="SemiBold"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                                           IsHitTestVisible="False" />
-                            </Border>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-                <Border x:Name="Card" BorderThickness="1" CornerRadius="18" Padding="20">
-                    <StackPanel Spacing="12">
-                        <TextBlock x:Name="Intro" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+        <!-- 四颗入口胶囊：快速开始 / 账户信息 / 历史成交 / 常见问题，点击弹窗（原 tab 已弹窗化） -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="24,16,24,8">
+            <Button x:Name="StartEntryButton" Content="快速开始" Click="OnStartDialogClick"
+                    CornerRadius="17" MinHeight="34" Padding="20,0" />
+            <Button x:Name="AccountEntryButton" Content="账户信息" Click="OnAccountDialogClick"
+                    CornerRadius="17" MinHeight="34" Padding="20,0" />
+            <Button x:Name="TradesEntryButton" Content="历史成交" Click="OnTradesDialogClick"
+                    CornerRadius="17" MinHeight="34" Padding="20,0" />
+            <Button x:Name="FaqEntryButton" Content="常见问题" Click="OnFaqDialogClick"
+                    CornerRadius="17" MinHeight="34" Padding="20,0" />
+        </StackPanel>
 
-                        <!-- 胶囊：点文字打开下载链接弹窗（样式同第 3 步） -->
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="Step1" Text="1，安装快期客户端：" TextWrapping="Wrap" VerticalAlignment="Center" />
-                            <Border x:Name="DownloadCapsule" BorderThickness="1" CornerRadius="15"
-                                    Padding="12,0" MinHeight="30">
-                                <Button x:Name="DownloadButton" Content="下载"
-                                        Click="OnDownloadClick" BorderThickness="0"
-                                        Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
-                            </Border>
-                        </StackPanel>
+        <!-- 主体：实时行情（左 K 线图 + 右逐笔交易明细），控件在代码里建 -->
+        <Grid Grid.Row="1" Margin="24,8,24,16" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="420" />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="KlineChartHost" BorderThickness="1" CornerRadius="14" />
+            <Border x:Name="TradeDetailHost" Grid.Column="1" BorderThickness="1" CornerRadius="14" />
+        </Grid>
 
-                        <!-- 正文与官网链接同行：链接在 BuildLinks 里追加，Text 仅作未初始化时的兜底 -->
-                        <TextBlock x:Name="Step2" Text="2，在快期客户端或天勤官网注册：" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+        <!--
+          入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）：页面内遮罩层而非 ContentDialog，
+          点遮罩空白即关闭（同 mac 壳），快速开始弹窗里还要再开品种弹层 / 账号编辑 dialog，
+          ContentDialog 嵌套呈现冲突。内容控件按 _activeDialog 切换 Visibility。
+        -->
+        <Grid x:Name="DialogOverlay" Visibility="Collapsed" Background="#33000000">
+            <Border x:Name="DialogCard" BorderThickness="1" CornerRadius="14"
+                    HorizontalAlignment="Center" VerticalAlignment="Top"
+                    Width="860" MaxHeight="700" Margin="0,24,0,24"
+                    Padding="20">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="DialogTitle" FontSize="16" VerticalAlignment="Center" />
+                        <Button x:Name="DialogClose" Grid.Column="1" Content="关闭"
+                                Click="OnDialogCloseClick" FontSize="12" MinHeight="32"
+                                Padding="14,0" CornerRadius="8" VerticalAlignment="Center" />
+                    </Grid>
+                    <Rectangle x:Name="DialogDivider" Height="1" />
 
-                        <!-- 胶囊：点文字打开账号弹窗，点右侧问号看说明 -->
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="Step3" Text="3，" TextWrapping="Wrap" VerticalAlignment="Center" />
-                            <Border x:Name="AccountCapsule" BorderThickness="1" CornerRadius="15"
-                                    Padding="12,0,8,0" MinHeight="30">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <!-- 文字部分做成无边框按钮：整颗胶囊只有一个外描边 -->
-                                    <Button x:Name="AccountEditorButton" Content="填入快期/天勤用户信息"
-                                            Click="OnAccountEditorClick" BorderThickness="0"
-                                            Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
-                                    <Button x:Name="AccountHelpButton" Content="?" Click="OnAccountHelpClick"
-                                            Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10"
-                                            FontSize="12" />
+                    <!-- 快速开始：原 7 步引导卡片整卡搬入 -->
+                    <Border x:Name="Card" BorderThickness="1" CornerRadius="18" Padding="20"
+                            Visibility="Collapsed">
+                        <ScrollViewer MaxHeight="540" HorizontalScrollMode="Disabled"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Spacing="12">
+                                <TextBlock x:Name="Intro" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+
+                                <!-- 胶囊：点文字打开下载链接弹窗（样式同第 3 步） -->
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="Step1" Text="1，安装快期客户端：" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border x:Name="DownloadCapsule" BorderThickness="1" CornerRadius="15"
+                                            Padding="12,0" MinHeight="30">
+                                        <Button x:Name="DownloadButton" Content="下载"
+                                                Click="OnDownloadClick" BorderThickness="0"
+                                                Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
+                                    </Border>
                                 </StackPanel>
-                            </Border>
-                        </StackPanel>
 
-                        <!-- 步骤 4：标题 + 输入框 + 测试连接 + 问号同一行 -->
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="Step4" Text="4，服务器地址：" VerticalAlignment="Center" />
-                            <TextBox x:Name="ServerBox" Width="380" MinHeight="36"
-                                     PlaceholderText="https://itrader.redboil.us.ci" />
-                            <Button x:Name="ServerTestButton" Content="测试连接" Click="OnTestServerClick" />
-                            <Button x:Name="ServerHelpButton" Content="?" Click="OnServerHelpClick"
-                                    Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
-                        </StackPanel>
+                                <!-- 正文与官网链接同行：链接在 BuildLinks 里追加，Text 仅作未初始化时的兜底 -->
+                                <TextBlock x:Name="Step2" Text="2，在快期客户端或天勤官网注册：" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
 
-                        <!-- 步骤 5：胶囊内直接向服务器申请 Token，结果紧随其后显示 -->
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="Step5" Text="5，" VerticalAlignment="Center" TextWrapping="Wrap" />
-                            <Border x:Name="TokenCapsule" BorderThickness="1" CornerRadius="15"
-                                    Padding="12,0,8,0" MinHeight="30">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <Button x:Name="TokenRequestButton" Content="申请 Token"
-                                            Click="OnTokenRequestClick" BorderThickness="0"
-                                            Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
-                                    <Button x:Name="TokenHelpButton" Content="?" Click="OnTokenHelpClick"
-                                            Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10"
-                                            FontSize="12" />
+                                <!-- 胶囊：点文字打开账号弹窗，点右侧问号看说明 -->
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="Step3" Text="3，" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border x:Name="AccountCapsule" BorderThickness="1" CornerRadius="15"
+                                            Padding="12,0,8,0" MinHeight="30">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <!-- 文字部分做成无边框按钮：整颗胶囊只有一个外描边 -->
+                                            <Button x:Name="AccountEditorButton" Content="填入快期/天勤用户信息"
+                                                    Click="OnAccountEditorClick" BorderThickness="0"
+                                                    Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
+                                            <Button x:Name="AccountHelpButton" Content="?" Click="OnAccountHelpClick"
+                                                    Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10"
+                                                    FontSize="12" />
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
-                            </Border>
-                            <!-- 限宽换行：长提示文案不至于把整行撑得过宽 -->
-                            <TextBlock x:Name="TokenHint" FontSize="12" TextWrapping="Wrap" MaxWidth="360"
-                                       VerticalAlignment="Center" Visibility="Collapsed" />
-                        </StackPanel>
 
-                        <!-- 胶囊：点文字打开品种选择弹窗，点右侧问号看说明 -->
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="Step6" Text="6，" VerticalAlignment="Center" />
-                            <Border x:Name="SymbolCapsule" BorderThickness="1" CornerRadius="15"
-                                    Padding="12,0,8,0" MinHeight="30">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <Button x:Name="SymbolPickerButton" Content="选择交易品种"
-                                            Click="OnSymbolPickerClick" BorderThickness="0"
-                                            Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
-                                    <Button x:Name="SymbolHelpButton" Content="?" Click="OnSymbolHelpClick"
-                                            Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10"
-                                            FontSize="12" />
+                                <!-- 步骤 4：标题 + 输入框 + 测试连接 + 问号同一行 -->
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="Step4" Text="4，服务器地址：" VerticalAlignment="Center" />
+                                    <TextBox x:Name="ServerBox" Width="380" MinHeight="36"
+                                             PlaceholderText="https://itrader.redboil.us.ci" />
+                                    <Button x:Name="ServerTestButton" Content="测试连接" Click="OnTestServerClick" />
+                                    <Button x:Name="ServerHelpButton" Content="?" Click="OnServerHelpClick"
+                                            Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
                                 </StackPanel>
-                            </Border>
-                        </StackPanel>
 
-                        <!-- 步骤 7：标题与策略胶囊同一行；策略多时在标题右侧换行 -->
-                        <StackPanel Spacing="6">
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="Step7" Text="7，选择交易策略：" VerticalAlignment="Top"
-                                           Margin="0,5,0,0" />
-                                <views:WrapPanel x:Name="StrategyPanel" Grid.Column="1" Spacing="10" />
-                            </Grid>
-                            <TextBlock x:Name="StrategyHint" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
-                        </StackPanel>
-
-                        <!-- 步骤 8：仓位乘数（标题 + 左减右加减步进框 + 问号同排；改值即保存） -->
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="Step8" Text="8，选择仓位乘数：" VerticalAlignment="Center" TextWrapping="Wrap" />
-                            <Border x:Name="LotMultiplierFrame" BorderThickness="1" CornerRadius="8" MinHeight="36">
-                                <StackPanel Orientation="Horizontal" Spacing="0">
-                                    <Button x:Name="LotMultiplierMinus" Content="−" Click="OnLotMultiplierMinusClick"
-                                            Style="{StaticResource StepperButtonStyle}" />
-                                    <TextBox x:Name="LotMultiplierBox" Width="46" MinHeight="34" Text="1"
-                                             TextAlignment="Center" BorderThickness="0" Background="Transparent"
-                                             Padding="0" VerticalContentAlignment="Center">
-                                        <!-- 默认模板在悬停/聚焦态会换成主题底色，盖住外层步进框的边框 -->
-                                        <TextBox.Resources>
-                                            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
-                                            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
-                                        </TextBox.Resources>
-                                    </TextBox>
-                                    <Button x:Name="LotMultiplierPlus" Content="+" Click="OnLotMultiplierPlusClick"
-                                            Style="{StaticResource StepperButtonStyle}" />
+                                <!-- 步骤 5：胶囊内直接向服务器申请 Token，结果紧随其后显示 -->
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="Step5" Text="5，" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Border x:Name="TokenCapsule" BorderThickness="1" CornerRadius="15"
+                                            Padding="12,0,8,0" MinHeight="30">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Button x:Name="TokenRequestButton" Content="申请 Token"
+                                                    Click="OnTokenRequestClick" BorderThickness="0"
+                                                    Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
+                                            <Button x:Name="TokenHelpButton" Content="?" Click="OnTokenHelpClick"
+                                                    Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
+                                        </StackPanel>
+                                    </Border>
+                                    <!-- 限宽换行：长提示文案不至于把整行撑得过宽 -->
+                                    <TextBlock x:Name="TokenHint" FontSize="12" TextWrapping="Wrap" MaxWidth="360"
+                                               VerticalAlignment="Center" Visibility="Collapsed" />
                                 </StackPanel>
-                            </Border>
-                            <Button x:Name="LotMultiplierHelpButton" Content="?" Click="OnLotMultiplierHelpClick"
-                                    Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
-                            <TextBlock x:Name="LotMultiplierHint" FontSize="12" TextWrapping="Wrap" MaxWidth="360"
-                                       VerticalAlignment="Center" Visibility="Collapsed" />
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
 
-                <!-- 常见问题：整行可点展开/收起，展开状态存在 ShellPrefs，重启后保持 -->
-                <Border x:Name="FaqCard" BorderThickness="1" CornerRadius="18" Padding="20">
-                    <StackPanel Spacing="12">
-                        <Grid x:Name="FaqHeader" Background="Transparent" Tapped="OnFaqHeaderTapped">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="FaqTitle" Text="常见问题" FontSize="12"
-                                       FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
-                                        VerticalAlignment="Center">
-                                <TextBlock x:Name="FaqToggleText" Text="展开" FontSize="12"
-                                           VerticalAlignment="Center" />
-                                <FontIcon x:Name="FaqChevron" Glyph="&#xE70D;" FontSize="11" />
+                                <!-- 胶囊：点文字打开品种选择弹窗，点右侧问号看说明 -->
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="Step6" Text="6，" VerticalAlignment="Center" />
+                                    <Border x:Name="SymbolCapsule" BorderThickness="1" CornerRadius="15"
+                                            Padding="12,0,8,0" MinHeight="30">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Button x:Name="SymbolPickerButton" Content="选择交易品种"
+                                                    Click="OnSymbolPickerClick" BorderThickness="0"
+                                                    Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
+                                            <Button x:Name="SymbolHelpButton" Content="?" Click="OnSymbolHelpClick"
+                                                    Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- 步骤 7：标题与策略胶囊同一行；策略多时在标题右侧换行 -->
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="Step7" Text="7，选择交易策略：" VerticalAlignment="Top"
+                                                   Margin="0,5,0,0" />
+                                        <views:WrapPanel x:Name="StrategyPanel" Grid.Column="1" Spacing="10" />
+                                    </Grid>
+                                    <TextBlock x:Name="StrategyHint" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
+                                </StackPanel>
+
+                                <!-- 步骤 8：仓位乘数（标题 + 左减右加减步进框 + 问号同排；改值即保存） -->
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="Step8" Text="8，选择仓位乘数：" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Border x:Name="LotMultiplierFrame" BorderThickness="1" CornerRadius="8" MinHeight="36">
+                                        <StackPanel Orientation="Horizontal" Spacing="0">
+                                            <Button x:Name="LotMultiplierMinus" Content="−" Click="OnLotMultiplierMinusClick"
+                                                    Style="{StaticResource StepperButtonStyle}" />
+                                            <TextBox x:Name="LotMultiplierBox" Width="46" MinHeight="34" Text="1"
+                                                     TextAlignment="Center" BorderThickness="0" Background="Transparent"
+                                                     Padding="0" VerticalContentAlignment="Center">
+                                                <!-- 默认模板在悬停/聚焦态会换成主题底色，盖住外层步进框的边框 -->
+                                                <TextBox.Resources>
+                                                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                                </TextBox.Resources>
+                                            </TextBox>
+                                            <Button x:Name="LotMultiplierPlus" Content="+" Click="OnLotMultiplierPlusClick"
+                                                    Style="{StaticResource StepperButtonStyle}" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Button x:Name="LotMultiplierHelpButton" Content="?" Click="OnLotMultiplierHelpClick"
+                                            Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
+                                    <TextBlock x:Name="LotMultiplierHint" FontSize="12" TextWrapping="Wrap" MaxWidth="360"
+                                               VerticalAlignment="Center" Visibility="Collapsed" />
+                                </StackPanel>
                             </StackPanel>
-                        </Grid>
-                        <StackPanel x:Name="FaqBody" Spacing="0" Visibility="Collapsed" />
-                    </StackPanel>
-                </Border>
+                        </ScrollViewer>
+                    </Border>
 
-                <!-- 「账户信息」tab：与实盘交易页同一份实现，只取模拟账户 -->
-                <StackPanel x:Name="RecordsPanel" Spacing="16" Visibility="Collapsed" />
+                    <!-- 账户信息 / 历史成交：与实盘交易页同一份实现，只取模拟账户 -->
+                    <StackPanel x:Name="RecordsPanel" Spacing="16" Visibility="Collapsed" />
+                    <StackPanel x:Name="TradesPanel" Spacing="16" Visibility="Collapsed" />
 
-                <!-- 「历史成交」tab：与实盘交易页同一份实现，只取模拟账户 -->
-                <StackPanel x:Name="TradesPanel" Spacing="16" Visibility="Collapsed" />
-            </StackPanel>
-        </ScrollViewer>
+                    <!-- 常见问题：只列问题，点问题弹答案详情（ContentDialog） -->
+                    <ScrollViewer x:Name="FaqScroll" MaxHeight="540" HorizontalScrollMode="Disabled"
+                                  HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                        <StackPanel x:Name="FaqBody" Spacing="0" />
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+        </Grid>
 
         <!--
           第 6 步品种选择的弹层：用页面内遮罩层而不是 ContentDialog。
@@ -245,6 +255,32 @@
                     <ScrollViewer x:Name="SymbolScroll" MaxHeight="460"
                                   HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel x:Name="SymbolDialogBody" Spacing="6" />
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 行情品种选择弹层（与交易品种弹层同形态，选中即切换 K 线订阅；代码构建内容） -->
+        <Grid x:Name="KlineSymbolOverlay" Visibility="Collapsed" Background="#33000000">
+            <Border x:Name="KlineSymbolDialogCard" BorderThickness="1" CornerRadius="14"
+                    Padding="20" HorizontalAlignment="Center" VerticalAlignment="Top"
+                    Width="620">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel x:Name="KlineSymbolFilterBar" Orientation="Horizontal" Spacing="10"
+                                    VerticalAlignment="Center" />
+                        <Button x:Name="KlineSymbolDialogClose" Grid.Column="1" Content="关闭"
+                                Click="OnKlineSymbolDialogCloseClick" FontSize="12" MinHeight="32"
+                                Padding="14,0" CornerRadius="8" VerticalAlignment="Center" />
+                    </Grid>
+                    <Rectangle x:Name="KlineSymbolDialogDivider" Height="1" />
+                    <ScrollViewer MaxHeight="460" HorizontalScrollMode="Disabled"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="KlineSymbolDialogBody" Spacing="6" />
                     </ScrollViewer>
                 </StackPanel>
             </Border>

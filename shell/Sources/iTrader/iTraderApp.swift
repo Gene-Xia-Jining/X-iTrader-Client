@@ -277,7 +277,8 @@ enum AppRoute: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - 根布局：自绘标题行（药丸顶栏）+ 侧栏 + 页面（HUD 毛玻璃外观）
+// MARK: - 根布局：自绘标题行（药丸顶栏含页面导航）+ 页面（HUD 毛玻璃外观）
+// 原侧栏已并入顶栏中区：导航五枚药丸居中，页面占满标题行以下全部宽度。
 
 struct RootView: View {
     @EnvironmentObject var appState: AppState
@@ -306,18 +307,17 @@ struct RootView: View {
             TitleBarRow {
                 TopBar(
                     appState: appState,
+                    selection: $selection,
                     dark: $dark,
                     showServerInfo: $showServerInfo,
                     versionHint: $versionHint,
                     awaitingUpdatePrompt: $awaitingUpdatePrompt,
                     updatePrompt: $updatePrompt,
+                    onNavigate: switchRoute,
                     onQuit: confirmQuit
                 )
             }
-            HStack(spacing: 0) {
-                sidebar
-                page
-            }
+            page
         }
         .hudWindowBase()
         .background(HUDTheme.hudBackground(scheme == .dark))
@@ -385,40 +385,12 @@ struct RootView: View {
         NSApp.terminate(nil)
     }
 
-    // ---- 侧边栏：宽度按最长导航标题自适应（对齐 server SidebarView）----
-
-    /// 侧栏宽度 = 最宽标题 + 胶囊左右内边距（13×2）+ 侧栏左右留白（14×2）。
-    /// 标题固定，用 NSFont 度量一次即可；不依赖 SwiftUI 的弹性分配
-    /// （否则 maxWidth: .infinity 的按钮会被 HStack 拉伸、挤占页面区）。
-    private static let sidebarWidth: CGFloat = {
-        let font = NSFont.systemFont(ofSize: 12)
-        let textWidth = AppRoute.visibleCases
-            .map { ($0.title as NSString).size(withAttributes: [.font: font]).width }
-            .max() ?? 0
-        // +2 吸收 SwiftUI 与 NSFont 之间的字距差异，避免最长标题被压到换行
-        return ceil(textWidth) + 2 + 26 + 28
-    }()
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(AppRoute.visibleCases) { route in
-                SidebarNavButton(title: route.title, isSelected: selection == route) {
-                    selection = route
-                    // 切到模拟/实盘页时自动拉取品种（对应 Qt _switch_page 的 on_fetch_symbols）
-                    if route == .sim || route == .live {
-                        appState.fetchSymbols()
-                        appState.fetchStrategies()
-                    }
-                }
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 18)
-        .frame(width: Self.sidebarWidth, alignment: .topLeading)
-        .background(HUDTheme.hudTopBar(scheme == .dark))
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(HUDTheme.border(scheme == .dark)).frame(width: 1)
+    /// 切到模拟/实盘页时自动拉取品种（对应 Qt _switch_page 的 on_fetch_symbols）
+    private func switchRoute(_ route: AppRoute) {
+        selection = route
+        if route == .sim || route == .live {
+            appState.fetchSymbols()
+            appState.fetchStrategies()
         }
     }
 
@@ -453,11 +425,15 @@ struct RootView: View {
 
 struct TopBar: View {
     @ObservedObject var appState: AppState
+    /// 当前页面路由：导航药丸互斥选中，由 RootView 持有
+    @Binding var selection: AppRoute
     @Binding var dark: Bool
     @Binding var showServerInfo: Bool
     @Binding var versionHint: String?
     @Binding var awaitingUpdatePrompt: Bool
     @Binding var updatePrompt: UpdatePrompt?
+    /// 导航药丸点击回调：RootView 的 switchRoute（含切页拉取品种的副作用）
+    let onNavigate: (AppRoute) -> Void
     let onQuit: () -> Void
 
     @EnvironmentObject private var order: TopBarOrderStore
@@ -497,6 +473,12 @@ struct TopBar: View {
             BarPill(title: "全屏", systemImage: "rectangle.expand.diagonal") { actions.toggleFullScreen() }
         case .quit:
             BarPill(title: "退出", systemImage: "power", destructive: true) { onQuit() }
+        case .navDashboard, .navSim, .navLive, .navLog, .navSettings:
+            if let route = item.route {
+                NavPill(title: route.title, isSelected: selection == route) {
+                    onNavigate(route)
+                }
+            }
         case .server:
             serverPill
         case .autoTrade:
@@ -728,10 +710,10 @@ struct TopBar: View {
         """
 }
 
-// MARK: - 侧边栏导航按钮（对齐 server：高 32、圆角 8、文字左对齐）
+// MARK: - 顶栏导航药丸（原侧栏按钮移入顶栏中区：胶囊形态，互斥选中）
 /// 选中为实心中性主色 + primaryForeground 半粗，未选中为透明底，
-/// 悬停时浮现 pearl 底与描边。
-private struct SidebarNavButton: View {
+/// 悬停时浮现淡底——与顶栏其他药丸同一视觉语言。
+private struct NavPill: View {
     let title: String
     let isSelected: Bool
     let action: () -> Void
@@ -743,30 +725,27 @@ private struct SidebarNavButton: View {
         Button(action: action) {
             Text(title)
                 .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
-                .foregroundColor(isSelected ? AppTheme.primaryForeground(scheme) : AppTheme.dim(scheme))
+                .foregroundColor(isSelected ? AppTheme.primaryForeground(scheme) : HUDTheme.mutedForeground(scheme == .dark))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 13)
-                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                .background(backgroundColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8).stroke(borderColor, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(height: 32)
+                .background(background)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .pointerCursor()
+        .help(title)
     }
 
-    private var backgroundColor: Color {
-        if isSelected { return AppTheme.primary(scheme) }
-        return hovering ? AppTheme.sidebarHover(scheme) : .clear
-    }
-
-    private var borderColor: Color {
-        if isSelected { return AppTheme.primary(scheme) }
-        return hovering ? AppTheme.dim(scheme).opacity(0.5) : .clear
+    @ViewBuilder
+    private var background: some View {
+        if isSelected {
+            Capsule().fill(AppTheme.primary(scheme))
+        } else if hovering {
+            Capsule().fill(HUDTheme.foreground(scheme == .dark).opacity(0.06))
+        }
     }
 }
 

@@ -884,6 +884,34 @@ public sealed class AppState : INotifyPropertyChanged
             case "trade_failed":
                 AppendLog("ERROR", $"交易失败: {data["symbol"]?.GetValue<string>() ?? "?"} {data["error"]?.GetValue<string>() ?? ""}");
                 break;
+            case "klines":
+                {
+                    // K 线推送：只接受与当前订阅一致的迟到事件（切换请求后的旧增量丢弃）
+                    var symbol = data["symbol"]?.GetValue<string>() ?? "";
+                    var duration = data["duration"]?.GetValue<string>() ?? "";
+                    if (symbol != KlineSymbol || duration != KlineDuration)
+                    {
+                        break;
+                    }
+                    var bars = JsonHelpers.ObjectList(data["bars"]).Select(KlineBar.From).OfType<KlineBar>().ToList();
+                    if (data["full"]?.GetValue<bool>() == true)
+                    {
+                        KlineBars = bars;
+                    }
+                    else
+                    {
+                        // 增量只带尾部两根：按 datetime 去重合并，保留最新 300 根
+                        var merged = KlineBars.ToDictionary(b => b.Datetime);
+                        foreach (var bar in bars)
+                        {
+                            merged[bar.Datetime] = bar;
+                        }
+                        KlineBars = merged.Values.OrderBy(b => b.Datetime).TakeLast(300).ToList();
+                    }
+                    KlineError = "";
+                    KlinesUpdated?.Invoke();
+                }
+                break;
             case "trading_records_updated":
                 var recordKind = data["kind"]?.GetValue<string>() ?? "";
                 if (data["record"] is JsonObject recordObj && AccountRecords.From(recordObj) is { } newRec)
@@ -1183,6 +1211,156 @@ public sealed class AppState : INotifyPropertyChanged
         ServerSymbolNames.TryGetValue(symbol, out var name) && name.Length > 0
             ? $"{symbol}｜{name}"
             : symbol;
+
+    // -------- K 线行情（模拟页行情区，直连天勤） --------
+
+    /// <summary>订阅品种默认上证50股指期货主连；周期默认 15 分钟；选择持久化</summary>
+    internal const string DefaultKlineSymbol = "KQ.m@CFFEX.IH";
+
+    private string _klineSymbol = ShellPrefs.Get("kline.symbol") ?? DefaultKlineSymbol;
+    public string KlineSymbol
+    {
+        get => _klineSymbol;
+        private set
+        {
+            if (Set(ref _klineSymbol, value))
+            {
+                ShellPrefs.Set("kline.symbol", value);
+            }
+        }
+    }
+
+    private string _klineDuration = ShellPrefs.Get("kline.duration") ?? KlineDuration.Default;
+    public string KlineDuration
+    {
+        get => _klineDuration;
+        private set
+        {
+            if (Set(ref _klineDuration, value))
+            {
+                ShellPrefs.Set("kline.duration", value);
+            }
+        }
+    }
+
+    private IReadOnlyList<KlineBar> _klineBars = [];
+    public IReadOnlyList<KlineBar> KlineBars
+    {
+        get => _klineBars;
+        private set => Set(ref _klineBars, value);
+    }
+
+    private string _klineError = "";
+    public string KlineError
+    {
+        get => _klineError;
+        private set => Set(ref _klineError, value);
+    }
+
+    private bool _klineLoading;
+    public bool KlineLoading
+    {
+        get => _klineLoading;
+        private set => Set(ref _klineLoading, value);
+    }
+
+    /// <summary>K 线序列变化通知（画布重绘用，避免整列表绑定）</summary>
+    public event Action? KlinesUpdated;
+
+    /// <summary>模拟账户全部历史成交（行情区逐笔明细表与 K 线标记共用）</summary>
+    private IReadOnlyList<TradeRecord> _simTradeHistory = [];
+    public IReadOnlyList<TradeRecord> SimTradeHistory
+    {
+        get => _simTradeHistory;
+        private set => Set(ref _simTradeHistory, value);
+    }
+
+    /// <summary>切换订阅目标（品种 / 周期）；null 表示沿用当前值</summary>
+    internal void SetKlineRequest(string? symbol = null, string? duration = null)
+    {
+        if (!string.IsNullOrEmpty(symbol))
+        {
+            KlineSymbol = symbol;
+        }
+        if (!string.IsNullOrEmpty(duration))
+        {
+            KlineDuration = duration;
+        }
+        SubscribeKlines();
+    }
+
+    /// <summary>订阅 K 线：返回当前快照（首次含全量序列），后续增量经 klines 事件推送</summary>
+    internal void SubscribeKlines()
+    {
+        if (KlineSymbol.Length == 0 || ConnState != ConnState.Connected)
+        {
+            return;
+        }
+        _ = Task.Run(async () =>
+        {
+            Post(() => KlineLoading = true);
+            try
+            {
+                var resp = await CallAsync("klines.subscribe", new JsonObject
+                {
+                    ["symbol"] = KlineSymbol,
+                    ["duration"] = KlineDuration,
+                });
+                Post(() =>
+                {
+                    // 期间请求可能又切换了：只接受与当前请求一致的响应
+                    var symbol = resp["symbol"]?.GetValue<string>() ?? "";
+                    var duration = resp["duration"]?.GetValue<string>() ?? "";
+                    if (symbol != KlineSymbol || duration != KlineDuration)
+                    {
+                        return;
+                    }
+                    KlineBars = JsonHelpers.ObjectList(resp["bars"]).Select(KlineBar.From).OfType<KlineBar>().ToList();
+                    KlineError = resp["error"]?.GetValue<string>() ?? "";
+                    KlinesUpdated?.Invoke();
+                });
+            }
+            catch (Exception ex)
+            {
+                Post(() =>
+                {
+                    KlineBars = [];
+                    KlineError = ex.Message;
+                    KlinesUpdated?.Invoke();
+                });
+            }
+            finally
+            {
+                Post(() => KlineLoading = false);
+            }
+        });
+    }
+
+    /// <summary>拉取模拟账户全部历史成交（进入行情区 / 成交变动时调用）</summary>
+    internal void FetchSimTradeHistory()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var resp = await CallAsync("trading.records", new JsonObject
+                {
+                    ["kind"] = "sim",
+                    ["date_range"] = "all",
+                });
+                var accounts = JsonHelpers.ObjectList(resp["accounts"]);
+                var trades = accounts.Count > 0
+                    ? JsonHelpers.ObjectList(accounts[0]["trades"]).Select(TradeRecord.From).OfType<TradeRecord>().ToList()
+                    : [];
+                trades.Sort((a, b) => string.CompareOrdinal(a.TradeTime, b.TradeTime));
+                Post(() => SimTradeHistory = trades);
+            }
+            catch
+            {
+                // 取数失败保留旧数据；下一次成交事件或进入页面时重试
+            }
+        });
+    }
 
     /// <summary>测试快期账户：密码留空时后端沿用该账户已存密码（accountId 用于定位）</summary>
     internal async Task<string> TestTqAuthAsync(string account, string password, string? accountId = null)

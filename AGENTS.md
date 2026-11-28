@@ -26,10 +26,14 @@ TqSdk 的实际职责
 > * **行情元信息**（不做策略计算）：`quote.trading_time` 用于非交易时段门控，
 >   `quote.last_price` / `volume_multiple` 用于持仓估值与合约乘数，
 >   `quote.underlying_symbol` 用于把主连换成可下单的实际合约。
+> * **K 线行情**（模拟页行情区，直连天勤不走服务器）：`get_kline_serial` 订阅主连
+>   K 线（`KlineWatcher` 常驻纯行情 TqAuth 会话），只取 OHLCV 原始数据用于界面展示，
+>   经 `klines.subscribe` RPC + `klines` 事件推给壳。
 > * **认证与连通**：`TqAuth` 登录快期权限账户、启动前交易网关预探测、
 >   `TqApi` 握手校验账户权限。
 >
-> 客户端不订阅 K 线、不计算指标，行情只服务于上述用途。
+> 客户端不计算指标、不重复实现服务器策略；K 线只取原始 OHLCV 用于展示，
+> 叠加层只画本账户自己的成交（开仓价线 / 成交点 / 逐笔明细），不画策略线。
 >
 
 技术栈
