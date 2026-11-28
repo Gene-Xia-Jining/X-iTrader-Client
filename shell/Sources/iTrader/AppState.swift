@@ -201,7 +201,7 @@ enum KlineBarDefaults {
     }
 }
 
-/// 行情区周期档位（与后端 DURATIONS 一一对应）
+/// 行情区周期档位（与后端 DURATIONS 一一对应；rawValue 即工具条胶囊文案）
 enum KlineDuration: String, CaseIterable, Identifiable {
     case day = "1d"
     case hour = "1h"
@@ -210,16 +210,6 @@ enum KlineDuration: String, CaseIterable, Identifiable {
     case m5 = "5m"
 
     var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .day: return "日线"
-        case .hour: return "60分钟线"
-        case .m30: return "30分钟线"
-        case .m15: return "15分钟线"
-        case .m5: return "5分钟线"
-        }
-    }
 }
 
 struct AccountRuntime: Identifiable {

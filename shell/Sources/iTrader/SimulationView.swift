@@ -228,7 +228,7 @@ struct SimulationView: View {
         case .symbol:
             klineSymbolButton
         case .period:
-            klinePeriodMenu
+            klinePeriodPicker
         case .infoText:
             klineInfoText
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
@@ -272,27 +272,32 @@ struct SimulationView: View {
 
     private var klineVarietyCode: String { ChartTool.variety(appState.klineSymbol) }
 
-    /// 周期菜单（日线 / 60 / 30 / 15 / 5 分钟）
-    private var klinePeriodMenu: some View {
-        Menu {
+    /// 周期胶囊组：档位平铺直接点选（不用下拉），当前档主题色淡底高亮
+    private var klinePeriodPicker: some View {
+        HStack(spacing: 4) {
             ForEach(KlineDuration.allCases) { d in
-                Button(d.title) {
-                    appState.setKlineRequest(duration: d.rawValue)
-                }
+                periodChip(d)
             }
-        } label: {
-            HStack(spacing: 4) {
-                Text(klineCurrentDuration.title)
-                    .font(.system(size: 12, weight: .semibold))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(AppTheme.dim(scheme))
-            }
-            .foregroundColor(AppTheme.primary(scheme))
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+    }
+
+    private func periodChip(_ d: KlineDuration) -> some View {
+        let selected = klineCurrentDuration == d
+        return Button {
+            appState.setKlineRequest(duration: d.rawValue)
+        } label: {
+            Text(d.rawValue)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(selected ? AppTheme.primary(scheme) : AppTheme.dim(scheme))
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(selected ? AppTheme.primary(scheme).opacity(0.08) : Color.clear)
+                .cornerRadius(6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         .pointerCursor()
+        .help("切换 K 线周期")
     }
 
     private var klineCurrentDuration: KlineDuration {

@@ -646,7 +646,7 @@ extension KlineDuration {
 /// 行情工具条可排序项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
 enum KlineToolbarItem: String, CaseIterable, Codable, Identifiable {
     case symbol       // 品种胶囊
-    case period       // 周期菜单
+    case period       // 周期胶囊组
     case infoText     // 悬停 / 最新根 OHLC + 持仓
     case detailTitle  // 逐笔交易明细标题
 

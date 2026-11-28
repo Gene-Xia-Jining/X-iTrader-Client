@@ -217,26 +217,24 @@ public sealed class KlineBar
     }
 }
 
-/// <summary>行情区周期档位（与后端 DURATIONS 一一对应）</summary>
+/// <summary>行情区周期档位（与后端 DURATIONS 一一对应；Code 即工具条胶囊文案）</summary>
 public sealed class KlineDuration
 {
-    public static readonly KlineDuration Day = new("1d", "日线", 86_400);
-    public static readonly KlineDuration Hour = new("1h", "60分钟线", 3_600);
-    public static readonly KlineDuration M30 = new("30m", "30分钟线", 1_800);
-    public static readonly KlineDuration M15 = new("15m", "15分钟线", 900);
-    public static readonly KlineDuration M5 = new("5m", "5分钟线", 300);
+    public static readonly KlineDuration Day = new("1d", 86_400);
+    public static readonly KlineDuration Hour = new("1h", 3_600);
+    public static readonly KlineDuration M30 = new("30m", 1_800);
+    public static readonly KlineDuration M15 = new("15m", 900);
+    public static readonly KlineDuration M5 = new("5m", 300);
 
     public static readonly IReadOnlyList<KlineDuration> All = [Day, Hour, M30, M15, M5];
     public const string Default = "15m";
 
     public string Code { get; }
-    public string Title { get; }
     public int Seconds { get; }
 
-    private KlineDuration(string code, string title, int seconds)
+    private KlineDuration(string code, int seconds)
     {
         Code = code;
-        Title = title;
         Seconds = seconds;
     }
 

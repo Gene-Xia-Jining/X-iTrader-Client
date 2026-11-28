@@ -89,9 +89,9 @@ public sealed partial class SimulationPage : Page
     /// <summary>行情区：K 线图与逐笔明细表（控件在构造时建，事件驱动重绘）</summary>
     private KlineChart? _klineChart;
     private TradeDetailTable? _tradeDetail;
-    // 行情工具条左区的品种 / 周期胶囊（文案随品种周期切换刷新）
+    // 行情工具条左区的品种胶囊与周期档位胶囊组（文案随品种切换刷新、选中态随周期切换刷新）
     private Button? _klineSymbolChip;
-    private Button? _klinePeriodChip;
+    private readonly List<Button> _klinePeriodButtons = new();
     // 浮盈红绿（与 K 线图同款：正=红、负=绿）
     private static readonly SolidColorBrush _profitUp = new(StyleHelper.FromHex("#FFE0524D"));
     private static readonly SolidColorBrush _profitDown = new(StyleHelper.FromHex("#FF4EB87A"));
@@ -932,7 +932,7 @@ public sealed partial class SimulationPage : Page
 
     // -------- 行情工具条（隐形三区：左 品种+周期 / 中 OHLC / 右 明细标题）--------
 
-    /// <summary>构建工具条左区的品种胶囊与周期菜单（对齐 mac 壳的页面层胶囊形态）</summary>
+    /// <summary>构建工具条左区的品种胶囊与周期档位胶囊组（对齐 mac 壳的页面层胶囊形态）</summary>
     private void BuildKlineToolbar()
     {
         var symbolButton = new Button { Click = OnKlineSymbolChipClick };
@@ -950,29 +950,24 @@ public sealed partial class SimulationPage : Page
         _klineSymbolChip = symbolButton;
         KlineToolbarLead.Children.Add(symbolButton);
 
-        var periodButton = new Button();
-        SetupKlineToolbarChip(periodButton);
-        periodButton.Content = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children =
-            {
-                new TextBlock { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                new TextBlock { Text = "▾", FontSize = 10, VerticalAlignment = VerticalAlignment.Center },
-            },
-        };
-        var periodMenu = new MenuFlyout();
+        // 周期档位胶囊组：平铺直接点选（不用下拉），文案即 Code（1d/1h/30m/15m/5m）
+        var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         foreach (var duration in KlineDuration.All)
         {
-            var item = new MenuFlyoutItem { Text = duration.Title };
-            var captured = duration;
-            item.Click += (_, _) => State.SetKlineRequest(duration: captured.Code);
-            periodMenu.Items.Add(item);
+            var chip = new Button { Tag = duration.Code };
+            chip.Click += OnKlinePeriodChipClick;
+            chip.Content = new TextBlock
+            {
+                Text = duration.Code,
+                FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            SetupKlinePeriodChip(chip, selected: false);
+            periodGroup.Children.Add(chip);
+            _klinePeriodButtons.Add(chip);
         }
-        periodButton.Flyout = periodMenu;
-        _klinePeriodChip = periodButton;
-        KlineToolbarLead.Children.Add(periodButton);
+        KlineToolbarLead.Children.Add(periodGroup);
 
         // OHLC 悬停/最新根数据由 K 线图解析，这里只负责渲染（浮盈段红绿着色）
         _klineChart!.InfoRowChanged += (main, floatProfit) =>
@@ -990,10 +985,10 @@ public sealed partial class SimulationPage : Page
         };
     }
 
-    /// <summary>刷新品种胶囊与周期菜单的文案（品种/周期切换、进入页面时调用）</summary>
+    /// <summary>刷新品种胶囊文案与周期档位选中态（品种/周期切换、进入页面时调用）</summary>
     private void RefreshKlineToolbarLabels()
     {
-        if (State is null || _klineSymbolChip is null || _klinePeriodChip is null)
+        if (State is null || _klineSymbolChip is null)
         {
             return;
         }
@@ -1006,10 +1001,48 @@ public sealed partial class SimulationPage : Page
         {
             text.Text = label;
         }
-        if (_klinePeriodChip.Content is StackPanel periodPanel && periodPanel.Children[0] is TextBlock periodText)
+        RefreshKlinePeriodSelection();
+    }
+
+    /// <summary>周期档位胶囊组：按当前周期刷选中态（选中=主题色淡底，未选中=透明底灰字）</summary>
+    private void RefreshKlinePeriodSelection()
+    {
+        if (State is null)
         {
-            periodText.Text = KlineDuration.FromCode(State.KlineDuration).Title;
+            return;
         }
+        foreach (var chip in _klinePeriodButtons)
+        {
+            var selected = chip.Tag is string code && code == State.KlineDuration;
+            SetupKlinePeriodChip(chip, selected);
+        }
+    }
+
+    /// <summary>周期档位胶囊点击 → 切换周期（数据链路与原菜单一致）</summary>
+    private void OnKlinePeriodChipClick(object sender, RoutedEventArgs e)
+    {
+        if (State is null || (sender as FrameworkElement)?.Tag is not string code)
+        {
+            return;
+        }
+        State.SetKlineRequest(duration: code);
+    }
+
+    /// <summary>
+    /// 周期档位胶囊配色：选中=主题色淡底+主题色字（对齐品种胶囊），
+    /// 未选中=透明底+灰字。Tag 是档位码，这里不动它。主题切换由 ApplyPalette 重刷。
+    /// </summary>
+    private void SetupKlinePeriodChip(Button button, bool selected)
+    {
+        var p = Palette.Primary;
+        button.Background = selected
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(20, p.R, p.G, p.B))
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        button.BorderThickness = new Thickness(0);
+        button.CornerRadius = new CornerRadius(6);
+        button.Padding = new Thickness(8, 3, 8, 3);
+        button.MinHeight = 24;
+        button.Foreground = selected ? new SolidColorBrush(p) : Brush(Palette.Dim);
     }
 
     /// <summary>明细标题计数：按当前品种过滤的历史成交笔数（与明细表行过滤同规则）</summary>
@@ -1049,9 +1082,9 @@ public sealed partial class SimulationPage : Page
         {
             SetupKlineToolbarChip(symbol);
         }
-        if (_klinePeriodChip is { } period)
+        if (State is not null)
         {
-            SetupKlineToolbarChip(period);
+            RefreshKlinePeriodSelection();
         }
     }
 
