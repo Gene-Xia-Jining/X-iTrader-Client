@@ -401,7 +401,6 @@ struct MarketChartView: View {
             let start = max(0, bars.count - visibleCount - endOffset)
             let end = min(bars.count, start + visibleCount)
             let visible = Array(bars[start..<end])
-            let offset = start
 
             // 价格范围：可见根的高低点 + 本单开仓价（虚线要落在界内）
             var priceLow = CGFloat.greatestFiniteMagnitude
@@ -492,7 +491,7 @@ struct MarketChartView: View {
             // 本单开仓价虚线：多红空绿，从开仓根延伸到图右缘，线上标价格
             if let openMark = lastOpenMark, let openPrice = lastOpenPrice {
                 let y = yPrice(openPrice)
-                let startX = index(ofTimeMs: openMark.timeMs, in: visible, offset: offset).map(xIndex) ?? 0
+                let startX = index(ofTimeMs: openMark.timeMs, in: visible).map(xIndex) ?? 0
                 var dashed = Path()
                 dashed.move(to: CGPoint(x: startX, y: y))
                 dashed.addLine(to: CGPoint(x: plotWidth, y: y))
@@ -512,7 +511,7 @@ struct MarketChartView: View {
 
             // 成交点标记：多开 ▲ 在 K 线下方，空开 ▼ 在上方；平仓为小圆圈并标盈亏
             for mark in tradeMarks {
-                guard let idx = index(ofTimeMs: mark.timeMs, in: visible, offset: offset) else { continue }
+                guard let idx = index(ofTimeMs: mark.timeMs, in: visible) else { continue }
                 let x = xIndex(idx)
                 let color = mark.isLong ? ChartPalette.up : ChartPalette.down
                 if mark.isOpen {
@@ -660,8 +659,8 @@ struct MarketChartView: View {
         return f
     }()
 
-    /// 成交时间 → 可见窗口内的根下标（时间落在 [根开盘, 下一根开盘) 即归属该根）
-    private func index(ofTimeMs ms: Int64, in visible: [KlineBar], offset: Int) -> Int? {
+    /// 成交时间 → 可见窗口内的根下标（时间落在 [根开盘, 下一根开盘) 即归属该根）；不在窗口内返回 nil
+    private func index(ofTimeMs ms: Int64, in visible: [KlineBar]) -> Int? {
         let durationMs = Int64(currentDuration.seconds) * 1000
         // 根 datetime 是该根的起始时间；成交时间落在根区间内即对齐
         for (i, bar) in visible.enumerated() {
@@ -672,7 +671,7 @@ struct MarketChartView: View {
             } else {
                 end = start + durationMs
             }
-            if ms >= start && ms < end { return offset + i }
+            if ms >= start && ms < end { return i }
         }
         return nil
     }
