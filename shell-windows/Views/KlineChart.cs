@@ -65,6 +65,16 @@ internal sealed class KlineChart : Grid
     private double _plotWidth;
     private double _plotHeight;
     private int? _hoverIndex;
+    // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
+    private int _endOffset;
+    // 明细表单击跳转的焦点时刻（画顶部时间标签 + 定位虚线）
+    private long? _focusTimeMs;
+    // 指针拖拽平移状态（小幅按住仍按悬停处理）
+    private bool _pointerDown;
+    private bool _panning;
+    private Windows.Foundation.Point _pressPoint;
+    private int _pressOffset;
+    private int _panLastOffset = -1;
 
     /// <summary>品种胶囊点击：页面层接住并弹行情品种选择弹层</summary>
     public event Action? SymbolPickerRequested;
@@ -143,13 +153,18 @@ internal sealed class KlineChart : Grid
         zoomPanel.Children.Add(ZoomCircleButton("+", () => _candleWidth = Math.Min(MaxCandleWidth, _candleWidth + 2)));
         zoomPanel.Children.Add(ZoomCircleButton("−", () => _candleWidth = Math.Max(MinCandleWidth, _candleWidth - 2)));
         zoomPanel.Children.Add(ZoomTextButton("适应", FitAllBars));
-        zoomPanel.Children.Add(ZoomTextButton("重置", () => _candleWidth = DefaultCandleWidth));
+        zoomPanel.Children.Add(ZoomTextButton("重置", () => { _candleWidth = DefaultCandleWidth; _endOffset = 0; }));
 
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
         chartArea.Children.Add(_overlayText);
         chartArea.Children.Add(zoomPanel);
+        // 透明画刷保证画布空白区也参与指针命中（悬停 + 拖拽平移）
+        _plot.Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
+        _plot.PointerPressed += OnPlotPointerPressed;
         _plot.PointerMoved += OnPlotPointerMoved;
+        _plot.PointerReleased += OnPlotPointerReleased;
+        _plot.PointerCaptureLost += OnPlotPointerReleased;
         _plot.PointerExited += (_, _) => { _hoverIndex = null; UpdateInfoRow(); };
 
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -203,6 +218,7 @@ internal sealed class KlineChart : Grid
             return;
         }
         _candleWidth = Math.Min(MaxCandleWidth, Math.Max(MinCandleWidth, plot / _state.KlineBars.Count));
+        _endOffset = 0;
     }
 
     /// <summary>数据或布局变化后重绘整个图区（信息行一并刷新）</summary>
@@ -238,8 +254,10 @@ internal sealed class KlineChart : Grid
         }
 
         var visibleCount = Math.Max(1, (int)((plotWidth - LeftInset) / _candleWidth));
-        var offset = Math.Max(0, bars.Count - visibleCount);
-        var visible = bars.Skip(offset).ToList();
+        var start = Math.Max(0, bars.Count - visibleCount - _endOffset);
+        var end = Math.Min(bars.Count, start + visibleCount);
+        var offset = start;
+        var visible = bars.Skip(start).Take(end - start).ToList();
         var bodyWidth = Math.Max(1, _candleWidth * 0.66);
 
         var marks = ChartTool.MarksFrom(_state.SimTradeHistory, ChartTool.Variety(_state.KlineSymbol));
@@ -255,6 +273,15 @@ internal sealed class KlineChart : Grid
         {
             priceHigh = Math.Max(priceHigh, lastOpen.Price);
             priceLow = Math.Min(priceLow, lastOpen.Price);
+        }
+        // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断
+        var lines = ChartTool.LinesFrom(marks, bars)
+            .Where(l => (l.OpenIdx >= start && l.OpenIdx < end) || (l.CloseIdx >= start && l.CloseIdx < end))
+            .ToList();
+        foreach (var line in lines)
+        {
+            priceHigh = Math.Max(priceHigh, Math.Max(line.OpenPrice, line.ClosePrice));
+            priceLow = Math.Min(priceLow, Math.Min(line.OpenPrice, line.ClosePrice));
         }
         if (priceHigh <= priceLow)
         {
@@ -278,6 +305,24 @@ internal sealed class KlineChart : Grid
                 FontSize = 11,
                 Foreground = new SolidColorBrush(AxisColor),
                 RenderTransform = new TranslateTransform { X = plotWidth + 4, Y = y - 7 },
+            });
+        }
+
+        // ---- 交易连线：开仓价 → 平仓价，多红空绿圆点虚线。先加入画布，让蜡烛盖在上层保证可读 ----
+        double XGlobal(int idx) => X(idx - start);
+        foreach (var line in lines)
+        {
+            _plot.Children.Add(new Line
+            {
+                X1 = XGlobal(line.OpenIdx),
+                Y1 = PriceY(line.OpenPrice),
+                X2 = XGlobal(line.CloseIdx),
+                Y2 = PriceY(line.ClosePrice),
+                Stroke = new SolidColorBrush(line.IsLong ? UpColor : DownColor),
+                StrokeThickness = 2.5,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeDashArray = new DoubleCollection { 0.5, 5 },
             });
         }
 
@@ -399,6 +444,50 @@ internal sealed class KlineChart : Grid
             }
         }
 
+        // ---- 明细表跳转焦点：顶部时间标签 + 一条虚线延伸到该根最高点上方 ----
+        if (_focusTimeMs is { } focusMs && bars.Count > 0)
+        {
+            var idx = ChartTool.GlobalBarIndex(bars, focusMs);
+            if (idx >= start && idx < end)
+            {
+                var fx = X(idx - start);
+                var durationForLabel = KlineDuration.FromCode(_state.KlineDuration);
+                var label = DateTimeOffset.FromUnixTimeMilliseconds(focusMs).AddHours(8)
+                    .ToString(durationForLabel == KlineDuration.Day ? "MM-dd" : "HH:mm", CultureInfo.InvariantCulture);
+                var tagWidth = label.Length * 6 + 10;
+                var tagX = Math.Min(Math.Max(LeftInset, fx - tagWidth / 2), plotWidth - tagWidth);
+                const double tagY = 4, tagHeight = 15;
+                _plot.Children.Add(new Rectangle
+                {
+                    Width = tagWidth,
+                    Height = tagHeight,
+                    RadiusX = 3,
+                    RadiusY = 3,
+                    Fill = new SolidColorBrush(InfoColor),
+                    RenderTransform = new TranslateTransform { X = tagX, Y = tagY },
+                });
+                _plot.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontSize = 9,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(FromHex(BackgroundHex)),
+                    RenderTransform = new TranslateTransform { X = tagX, Y = tagY + 2 },
+                });
+                var guideTop = tagY + tagHeight + 2;
+                var guideBottom = visible[idx - start].High is { } h
+                    ? Math.Max(guideTop + 4, PriceY(h) - 6)
+                    : guideTop + 20;
+                _plot.Children.Add(new Line
+                {
+                    X1 = fx, Y1 = guideTop, X2 = fx, Y2 = guideBottom,
+                    Stroke = new SolidColorBrush(FromHex("#B3D8DCE6")),
+                    StrokeThickness = 1.2,
+                    StrokeDashArray = new DoubleCollection { 3, 3 },
+                });
+            }
+        }
+
         // ---- 成交量副图 ----
         var volTop = priceAreaBottom + 4;
         var volBottom = _plotHeight - TimeAxisHeight - 4;
@@ -471,13 +560,79 @@ internal sealed class KlineChart : Grid
         }
     }
 
+    private void OnPlotPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerDown = true;
+        _panning = false;
+        _pressPoint = e.GetCurrentPoint(_plot).Position;
+        _pressOffset = _endOffset;
+        _panLastOffset = -1;
+        _plot.CapturePointer(e.Pointer);
+    }
+
     private void OnPlotPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var position = e.GetCurrentPoint(_plot).Position;
+        if (_pointerDown)
+        {
+            // 横向位移超过阈值才进入平移，小幅按住仍按悬停处理
+            if (!_panning && Math.Abs(position.X - _pressPoint.X) <= 6)
+            {
+                return;
+            }
+            _panning = true;
+            // 拖左看历史、拖右回最新（与 mac 端、server 回测图一致）
+            var target = _pressOffset - (int)((position.X - _pressPoint.X) / _candleWidth);
+            _endOffset = Math.Max(0, Math.Min(MaxEndOffset, target));
+            if (_endOffset != _panLastOffset)
+            {
+                _panLastOffset = _endOffset;
+                _hoverIndex = null;
+                Redraw();
+            }
+            return;
+        }
         var visibleCount = Math.Max(1, (int)((_plotWidth - AxisWidth - LeftInset) / _candleWidth));
         var idx = (int)((position.X - LeftInset) / _candleWidth);
         _hoverIndex = idx >= 0 && idx < visibleCount ? idx : null;
         UpdateInfoRow();
+    }
+
+    private void OnPlotPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerDown = false;
+        _panning = false;
+        _plot.ReleasePointerCapture(e.Pointer);
+    }
+
+    /// <summary>视口右端能左移的最大根数</summary>
+    private int MaxEndOffset =>
+        Math.Max(0, _state.KlineBars.Count - Math.Max(1, (int)((_plotWidth - AxisWidth - LeftInset) / _candleWidth)));
+
+    /// <summary>明细表单击跳转：目标根移到视口中央并画焦点高亮</summary>
+    public void JumpTo(long timeMs)
+    {
+        var bars = _state.KlineBars;
+        if (bars.Count == 0)
+        {
+            return;
+        }
+        var idx = ChartTool.GlobalBarIndex(bars, timeMs);
+        var visibleCount = Math.Max(1, (int)((_plotWidth - AxisWidth - LeftInset) / _candleWidth));
+        var start = Math.Max(0, idx - visibleCount / 2);
+        _endOffset = Math.Max(0, bars.Count - start - visibleCount);
+        _focusTimeMs = timeMs;
+        Redraw();
+    }
+
+    /// <summary>品种/周期切换：视口回跟随最新并清掉旧焦点</summary>
+    public void ResetView()
+    {
+        _endOffset = 0;
+        _focusTimeMs = null;
+        _pointerDown = false;
+        _panning = false;
+        Redraw();
     }
 
     /// <summary>信息行：悬停根（或最新根）的时间与 OHLC + 持仓段（浮盈按红绿着色）</summary>
@@ -489,7 +644,7 @@ internal sealed class KlineChart : Grid
         KlineBar? bar = null;
         if (bars.Count > 0)
         {
-            var offset = Math.Max(0, bars.Count - visibleCount);
+            var offset = Math.Max(0, bars.Count - visibleCount - _endOffset);
             bar = _hoverIndex is { } idx && offset + idx < bars.Count ? bars[offset + idx] : bars[^1];
         }
 

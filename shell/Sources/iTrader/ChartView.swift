@@ -108,16 +108,60 @@ struct ChartTradeMark: Identifiable {
     }
 }
 
+/// 画在 K 线上的一笔交易连线（开仓价 → 平仓价，FIFO 配对）
+struct ChartTradeLine {
+    let isLong: Bool
+    let openIdx: Int       // 开仓根的全局下标
+    let openPrice: Double
+    let closeIdx: Int      // 平仓根的全局下标
+    let closePrice: Double
+
+    /// 成交标记按 FIFO 配对成开→平连线（开仓入队、平仓出队首），并映射到 K 线根下标
+    static func lines(
+        from marks: [ChartTradeMark], bars: [KlineBar],
+        barIndex: (Int64, [KlineBar]) -> Int?
+    ) -> [ChartTradeLine] {
+        var pools: [Bool: [ChartTradeMark]] = [true: [], false: []]
+        var out: [ChartTradeLine] = []
+        for mark in marks {
+            if mark.isOpen {
+                pools[mark.isLong]?.append(mark)
+            } else if var pool = pools[mark.isLong], let open = pool.first {
+                pool.removeFirst()
+                pools[mark.isLong] = pool
+                guard let oi = barIndex(open.timeMs, bars),
+                      let ci = barIndex(mark.timeMs, bars) else { continue }
+                out.append(ChartTradeLine(
+                    isLong: mark.isLong,
+                    openIdx: oi, openPrice: open.price,
+                    closeIdx: ci, closePrice: mark.price
+                ))
+            }
+        }
+        return out
+    }
+}
+
 // MARK: - K 线图
 
 struct MarketChartView: View {
     @ObservedObject var appState: AppState
+
+    /// 明细表单击跳转的目标时刻与跳转序号（token 让同一行重复点击也能再次居中）
+    var jumpTarget: Int64? = nil
+    var jumpToken: Int = 0
 
     // 缩放状态：蜡烛宽度（点）。适应 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = 8
     private let defaultCandleWidth: CGFloat = 8
     private let minCandleWidth: CGFloat = 3
     private let maxCandleWidth: CGFloat = 16
+    // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
+    @State private var endOffset: Int = 0
+    // 跳转焦点时刻（画顶部时间标签 + 定位虚线）
+    @State private var focusTimeMs: Int64?
+    // 拖拽平移基线：进入平移时记录的 endOffset 与指针位置
+    @State private var panBase: (offset: Int, x: CGFloat)?
     @State private var hoverX: CGFloat?
     @State private var chartSize: CGSize = .zero
     @State private var showSymbolPicker = false
@@ -148,6 +192,14 @@ struct MarketChartView: View {
         }
         .onChange(of: appState.recordsRevision) { _ in
             appState.fetchSimTradeHistory()
+        }
+        // 品种/周期切换即数据换血：视口回跟随最新并清掉旧焦点
+        .onChange(of: appState.klineSymbol) { _ in resetView() }
+        .onChange(of: appState.klineDuration) { _ in resetView() }
+        // 明细表单击 → 目标 K 线移到视口中央并高亮
+        .onChange(of: jumpToken) { _ in
+            guard let target = jumpTarget else { return }
+            jump(to: target)
         }
         .overlay {
             if showSymbolPicker {
@@ -303,14 +355,22 @@ struct MarketChartView: View {
         return nil
     }
 
-    // 可见窗口：从最新一根往左铺满图宽
+    // 可见窗口：从最新一根往左铺满图宽；endOffset > 0 时右端往左移（看历史）
     private var visibleCount: Int {
         let plotWidth = chartSize.width - axisWidth
         return max(1, Int((plotWidth - leftInset) / candleWidth))
     }
 
+    /// 视口起点（全局下标）：跟随最新或按 endOffset 左移
+    private func windowStart(total: Int) -> Int {
+        max(0, total - visibleCount - endOffset)
+    }
+
     private var visibleBars: [KlineBar] {
-        Array(appState.klineBars.suffix(visibleCount))
+        let total = appState.klineBars.count
+        guard total > 0 else { return [] }
+        let start = windowStart(total: total)
+        return Array(appState.klineBars[start..<min(total, start + visibleCount)])
     }
 
     private var hoveredBar: KlineBar? {
@@ -331,8 +391,10 @@ struct MarketChartView: View {
             guard !bars.isEmpty, priceAreaBottom > 40 else { return }
 
             let visibleCount = max(1, Int((plotWidth - leftInset) / candleWidth))
-            let visible = Array(bars.suffix(visibleCount))
-            let offset = bars.count - visible.count
+            let start = max(0, bars.count - visibleCount - endOffset)
+            let end = min(bars.count, start + visibleCount)
+            let visible = Array(bars[start..<end])
+            let offset = start
 
             // 价格范围：可见根的高低点 + 本单开仓价（虚线要落在界内）
             var priceLow = CGFloat.greatestFiniteMagnitude
@@ -344,6 +406,15 @@ struct MarketChartView: View {
             if let openPrice = lastOpenPrice {
                 priceHigh = max(priceHigh, CGFloat(openPrice))
                 priceLow = min(priceLow, CGFloat(openPrice))
+            }
+            // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断
+            let lines = ChartTradeLine.lines(from: tradeMarks, bars: bars, barIndex: Self.barIndex(ofTimeMs:in:))
+                .filter {
+                    ($0.openIdx >= start && $0.openIdx < end) || ($0.closeIdx >= start && $0.closeIdx < end)
+                }
+            for line in lines {
+                priceHigh = max(priceHigh, CGFloat(line.openPrice), CGFloat(line.closePrice))
+                priceLow = min(priceLow, CGFloat(line.openPrice), CGFloat(line.closePrice))
             }
             guard priceHigh > priceLow else { return }
             let pad = (priceHigh - priceLow) * 0.08
@@ -361,6 +432,9 @@ struct MarketChartView: View {
                 leftInset + CGFloat(i) * candleWidth + candleWidth / 2
             }
 
+            /// 全局根下标 → 画布 x（连线与跳转焦点用全局下标定位）
+            func xGlobal(_ idx: Int) -> CGFloat { xIndex(idx - start) }
+
             var gridPath = Path()
 
             // 价格网格与右轴标注（上下两档，对应可见区最高/最低价）
@@ -377,6 +451,18 @@ struct MarketChartView: View {
                 )
             }
             ctx.stroke(gridPath, with: .color(ChartPalette.grid), lineWidth: 1)
+
+            // 交易连线：开仓价 → 平仓价，多红空绿圆点虚线。画在蜡烛之前，让 K 线盖在上层保证可读
+            for line in lines {
+                var path = Path()
+                path.move(to: CGPoint(x: xGlobal(line.openIdx), y: yPrice(line.openPrice)))
+                path.addLine(to: CGPoint(x: xGlobal(line.closeIdx), y: yPrice(line.closePrice)))
+                ctx.stroke(
+                    path,
+                    with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.85)),
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [0.5, 5])
+                )
+            }
 
             // 蜡烛
             let bodyWidth = max(1, candleWidth * 0.66)
@@ -458,6 +544,35 @@ struct MarketChartView: View {
                 }
             }
 
+            // 明细表跳转焦点：顶部时间标签 + 一条虚线延伸到该根最高点上方，
+            // 指示目标蜡烛但不压住 K 线本体与成交量区（与 server 回测图一致）
+            if let focusTime = focusTimeMs,
+               let focusIdx = Self.barIndex(ofTimeMs: focusTime, in: bars),
+               focusIdx >= start, focusIdx < end {
+                let fx = xGlobal(focusIdx)
+                Self.labelFormatter.dateFormat = currentDuration == .day ? "MM-dd" : "HH:mm"
+                let label = Self.labelFormatter.string(from: Date(timeIntervalSince1970: Double(focusTime) / 1000))
+                let labelWidth = CGFloat(label.count) * 6 + 10
+                let tagRect = CGRect(x: min(max(leftInset, fx - labelWidth / 2), plotWidth - labelWidth),
+                                     y: 4, width: labelWidth, height: 15)
+                ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
+                         with: .color(ChartPalette.infoText.opacity(0.85)))
+                ctx.draw(
+                    Text(label)
+                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                        .foregroundColor(ChartPalette.background),
+                    at: CGPoint(x: tagRect.midX, y: tagRect.midY)
+                )
+                let guideTop = tagRect.maxY + 2
+                let guideBottom = visible[focusIdx - start].high
+                    .map { max(guideTop + 4, yPrice($0) - 6) } ?? guideTop + 20
+                var guide = Path()
+                guide.move(to: CGPoint(x: fx, y: guideTop))
+                guide.addLine(to: CGPoint(x: fx, y: guideBottom))
+                ctx.stroke(guide, with: .color(ChartPalette.infoText.opacity(0.7)),
+                           style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+            }
+
             // ---- 成交量副图 ----
             let volTop = priceAreaBottom + 4
             let volBottom = height - timeAxisHeight - 4
@@ -515,8 +630,19 @@ struct MarketChartView: View {
         .background(ChartPalette.background)
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { value in hoverX = value.location.x }
-                .onEnded { _ in hoverX = nil }
+                .onChanged { value in
+                    if let base = panBase {
+                        // 横向拖动平移视口：拖左看历史、拖右回最新（与 server 回测图一致）
+                        endOffset = min(max(0, base.offset - Int((value.location.x - base.x) / candleWidth)),
+                                        maxEndOffset)
+                        hoverX = nil
+                    } else if abs(value.translation.width) > 6 {
+                        panBase = (endOffset, value.location.x)
+                    } else {
+                        hoverX = value.location.x
+                    }
+                }
+                .onEnded { _ in hoverX = nil; panBase = nil }
         )
     }
 
@@ -551,7 +677,10 @@ struct MarketChartView: View {
             circleButton("+") { candleWidth = min(maxCandleWidth, candleWidth + 2) }
             circleButton("−") { candleWidth = max(minCandleWidth, candleWidth - 2) }
             zoomTextButton("适应") { fitAllBars() }
-            zoomTextButton("重置") { candleWidth = defaultCandleWidth }
+            zoomTextButton("重置") {
+                candleWidth = defaultCandleWidth
+                endOffset = 0
+            }
         }
     }
 
@@ -560,6 +689,44 @@ struct MarketChartView: View {
         let plotWidth = chartSize.width - axisWidth - leftInset
         guard !appState.klineBars.isEmpty, plotWidth > 0 else { return }
         candleWidth = min(maxCandleWidth, max(minCandleWidth, plotWidth / CGFloat(appState.klineBars.count)))
+        endOffset = 0
+    }
+
+    // ---- 视口跳转 ----
+
+    /// 视口右端能左移的最大根数
+    private var maxEndOffset: Int {
+        max(0, appState.klineBars.count - visibleCount)
+    }
+
+    /// 品种/周期切换后回跟随最新并清掉旧焦点
+    private func resetView() {
+        endOffset = 0
+        focusTimeMs = nil
+        panBase = nil
+    }
+
+    /// 明细表单击跳转：目标根移到视口中央并记录焦点时刻（画顶部标签 + 定位虚线）
+    private func jump(to timeMs: Int64) {
+        let bars = appState.klineBars
+        guard let idx = Self.barIndex(ofTimeMs: timeMs, in: bars) else { return }
+        let start = max(0, idx - visibleCount / 2)
+        endOffset = max(0, bars.count - start - visibleCount)
+        focusTimeMs = timeMs
+    }
+
+    /// timeMs 所在根的全局下标：最后一个 datetime <= timeMs 的位置，越界钳制到两端
+    private static func barIndex(ofTimeMs ms: Int64, in bars: [KlineBar]) -> Int? {
+        guard !bars.isEmpty else { return nil }
+        if ms < bars[0].datetime { return 0 }
+        if ms >= bars[bars.count - 1].datetime { return bars.count - 1 }
+        var lo = 0
+        var hi = bars.count - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if bars[mid].datetime <= ms { lo = mid } else { hi = mid - 1 }
+        }
+        return lo
     }
 
     private func circleButton(_ label: String, action: @escaping () -> Void) -> some View {
@@ -646,6 +813,11 @@ struct TradeDetailTable: View {
     let balance: Double?
     /// 表格限定显示的品种码（nil = 全部）
     let varietyCode: String?
+    /// 行单击回调：传该行成交的毫秒时间（解析失败不回调），行情图跳转定位用
+    var onRowClick: ((Int64) -> Void)? = nil
+
+    // 单击选中的行（跳图反馈；跳转状态由图表侧持有）
+    @State private var selectedId: String?
 
     // 列宽（总宽超出右栏时横向滚动，与设计稿一致）
     private let columns: [(title: String, width: CGFloat)] = [
@@ -761,7 +933,14 @@ struct TradeDetailTable: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 34)
-        .background(Color.white.opacity(0.02))
+        .background(Color.white.opacity(row.trade.id == selectedId ? 0.08 : 0.02))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            selectedId = row.trade.id
+            if let timeMs = ChartTool.parseTradeTime(row.trade.tradeTime) {
+                onRowClick?(timeMs)
+            }
+        }
     }
 
     private func priceText(_ price: Double?) -> String {

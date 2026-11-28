@@ -894,6 +894,8 @@ public sealed partial class SimulationPage : Page
 
         _tradeDetail = new TradeDetailTable();
         TradeDetailHost.Child = _tradeDetail;
+        // 明细表单击 → K 线图跳到该成交对应的根并高亮
+        _tradeDetail.RowClicked += ms => _klineChart?.JumpTo(ms);
 
         // K 线事件由 AppState 的 Post 投递到 UI 线程，直接重绘即可
         State.KlinesUpdated += () => _klineChart?.Redraw();
@@ -902,6 +904,11 @@ public sealed partial class SimulationPage : Page
             if (args.PropertyName == nameof(AppState.SimTradeHistory))
             {
                 _tradeDetail?.Render(State.SimTradeHistory, SimAccountBalance(), ChartTool.Variety(State.KlineSymbol));
+            }
+            // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点
+            else if (args.PropertyName is nameof(AppState.KlineSymbol) or nameof(AppState.KlineDuration))
+            {
+                _klineChart?.ResetView();
             }
         };
         _klineChart.Redraw();

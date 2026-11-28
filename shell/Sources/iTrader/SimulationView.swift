@@ -96,17 +96,24 @@ struct SimulationView: View {
     @State private var testHintError = false
     // 弹窗（对应 Qt QMessageBox）
     @State private var alert: ActiveAlert?
+    // 明细表单击 → K 线图跳转焦点（token 让同一行重复点击也能再次居中）
+    @State private var chartJumpTarget: Int64?
+    @State private var chartJumpToken = 0
 
     var body: some View {
         VStack(spacing: 12) {
             entryRow
             HStack(alignment: .top, spacing: 12) {
-                MarketChartView(appState: appState)
+                MarketChartView(appState: appState, jumpTarget: chartJumpTarget, jumpToken: chartJumpToken)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 TradeDetailTable(
                     trades: appState.simTradeHistory,
                     balance: appState.cachedRecords["sim"]?.first?.account.balance,
-                    varietyCode: ChartTool.variety(appState.klineSymbol)
+                    varietyCode: ChartTool.variety(appState.klineSymbol),
+                    onRowClick: { timeMs in
+                        chartJumpTarget = timeMs
+                        chartJumpToken += 1
+                    }
                 )
                 .frame(width: 600)
                 .frame(maxHeight: .infinity)

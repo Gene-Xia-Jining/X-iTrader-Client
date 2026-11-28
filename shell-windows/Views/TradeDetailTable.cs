@@ -33,6 +33,14 @@ internal sealed class TradeDetailTable : Grid
     private readonly Grid _header = new();
     private readonly StackPanel _body = new();
 
+    /// <summary>行单击：传该行成交的毫秒时间（解析失败不触发），页面接住后让 K 线图跳转</summary>
+    public event Action<long>? RowClicked;
+
+    private string? _selectedId;
+    private IReadOnlyList<TradeRecord> _lastTrades = Array.Empty<TradeRecord>();
+    private double? _lastBalance;
+    private string? _lastVariety;
+
     public TradeDetailTable()
     {
         Background = new SolidColorBrush(StyleHelper.FromHex("#FF2A2E39"));
@@ -79,6 +87,9 @@ internal sealed class TradeDetailTable : Grid
     /// <summary>重建行：trades 已由调用方传入全量，品种过滤与逐笔余额在 Build 里完成</summary>
     public void Render(IReadOnlyList<TradeRecord> trades, double? balance, string? varietyCode)
     {
+        _lastTrades = trades;
+        _lastBalance = balance;
+        _lastVariety = varietyCode;
         var rows = TradeDetailBuilder.Build(trades, varietyCode, balance);
         _title.Text = $"逐笔交易明细（{rows.Count} 笔）";
         _body.Children.Clear();
@@ -89,8 +100,10 @@ internal sealed class TradeDetailTable : Grid
             {
                 Height = RowHeight,
                 Padding = new Thickness(12, 0, 12, 0),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(5, 255, 255, 255)),
+                // 单击选中的行提亮一档，作为跳图的视觉反馈
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(row.Trade.Id == _selectedId ? (byte)20 : (byte)5, 255, 255, 255)),
             };
+            grid.Tapped += (_, _) => SelectRow(row.Trade);
             foreach (var column in Columns)
             {
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(column.Width) });
@@ -114,6 +127,17 @@ internal sealed class TradeDetailTable : Grid
             AddCell(grid, 8, "", info);
 
             _body.Children.Add(grid);
+        }
+    }
+
+    /// <summary>行单击：记录选中态（重建行刷新底色）并通知页面跳图</summary>
+    private void SelectRow(TradeRecord trade)
+    {
+        _selectedId = trade.Id;
+        Render(_lastTrades, _lastBalance, _lastVariety);
+        if (ChartTool.ParseTradeTime(trade.TradeTime) is { } timeMs)
+        {
+            RowClicked?.Invoke(timeMs);
         }
     }
 

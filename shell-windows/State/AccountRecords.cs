@@ -256,6 +256,16 @@ public sealed class ChartTradeMark
     public double? Profit { get; init; }
 }
 
+/// <summary>画在 K 线上的一笔交易连线（开仓价 → 平仓价，FIFO 配对）</summary>
+public sealed class ChartTradeLine
+{
+    public bool IsLong { get; init; }
+    public int OpenIdx { get; init; }
+    public double OpenPrice { get; init; }
+    public int CloseIdx { get; init; }
+    public double ClosePrice { get; init; }
+}
+
 /// <summary>行情区图表与明细表共用的工具（品种码对齐 / 格式化）</summary>
 public static class ChartTool
 {
@@ -340,6 +350,68 @@ public static class ChartTool
                 };
             })
             .ToList();
+
+    /// <summary>
+    /// 成交标记按 FIFO 配对成开→平连线（开仓入队、平仓出队首），并映射到 K 线根下标。
+    /// bars 为空时返回空表。
+    /// </summary>
+    public static IReadOnlyList<ChartTradeLine> LinesFrom(IReadOnlyList<ChartTradeMark> marks, IReadOnlyList<KlineBar> bars)
+    {
+        var lines = new List<ChartTradeLine>();
+        if (bars.Count == 0)
+        {
+            return lines;
+        }
+        var pools = new Dictionary<bool, List<ChartTradeMark>> { [true] = [], [false] = [] };
+        foreach (var mark in marks)
+        {
+            if (mark.IsOpen)
+            {
+                pools[mark.IsLong].Add(mark);
+            }
+            else if (pools[mark.IsLong].Count > 0)
+            {
+                var open = pools[mark.IsLong][0];
+                pools[mark.IsLong].RemoveAt(0);
+                lines.Add(new ChartTradeLine
+                {
+                    IsLong = mark.IsLong,
+                    OpenIdx = GlobalBarIndex(bars, open.TimeMs),
+                    OpenPrice = open.Price,
+                    CloseIdx = GlobalBarIndex(bars, mark.TimeMs),
+                    ClosePrice = mark.Price,
+                });
+            }
+        }
+        return lines;
+    }
+
+    /// <summary>timeMs 所在根的下标：最后一个 datetime &lt;= timeMs 的位置，越界钳制到两端</summary>
+    public static int GlobalBarIndex(IReadOnlyList<KlineBar> bars, long timeMs)
+    {
+        if (timeMs < bars[0].Datetime)
+        {
+            return 0;
+        }
+        if (timeMs >= bars[^1].Datetime)
+        {
+            return bars.Count - 1;
+        }
+        int lo = 0, hi = bars.Count - 1;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (bars[mid].Datetime <= timeMs)
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+        return lo;
+    }
 }
 
 /// <summary>逐笔交易明细表行：类型 / 盈亏% / 逐笔余额在装配时算好</summary>
