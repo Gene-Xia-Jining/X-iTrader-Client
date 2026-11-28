@@ -566,10 +566,11 @@ final class AppState: ObservableObject {
         case "trade_failed":
             appendLog(level: "ERROR", message: "交易失败: \(data["symbol"] ?? "?") \(data["error"] ?? "")")
         case "klines":
-            // K 线推送：只接受与当前订阅一致的迟到事件（切换请求后的旧增量丢弃）
+            // K 线推送：只接受与当前订阅一致的迟到事件（切换请求后的旧增量丢弃）。
+            // 后端会把裸品种码规范化为主连符号（SA → KQ.m@CZCE.SA），按品种码对齐即可
             let symbol = data["symbol"] as? String ?? ""
             let duration = data["duration"] as? String ?? ""
-            guard symbol == klineSymbol, duration == klineDuration else { break }
+            guard ChartTool.variety(symbol) == ChartTool.variety(klineSymbol), duration == klineDuration else { break }
             let bars = (data["bars"] as? [[String: Any]] ?? []).compactMap(KlineBar.from)
             if data["full"] as? Bool == true {
                 klineBars = bars
@@ -795,10 +796,11 @@ final class AppState: ObservableObject {
                     method: "klines.subscribe",
                     params: ["symbol": klineSymbol, "duration": klineDuration]
                 )
-                // 期间请求可能又切换了：只接受与当前请求一致的响应
+                // 期间请求可能又切换了：只接受与当前请求一致的响应（品种码对齐，
+                // 后端会把裸品种码规范化为主连符号）
                 let symbol = resp["symbol"] as? String ?? ""
                 let duration = resp["duration"] as? String ?? ""
-                guard symbol == klineSymbol, duration == klineDuration else { return }
+                guard ChartTool.variety(symbol) == ChartTool.variety(klineSymbol), duration == klineDuration else { return }
                 klineBars = (resp["bars"] as? [[String: Any]] ?? []).compactMap(KlineBar.from)
                 klineError = resp["error"] as? String ?? ""
             } catch {

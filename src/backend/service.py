@@ -45,7 +45,12 @@ from ..infrastructure.api.client import (
 )
 from ..infrastructure.proxy import apply_proxy_environment, server_host
 from ..infrastructure.trading.tqsdk_executor import test_account_session, test_tq_auth_connection
-from ..infrastructure.trading.tqsdk_klines import DEFAULT_DURATION, DURATIONS, KlineWatcher
+from ..infrastructure.trading.tqsdk_klines import (
+    DEFAULT_DURATION,
+    DURATIONS,
+    KlineWatcher,
+    to_kline_symbol,
+)
 from ..infrastructure.trading.tqsdk_records import (
     AccountRecordsManager,
     fetch_account_records,
@@ -773,7 +778,7 @@ class BackendService:
         klines 事件推送。行情凭据来自模拟账户配置，未配置时明确报错，
         由界面引导去「快速开始」补配置。
         """
-        symbol = (params.get("symbol") or "").strip()
+        symbol = to_kline_symbol((params.get("symbol") or "").strip())
         if not symbol:
             raise ValueError("symbol 不能为空")
         duration = (params.get("duration") or DEFAULT_DURATION).strip()

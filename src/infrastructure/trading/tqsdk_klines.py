@@ -26,6 +26,41 @@ DEFAULT_DURATION = "15m"
 # K 线根数：按行情区窗口宽度取约 300 根（含成交量副图），首次订阅全量返回
 KLINE_COUNT = 300
 
+# 裸品种码 → 天勤规范品种码（按交易所分组：上期/能源/大商/广期小写，郑商/中金大写）。
+# 服务器品种列表下发裸码（如 SA），直接喂给天勤会报 non-existent instrument，
+# 必须拼上交易所变成主连 KQ.m@CZCE.SA 才是可订阅的行情符号。
+_VARIETY_GROUPS: dict[str, str] = {
+    "SHFE": "cu al zn pb ni sn au ag rb hc ss fu bu ru ao br",
+    "INE": "sc lu nr bc ec",
+    "DCE": "a b m y p c cs jd eg eb pg l v pp rr lh fb bb jm j i lg",
+    "GFEX": "si lc ps",
+    "CZCE": "SR CF TA MA FG RM OI AP CJ UR PF PK SA SH PX CA PR",
+    "CFFEX": "IF IH IC IM TS TF T MO TL",
+}
+# 键统一大写便于查找；值保留天勤规范大小写，拼符号时原样使用
+_MAIN_CONTINUOUS_BY_UPPER: dict[str, tuple[str, str]] = {
+    code.upper(): (exchange, code)
+    for exchange, codes in _VARIETY_GROUPS.items()
+    for code in codes.split()
+}
+
+
+def to_kline_symbol(symbol: str) -> str:
+    """把订阅目标规范化为天勤可识别的行情符号。
+
+    - 已带交易所前缀（SHFE.rb）或主连/指数（KQ.m@…）原样返回；
+    - 裸品种码（SA / rb）查表拼主连，大小写不敏感；
+    - 查不到的（非国内期货品种码）原样返回，由天勤报错，不猜交易所。
+    """
+    s = symbol.strip()
+    if not s or s.startswith("KQ.") or "." in s:
+        return s
+    resolved = _MAIN_CONTINUOUS_BY_UPPER.get(s.upper())
+    if resolved is None:
+        return s
+    exchange, code = resolved
+    return f"KQ.m@{exchange}.{code}"
+
 # 增量推送节流：wait_update 变化后至少间隔该秒数才再广播一次
 _PUSH_INTERVAL = 1.0
 

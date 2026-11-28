@@ -69,6 +69,25 @@ class BarsFromFrameTest(unittest.TestCase):
             self.assertGreater(seconds, 0)
 
 
+class ToKlineSymbolTest(unittest.TestCase):
+    def test_bare_variety_becomes_main_continuous(self):
+        from src.infrastructure.trading.tqsdk_klines import to_kline_symbol
+        # 郑商/中金大写、上期/大商小写；裸码大小写不敏感
+        self.assertEqual(to_kline_symbol("SA"), "KQ.m@CZCE.SA")
+        self.assertEqual(to_kline_symbol(" sa "), "KQ.m@CZCE.SA")
+        self.assertEqual(to_kline_symbol("IH"), "KQ.m@CFFEX.IH")
+        self.assertEqual(to_kline_symbol("rb"), "KQ.m@SHFE.rb")
+        self.assertEqual(to_kline_symbol("RB"), "KQ.m@SHFE.rb")
+
+    def test_full_symbols_pass_through(self):
+        from src.infrastructure.trading.tqsdk_klines import to_kline_symbol
+        self.assertEqual(to_kline_symbol("KQ.m@CFFEX.IH"), "KQ.m@CFFEX.IH")
+        self.assertEqual(to_kline_symbol("SHFE.rb2501"), "SHFE.rb2501")
+        # 查不到的品种码原样返回，由天勤报错
+        self.assertEqual(to_kline_symbol("XX"), "XX")
+        self.assertEqual(to_kline_symbol(""), "")
+
+
 class KlineWatcherTest(unittest.TestCase):
     def test_placeholder_snapshot_before_any_data(self):
         watcher = KlineWatcher(("user", "pass"))
@@ -212,6 +231,17 @@ class KlinesSubscribeTest(unittest.TestCase):
                 service.klines_subscribe({"symbol": "KQ.m@CFFEX.IH", "duration": " nonsense "})
             )
         instance.set_request.assert_called_once_with("KQ.m@CFFEX.IH", DEFAULT_DURATION)
+
+    def test_bare_variety_normalized_to_main_continuous(self):
+        """服务器品种列表下发的裸码订阅时须规范化为主连符号。"""
+        service = _make_service()
+        _save_sim(service)
+        with patch("src.backend.service.KlineWatcher") as watcher_cls:
+            instance = watcher_cls.return_value
+            instance.fingerprint = ("user", "pass")
+            instance.get_snapshot.return_value = {"bars": []}
+            asyncio.run(service.klines_subscribe({"symbol": "SA"}))
+        instance.set_request.assert_called_once_with("KQ.m@CZCE.SA", DEFAULT_DURATION)
 
     def test_reuses_watcher_for_same_credentials(self):
         service = _make_service()

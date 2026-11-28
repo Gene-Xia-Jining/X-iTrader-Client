@@ -886,10 +886,11 @@ public sealed class AppState : INotifyPropertyChanged
                 break;
             case "klines":
                 {
-                    // K 线推送：只接受与当前订阅一致的迟到事件（切换请求后的旧增量丢弃）
+                    // K 线推送：只接受与当前订阅一致的迟到事件（切换请求后的旧增量丢弃）。
+                    // 后端会把裸品种码规范化为主连符号（SA → KQ.m@CZCE.SA），按品种码对齐即可
                     var symbol = data["symbol"]?.GetValue<string>() ?? "";
                     var duration = data["duration"]?.GetValue<string>() ?? "";
-                    if (symbol != KlineSymbol || duration != KlineDuration)
+                    if (ChartTool.Variety(symbol) != ChartTool.Variety(KlineSymbol) || duration != KlineDuration)
                     {
                         break;
                     }
@@ -1312,10 +1313,11 @@ public sealed class AppState : INotifyPropertyChanged
                 });
                 Post(() =>
                 {
-                    // 期间请求可能又切换了：只接受与当前请求一致的响应
+                    // 期间请求可能又切换了：只接受与当前请求一致的响应（品种码对齐，
+                    // 后端会把裸品种码规范化为主连符号）
                     var symbol = resp["symbol"]?.GetValue<string>() ?? "";
                     var duration = resp["duration"]?.GetValue<string>() ?? "";
-                    if (symbol != KlineSymbol || duration != KlineDuration)
+                    if (ChartTool.Variety(symbol) != ChartTool.Variety(KlineSymbol) || duration != KlineDuration)
                     {
                         return;
                     }
