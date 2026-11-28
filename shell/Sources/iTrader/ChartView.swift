@@ -513,44 +513,23 @@ struct MarketChartView: View {
                 )
             }
 
-            // 成交点标记：多开 ▲ 在 K 线下方，空开 ▼ 在上方；平仓为小圆圈并标盈亏
+            // 成交点标记：平仓为小圆圈并标盈亏；开仓不画箭头，位置由开仓价虚线指示
             for mark in tradeMarks {
                 guard let idx = index(ofTimeMs: mark.timeMs, in: visible) else { continue }
                 let x = xIndex(idx)
                 let color = mark.isLong ? ChartPalette.up : ChartPalette.down
-                if mark.isOpen {
-                    let anchorBar = visible[idx]
-                    let side = mark.isLong
-                        ? (anchorBar.low ?? mark.price)   // 多开画在低点下方
-                        : (anchorBar.high ?? mark.price)  // 空开画在高点上方
-                    let y = yPrice(side) + (mark.isLong ? 10 : -10)
-                    let r: CGFloat = 4
-                    var triangle = Path()
-                    if mark.isLong {
-                        triangle.move(to: CGPoint(x: x, y: y + r))
-                        triangle.addLine(to: CGPoint(x: x - r, y: y - r))
-                        triangle.addLine(to: CGPoint(x: x + r, y: y - r))
-                    } else {
-                        triangle.move(to: CGPoint(x: x, y: y - r))
-                        triangle.addLine(to: CGPoint(x: x - r, y: y + r))
-                        triangle.addLine(to: CGPoint(x: x + r, y: y + r))
-                    }
-                    triangle.closeSubpath()
-                    ctx.fill(triangle, with: .color(color))
-                } else {
-                    let y = yPrice(mark.price)
-                    var circle = Path()
-                    circle.addEllipse(in: CGRect(x: x - 3.5, y: y - 3.5, width: 7, height: 7))
-                    ctx.stroke(circle, with: .color(color), lineWidth: 1.5)
-                    if let profit = mark.profit {
-                        ctx.draw(
-                            Text(ChartTool.formatProfit(profit))
-                                .font(.system(size: 9).monospacedDigit())
-                                .foregroundColor(profit >= 0 ? ChartPalette.up : ChartPalette.down),
-                            at: CGPoint(x: x, y: y + 12),
-                            anchor: .center
-                        )
-                    }
+                let y = yPrice(mark.price)
+                var circle = Path()
+                circle.addEllipse(in: CGRect(x: x - 3.5, y: y - 3.5, width: 7, height: 7))
+                ctx.stroke(circle, with: .color(color), lineWidth: 1.5)
+                if let profit = mark.profit {
+                    ctx.draw(
+                        Text(ChartTool.formatProfit(profit))
+                            .font(.system(size: 9).monospacedDigit())
+                            .foregroundColor(profit >= 0 ? ChartPalette.up : ChartPalette.down),
+                        at: CGPoint(x: x, y: y + 12),
+                        anchor: .center
+                    )
                 }
             }
 

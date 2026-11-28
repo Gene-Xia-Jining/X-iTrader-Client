@@ -14,7 +14,7 @@ namespace XTrader.Shell.Views;
 /// 行情 K 线图（固定深色底，不随主题切换）：顶部信息行 + 蜡烛主图 + 成交量副图 +
 /// 底部时间轴 + 右上角缩放控件，外观按设计稿逐像素复刻。
 ///
-/// 客户端只画 K 线原始数据与本账户成交标记（开仓价虚线 / 多开▲空开▼ / 平仓盈亏点），
+/// 客户端只画 K 线原始数据与本账户成交标记（开仓价虚线 / 平仓盈亏点），
 /// 不做任何策略指标计算。数据与订阅状态来自 <see cref="AppState"/>，数据到达后调
 /// <see cref="Redraw"/>；绘制元素每次清空重建（约千级 Shape，事件节流 ~1 秒一次，可承受）。
 /// </summary>
@@ -387,7 +387,7 @@ internal sealed class KlineChart : Grid
             });
         }
 
-        // ---- 成交点标记：多开▲下方、空开▼上方；平仓画圆圈并标盈亏 ----
+        // ---- 成交点标记：平仓画圆圈并标盈亏；开仓由开仓价虚线指示，不画箭头 ----
         foreach (var mark in marks)
         {
             int? markIndex = null;
@@ -407,42 +407,24 @@ internal sealed class KlineChart : Grid
             }
             var x = X(idx);
             var color = new SolidColorBrush(mark.IsLong ? UpColor : DownColor);
-            if (mark.IsOpen)
+            var y = PriceY(mark.Price);
+            _plot.Children.Add(new Ellipse
             {
-                var anchor = mark.IsLong ? visible[idx].Low ?? mark.Price : visible[idx].High ?? mark.Price;
-                var y = PriceY(anchor) + (mark.IsLong ? 10 : -10);
-                var r = 4;
-                // Polygon 三角形：多开尖朝下、空开尖朝上
-                var triangle = new Polygon
-                {
-                    Fill = color,
-                    Points = mark.IsLong
-                        ? new PointCollection { new Windows.Foundation.Point(x, y + r), new Windows.Foundation.Point(x - r, y - r), new Windows.Foundation.Point(x + r, y - r) }
-                        : new PointCollection { new Windows.Foundation.Point(x, y - r), new Windows.Foundation.Point(x - r, y + r), new Windows.Foundation.Point(x + r, y + r) },
-                };
-                _plot.Children.Add(triangle);
-            }
-            else
+                Width = 7,
+                Height = 7,
+                Stroke = color,
+                StrokeThickness = 1.5,
+                RenderTransform = new TranslateTransform { X = x - 3.5, Y = y - 3.5 },
+            });
+            if (mark.Profit is { } profit)
             {
-                var y = PriceY(mark.Price);
-                _plot.Children.Add(new Ellipse
+                _plot.Children.Add(new TextBlock
                 {
-                    Width = 7,
-                    Height = 7,
-                    Stroke = color,
-                    StrokeThickness = 1.5,
-                    RenderTransform = new TranslateTransform { X = x - 3.5, Y = y - 3.5 },
+                    Text = ChartTool.FormatProfit(profit),
+                    FontSize = 9,
+                    Foreground = new SolidColorBrush(profit >= 0 ? UpColor : DownColor),
+                    RenderTransform = new TranslateTransform { X = x - 20, Y = y + 8 },
                 });
-                if (mark.Profit is { } profit)
-                {
-                    _plot.Children.Add(new TextBlock
-                    {
-                        Text = ChartTool.FormatProfit(profit),
-                        FontSize = 9,
-                        Foreground = new SolidColorBrush(profit >= 0 ? UpColor : DownColor),
-                        RenderTransform = new TranslateTransform { X = x - 20, Y = y + 8 },
-                    });
-                }
             }
         }
 
