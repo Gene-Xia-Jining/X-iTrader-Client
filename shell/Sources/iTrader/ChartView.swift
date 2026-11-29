@@ -544,16 +544,21 @@ struct MarketChartView: View {
                 let y = yPrice(openPrice)
                 // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出右缘由画布裁剪，拖回跟随最新正好接上）
                 let xLast = xGlobal(bars.count - 1)
-                if let oi = index(ofTimeMs: openMark.timeMs, in: visible) {
-                    var seg = Path()
-                    seg.move(to: CGPoint(x: xIndex(oi), y: y))
-                    seg.addLine(to: CGPoint(x: xLast, y: y))
-                    ctx.stroke(seg, with: .color(color.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
+                // 图内段横线、图外段 tail 与盈亏三角形都裁进绘图区：端点在视口外时不画进左右轴区。
+                // 只有价格文字标注留在轴区（线的终点止于绘图区右缘，与最新价指示线留空隙的做法一致）
+                ctx.drawLayer { layer in
+                    layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                    if let oi = index(ofTimeMs: openMark.timeMs, in: visible) {
+                        var seg = Path()
+                        seg.move(to: CGPoint(x: xIndex(oi), y: y))
+                        seg.addLine(to: CGPoint(x: xLast, y: y))
+                        layer.stroke(seg, with: .color(color.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
+                    }
+                    var tail = Path()
+                    tail.move(to: CGPoint(x: xLast, y: y))
+                    tail.addLine(to: CGPoint(x: width - 4 - labelWidth(ChartTool.formatPrice(openPrice)) - 1, y: y))
+                    layer.stroke(tail, with: .color(ChartPalette.axisText.opacity(0.5)), lineWidth: 1)
                 }
-                var tail = Path()
-                tail.move(to: CGPoint(x: xLast, y: y))
-                tail.addLine(to: CGPoint(x: width - 4 - labelWidth(ChartTool.formatPrice(openPrice)) - 1, y: y))
-                ctx.stroke(tail, with: .color(ChartPalette.axisText.opacity(0.5)), lineWidth: 1)
                 ctx.draw(
                     Text(ChartTool.formatPrice(openPrice))
                         .font(.system(size: 11).monospacedDigit())
@@ -572,16 +577,19 @@ struct MarketChartView: View {
                     startX = nil
                 }
                 if let lastBar = bars.last, let c = lastBar.close, let startX {
-                    var tri = Path()
-                    tri.move(to: CGPoint(x: startX, y: y))
-                    tri.addLine(to: CGPoint(x: xLast, y: yPrice(c)))
-                    tri.addLine(to: CGPoint(x: xLast, y: y))
-                    tri.closeSubpath()
-                    // 边线多空色圆点虚线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
-                    let profit = openMark.isLong ? c - openPrice : openPrice - c
-                    let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.05)
-                    ctx.fill(tri, with: .color(fill))
-                    ctx.stroke(tri, with: .color(color.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
+                    ctx.drawLayer { layer in
+                        layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                        var tri = Path()
+                        tri.move(to: CGPoint(x: startX, y: y))
+                        tri.addLine(to: CGPoint(x: xLast, y: yPrice(c)))
+                        tri.addLine(to: CGPoint(x: xLast, y: y))
+                        tri.closeSubpath()
+                        // 边线多空色圆点虚线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
+                        let profit = openMark.isLong ? c - openPrice : openPrice - c
+                        let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.05)
+                        layer.fill(tri, with: .color(fill))
+                        layer.stroke(tri, with: .color(color.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
+                    }
                 }
             }
 

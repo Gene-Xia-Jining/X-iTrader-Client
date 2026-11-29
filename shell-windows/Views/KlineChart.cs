@@ -486,7 +486,7 @@ internal sealed class KlineChart : Grid
             var y = PriceY(lastOpen.Price);
             // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出画布被裁剪，拖回跟随最新正好接上）
             var xLast = XGlobal(bars.Count - 1);
-            // 图内段：开仓根可见才画
+            // 图内段：开仓根可见才画，裁进绘图区（端点在视口外时不画进左右轴区）
             if (FindOpenX() is { } startX)
             {
                 _plot.Children.Add(new Line
@@ -498,9 +498,10 @@ internal sealed class KlineChart : Grid
                     Stroke = new SolidColorBrush(openColor) { Opacity = 0.4 },
                     StrokeThickness = 1,
                     StrokeDashArray = new DoubleCollection { 0.5, 5 },
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
-            // 图外段：最新根到右缘标注，中性色实线（与最新价指示线同款）
+            // 图外段：最新根向右到标注，中性色实线；裁进绘图区，线止于 K 线右缘、只有价格文字留在轴区
             _plot.Children.Add(new Line
             {
                 X1 = xLast,
@@ -509,6 +510,7 @@ internal sealed class KlineChart : Grid
                 Y2 = y,
                 Stroke = new SolidColorBrush(AxisColor) { Opacity = 0.5 },
                 StrokeThickness = 1,
+                Clip = new RectangleGeometry { Rect = PlotRect() },
             });
             AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, AxisColor);
             // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
@@ -534,6 +536,7 @@ internal sealed class KlineChart : Grid
                         new Point(xLast, y),
                     },
                     Fill = fillBrush,
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
                 _plot.Children.Add(new Line
                 {
@@ -541,6 +544,7 @@ internal sealed class KlineChart : Grid
                     X2 = xLast, Y2 = yLast,
                     Stroke = edgeBrush, StrokeThickness = 1,
                     StrokeDashArray = new DoubleCollection { 0.5, 5 },
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
                 _plot.Children.Add(new Line
                 {
@@ -548,6 +552,7 @@ internal sealed class KlineChart : Grid
                     X2 = xLast, Y2 = y,
                     Stroke = edgeBrush, StrokeThickness = 1,
                     StrokeDashArray = new DoubleCollection { 0.5, 5 },
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
             _plot.Children.Add(new TextBlock
