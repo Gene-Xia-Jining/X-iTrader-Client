@@ -445,7 +445,7 @@ struct MarketChartView: View {
                 path.addLine(to: CGPoint(x: xGlobal(line.closeIdx), y: yPrice(line.closePrice)))
                 ctx.stroke(
                     path,
-                    with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.85)),
+                    with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)),
                     style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [0.5, 5])
                 )
             }
