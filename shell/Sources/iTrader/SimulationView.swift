@@ -329,11 +329,11 @@ struct SimulationView: View {
                                    visibleZone: simEntryOrder.zoneItems(zone))
             }
         )
-        .frame(height: 30)
+        .frame(height: 32)
     }
 
     private func simEntryItemView(_ item: SimEntryItem) -> some View {
-        entryCapsule(item.title) {
+        entryCapsule(item.title, height: 32) {
             switch item {
             case .start: self.dialog = .start
             case .account: self.dialog = .account
@@ -344,7 +344,7 @@ struct SimulationView: View {
     }
 
     // ---- 行情工具条：隐形三区（左 品种+周期 / 中 OHLC / 右 明细标题），项可拖动重排 ----
-    // 高度对齐上方入口胶囊行（30）；项的摆放持久化在 KlineToolbarOrderStore，
+    // 高度对齐上方入口工具条（32，同顶栏胶囊）；项的摆放持久化在 KlineToolbarOrderStore，
     // 拖动机制复用顶栏 PillStrip（不启用空白拖窗 / 双击缩放）。
 
     private var klineToolbar: some View {
@@ -362,7 +362,7 @@ struct SimulationView: View {
                                        visibleZone: klineToolbarOrder.zoneItems(zone))
             }
         )
-            .frame(height: 30)
+            .frame(height: 32)
     }
 
     @ViewBuilder
@@ -789,12 +789,14 @@ struct SimulationView: View {
     // MARK: - 入口胶囊（文字按钮 + 可选右侧问号；步骤 1、3、5、6 共用）
 
     /// 胶囊整体是描边圆角按钮：点文字区域执行 action，点右侧问号弹出说明；悬停提亮。
+    /// 页顶入口工具条的胶囊高 32（对齐顶栏药丸）；弹窗卡片内的沿用 30。
     private func entryCapsule(
         _ title: String,
         titleColor: Color? = nil,
         helpText: String? = nil,
         isHelpPresented: Binding<Bool>? = nil,
         isHelpHovering: Binding<Bool>? = nil,
+        height: CGFloat = 30,
         action: @escaping () -> Void
     ) -> some View {
         EntryCapsuleRow(
@@ -803,6 +805,7 @@ struct SimulationView: View {
             helpText: helpText,
             isHelpPresented: isHelpPresented,
             isHelpHovering: isHelpHovering,
+            height: height,
             scheme: scheme,
             action: action,
             helpButtonBuilder: { text, presented, hovering in
@@ -817,6 +820,7 @@ struct SimulationView: View {
         let helpText: String?
         let isHelpPresented: Binding<Bool>?
         let isHelpHovering: Binding<Bool>?
+        let height: CGFloat
         let scheme: ColorScheme
         let action: () -> Void
         let helpButtonBuilder: (String, Binding<Bool>, Binding<Bool>) -> AnyView
@@ -839,12 +843,12 @@ struct SimulationView: View {
             }
             .padding(.leading, 14)
             .padding(.trailing, helpText == nil ? 14 : 10)
-            .frame(minHeight: 30)
+            .frame(minHeight: height)
             .background(hovering ? AppTheme.sidebarHover(scheme) : Color.clear)
             .overlay(
                 Capsule().stroke(hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
             )
-            .cornerRadius(15)
+            .cornerRadius(height / 2)
             .onHover { hovering = $0 }
         }
     }

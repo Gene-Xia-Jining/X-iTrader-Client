@@ -48,7 +48,7 @@
           页顶入口工具条：隐形三区（左 品种…默认四颗全在左列 / 中 空 / 右 空），
           高度对齐胶囊（34），结构槽位与 mac 壳的 SimEntryItem 三区一致（Windows 无拖动）。
         -->
-        <Grid Grid.Row="0" Height="34" Margin="24,16,24,8" ColumnSpacing="10">
+        <Grid Grid.Row="0" Height="36" Margin="24,16,24,8" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -56,13 +56,13 @@
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <Button x:Name="StartEntryButton" Content="快速开始" Click="OnStartDialogClick"
-                        CornerRadius="17" MinHeight="34" Padding="20,0" />
+                        CornerRadius="18" MinHeight="36" Padding="20,0" />
                 <Button x:Name="AccountEntryButton" Content="账户信息" Click="OnAccountDialogClick"
-                        CornerRadius="17" MinHeight="34" Padding="20,0" />
+                        CornerRadius="18" MinHeight="36" Padding="20,0" />
                 <Button x:Name="TradesEntryButton" Content="历史成交" Click="OnTradesDialogClick"
-                        CornerRadius="17" MinHeight="34" Padding="20,0" />
+                        CornerRadius="18" MinHeight="36" Padding="20,0" />
                 <Button x:Name="FaqEntryButton" Content="常见问题" Click="OnFaqDialogClick"
-                        CornerRadius="17" MinHeight="34" Padding="20,0" />
+                        CornerRadius="18" MinHeight="36" Padding="20,0" />
             </StackPanel>
         </Grid>
 
@@ -70,7 +70,7 @@
           行情工具条：隐形三区（左 品种+周期 / 中 OHLC / 右 明细标题），
           高度对齐上方入口胶囊行（34）。控件在代码里建，内容随 K 线事件刷新。
         -->
-        <Grid Grid.Row="1" x:Name="KlineToolbar" Height="34" Margin="24,0,24,8" ColumnSpacing="10">
+        <Grid Grid.Row="1" x:Name="KlineToolbar" Height="36" Margin="24,0,24,8" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
