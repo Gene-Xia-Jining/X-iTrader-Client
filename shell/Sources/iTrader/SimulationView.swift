@@ -286,7 +286,7 @@ struct SimulationView: View {
         return Button {
             appState.setKlineRequest(duration: d.rawValue)
         } label: {
-            Text(d.rawValue)
+            Text(d.rawValue.uppercased())
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(selected ? AppTheme.primary(scheme) : AppTheme.dim(scheme))
                 .padding(.horizontal, 8)

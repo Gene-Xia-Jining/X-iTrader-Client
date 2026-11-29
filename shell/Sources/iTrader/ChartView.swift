@@ -162,8 +162,8 @@ struct MarketChartView: View {
     /// 悬停数据仍在图内，经此回调推给工具条展示
     var onHoveredBarChange: ((KlineBar?) -> Void)? = nil
 
-    // 缩放状态：蜡烛宽度（点）。适应 = 全部根铺满图宽；重置 = 回默认
-    @State private var candleWidth: CGFloat = 8
+    // 缩放状态：蜡烛宽度（点），存档跨启动记住。适应 = 全部根铺满图宽；重置 = 回默认
+    @State private var candleWidth: CGFloat = KlineBarDefaults.candleWidth
     private let defaultCandleWidth: CGFloat = 8
     private let minCandleWidth: CGFloat = 3
     private let maxCandleWidth: CGFloat = 16
@@ -535,21 +535,27 @@ struct MarketChartView: View {
 
     private var zoomControls: some View {
         HStack(spacing: 8) {
-            circleButton("+") { candleWidth = min(maxCandleWidth, candleWidth + 2) }
-            circleButton("−") { candleWidth = max(minCandleWidth, candleWidth - 2) }
+            circleButton("+") { setZoom(candleWidth + 2) }
+            circleButton("−") { setZoom(candleWidth - 2) }
             zoomTextButton("适应") { fitAllBars() }
             zoomTextButton("重置") {
-                candleWidth = defaultCandleWidth
+                setZoom(defaultCandleWidth)
                 endOffset = 0
             }
         }
+    }
+
+    /// 缩放级别写入：收敛到合法范围后生效并存档（跨启动记住用户调的缩放）
+    private func setZoom(_ width: CGFloat) {
+        candleWidth = min(maxCandleWidth, max(minCandleWidth, width))
+        KlineBarDefaults.saveCandleWidth(candleWidth)
     }
 
     /// 全部根铺满图宽
     private func fitAllBars() {
         let plotWidth = chartSize.width - axisWidth - leftInset
         guard !appState.klineBars.isEmpty, plotWidth > 0 else { return }
-        candleWidth = min(maxCandleWidth, max(minCandleWidth, plotWidth / CGFloat(appState.klineBars.count)))
+        setZoom(plotWidth / CGFloat(appState.klineBars.count))
         endOffset = 0
     }
 

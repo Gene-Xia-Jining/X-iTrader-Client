@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using System.Globalization;
 using Windows.UI;
+using XTrader.Shell.Core;
 using XTrader.Shell.State;
 
 namespace XTrader.Shell.Views;
@@ -46,7 +47,7 @@ internal sealed class KlineChart : Grid
         Visibility = Visibility.Collapsed,
     };
 
-    private double _candleWidth = DefaultCandleWidth;
+    private double _candleWidth = ReadSavedCandleWidth();
     private double _plotWidth;
     private double _plotHeight;
     private int? _hoverIndex;
@@ -91,10 +92,10 @@ internal sealed class KlineChart : Grid
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 8, (int)AxisWidth + 10, 0),
         };
-        zoomPanel.Children.Add(ZoomCircleButton("+", () => _candleWidth = Math.Min(MaxCandleWidth, _candleWidth + 2)));
-        zoomPanel.Children.Add(ZoomCircleButton("−", () => _candleWidth = Math.Max(MinCandleWidth, _candleWidth - 2)));
+        zoomPanel.Children.Add(ZoomCircleButton("+", () => SetCandleWidth(_candleWidth + 2)));
+        zoomPanel.Children.Add(ZoomCircleButton("−", () => SetCandleWidth(_candleWidth - 2)));
         zoomPanel.Children.Add(ZoomTextButton("适应", FitAllBars));
-        zoomPanel.Children.Add(ZoomTextButton("重置", () => { _candleWidth = DefaultCandleWidth; _endOffset = 0; }));
+        zoomPanel.Children.Add(ZoomTextButton("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; }));
 
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
@@ -154,8 +155,25 @@ internal sealed class KlineChart : Grid
         {
             return;
         }
-        _candleWidth = Math.Min(MaxCandleWidth, Math.Max(MinCandleWidth, plot / _state.KlineBars.Count));
+        SetCandleWidth(plot / _state.KlineBars.Count);
         _endOffset = 0;
+    }
+
+    /// <summary>缩放级别写入：收敛到合法范围后生效并存档（跨启动记住用户调的缩放）</summary>
+    private void SetCandleWidth(double width)
+    {
+        _candleWidth = Math.Min(MaxCandleWidth, Math.Max(MinCandleWidth, width));
+        ShellPrefs.Set("kline.candleWidth", _candleWidth.ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>读取存档的缩放级别；无存档或越界按默认</summary>
+    private static double ReadSavedCandleWidth()
+    {
+        var saved = ShellPrefs.Get("kline.candleWidth");
+        return double.TryParse(saved, NumberStyles.Float, CultureInfo.InvariantCulture, out var width)
+            && width >= MinCandleWidth && width <= MaxCandleWidth
+            ? width
+            : DefaultCandleWidth;
     }
 
     /// <summary>数据或布局变化后重绘整个图区（信息行一并刷新）</summary>

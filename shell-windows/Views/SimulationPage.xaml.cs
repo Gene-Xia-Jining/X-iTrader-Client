@@ -958,7 +958,7 @@ public sealed partial class SimulationPage : Page
             chip.Click += OnKlinePeriodChipClick;
             chip.Content = new TextBlock
             {
-                Text = duration.Code,
+                Text = duration.Code.ToUpperInvariant(),
                 FontSize = 12,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
