@@ -151,6 +151,46 @@ struct ChartTradeLine {
 
 // MARK: - K 线图
 
+/// 截获触控板双指滑动的宿主层：只重写 scrollWheel 消费横向滚动；鼠标按下/拖拽不重写，
+/// 沿 responder 链默认上传给 SwiftUI 手势，现有拖拽平移与悬停不受影响。
+/// SwiftUI 在 macOS 上没有裸 View 的滚动手势 API（onScrollPhaseChange 等只作用于 ScrollView），
+/// 双指滑动只能从 AppKit 层接。
+private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
+    var onScrollX: (CGFloat) -> Void
+    @ViewBuilder var content: () -> Content
+
+    func makeNSView(context: Context) -> HostView {
+        HostView()
+    }
+
+    func updateNSView(_ host: HostView, context: Context) {
+        host.onScrollX = onScrollX
+        host.updateRootView(content())
+    }
+
+    final class HostView: NSView {
+        var onScrollX: ((CGFloat) -> Void)?
+        private var hostingView: NSHostingView<Content>?
+
+        func updateRootView(_ root: Content) {
+            if let hostingView {
+                hostingView.rootView = root
+            } else {
+                let hostingView = NSHostingView(rootView: root)
+                hostingView.frame = bounds
+                hostingView.autoresizingMask = [.width, .height]
+                addSubview(hostingView)
+                self.hostingView = hostingView
+            }
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            // 只取横向分量（纵向忽略）；不调 super，滚动在本层消费不外传
+            onScrollX?(CGFloat(event.scrollingDeltaX))
+        }
+    }
+}
+
 struct MarketChartView: View {
     @ObservedObject var appState: AppState
 
@@ -229,7 +269,9 @@ struct MarketChartView: View {
     private var chartBody: some View {
         GeometryReader { geo in
             ZStack(alignment: .topTrailing) {
-                canvas(size: geo.size)
+                ScrollWheelHost(onScrollX: handleScrollX) {
+                    canvas(size: geo.size)
+                }
                 zoomControls
                     .padding(.trailing, axisWidth + 10)
                     .padding(.top, 8)
@@ -253,6 +295,23 @@ struct MarketChartView: View {
             return appState.klineLoading ? "正在连接天勤获取行情…" : "暂无行情数据"
         }
         return nil
+    }
+
+    // ---- 触控板双指滑动平移 ----
+
+    // 双指 delta 是逐帧小数，除以蜡烛宽后截断会丢增量，余数留存到下一帧
+    @State private var scrollRemainder: CGFloat = 0
+
+    /// 双指横向滑动 → 视口偏移。跟手语义：双指右滑内容右移看历史、左滑回最新；
+    /// scrollingDeltaX 已含系统「自然滚动」偏好处理，符号以实测为准
+    private func handleScrollX(_ deltaX: CGFloat) {
+        guard deltaX != 0, !appState.klineBars.isEmpty else { return }
+        let total = scrollRemainder - deltaX / max(candleWidth, 0.2)
+        let bars = Int(total)
+        scrollRemainder = total - CGFloat(bars)
+        guard bars != 0 else { return }
+        endOffset = min(max(0, endOffset + bars), maxEndOffset)
+        hoverX = nil
     }
 
     // 可见窗口：从最新一根往左铺满图宽；endOffset > 0 时右端往左移（看历史）
