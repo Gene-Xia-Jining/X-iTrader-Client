@@ -437,7 +437,7 @@ struct MarketChartView: View {
             }
             ctx.stroke(gridPath, with: .color(ChartPalette.grid), lineWidth: 1)
 
-            // 交易连线：配对开仓价 → 平仓价，多红空绿实线（线宽与三角形边一致）。
+            // 交易连线：配对开仓价 → 平仓价，多红空绿圆点虚线（三边统一虚线样式）。
             // 画在蜡烛之前，让 K 线盖在上层保证可读
             for line in lines {
                 var path = Path()
@@ -446,7 +446,7 @@ struct MarketChartView: View {
                 ctx.stroke(
                     path,
                     with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.85)),
-                    style: StrokeStyle(lineWidth: 1, lineCap: .round)
+                    style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [0.5, 5])
                 )
             }
 
@@ -499,7 +499,7 @@ struct MarketChartView: View {
             }
 
             // 历史交易三角形：底边（开仓价横线 开仓根→平仓根）+ 竖边（平仓根封口）+ 填充，
-            // 与交易连线（斜边，蜡烛之下）围成封闭三角形；边线多空色实线，
+            // 与交易连线（斜边，蜡烛之下）围成封闭三角形；三边统一圆点虚线，
             // 填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清
             for line in lines {
                 let edge = (line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)
@@ -513,7 +513,7 @@ struct MarketChartView: View {
                 tri.addLine(to: CGPoint(x: xC, y: yC))
                 tri.closeSubpath()
                 ctx.fill(tri, with: .color(fill))
-                ctx.stroke(tri, with: .color(edge), lineWidth: 1)
+                ctx.stroke(tri, with: .color(edge), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
             }
 
             // 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
@@ -529,7 +529,7 @@ struct MarketChartView: View {
                     var seg = Path()
                     seg.move(to: CGPoint(x: xIndex(oi), y: y))
                     seg.addLine(to: CGPoint(x: xLast, y: y))
-                    ctx.stroke(seg, with: .color(color.opacity(0.4)), lineWidth: 1)
+                    ctx.stroke(seg, with: .color(color.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
                 }
                 var tail = Path()
                 tail.move(to: CGPoint(x: xLast, y: y))
@@ -550,11 +550,11 @@ struct MarketChartView: View {
                     tri.addLine(to: CGPoint(x: xLast, y: yPrice(c)))
                     tri.addLine(to: CGPoint(x: xLast, y: y))
                     tri.closeSubpath()
-                    // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
+                    // 边线多空色圆点虚线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
                     let profit = openMark.isLong ? c - openPrice : openPrice - c
                     let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.05)
                     ctx.fill(tri, with: .color(fill))
-                    ctx.stroke(tri, with: .color(color.opacity(0.4)), lineWidth: 1)
+                    ctx.stroke(tri, with: .color(color.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
                 }
             }
 

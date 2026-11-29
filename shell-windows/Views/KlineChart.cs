@@ -287,7 +287,7 @@ internal sealed class KlineChart : Grid
             });
         }
 
-        // ---- 交易连线：配对开仓价 → 平仓价，多红空绿实线（样式与三角形边一致）。先加入画布，让蜡烛盖在上层保证可读 ----
+        // ---- 交易连线：配对开仓价 → 平仓价，多红空绿圆点虚线（三边统一虚线样式）。先加入画布，让蜡烛盖在上层保证可读 ----
         double XGlobal(int idx) => X(idx - start);
         foreach (var line in lines)
         {
@@ -301,6 +301,7 @@ internal sealed class KlineChart : Grid
                 StrokeThickness = 1,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
+                StrokeDashArray = new DoubleCollection { 0.5, 5 },
             });
         }
 
@@ -379,7 +380,7 @@ internal sealed class KlineChart : Grid
         }
 
         // ---- 历史交易三角形：底边（开仓价横线 开仓根→平仓根）+ 竖边（平仓根封口）+ 填充，
-        //      与交易连线（斜边，蜡烛之下）围成封闭三角形；边线多空色实线，
+        //      与交易连线（斜边，蜡烛之下）围成封闭三角形；三边统一圆点虚线，
         //      填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清 ----
         foreach (var line in lines)
         {
@@ -405,12 +406,14 @@ internal sealed class KlineChart : Grid
                 X1 = xO, Y1 = yO,
                 X2 = xC, Y2 = yO,
                 Stroke = edgeBrush, StrokeThickness = 1,
+                StrokeDashArray = new DoubleCollection { 0.5, 5 },
             });
             _plot.Children.Add(new Line
             {
                 X1 = xC, Y1 = yC,
                 X2 = xC, Y2 = yO,
                 Stroke = edgeBrush, StrokeThickness = 1,
+                StrokeDashArray = new DoubleCollection { 0.5, 5 },
             });
         }
 
@@ -447,6 +450,7 @@ internal sealed class KlineChart : Grid
                     Y2 = y,
                     Stroke = new SolidColorBrush(openColor) { Opacity = 0.4 },
                     StrokeThickness = 1,
+                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
                 });
             }
             // 图外段：最新根到右缘标注，中性色实线（与最新价指示线同款）
@@ -465,7 +469,7 @@ internal sealed class KlineChart : Grid
                 // 开仓根不在视口内时从视口最左起笔（三角形照画，起点并非真实开仓根）
                 var startX = FindOpenX() ?? 0;
                 var yLast = PriceY(lastClose);
-                // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
+                // 边线多空色圆点虚线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
                 var profit = lastOpen.IsLong ? lastClose - lastOpen.Price : lastOpen.Price - lastClose;
                 var fillBrush = new SolidColorBrush(profit >= 0 ? UpColor : DownColor) { Opacity = 0.05 };
                 var edgeBrush = new SolidColorBrush(openColor) { Opacity = 0.4 };
@@ -484,12 +488,14 @@ internal sealed class KlineChart : Grid
                     X1 = startX, Y1 = y,
                     X2 = xLast, Y2 = yLast,
                     Stroke = edgeBrush, StrokeThickness = 1,
+                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
                 });
                 _plot.Children.Add(new Line
                 {
                     X1 = xLast, Y1 = yLast,
                     X2 = xLast, Y2 = y,
                     Stroke = edgeBrush, StrokeThickness = 1,
+                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
                 });
             }
             _plot.Children.Add(new TextBlock
