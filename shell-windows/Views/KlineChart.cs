@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using System.Globalization;
+using Windows.Foundation;
 using Windows.UI;
 using XTrader.Shell.Core;
 using XTrader.Shell.State;
@@ -369,32 +370,118 @@ internal sealed class KlineChart : Grid
             }
         }
 
-        // ---- 本单开仓价虚线：多红空绿，从开仓根延伸到图右缘，线上标价格 ----
-        if (lastOpen is not null)
+        // ---- 历史交易三角形：底边（开仓价横线 开仓根→平仓根）+ 竖边（平仓根封口）+ 填充，
+        //      与交易连线（斜边，蜡烛之下）围成封闭三角形；边线多空色实线，
+        //      填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清 ----
+        foreach (var line in lines)
         {
-            var y = PriceY(lastOpen.Price);
-            var startX = 0.0;
+            var edgeBrush = new SolidColorBrush(line.IsLong ? UpColor : DownColor) { Opacity = 0.4 };
+            var profit = line.IsLong ? line.ClosePrice - line.OpenPrice : line.OpenPrice - line.ClosePrice;
+            var fillBrush = new SolidColorBrush(profit >= 0 ? UpColor : DownColor) { Opacity = 0.12 };
+            var xO = XGlobal(line.OpenIdx);
+            var xC = XGlobal(line.CloseIdx);
+            var yO = PriceY(line.OpenPrice);
+            var yC = PriceY(line.ClosePrice);
+            _plot.Children.Add(new Polygon
+            {
+                Points = new PointCollection
+                {
+                    new Point(xO, yO),
+                    new Point(xC, yO),
+                    new Point(xC, yC),
+                },
+                Fill = fillBrush,
+            });
+            _plot.Children.Add(new Line
+            {
+                X1 = xO, Y1 = yO,
+                X2 = xC, Y2 = yO,
+                Stroke = edgeBrush, StrokeThickness = 1,
+            });
+            _plot.Children.Add(new Line
+            {
+                X1 = xC, Y1 = yC,
+                X2 = xC, Y2 = yO,
+                Stroke = edgeBrush, StrokeThickness = 1,
+            });
+        }
+
+        // ---- 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
+        //      开仓根不在视口内时不画横线（避免看似贯穿图表）；图外段（最新根→右缘标注）中性色，
+        //      与最新价指示线同款。已平仓由历史三角形表达，不再画本单开仓价线与标注 ----
+        double? FindOpenX()
+        {
             for (var i = 0; i < visible.Count; i++)
             {
-                var start = visible[i].Datetime;
-                var end = i + 1 < visible.Count ? visible[i + 1].Datetime : start + duration.Seconds * 1000L;
-                if (lastOpen.TimeMs >= start && lastOpen.TimeMs < end)
+                var s = visible[i].Datetime;
+                var e = i + 1 < visible.Count ? visible[i + 1].Datetime : s + duration.Seconds * 1000L;
+                if (lastOpen.TimeMs >= s && lastOpen.TimeMs < e)
                 {
-                    startX = X(i);
-                    break;
+                    return X(i);
                 }
             }
-            var dash = new Line
+            return null;
+        }
+        if (lastOpen is not null && marks.Count > 0 && marks[^1].IsOpen)
+        {
+            var openColor = lastOpen.IsLong ? UpColor : DownColor;
+            var y = PriceY(lastOpen.Price);
+            var xLast = X(visible.Count - 1);
+            // 图内段：开仓根可见才画
+            if (FindOpenX() is { } startX)
             {
-                X1 = startX,
+                _plot.Children.Add(new Line
+                {
+                    X1 = startX,
+                    Y1 = y,
+                    X2 = xLast,
+                    Y2 = y,
+                    Stroke = new SolidColorBrush(openColor) { Opacity = 0.4 },
+                    StrokeThickness = 1,
+                });
+            }
+            // 图外段：最新根到右缘标注，中性色实线（与最新价指示线同款）
+            _plot.Children.Add(new Line
+            {
+                X1 = xLast,
                 Y1 = y,
-                X2 = plotRight + RightInset,
+                X2 = _plotWidth - LabelW(ChartTool.FormatPrice(lastOpen.Price)) - 5,
                 Y2 = y,
-                Stroke = new SolidColorBrush(lastOpen.IsLong ? UpColor : DownColor),
+                Stroke = new SolidColorBrush(AxisColor) { Opacity = 0.5 },
                 StrokeThickness = 1,
-                StrokeDashArray = new DoubleCollection { 4, 3 },
-            };
-            _plot.Children.Add(dash);
+            });
+            AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, AxisColor);
+            if (visible.Count > 0 && visible[^1].Close is { } lastClose)
+            {
+                var startX = FindOpenX() ?? 0;
+                var yLast = PriceY(lastClose);
+                // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
+                var profit = lastOpen.IsLong ? lastClose - lastOpen.Price : lastOpen.Price - lastClose;
+                var fillBrush = new SolidColorBrush(profit >= 0 ? UpColor : DownColor) { Opacity = 0.05 };
+                var edgeBrush = new SolidColorBrush(openColor) { Opacity = 0.4 };
+                _plot.Children.Add(new Polygon
+                {
+                    Points = new PointCollection
+                    {
+                        new Point(startX, y),
+                        new Point(xLast, yLast),
+                        new Point(xLast, y),
+                    },
+                    Fill = fillBrush,
+                });
+                _plot.Children.Add(new Line
+                {
+                    X1 = startX, Y1 = y,
+                    X2 = xLast, Y2 = yLast,
+                    Stroke = edgeBrush, StrokeThickness = 1,
+                });
+                _plot.Children.Add(new Line
+                {
+                    X1 = xLast, Y1 = yLast,
+                    X2 = xLast, Y2 = y,
+                    Stroke = edgeBrush, StrokeThickness = 1,
+                });
+            }
             _plot.Children.Add(new TextBlock
             {
                 Text = ChartTool.FormatPrice(lastOpen.Price),

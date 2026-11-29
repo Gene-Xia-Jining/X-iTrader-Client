@@ -403,6 +403,11 @@ struct MarketChartView: View {
             /// 全局根下标 → 画布 x（连线与跳转焦点用全局下标定位）
             func xGlobal(_ idx: Int) -> CGFloat { xIndex(idx - start) }
 
+            /// 标注文字宽度估算（等宽字体，ASCII 6.6 / 中文 11，与 Windows 端一致）
+            func labelWidth(_ s: String) -> CGFloat {
+                s.reduce(CGFloat(0)) { $0 + ($1.asciiValue != nil ? 6.6 : 11) }
+            }
+
             var gridPath = Path()
 
             // 价格网格与左轴标注（上下两档，对应可见区 K 线本身的最高/最低价）
@@ -480,25 +485,62 @@ struct MarketChartView: View {
                 }
             }
 
-            // 本单开仓价虚线：多红空绿，从开仓根延伸到图右缘，线上标价格
-            if let openMark = lastOpenMark, let openPrice = lastOpenPrice {
+            // 历史交易三角形：底边（开仓价横线 开仓根→平仓根）+ 竖边（平仓根封口）+ 填充，
+            // 与交易连线（斜边，蜡烛之下）围成封闭三角形；边线多空色实线，
+            // 填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清
+            for line in lines {
+                let edge = (line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)
+                let profit = line.isLong ? line.closePrice - line.openPrice : line.openPrice - line.closePrice
+                let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.12)
+                let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
+                let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
+                var tri = Path()
+                tri.move(to: CGPoint(x: xO, y: yO))
+                tri.addLine(to: CGPoint(x: xC, y: yO))
+                tri.addLine(to: CGPoint(x: xC, y: yC))
+                tri.closeSubpath()
+                ctx.fill(tri, with: .color(fill))
+                ctx.stroke(tri, with: .color(edge), lineWidth: 1)
+            }
+
+            // 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
+            // 开仓根不在视口内时不画横线（避免看似贯穿图表）；图外段（最新根→右缘标注）中性色，
+            // 与最新价指示线同款。已平仓由历史三角形表达，不再画本单开仓价线与标注
+            if let openMark = lastOpenMark, let openPrice = lastOpenPrice,
+               tradeMarks.last?.isOpen == true {
+                let color = openMark.isLong ? ChartPalette.up : ChartPalette.down
                 let y = yPrice(openPrice)
-                let startX = index(ofTimeMs: openMark.timeMs, in: visible).map(xIndex) ?? 0
-                var dashed = Path()
-                dashed.move(to: CGPoint(x: startX, y: y))
-                dashed.addLine(to: CGPoint(x: plotRight + rightInset, y: y))
-                ctx.stroke(
-                    dashed,
-                    with: .color(openMark.isLong ? ChartPalette.up : ChartPalette.down),
-                    style: StrokeStyle(lineWidth: 1, dash: [4, 3])
-                )
+                let xLast = xIndex(visible.count - 1)
+                if let oi = index(ofTimeMs: openMark.timeMs, in: visible) {
+                    var seg = Path()
+                    seg.move(to: CGPoint(x: xIndex(oi), y: y))
+                    seg.addLine(to: CGPoint(x: xLast, y: y))
+                    ctx.stroke(seg, with: .color(color.opacity(0.4)), lineWidth: 1)
+                }
+                var tail = Path()
+                tail.move(to: CGPoint(x: xLast, y: y))
+                tail.addLine(to: CGPoint(x: width - 4 - labelWidth(ChartTool.formatPrice(openPrice)) - 1, y: y))
+                ctx.stroke(tail, with: .color(ChartPalette.axisText.opacity(0.5)), lineWidth: 1)
                 ctx.draw(
                     Text(ChartTool.formatPrice(openPrice))
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundColor(openMark.isLong ? ChartPalette.up : ChartPalette.down),
-                    at: CGPoint(x: plotRight - 4, y: y - 8),
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundColor(ChartPalette.axisText),
+                    at: CGPoint(x: width - 4, y: y),
                     anchor: .trailing
                 )
+                if let last = visible.last, let c = last.close {
+                    let startX = index(ofTimeMs: openMark.timeMs, in: visible).map(xIndex) ?? 0
+                    var tri = Path()
+                    tri.move(to: CGPoint(x: startX, y: y))
+                    tri.addLine(to: CGPoint(x: xLast, y: yPrice(c)))
+                    tri.addLine(to: CGPoint(x: xLast, y: y))
+                    tri.closeSubpath()
+                    // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
+                    let profit = openMark.isLong ? c - openPrice : openPrice - c
+                    let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.05)
+                    ctx.fill(tri, with: .color(fill))
+                    ctx.stroke(tri, with: .color(color.opacity(0.4)), lineWidth: 1)
+                }
             }
 
             // 明细表跳转焦点：顶部时间标签 + 一条虚线延伸到该根最高点上方，
@@ -592,10 +634,7 @@ struct MarketChartView: View {
                 // ---- 右缘最新值：视口最后一根的收盘价（对应价格高度）与成交量（量条顶端高度），红涨绿跌 ----
                 if let last = visible.last, let c = last.close {
                     let lastColor = last.open.map { $0 <= c ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
-                    // 指示线：从最新一根中心连到标注文字左缘前 4pt（中性浅灰实线，文字宽按等宽字体估算，与 Windows 端一致）
-                    func labelWidth(_ s: String) -> CGFloat {
-                        s.reduce(CGFloat(0)) { $0 + ($1.asciiValue != nil ? 6.6 : 11) }
-                    }
+                    // 指示线：从最新一根中心连到标注文字左缘前 1pt（中性浅灰实线）
                     func guideEndX(_ label: String) -> CGFloat {
                         width - 4 - labelWidth(label) - 1
                     }
