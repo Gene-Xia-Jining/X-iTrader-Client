@@ -542,10 +542,17 @@ struct MarketChartView: View {
                     at: CGPoint(x: width - 4, y: y),
                     anchor: .trailing
                 )
-                // 开仓根不在视口内时本单三角形不画：fallback 到视口最左会画出
-                // 横贯整个视口的绿/红楔形（只贴着开仓价线，视觉成一条贯穿左右的色带）
-                if let lastBar = bars.last, let c = lastBar.close,
-                   let startX = index(ofTimeMs: openMark.timeMs, in: visible).map(xIndex) {
+                // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
+                // 在右外（视口平移到开仓之前的历史）则不画——三角形会覆盖开仓之前的时间段
+                let startX: CGFloat?
+                if let oi = index(ofTimeMs: openMark.timeMs, in: visible) {
+                    startX = xIndex(oi)
+                } else if let openIdx = Self.barIndex(ofTimeMs: openMark.timeMs, in: bars), openIdx < start {
+                    startX = xIndex(0)
+                } else {
+                    startX = nil
+                }
+                if let lastBar = bars.last, let c = lastBar.close, let startX {
                     var tri = Path()
                     tri.move(to: CGPoint(x: startX, y: y))
                     tri.addLine(to: CGPoint(x: xLast, y: yPrice(c)))

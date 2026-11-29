@@ -464,9 +464,14 @@ internal sealed class KlineChart : Grid
                 StrokeThickness = 1,
             });
             AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, AxisColor);
-            // 开仓根不在视口内时本单三角形不画：fallback 到视口最左会画出
-            // 横贯整个视口的绿/红楔形（只贴着开仓价线，视觉成一条贯穿左右的色带）
-            if (bars[^1].Close is { } lastClose && FindOpenX() is { } startX)
+            // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
+            // 在右外（视口平移到开仓之前的历史）则不画——三角形会覆盖开仓之前的时间段
+            double? startX = FindOpenX();
+            if (startX is null && ChartTool.GlobalBarIndex(bars, lastOpen.TimeMs) < end)
+            {
+                startX = 0;
+            }
+            if (bars[^1].Close is { } lastClose && startX is { } sx)
             {
                 var yLast = PriceY(lastClose);
                 // 边线多空色圆点虚线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
@@ -477,7 +482,7 @@ internal sealed class KlineChart : Grid
                 {
                     Points = new PointCollection
                     {
-                        new Point(startX, y),
+                        new Point(sx, y),
                         new Point(xLast, yLast),
                         new Point(xLast, y),
                     },
@@ -485,7 +490,7 @@ internal sealed class KlineChart : Grid
                 });
                 _plot.Children.Add(new Line
                 {
-                    X1 = startX, Y1 = y,
+                    X1 = sx, Y1 = y,
                     X2 = xLast, Y2 = yLast,
                     Stroke = edgeBrush, StrokeThickness = 1,
                     StrokeDashArray = new DoubleCollection { 0.5, 5 },
