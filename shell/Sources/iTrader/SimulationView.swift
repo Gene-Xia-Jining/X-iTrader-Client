@@ -1,5 +1,130 @@
 import SwiftUI
 
+// MARK: - 页顶入口工具条（隐形三区：项可拖动重排，布局存 UserDefaults）
+
+/// 页顶入口胶囊项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
+enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
+    case start, account, trades, faq
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .start: return "快速开始"
+        case .account: return "账户信息"
+        case .trades: return "历史成交"
+        case .faq: return "常见问题"
+        }
+    }
+
+    /// 默认全在左区（当前形态），用户可拖到中 / 右区。
+    static let defaultLead: [SimEntryItem] = [.start, .account, .trades, .faq]
+    static let defaultCenter: [SimEntryItem] = []
+    static let defaultTrailing: [SimEntryItem] = []
+
+    static var defaultArrangement: (order: [SimEntryItem], leadEnd: Int, centerEnd: Int) {
+        (defaultLead + defaultCenter + defaultTrailing,
+         defaultLead.count, defaultLead.count + defaultCenter.count)
+    }
+
+    /// 去重 + 补缺失：旧档缺项追加到尾部（与顶栏 TopBarPill.sanitized 同规则）。
+    static func sanitized(_ order: [SimEntryItem]) -> [SimEntryItem] {
+        var seen = Set<SimEntryItem>()
+        var clean = order.filter { seen.insert($0).inserted }
+        for item in allCases where !seen.contains(item) { clean.append(item) }
+        return clean
+    }
+}
+
+/// 页顶入口工具条三区顺序仓库：照 KlineToolbarOrderStore（一份全局序 + 两个分界）。
+@MainActor
+final class SimEntryOrderStore: ObservableObject {
+    @Published private(set) var order: [SimEntryItem]
+    @Published private(set) var leadEnd: Int
+    @Published private(set) var centerEnd: Int
+
+    private let defaults: UserDefaults
+    private let storageKey = "sim.entryOrder.v1"
+
+    static let shared = SimEntryOrderStore()
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let restored: (order: [SimEntryItem], leadEnd: Int, centerEnd: Int)
+        var seeded = false
+        if let data = defaults.data(forKey: storageKey),
+           let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            restored = (snapshot.order, snapshot.lead, snapshot.center)
+        } else {
+            restored = SimEntryItem.defaultArrangement
+            seeded = true
+        }
+        let clean = SimEntryItem.sanitized(restored.order)
+        let lead = min(max(restored.leadEnd, 0), clean.count)
+        let center = min(max(restored.centerEnd, lead), clean.count)
+        order = clean
+        leadEnd = lead
+        centerEnd = center
+        if seeded { save() } // 默认顺序立即落盘，不拖动也留下存档
+    }
+
+    func zoneItems(_ zone: ToolbarZone) -> [SimEntryItem] {
+        switch zone {
+        case .lead: return Array(order.prefix(leadEnd))
+        case .center: return Array(order.dropFirst(leadEnd).prefix(centerEnd - leadEnd))
+        case .trailing: return Array(order.dropFirst(centerEnd))
+        }
+    }
+
+    /// 把 item 落到目标区可见项的第 visibleIndex 位（与 TopBarOrderStore.move 同逻辑）。
+    func move(_ item: SimEntryItem, to zone: ToolbarZone, visibleIndex: Int, visibleZone: [SimEntryItem]) {
+        let anchors = visibleZone.filter { $0 != item }
+        guard let oldPos = order.firstIndex(of: item) else { return }
+        var next = order
+        next.remove(at: oldPos)
+        var lead = leadEnd - (oldPos < leadEnd ? 1 : 0)
+        var center = centerEnd - (oldPos < centerEnd ? 1 : 0)
+
+        let insertAt: Int
+        if visibleIndex < anchors.count, let pos = next.firstIndex(of: anchors[visibleIndex]) {
+            insertAt = pos
+        } else if let last = anchors.last, let pos = next.firstIndex(of: last) {
+            insertAt = pos + 1
+        } else {
+            switch zone {
+            case .lead: insertAt = lead
+            case .center: insertAt = center
+            case .trailing: insertAt = next.count
+            }
+        }
+
+        switch zone {
+        case .lead: lead += 1; center += 1
+        case .center: center += 1
+        case .trailing: break
+        }
+        next.insert(item, at: min(insertAt, next.count))
+
+        guard next != order || lead != leadEnd || center != centerEnd else { return }
+        order = next
+        leadEnd = lead
+        centerEnd = center
+        save()
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(Snapshot(order: order, lead: leadEnd, center: centerEnd))
+        else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+
+    private struct Snapshot: Codable {
+        var order: [SimEntryItem]
+        var lead: Int
+        var center: Int
+    }
+}
+
 /// 模拟交易页：主体是实时行情（K 线 + 逐笔明细），快速开始 / 账户信息 /
 /// 历史成交 / 常见问题四个模块收进弹窗，由页顶入口胶囊打开。
 struct SimulationView: View {
@@ -104,6 +229,8 @@ struct SimulationView: View {
     @ObservedObject private var klineToolbarOrder = KlineToolbarOrderStore.shared
     @State private var klineHoveredBar: KlineBar?
     @State private var showKlineSymbolPicker = false
+    // 页顶入口工具条：四颗入口胶囊同款三区可拖（见文件头部 SimEntryItem / SimEntryOrderStore）
+    @ObservedObject private var simEntryOrder = SimEntryOrderStore.shared
 
     var body: some View {
         VStack(spacing: 12) {
@@ -188,15 +315,31 @@ struct SimulationView: View {
         }
     }
 
-    // ---- 页顶入口胶囊行：打开四类弹窗 ----
+    // ---- 页顶入口工具条：隐形三区（默认全在左区），项可拖动重排 ----
+    // 与行情工具条同款：拖动机制复用顶栏 PillStrip，布局持久化在 SimEntryOrderStore。
 
     private var entryRow: some View {
-        HStack(spacing: 12) {
-            entryCapsule("快速开始") { self.dialog = .start }
-            entryCapsule("账户信息") { self.dialog = .account }
-            entryCapsule("历史成交") { self.dialog = .trades }
-            entryCapsule("常见问题") { self.dialog = .faq }
-            Spacer()
+        PillStrip(
+            lead: simEntryOrder.zoneItems(.lead),
+            center: simEntryOrder.zoneItems(.center),
+            trailing: simEntryOrder.zoneItems(.trailing),
+            content: { simEntryItemView($0) },
+            onMove: { item, zone, index in
+                simEntryOrder.move(item, to: zone, visibleIndex: index,
+                                   visibleZone: simEntryOrder.zoneItems(zone))
+            }
+        )
+        .frame(height: 30)
+    }
+
+    private func simEntryItemView(_ item: SimEntryItem) -> some View {
+        entryCapsule(item.title) {
+            switch item {
+            case .start: self.dialog = .start
+            case .account: self.dialog = .account
+            case .trades: self.dialog = .trades
+            case .faq: self.dialog = .faq
+            }
         }
     }
 
