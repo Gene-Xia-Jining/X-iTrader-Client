@@ -439,16 +439,21 @@ struct MarketChartView: View {
             ctx.stroke(gridPath, with: .color(ChartPalette.grid), lineWidth: 1)
 
             // 交易连线：配对开仓价 → 平仓价，多红空绿圆点虚线（三边统一虚线样式）。
-            // 画在蜡烛之前，让 K 线盖在上层保证可读
-            for line in lines {
-                var path = Path()
-                path.move(to: CGPoint(x: xGlobal(line.openIdx), y: yPrice(line.openPrice)))
-                path.addLine(to: CGPoint(x: xGlobal(line.closeIdx), y: yPrice(line.closePrice)))
-                ctx.stroke(
-                    path,
-                    with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)),
-                    style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [0.5, 5])
-                )
+            // 画在蜡烛之前，让 K 线盖在上层保证可读。
+            // 持仓区间横贯视口时端点在画布外（x 可为负或超右缘），而 Canvas 只按画布裁剪，
+            // 会渗入左右轴区并越过首尾 K 线——裁进 K 线绘图区，只画到首尾 K 线为止
+            ctx.drawLayer { layer in
+                layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                for line in lines {
+                    var path = Path()
+                    path.move(to: CGPoint(x: xGlobal(line.openIdx), y: yPrice(line.openPrice)))
+                    path.addLine(to: CGPoint(x: xGlobal(line.closeIdx), y: yPrice(line.closePrice)))
+                    layer.stroke(
+                        path,
+                        with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)),
+                        style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [0.5, 5])
+                    )
+                }
             }
 
             // 蜡烛。亚像素宽度（「适应」铺满全部根时 <1 点/根）逐根画会整屏重叠成实心块，
@@ -501,20 +506,24 @@ struct MarketChartView: View {
 
             // 历史交易三角形：底边（开仓价横线 开仓根→平仓根）+ 竖边（平仓根封口）+ 填充，
             // 与交易连线（斜边，蜡烛之下）围成封闭三角形；三边统一圆点虚线，
-            // 填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清
-            for line in lines {
-                let edge = (line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)
-                let profit = line.isLong ? line.closePrice - line.openPrice : line.openPrice - line.closePrice
-                let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.12)
-                let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
-                let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
-                var tri = Path()
-                tri.move(to: CGPoint(x: xO, y: yO))
-                tri.addLine(to: CGPoint(x: xC, y: yO))
-                tri.addLine(to: CGPoint(x: xC, y: yC))
-                tri.closeSubpath()
-                ctx.fill(tri, with: .color(fill))
-                ctx.stroke(tri, with: .color(edge), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
+            // 填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清。
+            // 同连线裁进绘图区：区间包含视口时两端点在画布外，不裁会整幅越界出 K 线范围
+            ctx.drawLayer { layer in
+                layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                for line in lines {
+                    let edge = (line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)
+                    let profit = line.isLong ? line.closePrice - line.openPrice : line.openPrice - line.closePrice
+                    let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.12)
+                    let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
+                    let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
+                    var tri = Path()
+                    tri.move(to: CGPoint(x: xO, y: yO))
+                    tri.addLine(to: CGPoint(x: xC, y: yO))
+                    tri.addLine(to: CGPoint(x: xC, y: yC))
+                    tri.closeSubpath()
+                    layer.fill(tri, with: .color(fill))
+                    layer.stroke(tri, with: .color(edge), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
+                }
             }
 
             // 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
