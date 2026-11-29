@@ -258,7 +258,8 @@ struct SimulationView: View {
                 .frame(maxHeight: .infinity)
             }
         }
-        .padding(16)
+        // 底部只留 4：K 线日期标签贴底缘（顶部/左右保持页面统一 16）
+        .padding(.init(top: 16, leading: 16, bottom: 4, trailing: 16))
         .onAppear {
             fillFromAccount()
             fillServerUrl()

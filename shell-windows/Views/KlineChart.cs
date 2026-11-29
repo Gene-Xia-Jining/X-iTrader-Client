@@ -30,7 +30,7 @@ internal sealed class KlineChart : Grid
 
     // 比例：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
     private const double AxisWidth = 58;
-    private const double TimeAxisHeight = 22;
+    private const double TimeAxisHeight = 12; // 底部时间轴（日期贴底缘，图形整体下移）
     private const double LeftInset = 8;   // 蜡烛区左缘留白（左标注区内侧）
     private const double RightInset = 8;  // 蜡烛区右缘留白（右标注区内侧）
 
@@ -545,10 +545,32 @@ internal sealed class KlineChart : Grid
         if (lastBar.Close is { } lastClose)
         {
             var lastColor = BarColor(lastBar.Open, lastClose);
-            AddRightLabel(ChartTool.FormatPrice(lastClose), PriceY(lastClose), lastColor);
+            // 指示线：从最新一根中心连到标注文字左缘前 4px（中性浅灰实线，文字宽估算同 AddRightLabel）
+            double LabelW(string t) => t.Sum(ch => ch > 127 ? 11 : 6.6);
+            var lastX = X(visible.Count - 1);
+            var guideBrush = new SolidColorBrush(AxisColor) { Opacity = 0.5 };
+            var vy = volBottom - volHeight * (lastBar.Volume ?? 0) / volMax;
+            _plot.Children.Add(new Line
+            {
+                X1 = lastX, Y1 = PriceY(lastClose),
+                X2 = _plotWidth - LabelW(ChartTool.FormatPrice(lastClose)) - 5, Y2 = PriceY(lastClose),
+                Stroke = guideBrush,
+                StrokeThickness = 1,
+            });
             if (lastBar.Volume is { } lastVol && lastVol > 0)
             {
-                AddRightLabel(ChartTool.FormatVolume(lastVol), volBottom - volHeight * lastVol / volMax, lastColor);
+                _plot.Children.Add(new Line
+                {
+                    X1 = lastX, Y1 = vy,
+                    X2 = _plotWidth - LabelW(ChartTool.FormatVolume(lastVol)) - 5, Y2 = vy,
+                    Stroke = guideBrush,
+                    StrokeThickness = 1,
+                });
+            }
+            AddRightLabel(ChartTool.FormatPrice(lastClose), PriceY(lastClose), lastColor);
+            if (lastBar.Volume is { } v2 && v2 > 0)
+            {
+                AddRightLabel(ChartTool.FormatVolume(v2), vy, lastColor);
             }
         }
 
@@ -574,7 +596,7 @@ internal sealed class KlineChart : Grid
                 Text = date.ToString("MM-dd", CultureInfo.InvariantCulture),
                 FontSize = 11,
                 Foreground = new SolidColorBrush(AxisColor),
-                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight + 3 },
+                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 2 },
             });
         }
     }

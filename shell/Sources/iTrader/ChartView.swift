@@ -220,7 +220,7 @@ struct MarketChartView: View {
 
     // 布局常量：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
     private let axisWidth: CGFloat = 58       // 左右两侧标注区宽
-    private let timeAxisHeight: CGFloat = 22  // 底部时间轴
+    private let timeAxisHeight: CGFloat = 12  // 底部时间轴（日期贴底缘，图形整体下移）
     private let leftInset: CGFloat = 8        // 蜡烛区左缘留白（左标注区内侧）
     private let rightInset: CGFloat = 8       // 蜡烛区右缘留白（右标注区内侧）
 
@@ -592,6 +592,19 @@ struct MarketChartView: View {
                 // ---- 右缘最新值：视口最后一根的收盘价（对应价格高度）与成交量（量条顶端高度），红涨绿跌 ----
                 if let last = visible.last, let c = last.close {
                     let lastColor = last.open.map { $0 <= c ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
+                    // 指示线：从最新一根中心连到标注文字左缘前 4pt（中性浅灰实线，文字宽按等宽字体估算，与 Windows 端一致）
+                    func labelWidth(_ s: String) -> CGFloat {
+                        s.reduce(CGFloat(0)) { $0 + ($1.asciiValue != nil ? 6.6 : 11) }
+                    }
+                    func guideEndX(_ label: String) -> CGFloat {
+                        width - 4 - labelWidth(label) - 1
+                    }
+                    let lastX = xIndex(visible.count - 1)
+                    var priceGuide = Path()
+                    priceGuide.move(to: CGPoint(x: lastX, y: yPrice(c)))
+                    priceGuide.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(c)), y: yPrice(c)))
+                    ctx.stroke(priceGuide, with: .color(ChartPalette.axisText.opacity(0.5)),
+                               style: StrokeStyle(lineWidth: 1))
                     ctx.draw(
                         Text(ChartTool.formatPrice(c))
                             .font(.system(size: 11).monospacedDigit())
@@ -601,6 +614,11 @@ struct MarketChartView: View {
                     )
                     if let v = last.volume {
                         let y = volBottom - volHeight * CGFloat(v / volMax)
+                        var volGuide = Path()
+                        volGuide.move(to: CGPoint(x: lastX, y: y))
+                        volGuide.addLine(to: CGPoint(x: guideEndX(ChartTool.formatVolume(v)), y: y))
+                        ctx.stroke(volGuide, with: .color(ChartPalette.axisText.opacity(0.5)),
+                                   style: StrokeStyle(lineWidth: 1))
                         ctx.draw(
                             Text(ChartTool.formatVolume(v))
                                 .font(.system(size: 11).monospacedDigit())
