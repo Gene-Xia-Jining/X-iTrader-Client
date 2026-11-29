@@ -78,11 +78,15 @@ PLIST
 
 echo "==> 签名"
 # 优先用本机预置的个人证书：稳定 Identity 让 TCC（桌面文件夹访问等）授权不随
-# 重打包漂移；本机没有该证书（如 CI）自动回退 ad-hoc
-SIGN_IDENTITY="X-代码签名"
-if ! security find-identity -v -p codesigning 2>/dev/null | grep -qF "X-代码签名"; then
+# 重打包漂移；本机没有该证书（如 CI）自动回退 ad-hoc。
+# 注：keychain 里另有自建「X-代码签名」证书，缺代码签名扩展，codesign 直接报
+# unknown exception，不能用，这里只认 Apple Development。
+SIGN_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')
+if [ -z "$SIGN_IDENTITY" ]; then
     SIGN_IDENTITY="-"
-    echo "    未找到个人证书，回退 ad-hoc"
+    echo "    未找到 Apple Development 证书，回退 ad-hoc"
+else
+    echo "    使用证书: $SIGN_IDENTITY"
 fi
 # 逐个签 Mach-O 后再签外层 bundle：backend onedir 依赖里混有 dist-info 等非代码
 # 目录，--deep 会把它们当子 bundle 处理而报 "bundle format unrecognized"
