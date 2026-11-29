@@ -298,7 +298,7 @@ internal sealed class KlineChart : Grid
                 X2 = XGlobal(line.CloseIdx),
                 Y2 = PriceY(line.ClosePrice),
                 Stroke = new SolidColorBrush(line.IsLong ? UpColor : DownColor),
-                StrokeThickness = 2.5,
+                StrokeThickness = 1,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
             });

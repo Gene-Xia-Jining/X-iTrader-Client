@@ -437,7 +437,7 @@ struct MarketChartView: View {
             }
             ctx.stroke(gridPath, with: .color(ChartPalette.grid), lineWidth: 1)
 
-            // 交易连线：配对开仓价 → 平仓价，多红空绿实线（样式与三角形边一致，不再用虚线）。
+            // 交易连线：配对开仓价 → 平仓价，多红空绿实线（线宽与三角形边一致）。
             // 画在蜡烛之前，让 K 线盖在上层保证可读
             for line in lines {
                 var path = Path()
@@ -446,7 +446,7 @@ struct MarketChartView: View {
                 ctx.stroke(
                     path,
                     with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.85)),
-                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                    style: StrokeStyle(lineWidth: 1, lineCap: .round)
                 )
             }
 
