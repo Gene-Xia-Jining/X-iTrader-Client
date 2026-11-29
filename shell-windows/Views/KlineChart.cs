@@ -33,7 +33,8 @@ internal sealed class KlineChart : Grid
     private const double LeftInset = 8;
 
     private const double DefaultCandleWidth = 8;
-    private const double MinCandleWidth = 3;
+    // 最小 1：与 mac 端一致，5 分钟档 3 点一屏只能铺约 420 根，1 点可回看约 20 个交易日
+    private const double MinCandleWidth = 1;
     private const double MaxCandleWidth = 16;
 
     private readonly AppState _state;

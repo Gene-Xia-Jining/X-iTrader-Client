@@ -165,7 +165,8 @@ struct MarketChartView: View {
     // 缩放状态：蜡烛宽度（点），存档跨启动记住。适应 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = KlineBarDefaults.candleWidth
     private let defaultCandleWidth: CGFloat = 8
-    private let minCandleWidth: CGFloat = 3
+    // 最小 1 点：5 分钟档在 3 点时一屏只能铺约 420 根（约 7 个交易日），1 点可回看约 20 天
+    private let minCandleWidth: CGFloat = 1
     private let maxCandleWidth: CGFloat = 16
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     @State private var endOffset: Int = 0
