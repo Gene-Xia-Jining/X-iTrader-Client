@@ -213,8 +213,8 @@ struct MarketChartView: View {
     // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
     private let minCandleWidth: CGFloat = 0.2
     private let maxCandleWidth: CGFloat = 16
-    // 成交标记叠加层（开平连线 / 三角形 / 本单开仓价线）显隐，存档跨启动记住
-    @State private var showTradeMarks: Bool = KlineBarDefaults.showTradeMarks
+    // 成交标记叠加层显隐：与顶栏「显示交易」开关共用偏好键，任一端切换即时生效
+    @AppStorage("kline.showTradeMarks") private var showTradeMarks: Bool = true
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     @State private var endOffset: Int = 0
     // 跳转焦点时刻（画顶部时间标签 + 定位虚线）
@@ -789,10 +789,6 @@ struct MarketChartView: View {
             zoomTextButton("重置") {
                 setZoom(defaultCandleWidth)
                 endOffset = 0
-            }
-            zoomTextButton(showTradeMarks ? "标记 ✓" : "标记") {
-                showTradeMarks.toggle()
-                KlineBarDefaults.saveShowTradeMarks(showTradeMarks)
             }
         }
     }

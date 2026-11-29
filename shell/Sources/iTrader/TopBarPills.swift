@@ -13,7 +13,7 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     case minimize, zoom, quit
     case navDashboard, navSim, navLive, navLog, navSettings
     case server
-    case autoTrade, refresh, version, theme
+    case autoTrade, refresh, version, showTradeMarks, theme
 
     var id: String { rawValue }
 
@@ -33,7 +33,7 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     /// 服务器状态胶囊并入右区：导航进驻中区后顶部宽度不够再放它。
     static let defaultLead: [TopBarPill] = [.minimize, .zoom, .quit]
     static let defaultCenter: [TopBarPill] = [.navDashboard, .navSim, .navLive, .navLog, .navSettings]
-    static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .refresh, .version, .theme]
+    static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .refresh, .version, .showTradeMarks, .theme]
     static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
 
     static var defaultArrangement: (order: [TopBarPill], leadEnd: Int, centerEnd: Int) {
@@ -58,9 +58,9 @@ final class TopBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v2：导航药丸进驻中区、服务器胶囊并入右区，默认排列整体变了，
-    /// 旧 v1 存档按新默认覆盖（拖动排序偏好随排列重构作废一次）。
-    private let storageKey = "window.topBarPillOrder.v2"
+    /// v3：新增「显示交易」开关（紧跟版本信息胶囊），默认排列整体变了，
+    /// 旧存档按新默认覆盖（拖动排序偏好随排列重构作废一次）。
+    private let storageKey = "window.topBarPillOrder.v3"
 
     static let shared = TopBarOrderStore()
 

@@ -75,6 +75,11 @@
                             </StackPanel>
                         </Grid>
                     </Button>
+                    <!-- 显示交易开关：控制 K 线上的成交连线 / 三角形 / 本单开仓价线，紧跟版本信息 -->
+                    <ToggleSwitch x:Name="ShowTradeToggle"
+                                  OnContent="显示交易" OffContent="显示交易"
+                                  MinWidth="0"
+                                  Toggled="OnShowTradeToggled" />
                     <!-- 服务器状态胶囊：整颗可点，弹出服务器信息（地址 / 连通性 / 探测方式） -->
                     <Button x:Name="ServerPill"
                             VerticalAlignment="Center"

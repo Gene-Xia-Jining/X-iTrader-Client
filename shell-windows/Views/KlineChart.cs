@@ -53,9 +53,10 @@ internal sealed class KlineChart : Grid
     };
 
     private double _candleWidth = ReadSavedCandleWidth();
-    // 成交标记叠加层（开平连线 / 三角形 / 本单开仓价线）显隐，存档跨启动记住
+    // 成交标记叠加层显隐：以顶栏开关为准，每次重绘读存档，切换时由顶栏触发重绘
     private bool _showTradeMarks = ReadSavedShowTradeMarks();
-    private Button? _marksButton;
+    /// 顶栏「显示交易」切换后触发，让所有图表实例按新偏好重绘
+    public static event Action? TradeMarksVisibilityChanged;
     private double _plotWidth;
     private double _plotHeight;
     private int? _hoverIndex;
@@ -96,6 +97,15 @@ internal sealed class KlineChart : Grid
             Redraw();
         };
 
+        // 顶栏「显示交易」切换 → 按新偏好重绘；Unloaded 时退订，避免切页后实例被事件长期持有
+        Action onMarksChanged = () =>
+        {
+            _showTradeMarks = ReadSavedShowTradeMarks();
+            Redraw();
+        };
+        TradeMarksVisibilityChanged += onMarksChanged;
+        Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
+
         var zoomPanel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -108,9 +118,6 @@ internal sealed class KlineChart : Grid
         zoomPanel.Children.Add(ZoomCircleButton("−", () => SetCandleWidth(_candleWidth - 2)));
         zoomPanel.Children.Add(ZoomTextButton("适应", FitAllBars));
         zoomPanel.Children.Add(ZoomTextButton("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; }));
-        var marksButton = ZoomTextButton(_showTradeMarks ? "标记 ✓" : "标记", ToggleTradeMarks);
-        zoomPanel.Children.Add(marksButton);
-        _marksButton = marksButton;
 
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
@@ -199,25 +206,16 @@ internal sealed class KlineChart : Grid
     }
 
     /// <summary>读取成交标记显隐偏好；无存档按显示</summary>
-    private static bool ReadSavedShowTradeMarks()
+    internal static bool ReadSavedShowTradeMarks()
     {
         return bool.TryParse(ShellPrefs.Get("kline.showTradeMarks"), out var show) ? show : true;
     }
 
-    /// <summary>切换成交标记显隐并存档，同步按钮文案后重绘</summary>
-    private void ToggleTradeMarks()
+    /// <summary>顶栏切换「显示交易」：写存档并通知所有图表实例重绘</summary>
+    internal static void SetTradeMarksVisibility(bool show)
     {
-        _showTradeMarks = !_showTradeMarks;
-        ShellPrefs.Set("kline.showTradeMarks", _showTradeMarks.ToString());
-        if (_marksButton is not null)
-        {
-            _marksButton.Content = new TextBlock
-            {
-                Text = _showTradeMarks ? "标记 ✓" : "标记",
-                FontSize = 12,
-                Foreground = new SolidColorBrush(InfoColor),
-            };
-        }
+        ShellPrefs.Set("kline.showTradeMarks", show.ToString());
+        TradeMarksVisibilityChanged?.Invoke();
     }
 
     /// <summary>数据或布局变化后重绘整个图区（信息行一并刷新）</summary>
