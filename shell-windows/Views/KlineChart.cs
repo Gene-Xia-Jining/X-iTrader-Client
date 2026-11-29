@@ -464,10 +464,10 @@ internal sealed class KlineChart : Grid
                 StrokeThickness = 1,
             });
             AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, AxisColor);
-            if (bars[^1].Close is { } lastClose)
+            // 开仓根不在视口内时本单三角形不画：fallback 到视口最左会画出
+            // 横贯整个视口的绿/红楔形（只贴着开仓价线，视觉成一条贯穿左右的色带）
+            if (bars[^1].Close is { } lastClose && FindOpenX() is { } startX)
             {
-                // 开仓根不在视口内时从视口最左起笔（三角形照画，起点并非真实开仓根）
-                var startX = FindOpenX() ?? 0;
                 var yLast = PriceY(lastClose);
                 // 边线多空色圆点虚线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
                 var profit = lastOpen.IsLong ? lastClose - lastOpen.Price : lastOpen.Price - lastClose;
