@@ -301,8 +301,6 @@ struct RootView: View {
     }
 
     @AppStorage(Self.themePrefKey) private var dark: Bool = RootView.systemIsDark
-    /// 成交标记显隐（与 K 线图共用同一偏好键，顶栏开关即时生效）
-    @AppStorage("kline.showTradeMarks") private var showTradeMarks: Bool = true
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
     /// 「发现新版本」确认框；非空即弹出
@@ -322,7 +320,6 @@ struct RootView: View {
                     appState: appState,
                     selection: $selection,
                     dark: $dark,
-                    showTradeMarks: $showTradeMarks,
                     showServerInfo: $showServerInfo,
                     versionHint: $versionHint,
                     awaitingUpdatePrompt: $awaitingUpdatePrompt,
@@ -443,8 +440,6 @@ struct TopBar: View {
     /// 当前页面路由：导航药丸互斥选中，由 RootView 持有
     @Binding var selection: AppRoute
     @Binding var dark: Bool
-    /// 成交标记显隐：与 K 线图共用偏好键，顶栏开关即时生效
-    @Binding var showTradeMarks: Bool
     @Binding var showServerInfo: Bool
     @Binding var versionHint: String?
     @Binding var awaitingUpdatePrompt: Bool
@@ -509,11 +504,6 @@ struct TopBar: View {
             .opacity(appState.symbolsFetching || appState.strategiesFetching ? 0.5 : 1)
         case .version:
             versionPill
-        case .showTradeMarks:
-            Toggle("显示交易", isOn: $showTradeMarks)
-                .toggleStyle(.switch)
-                .font(.system(size: 11))
-                .fixedSize()
         case .theme:
             BarPill(title: dark ? "浅色" : "深色",
                     systemImage: dark ? "sun.max" : "moon.fill") { dark.toggle() }

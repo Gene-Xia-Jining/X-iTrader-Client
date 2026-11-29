@@ -4,13 +4,14 @@ import SwiftUI
 
 /// 页顶入口胶囊项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
 enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
-    case start, account, trades, faq
+    case start, showTrade, account, trades, faq
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .start: return "快速开始"
+        case .showTrade: return "显示交易"
         case .account: return "账户信息"
         case .trades: return "历史成交"
         case .faq: return "常见问题"
@@ -18,7 +19,7 @@ enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
     }
 
     /// 默认全在左区（当前形态），用户可拖到中 / 右区。
-    static let defaultLead: [SimEntryItem] = [.start, .account, .trades, .faq]
+    static let defaultLead: [SimEntryItem] = [.start, .showTrade, .account, .trades, .faq]
     static let defaultCenter: [SimEntryItem] = []
     static let defaultTrailing: [SimEntryItem] = []
 
@@ -44,7 +45,7 @@ final class SimEntryOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    private let storageKey = "sim.entryOrder.v1"
+    private let storageKey = "sim.entryOrder.v2"
 
     static let shared = SimEntryOrderStore()
 
@@ -147,6 +148,8 @@ struct SimulationView: View {
     }
 
     @State private var dialog: SimDialog?
+    /// 成交标记显隐：与 K 线图共用偏好键，入口工具条开关即时生效
+    @AppStorage("kline.showTradeMarks") private var showTradeMarks: Bool = true
 
     // 表单
     @State private var phone = ""
@@ -333,13 +336,28 @@ struct SimulationView: View {
         .frame(height: 32)
     }
 
+    @ViewBuilder
     private func simEntryItemView(_ item: SimEntryItem) -> some View {
-        entryCapsule(item.title, height: 32) {
-            switch item {
-            case .start: self.dialog = .start
-            case .account: self.dialog = .account
-            case .trades: self.dialog = .trades
-            case .faq: self.dialog = .faq
+        if item == .showTrade {
+            // 小号开关：与入口胶囊同高 32，switch 缩到约 15pt 高，避免默认 Toggle 撑高整行
+            Toggle(isOn: $showTradeMarks) {
+                Text("显示交易")
+                    .font(.system(size: 11))
+                    .foregroundColor(AppTheme.dim(scheme))
+            }
+            .toggleStyle(.switch)
+            .scaleEffect(0.85)
+            .frame(height: 32)
+            .help("控制 K 线上的成交连线、三角形与本单开仓价线")
+        } else {
+            entryCapsule(item.title, height: 32) {
+                switch item {
+                case .start: self.dialog = .start
+                case .account: self.dialog = .account
+                case .trades: self.dialog = .trades
+                case .faq: self.dialog = .faq
+                case .showTrade: break
+                }
             }
         }
     }

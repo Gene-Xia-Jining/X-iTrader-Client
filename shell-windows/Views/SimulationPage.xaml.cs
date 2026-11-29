@@ -225,6 +225,7 @@ public sealed partial class SimulationPage : Page
     public SimulationPage()
     {
         InitializeComponent();
+        ShowTradeToggle.IsOn = KlineChart.ReadSavedShowTradeMarks();
         _theme = new ThemedPage(this, ApplyPalette, OnStateChanged);
         BuildDownloadDialog();
         BuildAccountEditor();
@@ -1093,6 +1094,12 @@ public sealed partial class SimulationPage : Page
         State?.GetCachedRecords("sim").FirstOrDefault()?.Account.Balance;
 
     // -------- 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）--------
+
+    /// <summary>「显示交易」开关：写偏好并通知图表按新显隐重绘</summary>
+    private void OnShowTradeToggled(object sender, RoutedEventArgs e)
+    {
+        KlineChart.SetTradeMarksVisibility(ShowTradeToggle.IsOn);
+    }
 
     private void OnStartDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Start);
 

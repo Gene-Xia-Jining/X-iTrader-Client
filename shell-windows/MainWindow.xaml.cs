@@ -96,7 +96,6 @@ public sealed partial class MainWindow : Window
             : Application.Current.RequestedTheme == ApplicationTheme.Dark;
         BuildNav();
         ApplyThemeToChrome();
-        ShowTradeToggle.IsOn = KlineChart.ReadSavedShowTradeMarks();
 
         _state.PropertyChanged += (_, e) =>
         {
@@ -782,12 +781,6 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "好",
         };
         await dialog.ShowAsync();
-    }
-
-    /// <summary>顶栏「显示交易」开关：写偏好并让图表按新显隐重绘</summary>
-    private void OnShowTradeToggled(object sender, RoutedEventArgs e)
-    {
-        KlineChart.SetTradeMarksVisibility(ShowTradeToggle.IsOn);
     }
 
     /// <summary>
