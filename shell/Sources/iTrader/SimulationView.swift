@@ -339,15 +339,18 @@ struct SimulationView: View {
     @ViewBuilder
     private func simEntryItemView(_ item: SimEntryItem) -> some View {
         if item == .showTrade {
-            // 小号开关：与入口胶囊同高 32，switch 缩到约 15pt 高，避免默认 Toggle 撑高整行
-            Toggle(isOn: $showTradeMarks) {
+            // 文字与入口胶囊同款字号，只把 switch 滑块缩小（整体 scale 会把文字一起缩小）
+            HStack(spacing: 8) {
                 Text("显示交易")
-                    .font(.system(size: 11))
-                    .foregroundColor(AppTheme.dim(scheme))
+                    .font(AppTheme.dimFont.weight(.semibold))
+                    .foregroundColor(AppTheme.primary(scheme))
+                Toggle("", isOn: $showTradeMarks)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .scaleEffect(0.75)
+                    .frame(width: 32, height: 18)
             }
-            .toggleStyle(.switch)
-            .scaleEffect(0.85)
-            .frame(height: 32)
+            .frame(minHeight: 32)
             .help("控制 K 线上的成交连线、三角形与本单开仓价线")
         } else {
             entryCapsule(item.title, height: 32) {

@@ -60,7 +60,7 @@
                 <!-- 显示交易开关：控制 K 线成交标记，紧跟「快速开始」，与入口胶囊同高 -->
                 <ToggleSwitch x:Name="ShowTradeToggle"
                               OnContent="显示交易" OffContent="显示交易"
-                              MinWidth="0" MinHeight="0" FontSize="11"
+                              MinWidth="0" MinHeight="0" FontSize="12"
                               VerticalAlignment="Center"
                               Toggled="OnShowTradeToggled" />
                 <Button x:Name="AccountEntryButton" Content="账户信息" Click="OnAccountDialogClick"
