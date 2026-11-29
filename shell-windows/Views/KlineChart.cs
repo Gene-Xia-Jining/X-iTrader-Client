@@ -320,7 +320,7 @@ internal sealed class KlineChart : Grid
             });
         }
 
-        // ---- 交易连线：配对开仓价 → 平仓价，多红空绿圆点虚线（三边统一虚线样式）。先加入画布，让蜡烛盖在上层保证可读 ----
+        // ---- 交易连线：配对开仓价 → 平仓价，多红空绿实线（三边统一实线样式）。先加入画布，让蜡烛盖在上层保证可读 ----
         // 持仓区间横贯视口时端点在画布外（x 可为负或超右缘），而 Canvas 不裁剪子元素，
         // 会渗入左右轴区并越过首尾 K 线——形状各自带绘图区 Clip，只画到首尾 K 线为止
         double XGlobal(int idx) => X(idx - start);
@@ -339,7 +339,6 @@ internal sealed class KlineChart : Grid
                     StrokeThickness = 1,
                     StrokeStartLineCap = PenLineCap.Round,
                     StrokeEndLineCap = PenLineCap.Round,
-                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
@@ -420,7 +419,7 @@ internal sealed class KlineChart : Grid
         }
 
         // ---- 历史交易三角形：底边（开仓价横线 开仓根→平仓根）+ 竖边（平仓根封口）+ 填充，
-        //      与交易连线（斜边，蜡烛之下）围成封闭三角形；三边统一圆点虚线，
+        //      与交易连线（斜边，蜡烛之下）围成封闭三角形；三边统一实线，
         //      填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清。
         //      同连线裁进绘图区：区间包含视口时两端点在画布外，不裁会整幅越界出 K 线范围 ----
         if (_showTradeMarks)
@@ -450,7 +449,6 @@ internal sealed class KlineChart : Grid
                     X1 = xO, Y1 = yO,
                     X2 = xC, Y2 = yO,
                     Stroke = edgeBrush, StrokeThickness = 1,
-                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
                 _plot.Children.Add(new Line
@@ -458,7 +456,6 @@ internal sealed class KlineChart : Grid
                     X1 = xC, Y1 = yC,
                     X2 = xC, Y2 = yO,
                     Stroke = edgeBrush, StrokeThickness = 1,
-                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
@@ -497,7 +494,6 @@ internal sealed class KlineChart : Grid
                     Y2 = y,
                     Stroke = new SolidColorBrush(openColor) { Opacity = 0.4 },
                     StrokeThickness = 1,
-                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
@@ -523,7 +519,7 @@ internal sealed class KlineChart : Grid
             if (bars[^1].Close is { } lastClose && startX is { } sx)
             {
                 var yLast = PriceY(lastClose);
-                // 边线多空色圆点虚线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
+                // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
                 var profit = lastOpen.IsLong ? lastClose - lastOpen.Price : lastOpen.Price - lastClose;
                 var fillBrush = new SolidColorBrush(profit >= 0 ? UpColor : DownColor) { Opacity = 0.05 };
                 var edgeBrush = new SolidColorBrush(openColor) { Opacity = 0.4 };
@@ -543,7 +539,6 @@ internal sealed class KlineChart : Grid
                     X1 = sx, Y1 = y,
                     X2 = xLast, Y2 = yLast,
                     Stroke = edgeBrush, StrokeThickness = 1,
-                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
                 _plot.Children.Add(new Line
@@ -551,7 +546,6 @@ internal sealed class KlineChart : Grid
                     X1 = xLast, Y1 = yLast,
                     X2 = xLast, Y2 = y,
                     Stroke = edgeBrush, StrokeThickness = 1,
-                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
