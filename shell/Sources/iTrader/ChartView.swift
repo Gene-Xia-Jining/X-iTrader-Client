@@ -95,6 +95,7 @@ struct ChartTradeMark: Identifiable {
     let volume: Int
     let profit: Double?   // 平仓行的 FIFO 配对盈亏
 
+    /// 按成交时间升序输出：后端推送为最新在前（明细表展示序），而 FIFO 配对与「最后一笔开仓」都要求升序
     static func marks(from trades: [TradeRecord], varietyCode: String) -> [ChartTradeMark] {
         trades.compactMap { trade in
             guard ChartTool.variety(trade.symbol) == varietyCode,
@@ -112,6 +113,7 @@ struct ChartTradeMark: Identifiable {
                 profit: trade.realizedProfit
             )
         }
+        .sorted { $0.timeMs < $1.timeMs }
     }
 }
 
@@ -375,8 +377,16 @@ struct MarketChartView: View {
                 priceHigh = max(priceHigh, CGFloat(openPrice))
                 priceLow = min(priceLow, CGFloat(openPrice))
             }
+            // 最新一根（平移/跳转历史时在视口外）的收盘也纳入值域：盈亏三角形斜边锚定最新一根，终点须落在界内
+            if let lastClose = bars.last?.close {
+                priceHigh = max(priceHigh, CGFloat(lastClose))
+                priceLow = min(priceLow, CGFloat(lastClose))
+            }
             // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断
-            let lines = ChartTradeLine.lines(from: tradeMarks, bars: bars, barIndex: Self.barIndex(ofTimeMs:in:))
+            let lines = ChartTradeLine.lines(
+                from: tradeMarks, bars: bars,
+                barIndex: { Self.strictBarIndex(ofTimeMs: $0, in: $1, durationSeconds: currentDuration.seconds) }
+            )
                 .filter {
                     ($0.openIdx >= start && $0.openIdx < end) || ($0.closeIdx >= start && $0.closeIdx < end)
                 }
@@ -510,7 +520,8 @@ struct MarketChartView: View {
                tradeMarks.last?.isOpen == true {
                 let color = openMark.isLong ? ChartPalette.up : ChartPalette.down
                 let y = yPrice(openPrice)
-                let xLast = xIndex(visible.count - 1)
+                // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出右缘由画布裁剪，拖回跟随最新正好接上）
+                let xLast = xGlobal(bars.count - 1)
                 if let oi = index(ofTimeMs: openMark.timeMs, in: visible) {
                     var seg = Path()
                     seg.move(to: CGPoint(x: xIndex(oi), y: y))
@@ -528,7 +539,8 @@ struct MarketChartView: View {
                     at: CGPoint(x: width - 4, y: y),
                     anchor: .trailing
                 )
-                if let last = visible.last, let c = last.close {
+                if let lastBar = bars.last, let c = lastBar.close {
+                    // 开仓根不在视口内时从视口最左起笔（三角形照画，起点并非真实开仓根）
                     let startX = index(ofTimeMs: openMark.timeMs, in: visible).map(xIndex) ?? 0
                     var tri = Path()
                     tri.move(to: CGPoint(x: startX, y: y))
@@ -576,7 +588,9 @@ struct MarketChartView: View {
             let volTop = priceAreaBottom + 4
             let volBottom = height - timeAxisHeight - 4
             let volHeight = max(8, volBottom - volTop)
-            let volMax = visible.compactMap { $0.volume }.max() ?? 0
+            // 最新一根不在视口内时（平移/跳转）其量也纳入基准，右缘量标注才不越过量带顶
+            let volMax = max(visible.compactMap { $0.volume }.max() ?? 0,
+                             bars.last?.volume ?? 0)
             if volMax > 0 {
                 for fraction in [1.0, 0.5] {
                     let y = volBottom - volHeight * CGFloat(fraction)
@@ -631,10 +645,11 @@ struct MarketChartView: View {
                     }
                 }
 
-                // ---- 右缘最新值：视口最后一根的收盘价（对应价格高度）与成交量（量条顶端高度），红涨绿跌 ----
-                if let last = visible.last, let c = last.close {
+                // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），红涨绿跌 ----
+                // 平移/跳转历史时最新一根在视口外，标注仍显示它的值（与顶行 OHLC 同源），指示线从视口最后一根伸到右缘
+                if let last = bars.last, let c = last.close {
                     let lastColor = last.open.map { $0 <= c ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
-                    // 指示线：从最新一根中心连到标注文字左缘前 1pt（中性浅灰实线）
+                    // 指示线：从视口最后一根中心连到标注文字左缘前 1pt（中性浅灰实线；跟随最新时即最新一根）
                     func guideEndX(_ label: String) -> CGFloat {
                         width - 4 - labelWidth(label) - 1
                     }
@@ -785,7 +800,7 @@ struct MarketChartView: View {
         focusTimeMs = timeMs
     }
 
-    /// timeMs 所在根的全局下标：最后一个 datetime <= timeMs 的位置，越界钳制到两端
+    /// timeMs 所在根的全局下标：最后一个 datetime <= timeMs 的位置，越界钳制到两端（跳转就近落位用）
     private static func barIndex(ofTimeMs ms: Int64, in bars: [KlineBar]) -> Int? {
         guard !bars.isEmpty else { return nil }
         if ms < bars[0].datetime { return 0 }
@@ -797,6 +812,16 @@ struct MarketChartView: View {
             if bars[mid].datetime <= ms { lo = mid } else { hi = mid - 1 }
         }
         return lo
+    }
+
+    /// 交易连线端点映射：成交必须落在数据范围内（首根开盘 ≤ 成交 < 末根收盘）。
+    /// 钳制版会把数据外的成交编造到数据边界，画出从视口边缘横穿的假连线，故连线端点用严格版
+    private static func strictBarIndex(ofTimeMs ms: Int64, in bars: [KlineBar], durationSeconds: Int) -> Int? {
+        guard let first = bars.first, let last = bars.last,
+              ms >= first.datetime,
+              ms < last.datetime + Int64(durationSeconds) * 1000
+        else { return nil }
+        return barIndex(ofTimeMs: ms, in: bars)
     }
 
     private func circleButton(_ label: String, action: @escaping () -> Void) -> some View {

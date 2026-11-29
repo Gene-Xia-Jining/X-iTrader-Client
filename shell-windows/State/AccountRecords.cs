@@ -329,7 +329,7 @@ public static class ChartTool
         return parsed.ToUnixTimeMilliseconds();
     }
 
-    /// <summary>成交记录 → K 线标记（按品种码过滤）</summary>
+    /// <summary>成交记录 → K 线标记（按品种码过滤）。按成交时间升序输出：后端推送为最新在前（明细表展示序），而 FIFO 配对与「最后一笔开仓」都要求升序</summary>
     public static IReadOnlyList<ChartTradeMark> MarksFrom(IEnumerable<TradeRecord> trades, string varietyCode) =>
         trades
             .Where(t => Variety(t.Symbol) == varietyCode
@@ -349,13 +349,14 @@ public static class ChartTool
                     Profit = t.RealizedProfit,
                 };
             })
+            .OrderBy(m => m.TimeMs)
             .ToList();
 
     /// <summary>
     /// 成交标记按 FIFO 配对成开→平连线（开仓入队、平仓出队首），并映射到 K 线根下标。
     /// bars 为空时返回空表。
     /// </summary>
-    public static IReadOnlyList<ChartTradeLine> LinesFrom(IReadOnlyList<ChartTradeMark> marks, IReadOnlyList<KlineBar> bars)
+    public static IReadOnlyList<ChartTradeLine> LinesFrom(IReadOnlyList<ChartTradeMark> marks, IReadOnlyList<KlineBar> bars, int durationSeconds)
     {
         var lines = new List<ChartTradeLine>();
         if (bars.Count == 0)
@@ -373,17 +374,35 @@ public static class ChartTool
             {
                 var open = pools[mark.IsLong][0];
                 pools[mark.IsLong].RemoveAt(0);
+                // 连线端点用严格区间匹配：数据外的成交不编造到数据边界（会产生从视口边缘横穿的假连线；
+                // 跳转的 GlobalBarIndex 仍就近钳制）
+                var openIdx = StrictBarIndex(bars, open.TimeMs, durationSeconds);
+                var closeIdx = StrictBarIndex(bars, mark.TimeMs, durationSeconds);
+                if (openIdx is null || closeIdx is null)
+                {
+                    continue;
+                }
                 lines.Add(new ChartTradeLine
                 {
                     IsLong = mark.IsLong,
-                    OpenIdx = GlobalBarIndex(bars, open.TimeMs),
+                    OpenIdx = openIdx.Value,
                     OpenPrice = open.Price,
-                    CloseIdx = GlobalBarIndex(bars, mark.TimeMs),
+                    CloseIdx = closeIdx.Value,
                     ClosePrice = mark.Price,
                 });
             }
         }
         return lines;
+    }
+
+    /// <summary>成交必须落在数据范围内（首根开盘 ≤ 成交 < 末根收盘），数据外返回 null</summary>
+    private static int? StrictBarIndex(IReadOnlyList<KlineBar> bars, long timeMs, int durationSeconds)
+    {
+        if (timeMs < bars[0].Datetime || timeMs >= bars[^1].Datetime + durationSeconds * 1000L)
+        {
+            return null;
+        }
+        return GlobalBarIndex(bars, timeMs);
     }
 
     /// <summary>timeMs 所在根的下标：最后一个 datetime &lt;= timeMs 的位置，越界钳制到两端</summary>
