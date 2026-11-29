@@ -275,6 +275,62 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
             if "open_time" not in existing_cols:
                 conn.execute("ALTER TABLE trade_history ADD COLUMN open_time TEXT")
             conn.commit()
+        self.backfill_trade_pairing()
+
+    def backfill_trade_pairing(self) -> None:
+        """一次性回填旧数据的 FIFO 配对字段（open_price/open_time）。
+
+        0.7.34 前落库的平仓行没有配对信息，壳端 K 线连线因此缺数据不画。
+        用与实时配对相同的 FIFO 规则（按账户+品种分组、时间升序，开仓入队、
+        平仓出队首）重放补齐；已有 open_time 的行只消耗池子不重算，池空配
+        不出的行保持 NULL，下次启动对剩余 NULL 行继续尝试。幂等。
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT account_id, trade_id, symbol, direction, offset,
+                       price, volume, trade_time, open_time
+                FROM trade_history
+                ORDER BY trade_time ASC, trade_id ASC
+                """
+            ).fetchall()
+            pools: dict[tuple[str, str], dict[str, list[dict]]] = {}
+            updates: list[tuple[float, str, str, str]] = []
+            for row in rows:
+                key = (row["account_id"], row["symbol"])
+                pools.setdefault(key, {"BUY": [], "SELL": []})
+                if row["offset"] == "OPEN":
+                    pools[key][row["direction"]].append(
+                        {"price": row["price"], "volume": row["volume"], "time": row["trade_time"]}
+                    )
+                    continue
+                # 平仓：平多（SELL）消耗 BUY 池，平空（BUY）消耗 SELL 池
+                pool = pools[key]["BUY" if row["direction"] == "SELL" else "SELL"]
+                remaining = row["volume"]
+                matched_cost = 0.0
+                matched_volume = 0
+                first_open_time = None
+                while pool and remaining > 0:
+                    head = pool[0]
+                    if first_open_time is None:
+                        first_open_time = head["time"]
+                    take = min(head["volume"], remaining)
+                    matched_cost += head["price"] * take
+                    matched_volume += take
+                    head["volume"] -= take
+                    remaining -= take
+                    if head["volume"] <= 0:
+                        pool.pop(0)
+                if matched_volume > 0 and row["open_time"] is None:
+                    updates.append(
+                        (round(matched_cost / matched_volume, 2), first_open_time, row["account_id"], row["trade_id"])
+                    )
+            if updates:
+                conn.executemany(
+                    "UPDATE trade_history SET open_price = ?, open_time = ? WHERE account_id = ? AND trade_id = ?",
+                    updates,
+                )
+                conn.commit()
 
     def save_trades(self, account_id: str, trades: list[dict]) -> None:
         """批量保存或更新成交记录（幂等 upsert）。"""
