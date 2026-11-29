@@ -33,8 +33,9 @@ internal sealed class KlineChart : Grid
     private const double LeftInset = 8;
 
     private const double DefaultCandleWidth = 8;
-    // 最小 1：与 mac 端一致，5 分钟档 3 点一屏只能铺约 420 根，1 点可回看约 20 个交易日
-    private const double MinCandleWidth = 1;
+    // 下限 0.2：让「适应」能把全部 4000 根铺进图宽（约 0.31/根），与 mac 端一致；
+    // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
+    private const double MinCandleWidth = 0.2;
     private const double MaxCandleWidth = 16;
 
     private readonly AppState _state;
@@ -282,28 +283,78 @@ internal sealed class KlineChart : Grid
             });
         }
 
-        // ---- 蜡烛 ----
-        foreach (var (bar, i) in visible.Select((b, i) => (b, i)))
+        // ---- 蜡烛。亚像素宽度（「适应」铺满全部根时 <1/根）逐根画会整屏重叠成实心块且对象过多，
+        //      改按像素列聚合：每列一根高低竖线，颜色取列内最后一根的开收色 ----
+        if (_candleWidth < 1)
         {
-            if (bar.Open is not { } open || bar.Close is not { } close)
+            var col = -1;
+            double colX = 0, colHigh = 0, colLow = 0;
+            var colColor = UpColor;
+            foreach (var (bar, i) in visible.Select((b, i) => (b, i)))
             {
-                continue;
+                if (bar.Open is not { } open || bar.Close is not { } close)
+                {
+                    continue;
+                }
+                var x = X(i);
+                if ((int)x != col)
+                {
+                    if (col >= 0)
+                    {
+                        _plot.Children.Add(new Line
+                        {
+                            X1 = colX, Y1 = PriceY(colHigh), X2 = colX, Y2 = PriceY(colLow),
+                            Stroke = new SolidColorBrush(colColor), StrokeThickness = 1,
+                        });
+                    }
+                    col = (int)x;
+                    colHigh = double.MinValue;
+                    colLow = double.MaxValue;
+                }
+                colX = x;
+                colColor = close >= open ? UpColor : DownColor;
+                if (bar.High is { } high)
+                {
+                    colHigh = Math.Max(colHigh, high);
+                }
+                if (bar.Low is { } low)
+                {
+                    colLow = Math.Min(colLow, low);
+                }
             }
-            var x = X(i);
-            var color = new SolidColorBrush(close >= open ? UpColor : DownColor);
-            if (bar.High is { } high && bar.Low is { } low)
+            if (col >= 0)
             {
-                _plot.Children.Add(new Line { X1 = x, Y1 = PriceY(high), X2 = x, Y2 = PriceY(low), Stroke = color, StrokeThickness = 1 });
+                _plot.Children.Add(new Line
+                {
+                    X1 = colX, Y1 = PriceY(colHigh), X2 = colX, Y2 = PriceY(colLow),
+                    Stroke = new SolidColorBrush(colColor), StrokeThickness = 1,
+                });
             }
-            var top = PriceY(Math.Max(open, close));
-            var bottom = PriceY(Math.Min(open, close));
-            _plot.Children.Add(new Rectangle
+        }
+        else
+        {
+            foreach (var (bar, i) in visible.Select((b, i) => (b, i)))
             {
-                Width = bodyWidth,
-                Height = Math.Max(1, bottom - top),
-                Fill = color,
-                RenderTransform = new TranslateTransform { X = x - bodyWidth / 2, Y = top },
-            });
+                if (bar.Open is not { } open || bar.Close is not { } close)
+                {
+                    continue;
+                }
+                var x = X(i);
+                var color = new SolidColorBrush(close >= open ? UpColor : DownColor);
+                if (bar.High is { } high && bar.Low is { } low)
+                {
+                    _plot.Children.Add(new Line { X1 = x, Y1 = PriceY(high), X2 = x, Y2 = PriceY(low), Stroke = color, StrokeThickness = 1 });
+                }
+                var top = PriceY(Math.Max(open, close));
+                var bottom = PriceY(Math.Min(open, close));
+                _plot.Children.Add(new Rectangle
+                {
+                    Width = bodyWidth,
+                    Height = Math.Max(1, bottom - top),
+                    Fill = color,
+                    RenderTransform = new TranslateTransform { X = x - bodyWidth / 2, Y = top },
+                });
+            }
         }
 
         // ---- 本单开仓价虚线：多红空绿，从开仓根延伸到图右缘，线上标价格 ----
@@ -412,22 +463,68 @@ internal sealed class KlineChart : Grid
                     RenderTransform = new TranslateTransform { X = plotWidth + 4, Y = y - 7 },
                 });
             }
-            foreach (var (bar, i) in visible.Select((b, i) => (b, i)))
+            if (_candleWidth < 1)
             {
-                if (bar.Volume is not { } v || v <= 0 || bar.Open is not { } open || bar.Close is not { } close)
+                // 亚像素列聚合：每列取最大成交量画 1 像素竖线，与蜡烛同色规则
+                var col = -1;
+                double colX = 0, colVol = 0;
+                var colColor = UpColor;
+                foreach (var (bar, i) in visible.Select((b, i) => (b, i)))
                 {
-                    continue;
+                    if (bar.Volume is not { } v || v <= 0 || bar.Open is not { } open || bar.Close is not { } close)
+                    {
+                        continue;
+                    }
+                    var x = X(i);
+                    if ((int)x != col)
+                    {
+                        if (col >= 0)
+                        {
+                            FlushVolColumn();
+                        }
+                        col = (int)x;
+                        colVol = 0;
+                    }
+                    colX = x;
+                    colVol = Math.Max(colVol, v);
+                    colColor = close >= open ? UpColor : DownColor;
                 }
-                var x = X(i);
-                var h = volHeight * v / volMax;
-                var color = new SolidColorBrush(close >= open ? UpColor : DownColor);
-                _plot.Children.Add(new Rectangle
+                if (col >= 0)
                 {
-                    Width = bodyWidth,
-                    Height = h,
-                    Fill = color,
-                    RenderTransform = new TranslateTransform { X = x - bodyWidth / 2, Y = volBottom - h },
-                });
+                    FlushVolColumn();
+                }
+
+                void FlushVolColumn()
+                {
+                    var h = volHeight * colVol / volMax;
+                    _plot.Children.Add(new Rectangle
+                    {
+                        Width = 1,
+                        Height = h,
+                        Fill = new SolidColorBrush(colColor),
+                        RenderTransform = new TranslateTransform { X = colX - 0.5, Y = volBottom - h },
+                    });
+                }
+            }
+            else
+            {
+                foreach (var (bar, i) in visible.Select((b, i) => (b, i)))
+                {
+                    if (bar.Volume is not { } v || v <= 0 || bar.Open is not { } open || bar.Close is not { } close)
+                    {
+                        continue;
+                    }
+                    var x = X(i);
+                    var h = volHeight * v / volMax;
+                    var color = new SolidColorBrush(close >= open ? UpColor : DownColor);
+                    _plot.Children.Add(new Rectangle
+                    {
+                        Width = bodyWidth,
+                        Height = h,
+                        Fill = color,
+                        RenderTransform = new TranslateTransform { X = x - bodyWidth / 2, Y = volBottom - h },
+                    });
+                }
             }
         }
 

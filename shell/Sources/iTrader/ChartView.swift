@@ -165,8 +165,9 @@ struct MarketChartView: View {
     // 缩放状态：蜡烛宽度（点），存档跨启动记住。适应 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = KlineBarDefaults.candleWidth
     private let defaultCandleWidth: CGFloat = 8
-    // 最小 1 点：5 分钟档在 3 点时一屏只能铺约 420 根（约 7 个交易日），1 点可回看约 20 天
-    private let minCandleWidth: CGFloat = 1
+    // 下限 0.2：让「适应」能把全部 4000 根铺进图宽（约 0.31 点/根，TqSdk 上限 8964 根时约 0.2）；
+    // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
+    private let minCandleWidth: CGFloat = 0.2
     private let maxCandleWidth: CGFloat = 16
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     @State private var endOffset: Int = 0
@@ -367,22 +368,52 @@ struct MarketChartView: View {
                 )
             }
 
-            // 蜡烛
+            // 蜡烛。亚像素宽度（「适应」铺满全部根时 <1 点/根）逐根画会整屏重叠成实心块，
+            // 改按像素列聚合：每列一根高低竖线，颜色取列内最后一根的开收色
             let bodyWidth = max(1, candleWidth * 0.66)
-            for (i, bar) in visible.enumerated() {
-                guard let o = bar.open, let c = bar.close else { continue }
-                let x = xIndex(i)
-                let color = c >= o ? ChartPalette.up : ChartPalette.down
-                if let h = bar.high, let l = bar.low {
-                    var wick = Path()
-                    wick.move(to: CGPoint(x: x, y: yPrice(h)))
-                    wick.addLine(to: CGPoint(x: x, y: yPrice(l)))
-                    ctx.stroke(wick, with: .color(color), lineWidth: 1)
+            if candleWidth < 1 {
+                var col = -1
+                var colX: CGFloat = 0
+                var colHigh = -CGFloat.greatestFiniteMagnitude
+                var colLow = CGFloat.greatestFiniteMagnitude
+                var colColor = ChartPalette.up
+                func flushColumn() {
+                    var line = Path()
+                    line.move(to: CGPoint(x: colX, y: yPrice(colHigh)))
+                    line.addLine(to: CGPoint(x: colX, y: yPrice(colLow)))
+                    ctx.stroke(line, with: .color(colColor), lineWidth: 1)
                 }
-                let top = yPrice(max(o, c))
-                let bottom = yPrice(min(o, c))
-                let rect = CGRect(x: x - bodyWidth / 2, y: top, width: bodyWidth, height: max(1, bottom - top))
-                ctx.fill(Path(rect), with: .color(color))
+                for (i, bar) in visible.enumerated() {
+                    guard let o = bar.open, let c = bar.close else { continue }
+                    let x = xIndex(i)
+                    if Int(x) != col {
+                        if col >= 0 { flushColumn() }
+                        col = Int(x)
+                        colHigh = -CGFloat.greatestFiniteMagnitude
+                        colLow = CGFloat.greatestFiniteMagnitude
+                    }
+                    colX = x
+                    colColor = c >= o ? ChartPalette.up : ChartPalette.down
+                    if let h = bar.high { colHigh = max(colHigh, CGFloat(h)) }
+                    if let l = bar.low { colLow = min(colLow, CGFloat(l)) }
+                }
+                if col >= 0 { flushColumn() }
+            } else {
+                for (i, bar) in visible.enumerated() {
+                    guard let o = bar.open, let c = bar.close else { continue }
+                    let x = xIndex(i)
+                    let color = c >= o ? ChartPalette.up : ChartPalette.down
+                    if let h = bar.high, let l = bar.low {
+                        var wick = Path()
+                        wick.move(to: CGPoint(x: x, y: yPrice(h)))
+                        wick.addLine(to: CGPoint(x: x, y: yPrice(l)))
+                        ctx.stroke(wick, with: .color(color), lineWidth: 1)
+                    }
+                    let top = yPrice(max(o, c))
+                    let bottom = yPrice(min(o, c))
+                    let rect = CGRect(x: x - bodyWidth / 2, y: top, width: bodyWidth, height: max(1, bottom - top))
+                    ctx.fill(Path(rect), with: .color(color))
+                }
             }
 
             // 本单开仓价虚线：多红空绿，从开仓根延伸到图右缘，线上标价格
@@ -455,15 +486,43 @@ struct MarketChartView: View {
                         anchor: .leading
                     )
                 }
-                for (i, bar) in visible.enumerated() {
-                    guard let v = bar.volume, v > 0, let o = bar.open, let c = bar.close else { continue }
-                    let x = xIndex(i)
-                    let h = volHeight * CGFloat(v / volMax)
-                    let color = c >= o ? ChartPalette.up : ChartPalette.down
-                    ctx.fill(
-                        Path(CGRect(x: x - bodyWidth / 2, y: volBottom - h, width: bodyWidth, height: h)),
-                        with: .color(color)
-                    )
+                if candleWidth < 1 {
+                    // 亚像素列聚合：每列取最大成交量画 1 点竖线，与蜡烛同色规则
+                    var col = -1
+                    var colX: CGFloat = 0
+                    var colVol: Double = 0
+                    var colColor = ChartPalette.up
+                    func flushVolColumn() {
+                        let h = volHeight * CGFloat(colVol / volMax)
+                        ctx.fill(
+                            Path(CGRect(x: colX - 0.5, y: volBottom - h, width: 1, height: h)),
+                            with: .color(colColor)
+                        )
+                    }
+                    for (i, bar) in visible.enumerated() {
+                        guard let v = bar.volume, v > 0, let o = bar.open, let c = bar.close else { continue }
+                        let x = xIndex(i)
+                        if Int(x) != col {
+                            if col >= 0 { flushVolColumn() }
+                            col = Int(x)
+                            colVol = 0
+                        }
+                        colX = x
+                        colVol = max(colVol, v)
+                        colColor = c >= o ? ChartPalette.up : ChartPalette.down
+                    }
+                    if col >= 0 { flushVolColumn() }
+                } else {
+                    for (i, bar) in visible.enumerated() {
+                        guard let v = bar.volume, v > 0, let o = bar.open, let c = bar.close else { continue }
+                        let x = xIndex(i)
+                        let h = volHeight * CGFloat(v / volMax)
+                        let color = c >= o ? ChartPalette.up : ChartPalette.down
+                        ctx.fill(
+                            Path(CGRect(x: x - bodyWidth / 2, y: volBottom - h, width: bodyWidth, height: h)),
+                            with: .color(color)
+                        )
+                    }
                 }
             }
 

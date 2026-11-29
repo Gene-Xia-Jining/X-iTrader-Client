@@ -192,8 +192,8 @@ struct KlineBar: Equatable {
 enum KlineBarDefaults {
     static let defaultSymbol = "KQ.m@CFFEX.IH"
     static let defaultDuration = KlineDuration.m15.rawValue
-    // 蜡烛缩放边界（与 ChartView 内的常量一致），存档值按此收敛
-    static let candleWidthRange: ClosedRange<CGFloat> = 1...16
+    // 蜡烛缩放边界（与 ChartView 内的常量一致），存档值按此收敛；下限 0.2 供「适应」铺满全部根
+    static let candleWidthRange: ClosedRange<CGFloat> = 0.2...16
     static let defaultCandleWidth: CGFloat = 8
 
     static var symbol: String {
