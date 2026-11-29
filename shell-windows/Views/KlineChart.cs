@@ -253,9 +253,12 @@ internal sealed class KlineChart : Grid
             priceHigh = Math.Max(priceHigh, newestClose);
             priceLow = Math.Min(priceLow, newestClose);
         }
-        // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断
+        // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断。
+        // 视口过滤按「交易区间与视口相交」而非端点在视口内：持仓区间横贯视口（两端点都在
+        // 视口外）时也要画，否则视口末端左移跨过端点根的瞬间三角形整笔消失；
+        // 与本单三角形语义对齐（左外照画、右外不画）
         var lines = ChartTool.LinesFrom(_state.SimTradeHistory, ChartTool.Variety(_state.KlineSymbol), bars, duration.Seconds)
-            .Where(l => (l.OpenIdx >= start && l.OpenIdx < end) || (l.CloseIdx >= start && l.CloseIdx < end))
+            .Where(l => l.OpenIdx < end && l.CloseIdx >= start)
             .ToList();
         foreach (var line in lines)
         {

@@ -384,14 +384,15 @@ struct MarketChartView: View {
                 priceHigh = max(priceHigh, CGFloat(lastClose))
                 priceLow = min(priceLow, CGFloat(lastClose))
             }
-            // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断
+            // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断。
+            // 视口过滤按「交易区间与视口相交」而非端点在视口内：持仓区间横贯视口（两端点都在
+            // 视口外）时也要画，否则视口末端左移跨过端点根的瞬间三角形整笔消失；
+            // 与本单三角形语义对齐（左外照画、右外不画）
             let lines = ChartTradeLine.lines(
                 from: appState.simTradeHistory, varietyCode: varietyCode, bars: bars,
                 barIndex: { Self.strictBarIndex(ofTimeMs: $0, in: $1, durationSeconds: currentDuration.seconds) }
             )
-                .filter {
-                    ($0.openIdx >= start && $0.openIdx < end) || ($0.closeIdx >= start && $0.closeIdx < end)
-                }
+                .filter { $0.openIdx < end && $0.closeIdx >= start }
             for line in lines {
                 priceHigh = max(priceHigh, CGFloat(line.openPrice), CGFloat(line.closePrice))
                 priceLow = min(priceLow, CGFloat(line.openPrice), CGFloat(line.closePrice))
