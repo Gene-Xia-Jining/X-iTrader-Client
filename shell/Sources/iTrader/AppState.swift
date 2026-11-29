@@ -214,6 +214,15 @@ enum KlineBarDefaults {
     static func saveCandleWidth(_ width: CGFloat) {
         UserDefaults.standard.set(Double(width), forKey: "kline.candleWidth")
     }
+
+    /// 成交标记叠加层（开平连线 / 三角形 / 本单开仓价线）是否显示，默认开
+    static var showTradeMarks: Bool {
+        UserDefaults.standard.object(forKey: "kline.showTradeMarks") as? Bool ?? true
+    }
+
+    static func saveShowTradeMarks(_ show: Bool) {
+        UserDefaults.standard.set(show, forKey: "kline.showTradeMarks")
+    }
 }
 
 /// 行情区周期档位（与后端 DURATIONS 一一对应；rawValue 即工具条胶囊文案）

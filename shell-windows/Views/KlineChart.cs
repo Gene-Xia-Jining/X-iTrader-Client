@@ -53,6 +53,9 @@ internal sealed class KlineChart : Grid
     };
 
     private double _candleWidth = ReadSavedCandleWidth();
+    // 成交标记叠加层（开平连线 / 三角形 / 本单开仓价线）显隐，存档跨启动记住
+    private bool _showTradeMarks = ReadSavedShowTradeMarks();
+    private Button? _marksButton;
     private double _plotWidth;
     private double _plotHeight;
     private int? _hoverIndex;
@@ -105,6 +108,9 @@ internal sealed class KlineChart : Grid
         zoomPanel.Children.Add(ZoomCircleButton("−", () => SetCandleWidth(_candleWidth - 2)));
         zoomPanel.Children.Add(ZoomTextButton("适应", FitAllBars));
         zoomPanel.Children.Add(ZoomTextButton("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; }));
+        var marksButton = ZoomTextButton(_showTradeMarks ? "标记 ✓" : "标记", ToggleTradeMarks);
+        zoomPanel.Children.Add(marksButton);
+        _marksButton = marksButton;
 
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
@@ -192,6 +198,28 @@ internal sealed class KlineChart : Grid
             : DefaultCandleWidth;
     }
 
+    /// <summary>读取成交标记显隐偏好；无存档按显示</summary>
+    private static bool ReadSavedShowTradeMarks()
+    {
+        return bool.TryParse(ShellPrefs.Get("kline.showTradeMarks"), out var show) ? show : true;
+    }
+
+    /// <summary>切换成交标记显隐并存档，同步按钮文案后重绘</summary>
+    private void ToggleTradeMarks()
+    {
+        _showTradeMarks = !_showTradeMarks;
+        ShellPrefs.Set("kline.showTradeMarks", _showTradeMarks.ToString());
+        if (_marksButton is not null)
+        {
+            _marksButton.Content = new TextBlock
+            {
+                Text = _showTradeMarks ? "标记 ✓" : "标记",
+                FontSize = 12,
+                Foreground = new SolidColorBrush(InfoColor),
+            };
+        }
+    }
+
     /// <summary>数据或布局变化后重绘整个图区（信息行一并刷新）</summary>
     public void Redraw()
     {
@@ -242,12 +270,13 @@ internal sealed class KlineChart : Grid
         }
         // 价格轴标注取可见 K 线本身的裸高低（不含开仓价与连线端点，与 server 回测图一致）
         double candleHigh = priceHigh, candleLow = priceLow;
-        if (lastOpen is not null)
+        // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
+        if (_showTradeMarks && lastOpen is not null)
         {
             priceHigh = Math.Max(priceHigh, lastOpen.Price);
             priceLow = Math.Min(priceLow, lastOpen.Price);
         }
-        // 最新一根（平移/跳转历史时在视口外）的收盘也纳入值域：盈亏三角形斜边锚定最新一根，终点须落在界内
+        // 最新一根（平移/跳转历史时在视口外）的收盘始终纳入值域：右缘最新价标注独立于标记层
         if (bars[^1].Close is { } newestClose)
         {
             priceHigh = Math.Max(priceHigh, newestClose);
@@ -260,10 +289,13 @@ internal sealed class KlineChart : Grid
         var lines = ChartTool.LinesFrom(_state.SimTradeHistory, ChartTool.Variety(_state.KlineSymbol), bars, duration.Seconds)
             .Where(l => l.OpenIdx < end && l.CloseIdx >= start)
             .ToList();
-        foreach (var line in lines)
+        if (_showTradeMarks)
         {
-            priceHigh = Math.Max(priceHigh, Math.Max(line.OpenPrice, line.ClosePrice));
-            priceLow = Math.Min(priceLow, Math.Min(line.OpenPrice, line.ClosePrice));
+            foreach (var line in lines)
+            {
+                priceHigh = Math.Max(priceHigh, Math.Max(line.OpenPrice, line.ClosePrice));
+                priceLow = Math.Min(priceLow, Math.Min(line.OpenPrice, line.ClosePrice));
+            }
         }
         if (priceHigh <= priceLow)
         {
@@ -295,21 +327,24 @@ internal sealed class KlineChart : Grid
         // 会渗入左右轴区并越过首尾 K 线——形状各自带绘图区 Clip，只画到首尾 K 线为止
         double XGlobal(int idx) => X(idx - start);
         Rect PlotRect() => new Rect(plotLeft, 6, plotWidth, priceAreaBottom - 12);
-        foreach (var line in lines)
+        if (_showTradeMarks)
         {
-            _plot.Children.Add(new Line
+            foreach (var line in lines)
             {
-                X1 = XGlobal(line.OpenIdx),
-                Y1 = PriceY(line.OpenPrice),
-                X2 = XGlobal(line.CloseIdx),
-                Y2 = PriceY(line.ClosePrice),
-                Stroke = new SolidColorBrush(line.IsLong ? UpColor : DownColor) { Opacity = 0.4 },
-                StrokeThickness = 1,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                StrokeDashArray = new DoubleCollection { 0.5, 5 },
-                Clip = new RectangleGeometry { Rect = PlotRect() },
-            });
+                _plot.Children.Add(new Line
+                {
+                    X1 = XGlobal(line.OpenIdx),
+                    Y1 = PriceY(line.OpenPrice),
+                    X2 = XGlobal(line.CloseIdx),
+                    Y2 = PriceY(line.ClosePrice),
+                    Stroke = new SolidColorBrush(line.IsLong ? UpColor : DownColor) { Opacity = 0.4 },
+                    StrokeThickness = 1,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
+                });
+            }
         }
 
         // ---- 蜡烛。亚像素宽度（「适应」铺满全部根时 <1/根）逐根画会整屏重叠成实心块且对象过多，
@@ -390,42 +425,45 @@ internal sealed class KlineChart : Grid
         //      与交易连线（斜边，蜡烛之下）围成封闭三角形；三边统一圆点虚线，
         //      填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清。
         //      同连线裁进绘图区：区间包含视口时两端点在画布外，不裁会整幅越界出 K 线范围 ----
-        foreach (var line in lines)
+        if (_showTradeMarks)
         {
-            var edgeBrush = new SolidColorBrush(line.IsLong ? UpColor : DownColor) { Opacity = 0.4 };
-            var profit = line.IsLong ? line.ClosePrice - line.OpenPrice : line.OpenPrice - line.ClosePrice;
-            var fillBrush = new SolidColorBrush(profit >= 0 ? UpColor : DownColor) { Opacity = 0.12 };
-            var xO = XGlobal(line.OpenIdx);
-            var xC = XGlobal(line.CloseIdx);
-            var yO = PriceY(line.OpenPrice);
-            var yC = PriceY(line.ClosePrice);
-            _plot.Children.Add(new Polygon
+            foreach (var line in lines)
             {
-                Points = new PointCollection
+                var edgeBrush = new SolidColorBrush(line.IsLong ? UpColor : DownColor) { Opacity = 0.4 };
+                var profit = line.IsLong ? line.ClosePrice - line.OpenPrice : line.OpenPrice - line.ClosePrice;
+                var fillBrush = new SolidColorBrush(profit >= 0 ? UpColor : DownColor) { Opacity = 0.12 };
+                var xO = XGlobal(line.OpenIdx);
+                var xC = XGlobal(line.CloseIdx);
+                var yO = PriceY(line.OpenPrice);
+                var yC = PriceY(line.ClosePrice);
+                _plot.Children.Add(new Polygon
                 {
-                    new Point(xO, yO),
-                    new Point(xC, yO),
-                    new Point(xC, yC),
-                },
-                Fill = fillBrush,
-                Clip = new RectangleGeometry { Rect = PlotRect() },
-            });
-            _plot.Children.Add(new Line
-            {
-                X1 = xO, Y1 = yO,
-                X2 = xC, Y2 = yO,
-                Stroke = edgeBrush, StrokeThickness = 1,
-                StrokeDashArray = new DoubleCollection { 0.5, 5 },
-                Clip = new RectangleGeometry { Rect = PlotRect() },
-            });
-            _plot.Children.Add(new Line
-            {
-                X1 = xC, Y1 = yC,
-                X2 = xC, Y2 = yO,
-                Stroke = edgeBrush, StrokeThickness = 1,
-                StrokeDashArray = new DoubleCollection { 0.5, 5 },
-                Clip = new RectangleGeometry { Rect = PlotRect() },
-            });
+                    Points = new PointCollection
+                    {
+                        new Point(xO, yO),
+                        new Point(xC, yO),
+                        new Point(xC, yC),
+                    },
+                    Fill = fillBrush,
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
+                });
+                _plot.Children.Add(new Line
+                {
+                    X1 = xO, Y1 = yO,
+                    X2 = xC, Y2 = yO,
+                    Stroke = edgeBrush, StrokeThickness = 1,
+                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
+                });
+                _plot.Children.Add(new Line
+                {
+                    X1 = xC, Y1 = yC,
+                    X2 = xC, Y2 = yO,
+                    Stroke = edgeBrush, StrokeThickness = 1,
+                    StrokeDashArray = new DoubleCollection { 0.5, 5 },
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
+                });
+            }
         }
 
         // ---- 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
@@ -444,7 +482,7 @@ internal sealed class KlineChart : Grid
             }
             return null;
         }
-        if (lastOpen is not null && marks.Count > 0 && marks[^1].IsOpen)
+        if (_showTradeMarks && lastOpen is not null && marks.Count > 0 && marks[^1].IsOpen)
         {
             var openColor = lastOpen.IsLong ? UpColor : DownColor;
             var y = PriceY(lastOpen.Price);

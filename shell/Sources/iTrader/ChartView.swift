@@ -213,6 +213,8 @@ struct MarketChartView: View {
     // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
     private let minCandleWidth: CGFloat = 0.2
     private let maxCandleWidth: CGFloat = 16
+    // 成交标记叠加层（开平连线 / 三角形 / 本单开仓价线）显隐，存档跨启动记住
+    @State private var showTradeMarks: Bool = KlineBarDefaults.showTradeMarks
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     @State private var endOffset: Int = 0
     // 跳转焦点时刻（画顶部时间标签 + 定位虚线）
@@ -375,11 +377,12 @@ struct MarketChartView: View {
             // 价格轴标注取可见 K 线本身的裸高低（不含开仓价与连线端点，与 server 回测图一致）
             let candleHigh = priceHigh
             let candleLow = priceLow
-            if let openPrice = lastOpenPrice {
+            // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
+            if showTradeMarks, let openPrice = lastOpenPrice {
                 priceHigh = max(priceHigh, CGFloat(openPrice))
                 priceLow = min(priceLow, CGFloat(openPrice))
             }
-            // 最新一根（平移/跳转历史时在视口外）的收盘也纳入值域：盈亏三角形斜边锚定最新一根，终点须落在界内
+            // 最新一根（平移/跳转历史时在视口外）的收盘始终纳入值域：右缘最新价标注独立于标记层
             if let lastClose = bars.last?.close {
                 priceHigh = max(priceHigh, CGFloat(lastClose))
                 priceLow = min(priceLow, CGFloat(lastClose))
@@ -393,9 +396,11 @@ struct MarketChartView: View {
                 barIndex: { Self.strictBarIndex(ofTimeMs: $0, in: $1, durationSeconds: currentDuration.seconds) }
             )
                 .filter { $0.openIdx < end && $0.closeIdx >= start }
-            for line in lines {
-                priceHigh = max(priceHigh, CGFloat(line.openPrice), CGFloat(line.closePrice))
-                priceLow = min(priceLow, CGFloat(line.openPrice), CGFloat(line.closePrice))
+            if showTradeMarks {
+                for line in lines {
+                    priceHigh = max(priceHigh, CGFloat(line.openPrice), CGFloat(line.closePrice))
+                    priceLow = min(priceLow, CGFloat(line.openPrice), CGFloat(line.closePrice))
+                }
             }
             guard priceHigh > priceLow else { return }
             let pad = (priceHigh - priceLow) * 0.08
@@ -442,17 +447,19 @@ struct MarketChartView: View {
             // 画在蜡烛之前，让 K 线盖在上层保证可读。
             // 持仓区间横贯视口时端点在画布外（x 可为负或超右缘），而 Canvas 只按画布裁剪，
             // 会渗入左右轴区并越过首尾 K 线——裁进 K 线绘图区，只画到首尾 K 线为止
-            ctx.drawLayer { layer in
-                layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
-                for line in lines {
-                    var path = Path()
-                    path.move(to: CGPoint(x: xGlobal(line.openIdx), y: yPrice(line.openPrice)))
-                    path.addLine(to: CGPoint(x: xGlobal(line.closeIdx), y: yPrice(line.closePrice)))
-                    layer.stroke(
-                        path,
-                        with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)),
-                        style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [0.5, 5])
-                    )
+            if showTradeMarks {
+                ctx.drawLayer { layer in
+                    layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                    for line in lines {
+                        var path = Path()
+                        path.move(to: CGPoint(x: xGlobal(line.openIdx), y: yPrice(line.openPrice)))
+                        path.addLine(to: CGPoint(x: xGlobal(line.closeIdx), y: yPrice(line.closePrice)))
+                        layer.stroke(
+                            path,
+                            with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)),
+                            style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [0.5, 5])
+                        )
+                    }
                 }
             }
 
@@ -508,28 +515,30 @@ struct MarketChartView: View {
             // 与交易连线（斜边，蜡烛之下）围成封闭三角形；三边统一圆点虚线，
             // 填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清。
             // 同连线裁进绘图区：区间包含视口时两端点在画布外，不裁会整幅越界出 K 线范围
-            ctx.drawLayer { layer in
-                layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
-                for line in lines {
-                    let edge = (line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)
-                    let profit = line.isLong ? line.closePrice - line.openPrice : line.openPrice - line.closePrice
-                    let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.12)
-                    let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
-                    let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
-                    var tri = Path()
-                    tri.move(to: CGPoint(x: xO, y: yO))
-                    tri.addLine(to: CGPoint(x: xC, y: yO))
-                    tri.addLine(to: CGPoint(x: xC, y: yC))
-                    tri.closeSubpath()
-                    layer.fill(tri, with: .color(fill))
-                    layer.stroke(tri, with: .color(edge), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
+            if showTradeMarks {
+                ctx.drawLayer { layer in
+                    layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                    for line in lines {
+                        let edge = (line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)
+                        let profit = line.isLong ? line.closePrice - line.openPrice : line.openPrice - line.closePrice
+                        let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.12)
+                        let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
+                        let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
+                        var tri = Path()
+                        tri.move(to: CGPoint(x: xO, y: yO))
+                        tri.addLine(to: CGPoint(x: xC, y: yO))
+                        tri.addLine(to: CGPoint(x: xC, y: yC))
+                        tri.closeSubpath()
+                        layer.fill(tri, with: .color(fill))
+                        layer.stroke(tri, with: .color(edge), style: StrokeStyle(lineWidth: 1, dash: [0.5, 5]))
+                    }
                 }
             }
 
             // 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
             // 开仓根不在视口内时不画横线（避免看似贯穿图表）；图外段（最新根→右缘标注）中性色，
             // 与最新价指示线同款。已平仓由历史三角形表达，不再画本单开仓价线与标注
-            if let openMark = lastOpenMark, let openPrice = lastOpenPrice,
+            if showTradeMarks, let openMark = lastOpenMark, let openPrice = lastOpenPrice,
                tradeMarks.last?.isOpen == true {
                 let color = openMark.isLong ? ChartPalette.up : ChartPalette.down
                 let y = yPrice(openPrice)
@@ -780,6 +789,10 @@ struct MarketChartView: View {
             zoomTextButton("重置") {
                 setZoom(defaultCandleWidth)
                 endOffset = 0
+            }
+            zoomTextButton(showTradeMarks ? "标记 ✓" : "标记") {
+                showTradeMarks.toggle()
+                KlineBarDefaults.saveShowTradeMarks(showTradeMarks)
             }
         }
     }
