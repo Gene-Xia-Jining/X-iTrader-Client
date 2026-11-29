@@ -2,11 +2,11 @@ import SwiftUI
 
 // MARK: - 行情区（模拟页主体）：左侧 K 线图 + 右侧逐笔交易明细
 //
-// 图表外观按设计稿逐像素复刻：固定深色底（不随主题切换）、红涨绿跌、
-// 成交量副图、右侧价格/成交量两档标注、右上角缩放控件。
+// 图表无底色（透出页面毛玻璃背景）、红涨绿跌、成交量副图、
+// 左侧价格/成交量两档标注、右缘最新价/量、右上角缩放控件。
 // 客户端只画 K 线原始数据与自己的成交记录，不做任何策略指标计算。
 
-/// 行情图固定配色（深色底，独立于客户端深浅色主题）
+/// 行情图固定配色（独立于客户端深浅色主题）；background 仅剩明细表底与跳转标签文字在用
 enum ChartPalette {
     static let background = Color(red: 0.165, green: 0.180, blue: 0.222)   // 深灰蓝底
     static let infoText = Color(red: 0.847, green: 0.862, blue: 0.898)     // 信息行主文字
@@ -218,15 +218,15 @@ struct MarketChartView: View {
     @State private var hoverX: CGFloat?
     @State private var chartSize: CGSize = .zero
 
-    // 布局常量（照设计稿比例）
-    private let axisWidth: CGFloat = 58       // 右侧价格/成交量标注区
+    // 布局常量：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
+    private let axisWidth: CGFloat = 58       // 左右两侧标注区宽
     private let timeAxisHeight: CGFloat = 22  // 底部时间轴
-    private let leftInset: CGFloat = 8        // 蜡烛区左缘留白
+    private let leftInset: CGFloat = 8        // 蜡烛区左缘留白（左标注区内侧）
+    private let rightInset: CGFloat = 8       // 蜡烛区右缘留白（右标注区内侧）
 
     var body: some View {
         chartBody
-            .background(ChartPalette.background)
-            // 圆角对齐 Windows 端行情区 Host（CornerRadius=14）
+            // 无底色：透出页面毛玻璃背景（与 Windows 端一致）
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .onAppear {
                 appState.subscribeKlines()
@@ -314,10 +314,13 @@ struct MarketChartView: View {
         hoverX = nil
     }
 
-    // 可见窗口：从最新一根往左铺满图宽；endOffset > 0 时右端往左移（看历史）
+    // 蜡烛绘图区左右缘：左右各占一档标注区 + 缘留白，中间为蜡烛区
+    private var plotLeftX: CGFloat { axisWidth + leftInset }
+    private var plotRightX: CGFloat { chartSize.width - axisWidth - rightInset }
+
+    // 可见窗口：从最新一根往左铺满蜡烛区；endOffset > 0 时右端往左移（看历史）
     private var visibleCount: Int {
-        let plotWidth = chartSize.width - axisWidth
-        return max(1, Int((plotWidth - leftInset) / candleWidth))
+        max(1, Int((plotRightX - plotLeftX) / candleWidth))
     }
 
     /// 视口起点（全局下标）：跟随最新或按 endOffset 左移
@@ -334,7 +337,7 @@ struct MarketChartView: View {
 
     private var hoveredBar: KlineBar? {
         guard let hoverX, !visibleBars.isEmpty else { return nil }
-        let idx = Int((hoverX - leftInset) / candleWidth)
+        let idx = Int((hoverX - plotLeftX) / candleWidth)
         guard idx >= 0, idx < visibleBars.count else { return nil }
         return visibleBars[idx]
     }
@@ -346,12 +349,14 @@ struct MarketChartView: View {
             // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
             let volumeHeight = (height - timeAxisHeight) * 0.24
             let priceAreaBottom = height - volumeHeight - timeAxisHeight
-            let plotWidth = width - axisWidth
+            let plotLeft = axisWidth + leftInset
+            let plotRight = width - axisWidth - rightInset
+            let plotWidth = plotRight - plotLeft
 
             let bars = appState.klineBars
             guard !bars.isEmpty, priceAreaBottom > 40 else { return }
 
-            let visibleCount = max(1, Int((plotWidth - leftInset) / candleWidth))
+            let visibleCount = max(1, Int(plotWidth / candleWidth))
             let start = max(0, bars.count - visibleCount - endOffset)
             let end = min(bars.count, start + visibleCount)
             let visible = Array(bars[start..<end])
@@ -392,7 +397,7 @@ struct MarketChartView: View {
             }
 
             func xIndex(_ i: Int) -> CGFloat {
-                leftInset + CGFloat(i) * candleWidth + candleWidth / 2
+                plotLeft + CGFloat(i) * candleWidth + candleWidth / 2
             }
 
             /// 全局根下标 → 画布 x（连线与跳转焦点用全局下标定位）
@@ -400,16 +405,16 @@ struct MarketChartView: View {
 
             var gridPath = Path()
 
-            // 价格网格与右轴标注（上下两档，对应可见区 K 线本身的最高/最低价）
+            // 价格网格与左轴标注（上下两档，对应可见区 K 线本身的最高/最低价）
             for value in [candleHigh, candleLow] {
                 let y = yPrice(Double(value))
-                gridPath.move(to: CGPoint(x: 0, y: y))
-                gridPath.addLine(to: CGPoint(x: plotWidth, y: y))
+                gridPath.move(to: CGPoint(x: axisWidth, y: y))
+                gridPath.addLine(to: CGPoint(x: plotRight + rightInset, y: y))
                 ctx.draw(
                     Text(ChartTool.formatPrice(Double(value)))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundColor(ChartPalette.axisText),
-                    at: CGPoint(x: plotWidth + 4, y: y),
+                    at: CGPoint(x: 4, y: y),
                     anchor: .leading
                 )
             }
@@ -481,7 +486,7 @@ struct MarketChartView: View {
                 let startX = index(ofTimeMs: openMark.timeMs, in: visible).map(xIndex) ?? 0
                 var dashed = Path()
                 dashed.move(to: CGPoint(x: startX, y: y))
-                dashed.addLine(to: CGPoint(x: plotWidth, y: y))
+                dashed.addLine(to: CGPoint(x: plotRight + rightInset, y: y))
                 ctx.stroke(
                     dashed,
                     with: .color(openMark.isLong ? ChartPalette.up : ChartPalette.down),
@@ -491,7 +496,7 @@ struct MarketChartView: View {
                     Text(ChartTool.formatPrice(openPrice))
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundColor(openMark.isLong ? ChartPalette.up : ChartPalette.down),
-                    at: CGPoint(x: plotWidth - 4, y: y - 8),
+                    at: CGPoint(x: plotRight - 4, y: y - 8),
                     anchor: .trailing
                 )
             }
@@ -505,7 +510,7 @@ struct MarketChartView: View {
                 Self.labelFormatter.dateFormat = currentDuration == .day ? "MM-dd" : "HH:mm"
                 let label = Self.labelFormatter.string(from: Date(timeIntervalSince1970: Double(focusTime) / 1000))
                 let labelWidth = CGFloat(label.count) * 6 + 10
-                let tagRect = CGRect(x: min(max(leftInset, fx - labelWidth / 2), plotWidth - labelWidth),
+                let tagRect = CGRect(x: min(max(plotLeft, fx - labelWidth / 2), plotRight - labelWidth),
                                      y: 4, width: labelWidth, height: 15)
                 ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
                          with: .color(ChartPalette.infoText.opacity(0.85)))
@@ -534,14 +539,14 @@ struct MarketChartView: View {
                 for fraction in [1.0, 0.5] {
                     let y = volBottom - volHeight * CGFloat(fraction)
                     var fractionPath = Path()
-                    fractionPath.move(to: CGPoint(x: 0, y: y))
-                    fractionPath.addLine(to: CGPoint(x: plotWidth, y: y))
+                    fractionPath.move(to: CGPoint(x: axisWidth, y: y))
+                    fractionPath.addLine(to: CGPoint(x: plotRight + rightInset, y: y))
                     ctx.stroke(fractionPath, with: .color(ChartPalette.grid), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
                     ctx.draw(
                         Text(ChartTool.formatVolume(volMax * fraction))
                             .font(.system(size: 11).monospacedDigit())
                             .foregroundColor(ChartPalette.axisText),
-                        at: CGPoint(x: plotWidth + 4, y: y),
+                        at: CGPoint(x: 4, y: y),
                         anchor: .leading
                     )
                 }
@@ -583,6 +588,28 @@ struct MarketChartView: View {
                         )
                     }
                 }
+
+                // ---- 右缘最新值：视口最后一根的收盘价（对应价格高度）与成交量（量条顶端高度），红涨绿跌 ----
+                if let last = visible.last, let c = last.close {
+                    let lastColor = last.open.map { $0 <= c ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
+                    ctx.draw(
+                        Text(ChartTool.formatPrice(c))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(lastColor),
+                        at: CGPoint(x: width - 4, y: yPrice(c)),
+                        anchor: .trailing
+                    )
+                    if let v = last.volume {
+                        let y = volBottom - volHeight * CGFloat(v / volMax)
+                        ctx.draw(
+                            Text(ChartTool.formatVolume(v))
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundColor(lastColor),
+                            at: CGPoint(x: width - 4, y: y),
+                            anchor: .trailing
+                        )
+                    }
+                }
             }
 
             // ---- 底部时间轴：日期变化处标 MM-DD，标签间距过近时跳过 ----
@@ -607,7 +634,7 @@ struct MarketChartView: View {
                 )
             }
         }
-        .background(ChartPalette.background)
+        .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
@@ -670,9 +697,9 @@ struct MarketChartView: View {
         KlineBarDefaults.saveCandleWidth(candleWidth)
     }
 
-    /// 全部根铺满图宽
+    /// 全部根铺满蜡烛区
     private func fitAllBars() {
-        let plotWidth = chartSize.width - axisWidth - leftInset
+        let plotWidth = plotRightX - plotLeftX
         guard !appState.klineBars.isEmpty, plotWidth > 0 else { return }
         setZoom(plotWidth / CGFloat(appState.klineBars.count))
         endOffset = 0

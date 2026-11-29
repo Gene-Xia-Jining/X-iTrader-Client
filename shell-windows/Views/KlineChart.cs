@@ -11,8 +11,8 @@ using XTrader.Shell.State;
 namespace XTrader.Shell.Views;
 
 /// <summary>
-/// 行情 K 线图（固定深色底，不随主题切换）：顶部信息行 + 蜡烛主图 + 成交量副图 +
-/// 底部时间轴 + 右上角缩放控件，外观按设计稿逐像素复刻。
+/// 行情 K 线图（无底色，透出页面背景）：蜡烛主图 + 成交量副图 + 底部时间轴 +
+/// 左侧价格/成交量两档标注 + 右缘最新价/量 + 右上角缩放控件。
 ///
 /// 客户端只画 K 线原始数据与本账户成交标记（开仓价虚线 / 开平交易连线），
 /// 不做任何策略指标计算。数据与订阅状态来自 <see cref="AppState"/>，数据到达后调
@@ -20,6 +20,7 @@ namespace XTrader.Shell.Views;
 /// </summary>
 internal sealed class KlineChart : Grid
 {
+    // 深底色仅剩明细表跳转标签文字在用（K 线图已改透明底）
     private const string BackgroundHex = "#FF2A2E39";
     private static readonly Color InfoColor = FromHex("#FFD8DCE6");
     private static readonly Color DimColor = FromHex("#FF8A919E");
@@ -27,10 +28,11 @@ internal sealed class KlineChart : Grid
     private static readonly Color UpColor = FromHex("#FFE0524D");
     private static readonly Color DownColor = FromHex("#FF4EB87A");
 
-    // 与设计稿一致的比例
+    // 比例：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
     private const double AxisWidth = 58;
     private const double TimeAxisHeight = 22;
-    private const double LeftInset = 8;
+    private const double LeftInset = 8;   // 蜡烛区左缘留白（左标注区内侧）
+    private const double RightInset = 8;  // 蜡烛区右缘留白（右标注区内侧）
 
     private const double DefaultCandleWidth = 8;
     // 下限 0.2：让「适应」能把全部 4000 根铺进图宽（约 0.31/根），与 mac 端一致；
@@ -74,7 +76,8 @@ internal sealed class KlineChart : Grid
     public KlineChart(AppState state)
     {
         _state = state;
-        Background = new SolidColorBrush(FromHex(BackgroundHex));
+        // 透明底：透出页面背景；同时保证画布空白区参与指针命中（悬停 + 拖拽平移）
+        Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
 
         // ---- 图区：Canvas + 错误/空态覆盖 + 右上角缩放控件 ----
         // 品种 / 周期 / OHLC 信息行已上移到页面级行情工具条（见 SimulationPage），
@@ -149,10 +152,17 @@ internal sealed class KlineChart : Grid
         return button;
     }
 
-    /// <summary>全部根铺满图宽</summary>
+    /// <summary>蜡烛绘图区左右缘：左右各占一档标注区 + 缘留白，中间为蜡烛区</summary>
+    private double PlotLeft => AxisWidth + LeftInset;
+    private double PlotRight => _plotWidth - AxisWidth - RightInset;
+
+    /// <summary>视口可见根数（铺满蜡烛区）</summary>
+    private int VisibleCount => Math.Max(1, (int)((PlotRight - PlotLeft) / _candleWidth));
+
+    /// <summary>全部根铺满蜡烛区</summary>
     private void FitAllBars()
     {
-        var plot = _plotWidth - AxisWidth - LeftInset;
+        var plot = PlotRight - PlotLeft;
         if (_state.KlineBars.Count == 0 || plot <= 0)
         {
             return;
@@ -199,7 +209,9 @@ internal sealed class KlineChart : Grid
             return;
         }
 
-        var plotWidth = _plotWidth - AxisWidth;
+        var plotLeft = PlotLeft;
+        var plotRight = PlotRight;
+        var plotWidth = plotRight - plotLeft;
         // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
         var volumeHeight = (_plotHeight - TimeAxisHeight) * 0.24;
         var priceAreaBottom = _plotHeight - volumeHeight - TimeAxisHeight;
@@ -208,7 +220,7 @@ internal sealed class KlineChart : Grid
             return;
         }
 
-        var visibleCount = Math.Max(1, (int)((plotWidth - LeftInset) / _candleWidth));
+        var visibleCount = Math.Max(1, (int)(plotWidth / _candleWidth));
         var start = Math.Max(0, bars.Count - visibleCount - _endOffset);
         var end = Math.Min(bars.Count, start + visibleCount);
         var offset = start;
@@ -249,19 +261,19 @@ internal sealed class KlineChart : Grid
         priceLow -= pad;
 
         double PriceY(double p) => 6 + (priceHigh - p) / (priceHigh - priceLow) * (priceAreaBottom - 12);
-        double X(int i) => LeftInset + i * _candleWidth + _candleWidth / 2;
+        double X(int i) => plotLeft + i * _candleWidth + _candleWidth / 2;
 
-        // ---- 价格网格与右轴两档标注（可见区 K 线本身的最高/最低价）----
+        // ---- 价格网格与左轴两档标注（可见区 K 线本身的最高/最低价）----
         foreach (var value in new[] { candleHigh, candleLow })
         {
             var y = PriceY(value);
-            _plot.Children.Add(new Line { X1 = 0, Y1 = y, X2 = plotWidth, Y2 = y, Stroke = new SolidColorBrush(FromHex("#12FFFFFF")), StrokeThickness = 1 });
+            _plot.Children.Add(new Line { X1 = AxisWidth, Y1 = y, X2 = plotRight + RightInset, Y2 = y, Stroke = new SolidColorBrush(FromHex("#12FFFFFF")), StrokeThickness = 1 });
             _plot.Children.Add(new TextBlock
             {
                 Text = ChartTool.FormatPrice(value),
                 FontSize = 11,
                 Foreground = new SolidColorBrush(AxisColor),
-                RenderTransform = new TranslateTransform { X = plotWidth + 4, Y = y - 7 },
+                RenderTransform = new TranslateTransform { X = 4, Y = y - 7 },
             });
         }
 
@@ -376,7 +388,7 @@ internal sealed class KlineChart : Grid
             {
                 X1 = startX,
                 Y1 = y,
-                X2 = plotWidth,
+                X2 = plotRight + RightInset,
                 Y2 = y,
                 Stroke = new SolidColorBrush(lastOpen.IsLong ? UpColor : DownColor),
                 StrokeThickness = 1,
@@ -388,7 +400,7 @@ internal sealed class KlineChart : Grid
                 Text = ChartTool.FormatPrice(lastOpen.Price),
                 FontSize = 10,
                 Foreground = new SolidColorBrush(lastOpen.IsLong ? UpColor : DownColor),
-                RenderTransform = new TranslateTransform { X = plotWidth - 56, Y = y - 18 },
+                RenderTransform = new TranslateTransform { X = plotRight - 56, Y = y - 18 },
             });
         }
 
@@ -404,7 +416,7 @@ internal sealed class KlineChart : Grid
                 var label = DateTimeOffset.FromUnixTimeMilliseconds(focusMs).AddHours(8)
                     .ToString(durationForLabel == KlineDuration.Day ? "MM-dd" : "HH:mm", CultureInfo.InvariantCulture);
                 var tagWidth = label.Length * 6 + 10;
-                var tagX = Math.Min(Math.Max(LeftInset, fx - tagWidth / 2), plotWidth - tagWidth);
+                var tagX = Math.Min(Math.Max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth);
                 const double tagY = 4, tagHeight = 15;
                 _plot.Children.Add(new Rectangle
                 {
@@ -449,7 +461,7 @@ internal sealed class KlineChart : Grid
                 var y = volBottom - volHeight * fraction;
                 var grid = new Line
                 {
-                    X1 = 0, Y1 = y, X2 = plotWidth, Y2 = y,
+                    X1 = AxisWidth, Y1 = y, X2 = plotRight + RightInset, Y2 = y,
                     Stroke = new SolidColorBrush(FromHex("#12FFFFFF")),
                     StrokeThickness = 1,
                     StrokeDashArray = new DoubleCollection { 2, 3 },
@@ -460,7 +472,7 @@ internal sealed class KlineChart : Grid
                     Text = ChartTool.FormatVolume(volMax * fraction),
                     FontSize = 11,
                     Foreground = new SolidColorBrush(AxisColor),
-                    RenderTransform = new TranslateTransform { X = plotWidth + 4, Y = y - 7 },
+                    RenderTransform = new TranslateTransform { X = 4, Y = y - 7 },
                 });
             }
             if (_candleWidth < 1)
@@ -528,6 +540,18 @@ internal sealed class KlineChart : Grid
             }
         }
 
+        // ---- 右缘最新值：视口最后一根的收盘价（对应价格高度）与成交量（量条顶端高度），红涨绿跌 ----
+        var lastBar = visible[^1];
+        if (lastBar.Close is { } lastClose)
+        {
+            var lastColor = BarColor(lastBar.Open, lastClose);
+            AddRightLabel(ChartTool.FormatPrice(lastClose), PriceY(lastClose), lastColor);
+            if (lastBar.Volume is { } lastVol && lastVol > 0)
+            {
+                AddRightLabel(ChartTool.FormatVolume(lastVol), volBottom - volHeight * lastVol / volMax, lastColor);
+            }
+        }
+
         // ---- 底部时间轴：日期变化处标 MM-DD，间距过近时跳过 ----
         var lastLabelX = -1000.0;
         var previousDay = -1;
@@ -553,6 +577,23 @@ internal sealed class KlineChart : Grid
                 RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight + 3 },
             });
         }
+    }
+
+    /// <summary>K 线涨跌色：收 ≥ 开红涨、否则绿跌；开盘缺失时按涨色处理</summary>
+    private static Color BarColor(double? open, double close)
+        => open is { } o && o > close ? DownColor : UpColor;
+
+    /// <summary>右缘最新值标注：文字右对齐到右标注区内侧（宽度按字符估算：中文全宽、西文约半宽）</summary>
+    private void AddRightLabel(string text, double y, Color color)
+    {
+        var width = text.Sum(ch => ch > 127 ? 11 : 6.6);
+        _plot.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            Foreground = new SolidColorBrush(color),
+            RenderTransform = new TranslateTransform { X = _plotWidth - width - 4, Y = y - 7 },
+        });
     }
 
     private void OnPlotPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -587,9 +628,8 @@ internal sealed class KlineChart : Grid
             }
             return;
         }
-        var visibleCount = Math.Max(1, (int)((_plotWidth - AxisWidth - LeftInset) / _candleWidth));
-        var idx = (int)((position.X - LeftInset) / _candleWidth);
-        _hoverIndex = idx >= 0 && idx < visibleCount ? idx : null;
+        var idx = (int)((position.X - PlotLeft) / _candleWidth);
+        _hoverIndex = idx >= 0 && idx < VisibleCount ? idx : null;
         UpdateInfoRow();
     }
 
@@ -601,8 +641,7 @@ internal sealed class KlineChart : Grid
     }
 
     /// <summary>视口右端能左移的最大根数</summary>
-    private int MaxEndOffset =>
-        Math.Max(0, _state.KlineBars.Count - Math.Max(1, (int)((_plotWidth - AxisWidth - LeftInset) / _candleWidth)));
+    private int MaxEndOffset => Math.Max(0, _state.KlineBars.Count - VisibleCount);
 
     /// <summary>明细表单击跳转：目标根移到视口中央并画焦点高亮</summary>
     public void JumpTo(long timeMs)
@@ -613,7 +652,7 @@ internal sealed class KlineChart : Grid
             return;
         }
         var idx = ChartTool.GlobalBarIndex(bars, timeMs);
-        var visibleCount = Math.Max(1, (int)((_plotWidth - AxisWidth - LeftInset) / _candleWidth));
+        var visibleCount = VisibleCount;
         var start = Math.Max(0, idx - visibleCount / 2);
         _endOffset = Math.Max(0, bars.Count - start - visibleCount);
         _focusTimeMs = timeMs;
@@ -635,7 +674,7 @@ internal sealed class KlineChart : Grid
     {
         var bars = _state.KlineBars;
         var duration = KlineDuration.FromCode(_state.KlineDuration);
-        var visibleCount = Math.Max(1, (int)((_plotWidth - AxisWidth - LeftInset) / _candleWidth));
+        var visibleCount = VisibleCount;
         KlineBar? bar = null;
         if (bars.Count > 0)
         {
