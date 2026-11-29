@@ -95,7 +95,7 @@ struct ChartTradeMark: Identifiable {
     let volume: Int
     let profit: Double?   // 平仓行的 FIFO 配对盈亏
 
-    /// 按成交时间升序输出：后端推送为最新在前（明细表展示序），而 FIFO 配对与「最后一笔开仓」都要求升序
+    /// 按成交时间升序输出：后端推送为最新在前（明细表展示序），「最后一笔开仓」取末位要求升序
     static func marks(from trades: [TradeRecord], varietyCode: String) -> [ChartTradeMark] {
         trades.compactMap { trade in
             guard ChartTool.variety(trade.symbol) == varietyCode,
@@ -117,7 +117,9 @@ struct ChartTradeMark: Identifiable {
     }
 }
 
-/// 画在 K 线上的一笔交易连线（开仓价 → 平仓价，FIFO 配对）
+/// 画在 K 线上的一笔交易连线（配对开仓价 → 平仓价）。
+/// 配对结果来自后端（trade_history 平仓行的 open_price/open_time，含跨日历史开仓），
+/// 壳端只有当日成交、无法自行重放出一致配对，不再本地 FIFO。
 struct ChartTradeLine {
     let isLong: Bool
     let openIdx: Int       // 开仓根的全局下标
@@ -125,27 +127,27 @@ struct ChartTradeLine {
     let closeIdx: Int      // 平仓根的全局下标
     let closePrice: Double
 
-    /// 成交标记按 FIFO 配对成开→平连线（开仓入队、平仓出队首），并映射到 K 线根下标
+    /// 平仓行（带配对信息）→ 开→平连线；配对缺失或端点落在数据范围外则跳过
     static func lines(
-        from marks: [ChartTradeMark], bars: [KlineBar],
+        from trades: [TradeRecord], varietyCode: String, bars: [KlineBar],
         barIndex: (Int64, [KlineBar]) -> Int?
     ) -> [ChartTradeLine] {
-        var pools: [Bool: [ChartTradeMark]] = [true: [], false: []]
         var out: [ChartTradeLine] = []
-        for mark in marks {
-            if mark.isOpen {
-                pools[mark.isLong]?.append(mark)
-            } else if var pool = pools[mark.isLong], let open = pool.first {
-                pool.removeFirst()
-                pools[mark.isLong] = pool
-                guard let oi = barIndex(open.timeMs, bars),
-                      let ci = barIndex(mark.timeMs, bars) else { continue }
-                out.append(ChartTradeLine(
-                    isLong: mark.isLong,
-                    openIdx: oi, openPrice: open.price,
-                    closeIdx: ci, closePrice: mark.price
-                ))
-            }
+        for trade in trades {
+            guard ChartTool.variety(trade.symbol) == varietyCode,
+                  let price = trade.price,
+                  let openPrice = trade.openPrice,
+                  let openTimeMs = ChartTool.parseTradeTime(trade.openTime),
+                  let closeTimeMs = ChartTool.parseTradeTime(trade.tradeTime),
+                  let oi = barIndex(openTimeMs, bars),
+                  let ci = barIndex(closeTimeMs, bars)
+            else { continue }
+            let type = ChartTool.tradeTypeText(directionText: trade.directionText, offsetText: trade.offsetText)
+            out.append(ChartTradeLine(
+                isLong: type.isLong,
+                openIdx: oi, openPrice: openPrice,
+                closeIdx: ci, closePrice: price
+            ))
         }
         return out
     }
@@ -384,7 +386,7 @@ struct MarketChartView: View {
             }
             // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断
             let lines = ChartTradeLine.lines(
-                from: tradeMarks, bars: bars,
+                from: appState.simTradeHistory, varietyCode: varietyCode, bars: bars,
                 barIndex: { Self.strictBarIndex(ofTimeMs: $0, in: $1, durationSeconds: currentDuration.seconds) }
             )
                 .filter {
@@ -435,7 +437,8 @@ struct MarketChartView: View {
             }
             ctx.stroke(gridPath, with: .color(ChartPalette.grid), lineWidth: 1)
 
-            // 交易连线：开仓价 → 平仓价，多红空绿圆点虚线。画在蜡烛之前，让 K 线盖在上层保证可读
+            // 交易连线：配对开仓价 → 平仓价，多红空绿实线（样式与三角形边一致，不再用虚线）。
+            // 画在蜡烛之前，让 K 线盖在上层保证可读
             for line in lines {
                 var path = Path()
                 path.move(to: CGPoint(x: xGlobal(line.openIdx), y: yPrice(line.openPrice)))
@@ -443,7 +446,7 @@ struct MarketChartView: View {
                 ctx.stroke(
                     path,
                     with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.85)),
-                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [0.5, 5])
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
                 )
             }
 

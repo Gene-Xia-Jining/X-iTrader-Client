@@ -155,6 +155,8 @@ headless Python 后端与 UI 壳（SwiftUI / CLI）之间的本地通信协议�
       "trade_time": "2024-01-01 09:00:01",
       "commission": 5.0,              // 手续费（可空）
       "realized_profit": null,        // 单笔平仓盈亏金额（开仓单为 null）
+      "open_price": null,             // 平仓行的 FIFO 配对开仓均价（开仓单为 null；配不满时也为 null）
+      "open_time": null,              // 平仓行配对的队首开仓时间（可空）
       "source": "智能信号"            // 智能信号 / 手动/外部
     }
   ]

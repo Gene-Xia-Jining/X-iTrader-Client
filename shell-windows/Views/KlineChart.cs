@@ -254,7 +254,7 @@ internal sealed class KlineChart : Grid
             priceLow = Math.Min(priceLow, newestClose);
         }
         // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断
-        var lines = ChartTool.LinesFrom(marks, bars, duration.Seconds)
+        var lines = ChartTool.LinesFrom(_state.SimTradeHistory, ChartTool.Variety(_state.KlineSymbol), bars, duration.Seconds)
             .Where(l => (l.OpenIdx >= start && l.OpenIdx < end) || (l.CloseIdx >= start && l.CloseIdx < end))
             .ToList();
         foreach (var line in lines)
@@ -287,7 +287,7 @@ internal sealed class KlineChart : Grid
             });
         }
 
-        // ---- 交易连线：开仓价 → 平仓价，多红空绿圆点虚线。先加入画布，让蜡烛盖在上层保证可读 ----
+        // ---- 交易连线：配对开仓价 → 平仓价，多红空绿实线（样式与三角形边一致）。先加入画布，让蜡烛盖在上层保证可读 ----
         double XGlobal(int idx) => X(idx - start);
         foreach (var line in lines)
         {
@@ -301,7 +301,6 @@ internal sealed class KlineChart : Grid
                 StrokeThickness = 2.5,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
-                StrokeDashArray = new DoubleCollection { 0.5, 5 },
             });
         }
 

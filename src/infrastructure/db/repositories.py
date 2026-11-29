@@ -258,6 +258,8 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
                     trade_date TEXT NOT NULL,
                     commission REAL,
                     realized_profit REAL,
+                    open_price REAL,
+                    open_time TEXT,
                     source TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (account_id, trade_id)
                 )
@@ -266,6 +268,12 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
                 CREATE INDEX IF NOT EXISTS idx_trade_history_account_date
                 ON trade_history(account_id, trade_date)
             """)
+            # 老库迁移：trade_history 增加配对开仓字段（壳端 K 线连线用）
+            existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(trade_history)")}
+            if "open_price" not in existing_cols:
+                conn.execute("ALTER TABLE trade_history ADD COLUMN open_price REAL")
+            if "open_time" not in existing_cols:
+                conn.execute("ALTER TABLE trade_history ADD COLUMN open_time TEXT")
             conn.commit()
 
     def save_trades(self, account_id: str, trades: list[dict]) -> None:
@@ -296,6 +304,8 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
                     trade_date,
                     t.get("commission"),
                     t.get("realized_profit"),
+                    t.get("open_price"),
+                    t.get("open_time"),
                     str(t.get("source") or ""),
                 )
             )
@@ -307,8 +317,9 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
                 INSERT INTO trade_history (
                     account_id, trade_id, order_id, symbol, direction,
                     direction_text, offset, offset_text, price, volume,
-                    trade_time, trade_date, commission, realized_profit, source
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    trade_time, trade_date, commission, realized_profit,
+                    open_price, open_time, source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(account_id, trade_id) DO UPDATE SET
                     order_id=excluded.order_id,
                     symbol=excluded.symbol,
@@ -322,6 +333,8 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
                     trade_date=excluded.trade_date,
                     commission=COALESCE(excluded.commission, trade_history.commission),
                     realized_profit=COALESCE(excluded.realized_profit, trade_history.realized_profit),
+                    open_price=COALESCE(excluded.open_price, trade_history.open_price),
+                    open_time=COALESCE(NULLIF(excluded.open_time, ''), trade_history.open_time),
                     source=COALESCE(NULLIF(excluded.source, ''), trade_history.source)
                 """,
                 rows,
@@ -367,7 +380,7 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
         sql = f"""
             SELECT trade_id, order_id, symbol, direction, direction_text,
                    offset, offset_text, price, volume, trade_time,
-                   commission, realized_profit, source
+                   commission, realized_profit, open_price, open_time, source
             FROM trade_history
             WHERE {where_clause}
             ORDER BY trade_time DESC, trade_id DESC
@@ -393,6 +406,8 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
                         "trade_time": row["trade_time"],
                         "commission": row["commission"],
                         "realized_profit": row["realized_profit"],
+                        "open_price": row["open_price"],
+                        "open_time": row["open_time"],
                         "source": row["source"],
                     }
                 )

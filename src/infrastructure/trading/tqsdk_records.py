@@ -363,7 +363,7 @@ def _trade_rows(
                 h_price = _number(t.get("price"))
                 h_vol = int(t.get("volume") or 0)
                 if h_price is not None and h_vol > 0:
-                    open_pools[h_sym][h_direction].append({"price": h_price, "volume": h_vol})
+                    open_pools[h_sym][h_direction].append({"price": h_price, "volume": h_vol, "time": t.get("trade_time") or ""})
             elif h_offset in ("CLOSE", "CLOSETODAY", "CLOSEYESTERDAY"):
                 pool = open_pools[h_sym]["BUY" if h_direction == "SELL" else "SELL"]
                 remaining = int(t.get("volume") or 0)
@@ -392,7 +392,7 @@ def _trade_rows(
         if offset == "OPEN":
             row["realized_profit"] = None
             if price is not None and vol > 0:
-                open_pools[sym][direction].append({"price": price, "volume": vol})
+                open_pools[sym][direction].append({"price": price, "volume": vol, "time": row["trade_time"]})
         elif offset in ("CLOSE", "CLOSETODAY", "CLOSEYESTERDAY"):
             # 平多（SELL）平的是之前的 BUY；平空（BUY）平的是之前的 SELL
             target_direction = "BUY" if direction == "SELL" else "SELL"
@@ -400,9 +400,12 @@ def _trade_rows(
             remaining_to_close = vol
             matched_cost = 0.0
             matched_volume = 0
+            first_open_time = None
 
             while pool and remaining_to_close > 0:
                 head = pool[0]
+                if first_open_time is None:
+                    first_open_time = head.get("time") or None
                 matched_vol = min(head["volume"], remaining_to_close)
                 matched_cost += head["price"] * matched_vol
                 matched_volume += matched_vol
@@ -420,6 +423,10 @@ def _trade_rows(
                 point_diff = (price - avg_open_price) if direction == "SELL" else (avg_open_price - price)
                 profit = point_diff * matched_volume * multiplier
                 row["realized_profit"] = round(profit, 2)
+                # 配对结果随行输出：壳端 K 线连线/三角形直接使用，保证图与账本一致
+                # （配对开仓可能来自跨日历史，壳端只有当日成交、无法自行重放）
+                row["open_price"] = round(avg_open_price, 2)
+                row["open_time"] = first_open_time
             else:
                 row["realized_profit"] = None
         else:

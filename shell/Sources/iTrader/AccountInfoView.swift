@@ -106,6 +106,8 @@ struct TradeRecord: Identifiable {
     let tradeTime: String
     let commission: Double?
     let realizedProfit: Double?
+    let openPrice: Double?    // 平仓行的 FIFO 配对开仓均价（开仓单 / 配不满为 nil）
+    let openTime: String      // 配对的队首开仓时间（可空）
     let source: String
 
     static func from(_ dict: [String: Any]) -> TradeRecord? {
@@ -121,6 +123,8 @@ struct TradeRecord: Identifiable {
             tradeTime: dict["trade_time"] as? String ?? "",
             commission: dict.double("commission"),
             realizedProfit: dict.double("realized_profit"),
+            openPrice: dict.double("open_price"),
+            openTime: dict["open_time"] as? String ?? "",
             source: dict["source"] as? String ?? "智能信号"
         )
     }

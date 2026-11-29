@@ -76,15 +76,22 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "==> ad-hoc 签名"
+echo "==> 签名"
+# 优先用本机预置的个人证书：稳定 Identity 让 TCC（桌面文件夹访问等）授权不随
+# 重打包漂移；本机没有该证书（如 CI）自动回退 ad-hoc
+SIGN_IDENTITY="X-代码签名"
+if ! security find-identity -v -p codesigning 2>/dev/null | grep -qF "X-代码签名"; then
+    SIGN_IDENTITY="-"
+    echo "    未找到个人证书，回退 ad-hoc"
+fi
 # 逐个签 Mach-O 后再签外层 bundle：backend onedir 依赖里混有 dist-info 等非代码
 # 目录，--deep 会把它们当子 bundle 处理而报 "bundle format unrecognized"
 find "$CONTENTS" -type f -print0 | while IFS= read -r -d '' f; do
     if file "$f" | grep -q "Mach-O"; then
-        codesign --force --sign - "$f" 2>/dev/null || true
+        codesign --force --sign "$SIGN_IDENTITY" "$f" 2>/dev/null || true
     fi
 done
-codesign --force --sign - "$APP"
+codesign --force --sign "$SIGN_IDENTITY" "$APP"
 # 逐文件签名用 `|| true`，签失败会静默漏过；整体复核一次，避免签坏的应用
 # 拖到运行期才被 Gatekeeper 拦下（本地验证与 CI 发版走同一份脚本）
 codesign --verify --strict "$APP"

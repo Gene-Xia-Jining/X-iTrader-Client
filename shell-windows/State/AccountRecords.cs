@@ -129,6 +129,8 @@ public sealed class TradeRecord
     public string TradeTime { get; init; } = "";
     public double? RealizedProfit { get; init; }
     public double? Commission { get; init; }
+    public double? OpenPrice { get; init; }     // 平仓行的 FIFO 配对开仓均价（开仓单 / 配不满为 null）
+    public string OpenTime { get; init; } = ""; // 配对的队首开仓时间（可空）
     public string Source { get; init; } = "智能信号";
 
     public static TradeRecord? From(JsonObject dict)
@@ -149,6 +151,8 @@ public sealed class TradeRecord
             TradeTime = dict["trade_time"]?.GetValue<string>() ?? "",
             RealizedProfit = JsonHelpers.Double(dict["realized_profit"]),
             Commission = JsonHelpers.Double(dict["commission"]),
+            OpenPrice = JsonHelpers.Double(dict["open_price"]),
+            OpenTime = dict["open_time"]?.GetValue<string>() ?? "",
             Source = dict["source"]?.GetValue<string>() ?? "智能信号",
         };
     }
@@ -353,44 +357,43 @@ public static class ChartTool
             .ToList();
 
     /// <summary>
-    /// 成交标记按 FIFO 配对成开→平连线（开仓入队、平仓出队首），并映射到 K 线根下标。
+    /// 平仓行（带后端 FIFO 配对均价与队首开仓时间）→ 开→平连线，映射到 K 线根下标。
+    /// 配对来自后端（含跨日历史开仓），壳端只有当日成交、无法自行重放出一致配对。
     /// bars 为空时返回空表。
     /// </summary>
-    public static IReadOnlyList<ChartTradeLine> LinesFrom(IReadOnlyList<ChartTradeMark> marks, IReadOnlyList<KlineBar> bars, int durationSeconds)
+    public static IReadOnlyList<ChartTradeLine> LinesFrom(IReadOnlyList<TradeRecord> trades, string varietyCode, IReadOnlyList<KlineBar> bars, int durationSeconds)
     {
         var lines = new List<ChartTradeLine>();
         if (bars.Count == 0)
         {
             return lines;
         }
-        var pools = new Dictionary<bool, List<ChartTradeMark>> { [true] = [], [false] = [] };
-        foreach (var mark in marks)
+        foreach (var t in trades)
         {
-            if (mark.IsOpen)
+            if (Variety(t.Symbol) != varietyCode
+                || t.Price is not { } price
+                || t.OpenPrice is not { } openPrice
+                || ParseTradeTime(t.OpenTime) is not { } openMs
+                || ParseTradeTime(t.TradeTime) is not { } closeMs)
             {
-                pools[mark.IsLong].Add(mark);
+                continue;
             }
-            else if (pools[mark.IsLong].Count > 0)
+            // 连线端点用严格区间匹配：数据外的成交不编造到数据边界（跳转的 GlobalBarIndex 仍就近钳制）
+            var openIdx = StrictBarIndex(bars, openMs, durationSeconds);
+            var closeIdx = StrictBarIndex(bars, closeMs, durationSeconds);
+            if (openIdx is null || closeIdx is null)
             {
-                var open = pools[mark.IsLong][0];
-                pools[mark.IsLong].RemoveAt(0);
-                // 连线端点用严格区间匹配：数据外的成交不编造到数据边界（会产生从视口边缘横穿的假连线；
-                // 跳转的 GlobalBarIndex 仍就近钳制）
-                var openIdx = StrictBarIndex(bars, open.TimeMs, durationSeconds);
-                var closeIdx = StrictBarIndex(bars, mark.TimeMs, durationSeconds);
-                if (openIdx is null || closeIdx is null)
-                {
-                    continue;
-                }
-                lines.Add(new ChartTradeLine
-                {
-                    IsLong = mark.IsLong,
-                    OpenIdx = openIdx.Value,
-                    OpenPrice = open.Price,
-                    CloseIdx = closeIdx.Value,
-                    ClosePrice = mark.Price,
-                });
+                continue;
             }
+            var (_, isLong) = TradeTypeText(t.DirectionText, t.OffsetText);
+            lines.Add(new ChartTradeLine
+            {
+                IsLong = isLong,
+                OpenIdx = openIdx.Value,
+                OpenPrice = openPrice,
+                CloseIdx = closeIdx.Value,
+                ClosePrice = price,
+            });
         }
         return lines;
     }
