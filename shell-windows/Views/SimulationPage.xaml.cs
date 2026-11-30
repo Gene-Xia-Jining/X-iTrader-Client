@@ -89,8 +89,7 @@ public sealed partial class SimulationPage : Page
     /// <summary>行情区：K 线图与逐笔明细表（控件在构造时建，事件驱动重绘）</summary>
     private KlineChart? _klineChart;
     private TradeDetailTable? _tradeDetail;
-    // 行情工具条左区的品种胶囊与周期档位胶囊组（文案随品种切换刷新、选中态随周期切换刷新）
-    private Button? _klineSymbolChip;
+    // 行情工具条左区的周期档位胶囊组（选中态随周期切换刷新）；品种按钮已移到页顶入口行
     private readonly List<Button> _klinePeriodButtons = new();
     // 浮盈红绿（与 K 线图同款：正=红、负=绿）
     private static readonly SolidColorBrush _profitUp = new(StyleHelper.FromHex("#FFE0524D"));
@@ -1016,26 +1015,11 @@ public sealed partial class SimulationPage : Page
         _tradeDetail.Render(State.SimTradeHistory, SimAccountBalance(), ChartTool.Variety(State.KlineSymbol));
     }
 
-    // -------- 行情工具条（隐形三区：左 品种+周期 / 中 OHLC / 右 明细标题）--------
+    // -------- 行情工具条（隐形三区：左 周期 / 中 OHLC / 右 明细标题）--------
 
-    /// <summary>构建工具条左区的品种胶囊与周期档位胶囊组（对齐 mac 壳的页面层胶囊形态）</summary>
+    /// <summary>构建工具条左区的周期档位胶囊组（品种按钮已移到页顶入口行）</summary>
     private void BuildKlineToolbar()
     {
-        var symbolButton = new Button { Click = OnKlineSymbolChipClick };
-        SetupKlineToolbarChip(symbolButton);
-        symbolButton.Content = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children =
-            {
-                new TextBlock { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                new TextBlock { Text = "▾", FontSize = 10, VerticalAlignment = VerticalAlignment.Center },
-            },
-        };
-        _klineSymbolChip = symbolButton;
-        KlineToolbarLead.Children.Add(symbolButton);
-
         // 周期档位胶囊组：平铺直接点选（不用下拉），文案即 Code（1d/1h/30m/15m/5m）
         var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         foreach (var duration in KlineDuration.All)
@@ -1071,22 +1055,18 @@ public sealed partial class SimulationPage : Page
         };
     }
 
-    /// <summary>刷新品种胶囊文案与周期档位选中态（品种/周期切换、进入页面时调用）</summary>
+    /// <summary>刷新页顶入口行的品种胶囊文案与周期档位选中态（品种/周期切换、进入页面时调用）</summary>
     private void RefreshKlineToolbarLabels()
     {
-        if (State is null || _klineSymbolChip is null)
+        if (State is null)
         {
             return;
         }
         var symbol = State.KlineSymbol;
         var variety = ChartTool.Variety(symbol);
-        var label = State.ServerSymbolNames.TryGetValue(symbol, out var name) && name.Length > 0
+        KlineSymbolEntryLabel.Text = State.ServerSymbolNames.TryGetValue(symbol, out var name) && name.Length > 0
             ? $"{variety} | {name}"
             : variety;
-        if (_klineSymbolChip.Content is StackPanel panel && panel.Children[0] is TextBlock text)
-        {
-            text.Text = label;
-        }
         RefreshKlinePeriodSelection();
     }
 
@@ -1143,31 +1123,12 @@ public sealed partial class SimulationPage : Page
         KlineDetailTitle.Text = $"逐笔交易明细（{count} 笔）";
     }
 
-    /// <summary>工具条品种胶囊 → 行情品种选择弹层（与 K 线图共用弹层）</summary>
+    /// <summary>页顶入口行品种胶囊 → 行情品种选择弹层（与 K 线图共用弹层）</summary>
     private void OnKlineSymbolChipClick(object sender, RoutedEventArgs e) => ShowKlineSymbolDialog();
 
-    /// <summary>
-    /// 行情工具条胶囊（品种/周期）：主题色淡底，对齐 mac 壳页面层的胶囊
-    /// （AppTheme.primary 淡底 + primary 文字）。主题切换由 ApplyPalette 重刷。
-    /// </summary>
-    private void SetupKlineToolbarChip(Button button)
-    {
-        var p = Palette.Primary;
-        button.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(20, p.R, p.G, p.B));
-        button.BorderThickness = new Thickness(0);
-        button.CornerRadius = new CornerRadius(6);
-        button.Padding = new Thickness(10, 3, 10, 3);
-        button.MinHeight = 24;
-        button.Foreground = new SolidColorBrush(p);
-    }
-
-    /// <summary>主题切换时重刷行情工具条胶囊的配色（ApplyPalette 调用）</summary>
+    /// <summary>主题切换时重刷周期档位选中态（品种按钮已移到页顶入口行，由 ApplyPalette 统一上色）</summary>
     private void ApplyKlineToolbarPalette()
     {
-        if (_klineSymbolChip is { } symbol)
-        {
-            SetupKlineToolbarChip(symbol);
-        }
         if (State is not null)
         {
             RefreshKlinePeriodSelection();
@@ -1284,7 +1245,7 @@ public sealed partial class SimulationPage : Page
         Root.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
 
         // 页顶入口胶囊：透明底描边（无选中态，点开即弹窗）
-        foreach (var button in new[] { StartEntryButton, AccountEntryButton, TradesEntryButton, FaqEntryButton })
+        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton, TradesEntryButton, FaqEntryButton })
         {
             button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             button.BorderBrush = Brush(Palette.Hairline);

@@ -4,13 +4,14 @@ import SwiftUI
 
 /// 页顶入口胶囊项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
 enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
-    case start, showTrade, account, trades, faq
+    case start, symbol, showTrade, account, trades, faq
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .start: return "快速开始"
+        case .symbol: return "行情品种"
         case .showTrade: return "显示交易"
         case .account: return "账户信息"
         case .trades: return "历史成交"
@@ -19,7 +20,7 @@ enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
     }
 
     /// 默认全在左区（当前形态），用户可拖到中 / 右区。
-    static let defaultLead: [SimEntryItem] = [.start, .showTrade, .account, .trades, .faq]
+    static let defaultLead: [SimEntryItem] = [.start, .symbol, .showTrade, .account, .trades, .faq]
     static let defaultCenter: [SimEntryItem] = []
     static let defaultTrailing: [SimEntryItem] = []
 
@@ -45,7 +46,8 @@ final class SimEntryOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    private let storageKey = "sim.entryOrder.v2"
+    /// v3：加入可排序的「行情品种」项（v2 存档缺该项，靠 sanitized 补齐）
+    private let storageKey = "sim.entryOrder.v3"
 
     static let shared = SimEntryOrderStore()
 
@@ -352,6 +354,26 @@ struct SimulationView: View {
             }
             .frame(minHeight: 32)
             .help("控制 K 线上的成交连线、三角形与本单开仓价线")
+        } else if item == .symbol {
+            // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名）
+            Button { showKlineSymbolPicker = true } label: {
+                HStack(spacing: 6) {
+                    Text(klineShortSymbolLabel)
+                        .font(AppTheme.dimFont.weight(.semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(AppTheme.dim(scheme))
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .foregroundColor(AppTheme.primary(scheme))
+                .background(
+                    Capsule().stroke(AppTheme.hairline(scheme), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .help("选择行情品种")
         } else {
             entryCapsule(item.title, height: 32) {
                 switch item {
@@ -359,13 +381,13 @@ struct SimulationView: View {
                 case .account: self.dialog = .account
                 case .trades: self.dialog = .trades
                 case .faq: self.dialog = .faq
-                case .showTrade: break
+                case .showTrade, .symbol: break
                 }
             }
         }
     }
 
-    // ---- 行情工具条：隐形三区（左 品种+周期 / 中 OHLC / 右 明细标题），项可拖动重排 ----
+    // ---- 行情工具条：隐形三区（左 周期 / 中 OHLC / 右 明细标题），项可拖动重排 ----
     // 高度对齐上方入口工具条（32，同顶栏胶囊）；项的摆放持久化在 KlineToolbarOrderStore，
     // 拖动机制复用顶栏 PillStrip（不启用空白拖窗 / 双击缩放）。
 
@@ -390,8 +412,6 @@ struct SimulationView: View {
     @ViewBuilder
     private func klineToolbarItem(_ item: KlineToolbarItem) -> some View {
         switch item {
-        case .symbol:
-            klineSymbolButton
         case .period:
             klinePeriodPicker
         case .infoText:
@@ -404,26 +424,6 @@ struct SimulationView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(AppTheme.primary(scheme))
         }
-    }
-
-    /// 品种胶囊：点击弹行情品种选择弹层（与交易品种选择共用列表与弹窗形态）
-    private var klineSymbolButton: some View {
-        Button { showKlineSymbolPicker = true } label: {
-            HStack(spacing: 6) {
-                Text(klineShortSymbolLabel)
-                    .font(.system(size: 12, weight: .semibold))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(AppTheme.dim(scheme))
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(AppTheme.primary(scheme).opacity(0.08))
-            .cornerRadius(6)
-        }
-        .buttonStyle(.plain)
-        .pointerCursor()
-        .help("选择行情品种")
     }
 
     /// 品种短文案：代码 | 中文名（与设计稿「SA | 纯碱」一致）

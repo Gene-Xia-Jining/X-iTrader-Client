@@ -57,6 +57,15 @@
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <Button x:Name="StartEntryButton" Content="快速开始" Click="OnStartDialogClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0" />
+                <!-- 行情品种：紧跟「快速开始」，与入口胶囊同高（随主题由 ApplyPalette 上色） -->
+                <Button x:Name="KlineSymbolEntryButton" Click="OnKlineSymbolChipClick"
+                        CornerRadius="18" MinHeight="36" Padding="20,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="▾" FontSize="10" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <!-- 显示交易开关：控制 K 线成交标记，紧跟「快速开始」，与入口胶囊同高 -->
                 <ToggleSwitch x:Name="ShowTradeToggle"
                               OnContent="显示交易" OffContent="显示交易"
@@ -73,7 +82,7 @@
         </Grid>
 
         <!--
-          行情工具条：隐形三区（左 品种+周期 / 中 OHLC / 右 明细标题），
+          行情工具条：隐形三区（左 周期 / 中 OHLC / 右 明细标题），
           高度对齐上方入口胶囊行（34）。控件在代码里建，内容随 K 线事件刷新。
         -->
         <Grid Grid.Row="1" x:Name="KlineToolbar" Height="36" Margin="24,0,24,8" ColumnSpacing="10">

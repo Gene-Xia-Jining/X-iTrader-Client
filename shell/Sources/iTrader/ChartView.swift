@@ -953,15 +953,14 @@ extension KlineDuration {
 
 /// 行情工具条可排序项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
 enum KlineToolbarItem: String, CaseIterable, Codable, Identifiable {
-    case symbol       // 品种胶囊
     case period       // 周期胶囊组
     case infoText     // 悬停 / 最新根 OHLC + 持仓
     case detailTitle  // 逐笔交易明细标题
 
     var id: String { rawValue }
 
-    /// 默认三区：品种与周期贴左、OHLC 居中、明细标题贴右。
-    static let defaultLead: [KlineToolbarItem] = [.symbol, .period]
+    /// 默认三区：周期贴左、OHLC 居中、明细标题贴右（品种已移到页顶入口行）。
+    static let defaultLead: [KlineToolbarItem] = [.period]
     static let defaultCenter: [KlineToolbarItem] = [.infoText]
     static let defaultTrailing: [KlineToolbarItem] = [.detailTitle]
 
@@ -987,7 +986,8 @@ final class KlineToolbarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    private let storageKey = "sim.klineToolbarOrder.v1"
+    /// v2：移除已迁到页顶入口行的「品种」项（v1 存档里的 .symbol 会被 sanitized 丢弃）
+    private let storageKey = "sim.klineToolbarOrder.v2"
 
     static let shared = KlineToolbarOrderStore()
 
