@@ -1174,9 +1174,9 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>模拟账户当前权益（明细表余额列以它反推初始资金回放）</summary>
+    /// <summary>明细表余额列锚点：剔除持仓盈亏的动态权益（反推初始资金回放，避免历史行随行情漂移）</summary>
     private double? SimAccountBalance() =>
-        State?.GetCachedRecords("sim").FirstOrDefault()?.Account.Balance;
+        State?.GetCachedRecords("sim").FirstOrDefault()?.Account.AnchoredBalance;
 
     // -------- 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）--------
 

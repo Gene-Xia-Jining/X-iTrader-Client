@@ -1081,7 +1081,8 @@ struct TradeDetailRow {
 
 struct TradeDetailTable: View {
     let trades: [TradeRecord]
-    /// 当前账户权益（余额列以此反推初始资金逐笔回放；nil 时余额列留空）
+    /// 余额列锚点：剔除持仓盈亏的动态权益（balance - position_profit），
+    /// 以此反推初始资金逐笔回放，避免历史行随行情漂移；nil 时整列留空
     let balance: Double?
     /// 表格限定显示的品种码（nil = 全部）
     let varietyCode: String?

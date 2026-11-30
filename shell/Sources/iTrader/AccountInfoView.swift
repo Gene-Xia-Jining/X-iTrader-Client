@@ -15,6 +15,13 @@ struct AccountSnapshot {
     var preBalance: Double?
     var staticBalance: Double?
 
+    /// 明细表余额列的锚点：剔除持仓盈亏的动态权益，只保留已实现盈亏与手续费。
+    /// 动态权益含随行情跳动的持仓盈亏，直接拿来反推会让全部历史行一起漂移。
+    var anchoredBalance: Double? {
+        guard let balance, let positionProfit else { return balance }
+        return balance - positionProfit
+    }
+
     static func from(_ dict: [String: Any]) -> AccountSnapshot {
         AccountSnapshot(
             balance: dict.double("balance"),

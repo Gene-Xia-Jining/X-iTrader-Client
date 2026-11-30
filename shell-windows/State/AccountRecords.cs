@@ -20,6 +20,15 @@ public sealed class AccountSnapshot
     public double? PreBalance { get; init; }
     public double? StaticBalance { get; init; }
 
+    /// <summary>
+    /// 明细表余额列的锚点：剔除持仓盈亏的动态权益，只保留已实现盈亏与手续费。
+    /// 动态权益含随行情跳动的持仓盈亏，直接拿来反推会让全部历史行一起漂移。
+    /// </summary>
+    public double? AnchoredBalance =>
+        Balance is { } balance && PositionProfit is { } positionProfit
+            ? balance - positionProfit
+            : Balance;
+
     public static AccountSnapshot From(JsonObject? dict)
     {
         if (dict is null)

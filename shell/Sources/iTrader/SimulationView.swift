@@ -248,7 +248,7 @@ struct SimulationView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 TradeDetailTable(
                     trades: appState.simTradeHistory,
-                    balance: appState.cachedRecords["sim"]?.first?.account.balance,
+                    balance: appState.cachedRecords["sim"]?.first?.account.anchoredBalance,
                     varietyCode: ChartTool.variety(appState.klineSymbol),
                     onRowClick: { timeMs in
                         chartJumpSeq += 1
@@ -483,7 +483,7 @@ struct SimulationView: View {
         }
         var text = Text(parts.joined(separator: "  "))
         if let pos = klineMatchedPosition {
-            text = text + Text("    持 \(pos.volume) \(pos.direction == "BUY" ? "多" : "空")")
+            text = text + Text("    持 \(pos.volume) \(pos.direction == "多" ? "多" : "空")")
             if let profit = pos.floatProfit {
                 text = text + Text("  浮 \(ChartTool.formatProfit(profit))")
                     .foregroundColor(profit >= 0 ? ChartPalette.up : ChartPalette.down)

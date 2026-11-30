@@ -878,7 +878,7 @@ internal sealed class KlineChart : Grid
             .FirstOrDefault(p => ChartTool.Variety(p.Symbol) == ChartTool.Variety(_state.KlineSymbol) && p.Volume > 0);
         if (position is not null)
         {
-            parts.Add($"    持 {position.Volume} {(position.Direction == "BUY" ? "多" : "空")}");
+            parts.Add($"    持 {position.Volume} {(position.Direction == "多" ? "多" : "空")}");
         }
         InfoRowChanged?.Invoke(string.Join("  ", parts), position?.FloatProfit);
     }
