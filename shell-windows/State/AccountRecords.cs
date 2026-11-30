@@ -310,6 +310,33 @@ public static class ChartTool
             ? (v / 10_000 >= 100 ? $"{(int)(v / 10_000)}万" : $"{v / 10_000:0.0}万")
             : $"{(int)v}";
 
+    /// <summary>
+    /// 拆成交时间为日期 / 时间两列：后端格式 "yyyy-MM-dd HH:mm:ss[.FFF]"（空格分隔），
+    /// 无空格时整串当日期、时间留空。与 mac 端 ChartTool.splitTradeTime 同口径。
+    /// </summary>
+    public static (string Date, string Time) SplitTradeTime(string text)
+    {
+        var space = text.IndexOf(' ');
+        return space < 0
+            ? (text, "")
+            : (text[..space], text[(space + 1)..]);
+    }
+
+    /// <summary>成交详情价格：期货小数位不定，最多三位后去掉多余尾零（与账户信息页同口径）</summary>
+    public static string DetailPrice(double? value)
+    {
+        if (value is not { } v) return "—";
+        var text = v.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture).TrimEnd('0');
+        return text.EndsWith('.') ? text[..^1] : text;
+    }
+
+    /// <summary>成交详情金额/盈亏：两位小数，空值显示 —</summary>
+    public static string DetailMoney(double? value) =>
+        value is { } v ? v.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : "—";
+
+    public static string DetailSigned(double? value) =>
+        value is { } v ? v.ToString("+0.00;-0.00", System.Globalization.CultureInfo.InvariantCulture) : "—";
+
     /// <summary>价格格式：一位小数（与设计稿 1007.0 一致）</summary>
     public static string FormatPrice(double v) => $"{v:0.0}";
 

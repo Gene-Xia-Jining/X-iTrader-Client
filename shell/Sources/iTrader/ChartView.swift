@@ -83,6 +83,34 @@ enum ChartTool {
         }
         return nil
     }
+
+    /// 拆成交时间为日期 / 时间两列：后端格式为 "yyyy-MM-dd HH:mm:ss[.SSS]"（空格分隔）。
+    /// 无空格时整串当日期、时间留空。
+    static func splitTradeTime(_ text: String) -> (date: String, time: String) {
+        guard let space = text.firstIndex(of: " ") else { return (text, "") }
+        return (String(text[..<space]), String(text[text.index(after: space)...]))
+    }
+
+    // ---- 成交详情弹窗格式化（与账户信息页 tradeDetailSheet 同口径）----
+
+    /// 价格：期货小数位不定，固定三位后去掉多余尾零
+    static func detailPrice(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        var text = String(format: "%.3f", value)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text
+    }
+
+    static func detailMoney(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        return String(format: "%.2f", value)
+    }
+
+    static func detailSigned(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        return String(format: "%+.2f", value)
+    }
 }
 
 /// 画在 K 线上的成交标记（本单开仓价线 + 成交点）
@@ -1062,10 +1090,16 @@ struct TradeDetailTable: View {
 
     // 单击选中的行（跳图反馈；跳转状态由图表侧持有）
     @State private var selectedId: String?
+    // 双击行 → 成交详情弹窗
+    @State private var detailTrade: TradeRecord?
+    // 行点击判定：单击延迟到双击窗口之后派发，双击命中则取消，避免跳图与弹窗同时触发
+    @State private var pendingSingleTap: DispatchWorkItem?
+    @State private var lastTapTradeId: String?
+    @State private var lastTapTime: TimeInterval = 0
 
-    // 列宽（总宽超出右栏时横向滚动，与设计稿一致）；时间列须完整放下毫秒级成交时间
+    // 列宽（总宽超出右栏时横向滚动，与设计稿一致）；日期+时间两列合计仍是原时间列宽 200
     private let columns: [(title: String, width: CGFloat)] = [
-        ("合约", 92), ("类型", 56), ("时间", 200), ("价格", 64),
+        ("合约", 92), ("类型", 56), ("日期", 96), ("时间", 104), ("价格", 64),
         ("盈亏", 64), ("盈亏%", 64), ("手续费", 60), ("余额", 64),
     ]
 
@@ -1089,6 +1123,90 @@ struct TradeDetailTable: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ChartPalette.background)
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        .sheet(item: $detailTrade) { trade in
+            tradeDetailSheet(trade)
+        }
+    }
+
+    // ---- 行点击：单击跳图（延迟到双击判定后），双击看详情 ----
+
+    /// 单一手势里自行判定：300ms 内同一行第二次点击为双击，否则延迟派发单击跳图。
+    /// 不用两个 onTapGesture(count:) 叠加，避免二者回调顺序不确定导致跳图与弹窗同发。
+    private func handleTap(_ trade: TradeRecord) {
+        let now = Date.timeIntervalSinceReferenceDate
+        let isDouble = trade.id == lastTapTradeId && now - lastTapTime < 0.3
+        lastTapTradeId = trade.id
+        lastTapTime = now
+
+        pendingSingleTap?.cancel()
+        if isDouble {
+            pendingSingleTap = nil
+            selectedId = trade.id
+            detailTrade = trade
+            return
+        }
+
+        let work = DispatchWorkItem {
+            selectedId = trade.id
+            if let timeMs = ChartTool.parseTradeTime(trade.tradeTime) {
+                onRowClick?(timeMs)
+            }
+        }
+        pendingSingleTap = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    /// 成交详情弹窗：字段与账户信息页「成交明细」一致，自包含不依赖外部 helper
+    private func tradeDetailSheet(_ trade: TradeRecord) -> some View {
+        let variety = ChartTool.variety(trade.symbol)
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("成交明细")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(ChartPalette.infoText)
+                Spacer()
+                Button("关闭") { detailTrade = nil }
+                    .buttonStyle(.plain)
+                    .foregroundColor(ChartPalette.infoText)
+            }
+            VStack(spacing: 10) {
+                detailRow("合约代码", trade.symbol, highlighted: true)
+                detailRow("交易品种", variety)
+                detailRow("买卖方向", trade.directionText)
+                detailRow("开平性质", trade.offsetText)
+                detailRow("成交价格", ChartTool.detailPrice(trade.price))
+                detailRow("成交手数", "\(trade.volume) 手")
+                if trade.offsetText != "开仓", let profit = trade.realizedProfit {
+                    detailRow("平仓盈亏", ChartTool.detailSigned(profit))
+                }
+                if let commission = trade.commission {
+                    detailRow("手续费", ChartTool.detailMoney(commission))
+                }
+                detailRow("来源策略", trade.source)
+                detailRow("成交时间", trade.tradeTime)
+                if !trade.id.isEmpty { detailRow("成交编号", trade.id) }
+                if !trade.orderId.isEmpty { detailRow("委托编号", trade.orderId) }
+            }
+            .padding(14)
+            .background(ChartPalette.background.opacity(0.6))
+            .cornerRadius(12)
+        }
+        .padding(20)
+        .frame(width: 380)
+    }
+
+    private func detailRow(_ label: String, _ value: String, highlighted: Bool = false) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundColor(ChartPalette.dimText)
+                .frame(width: 72, alignment: .leading)
+            Spacer()
+            Text(value)
+                .font(.system(size: 12, weight: highlighted ? .semibold : .regular))
+                .foregroundColor(highlighted ? ChartPalette.infoText : ChartPalette.infoText)
+                .lineLimit(1)
+        }
     }
 
     // ---- 数据装配：类型 / 盈亏% / 逐笔余额 ----
@@ -1161,7 +1279,8 @@ struct TradeDetailTable: View {
         HStack(spacing: 0) {
             textCell(row.trade.symbol, width: width(of: "合约"))
             typeCell(row.typeText, isLong: row.isLong, width: width(of: "类型"))
-            textCell(row.trade.tradeTime, width: width(of: "时间"))
+            textCell(ChartTool.splitTradeTime(row.trade.tradeTime).date, width: width(of: "日期"))
+            textCell(ChartTool.splitTradeTime(row.trade.tradeTime).time, width: width(of: "时间"))
             textCell(priceText(row.trade.price), width: width(of: "价格"))
             profitCell(row.trade.realizedProfit, width: width(of: "盈亏"))
             percentCell(row.profitPercent, width: width(of: "盈亏%"))
@@ -1174,12 +1293,7 @@ struct TradeDetailTable: View {
         .frame(height: 34)
         .background(Color.white.opacity(row.trade.id == selectedId ? 0.08 : 0.02))
         .contentShape(Rectangle())
-        .onTapGesture {
-            selectedId = row.trade.id
-            if let timeMs = ChartTool.parseTradeTime(row.trade.tradeTime) {
-                onRowClick?(timeMs)
-            }
-        }
+        .onTapGesture { handleTap(row.trade) }
     }
 
     private func priceText(_ price: Double?) -> String {

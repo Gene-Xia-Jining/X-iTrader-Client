@@ -94,7 +94,7 @@
         <Grid Grid.Row="2" Margin="24,0,24,4" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <!-- 688 = 明细表 8 列总宽 664 + 左右内边距，恰好放下全部列不横向滚动 -->
+                <!-- 688 = 明细表 9 列总宽 664 + 左右内边距，恰好放下全部列不横向滚动 -->
                 <ColumnDefinition Width="688" />
             </Grid.ColumnDefinitions>
             <Border x:Name="KlineChartHost" BorderThickness="1" CornerRadius="14" />

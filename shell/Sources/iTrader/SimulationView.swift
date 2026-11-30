@@ -255,7 +255,7 @@ struct SimulationView: View {
                         chartJumpRequest = ChartJumpRequest(timeMs: timeMs, seq: chartJumpSeq)
                     }
                 )
-                // 688 = 明细表 8 列总宽 664 + 左右内边距，恰好放下全部列不横向滚动
+                // 688 = 明细表 9 列总宽 664 + 左右内边距，恰好放下全部列不横向滚动
                 .frame(width: 688)
                 .frame(maxHeight: .infinity)
             }

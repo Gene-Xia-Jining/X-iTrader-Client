@@ -169,6 +169,9 @@ public sealed partial class SimulationPage : Page
     private ContentDialog? _faqDialog;
     private bool _faqDialogOpen;
 
+    /// <summary>成交详情弹窗（明细表行双击）：同一个 ContentDialog 不能并发 ShowAsync</summary>
+    private ContentDialog? _tradeDetailDialog;
+
     // -------- 行情品种选择弹层（页面内遮罩层，与交易品种弹层同形态）--------
 
     private readonly Dictionary<SymbolFilter, Button> _klineSymbolFilterButtons = [];
@@ -855,6 +858,83 @@ public sealed partial class SimulationPage : Page
         }
     }
 
+    /// <summary>成交详情弹窗（明细表行双击）：字段与账户信息页「成交明细」一致</summary>
+    private async void ShowTradeDetailDialog(TradeRecord trade)
+    {
+        if (_tradeDetailDialog is not null || Root.XamlRoot is null) return;
+
+        var panel = new StackPanel { Spacing = 10, MinWidth = 320 };
+        void Row(string label, string value, Windows.UI.Color? color = null, bool bold = false)
+            => panel.Children.Add(TradeDetailDialogRow(label, value, color, bold));
+
+        Row("合约代码", trade.Symbol, Palette.Primary, bold: true);
+        Row("交易品种", ChartTool.Variety(trade.Symbol));
+        Row("买卖方向", trade.DirectionText,
+            trade.DirectionText == "买" ? Palette.Danger : trade.DirectionText == "卖" ? Palette.Success : null);
+        Row("开平性质", trade.OffsetText);
+        Row("成交价格", ChartTool.DetailPrice(trade.Price));
+        Row("成交手数", $"{trade.Volume} 手");
+        if (trade.OffsetText != "开仓" && trade.RealizedProfit is { } profit)
+        {
+            Row("平仓盈亏", ChartTool.DetailSigned(profit), profit > 0 ? Palette.Danger : profit < 0 ? Palette.Success : null);
+        }
+        if (trade.Commission is { } commission)
+        {
+            Row("手续费", ChartTool.DetailMoney(commission));
+        }
+        Row("来源策略", trade.Source == "手动" || trade.Source == "手动/外部" ? "手动下单" : trade.Source);
+        Row("成交时间", trade.TradeTime);
+        if (trade.Id.Length > 0) Row("成交编号", trade.Id);
+        if (trade.OrderId.Length > 0) Row("委托编号", trade.OrderId);
+        Row("所属账户", "模拟账户");
+
+        var dialog = new ContentDialog
+        {
+            Title = "成交明细",
+            Content = panel,
+            CloseButtonText = "关闭",
+            XamlRoot = Root.XamlRoot,
+        };
+        _tradeDetailDialog = dialog;
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _tradeDetailDialog = null;
+        }
+    }
+
+    private Grid TradeDetailDialogRow(string label, string value, Windows.UI.Color? color = null, bool bold = false)
+    {
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(80) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var labelBlock = new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            Foreground = Brush(Palette.Dim),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var valueBlock = new TextBlock
+        {
+            Text = value,
+            FontSize = 12,
+            Foreground = new SolidColorBrush(color ?? Palette.Ink),
+            FontWeight = bold ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        row.Children.Add(labelBlock);
+        Grid.SetColumn(labelBlock, 0);
+        row.Children.Add(valueBlock);
+        Grid.SetColumn(valueBlock, 1);
+        return row;
+    }
+
     private void OnSymbolPickerClick(object sender, RoutedEventArgs e)
     {
         RenderCapsules();
@@ -900,8 +980,9 @@ public sealed partial class SimulationPage : Page
 
         _tradeDetail = new TradeDetailTable();
         TradeDetailHost.Child = _tradeDetail;
-        // 明细表单击 → K 线图跳到该成交对应的根并高亮
+        // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += ms => _klineChart?.JumpTo(ms);
+        _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
 
         BuildKlineToolbar();
 
