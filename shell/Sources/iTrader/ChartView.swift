@@ -195,12 +195,18 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
     }
 }
 
+/// 明细表单击跳图请求：timeMs 为目标成交时刻，seq 自增保证同一行重复点击也能再次触发。
+/// 两者打包成一个值传入 onChange（用 newValue 参数读取），避免闭包捕获到上一帧的旧 target。
+struct ChartJumpRequest: Equatable {
+    let timeMs: Int64
+    let seq: Int
+}
+
 struct MarketChartView: View {
     @ObservedObject var appState: AppState
 
-    /// 明细表单击跳转的目标时刻与跳转序号（token 让同一行重复点击也能再次居中）
-    var jumpTarget: Int64? = nil
-    var jumpToken: Int = 0
+    /// 明细表单击跳转请求（见 ChartJumpRequest）
+    var jumpRequest: ChartJumpRequest? = nil
 
     /// 悬停根变化上报：OHLC 信息行已升格为页面级工具条（见 SimulationView），
     /// 悬停数据仍在图内，经此回调推给工具条展示
@@ -253,10 +259,12 @@ struct MarketChartView: View {
             .onChange(of: appState.klineBars) { _ in
                 if hoverX != nil { reportHoveredBar() }
             }
-            // 明细表单击 → 目标 K 线移到视口中央并高亮
-            .onChange(of: jumpToken) { _ in
-                guard let target = jumpTarget else { return }
-                jump(to: target)
+            // 明细表单击 → 目标 K 线移到视口中央并高亮。
+            // 用 newValue 参数读本次请求：target 与 seq 在同一帧更新时，闭包捕获到的 jumpRequest 是旧值，
+            // 直接观察整个请求用 newValue 才能拿到刚点的那一行（seq 递增保证同一行重复点击也触发）。
+            .onChange(of: jumpRequest) { newRequest in
+                guard let request = newRequest else { return }
+                jump(to: request.timeMs)
             }
     }
 

@@ -224,9 +224,9 @@ struct SimulationView: View {
     @State private var testHintError = false
     // 弹窗（对应 Qt QMessageBox）
     @State private var alert: ActiveAlert?
-    // 明细表单击 → K 线图跳转焦点（token 让同一行重复点击也能再次居中）
-    @State private var chartJumpTarget: Int64?
-    @State private var chartJumpToken = 0
+    // 明细表单击 → K 线图跳转焦点（seq 让同一行重复点击也能再次居中）
+    @State private var chartJumpRequest: ChartJumpRequest?
+    @State private var chartJumpSeq = 0
 
     // 行情工具条：三区可拖隐形条（项与布局模型见 ChartView.swift），OHLC 悬停数据由 K 线图上报
     @ObservedObject private var klineToolbarOrder = KlineToolbarOrderStore.shared
@@ -242,8 +242,7 @@ struct SimulationView: View {
             HStack(alignment: .top, spacing: 12) {
                 MarketChartView(
                     appState: appState,
-                    jumpTarget: chartJumpTarget,
-                    jumpToken: chartJumpToken,
+                    jumpRequest: chartJumpRequest,
                     onHoveredBarChange: { klineHoveredBar = $0 }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -252,8 +251,8 @@ struct SimulationView: View {
                     balance: appState.cachedRecords["sim"]?.first?.account.balance,
                     varietyCode: ChartTool.variety(appState.klineSymbol),
                     onRowClick: { timeMs in
-                        chartJumpTarget = timeMs
-                        chartJumpToken += 1
+                        chartJumpSeq += 1
+                        chartJumpRequest = ChartJumpRequest(timeMs: timeMs, seq: chartJumpSeq)
                     }
                 )
                 // 688 = 明细表 8 列总宽 664 + 左右内边距，恰好放下全部列不横向滚动
