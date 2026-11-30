@@ -1046,6 +1046,12 @@ public sealed partial class SimulationPage : Page
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += ms => _klineChart?.JumpTo(ms);
         _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
+        // 日期/排序过滤变更 → 重绘表格并刷新标题笔数
+        _tradeDetail.FilterChanged += () =>
+        {
+            _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+            RefreshKlineDetailTitle();
+        };
 
         BuildKlineToolbar();
 
@@ -1059,7 +1065,7 @@ public sealed partial class SimulationPage : Page
         {
             if (args.PropertyName == nameof(AppState.SimTradeHistory))
             {
-                _tradeDetail?.Render(State.SimTradeHistory, SimAccountBalance(), ChartTool.Variety(State.KlineSymbol));
+                _tradeDetail?.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
                 RefreshKlineDetailTitle();
             }
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点
@@ -1072,7 +1078,7 @@ public sealed partial class SimulationPage : Page
         _klineChart.Redraw();
         RefreshKlineToolbarLabels();
         RefreshKlineDetailTitle();
-        _tradeDetail.Render(State.SimTradeHistory, SimAccountBalance(), ChartTool.Variety(State.KlineSymbol));
+        _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
     }
 
     // -------- 行情工具条（隐形三区：左 周期 / 中 OHLC / 右 明细标题）--------
@@ -1174,12 +1180,14 @@ public sealed partial class SimulationPage : Page
     /// <summary>明细标题计数：按当前品种过滤的历史成交笔数（与明细表行过滤同规则）</summary>
     private void RefreshKlineDetailTitle()
     {
-        if (State is null)
+        if (State is null || _tradeDetail is null)
         {
             return;
         }
         var variety = ChartTool.Variety(State.KlineSymbol);
-        var count = State.SimTradeHistory.Count(t => ChartTool.Variety(t.Symbol) == variety);
+        var count = State.SimTradeHistory.Count(t =>
+            ChartTool.Variety(t.Symbol) == variety
+                && ChartTool.IsTradeInRange(t.TradeTime, _tradeDetail.DateRange));
         KlineDetailTitle.Text = $"逐笔交易明细（{count} 笔）";
     }
 
@@ -1194,10 +1202,6 @@ public sealed partial class SimulationPage : Page
             RefreshKlinePeriodSelection();
         }
     }
-
-    /// <summary>明细表余额列锚点：剔除持仓盈亏的动态权益（反推初始资金回放，避免历史行随行情漂移）</summary>
-    private double? SimAccountBalance() =>
-        State?.GetCachedRecords("sim").FirstOrDefault()?.Account.AnchoredBalance;
 
     // -------- 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）--------
 

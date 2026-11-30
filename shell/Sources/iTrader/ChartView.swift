@@ -91,6 +91,36 @@ enum ChartTool {
         return (String(text[..<space]), String(text[text.index(after: space)...]))
     }
 
+    /// 成交时间是否落在指定日期范围，口径对齐后端 trading.records 的 date_range：
+    /// today=北京时间当日、30d=最近 29 天（含今日）、1y=最近 365 天（含今日）、all=不限。
+    /// 日期串 yyyy-MM-dd 字典序即时间序，直接比较即可。
+    static func isTrade(_ tradeTime: String, inRange range: String) -> Bool {
+        guard range != "all" else { return true }
+        let day = String(tradeTime.prefix(10))
+        guard day.count == 10 else { return false }
+        switch range {
+        case "today": return day == rangeDateString(offsetDays: 0)
+        case "30d": return day >= rangeDateString(offsetDays: -29)
+        case "1y": return day >= rangeDateString(offsetDays: -365)
+        default: return true
+        }
+    }
+
+    private static let rangeDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        return f
+    }()
+
+    private static func rangeDateString(offsetDays: Int) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let date = calendar.date(byAdding: .day, value: offsetDays, to: Date()) ?? Date()
+        return rangeDateFormatter.string(from: date)
+    }
+
     // ---- 成交详情弹窗格式化（与账户信息页 tradeDetailSheet 同口径）----
 
     /// 价格：期货小数位不定，固定三位后去掉多余尾零
@@ -1070,22 +1100,21 @@ final class KlineToolbarOrderStore: ObservableObject {
 
 // MARK: - 逐笔交易明细表（行情区右侧栏）
 
-/// 表格行：类型 / 盈亏% / 逐笔余额在装配时算好
+/// 表格行：类型 / 盈亏% 在装配时算好
 struct TradeDetailRow {
     let trade: TradeRecord
     let typeText: String
     let isLong: Bool
     let profitPercent: Double?   // 平仓行：相对开仓价的价格变动率 × 方向（%）
-    let balance: Double?         // 逐笔累计权益；账户权益未知时整列留空
 }
 
 struct TradeDetailTable: View {
     let trades: [TradeRecord]
-    /// 余额列锚点：剔除持仓盈亏的动态权益（balance - position_profit），
-    /// 以此反推初始资金逐笔回放，避免历史行随行情漂移；nil 时整列留空
-    let balance: Double?
     /// 表格限定显示的品种码（nil = 全部）
     let varietyCode: String?
+    /// 日期范围（all/1y/30d/today，口径同历史成交弹窗）与排序，由页面持有以便标题计数同步
+    @Binding var dateRange: String
+    @Binding var newestFirst: Bool
     /// 行单击回调：传该行成交的毫秒时间（解析失败不回调），行情图跳转定位用
     var onRowClick: ((Int64) -> Void)? = nil
     /// 来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径
@@ -1100,15 +1129,42 @@ struct TradeDetailTable: View {
     @State private var lastTapTradeId: String?
     @State private var lastTapTime: TimeInterval = 0
 
-    // 列宽（总宽超出右栏时横向滚动，与设计稿一致）；日期+时间两列合计仍是原时间列宽 200
-    private let columns: [(title: String, width: CGFloat)] = [
-        ("合约", 92), ("类型", 56), ("日期", 96), ("时间", 104), ("价格", 64),
-        ("盈亏", 64), ("盈亏%", 64), ("余额", 64),
-    ]
+    // 列宽：按当前数据内容自适应（同历史成交表口径），最后一列 nil = 吃掉剩余宽度。
+    // 宽度下限保证表头完整显示；中文按双字符宽估算，避免截断。
+    private var columns: [(title: String, width: CGFloat?)] {
+        let displayRows = rows   // 复用已过滤的显示行，避免统计到被过滤掉的数据
+        func width(_ title: String, min minWidth: CGFloat) -> CGFloat {
+            var maxUnits = textUnits(title)
+            for row in displayRows {
+                maxUnits = max(maxUnits, textUnits(cellText(for: title, row: row)))
+            }
+            return max(minWidth, CGFloat(maxUnits) * 8 + 16)
+        }
+        return [
+            ("合约", width("合约", min: 60)),
+            ("类型", width("类型", min: 44)),
+            ("日期", width("日期", min: 84)),
+            ("时间", width("时间", min: 88)),
+            ("价格", width("价格", min: 56)),
+            ("盈亏", width("盈亏", min: 56)),
+            ("盈亏%", width("盈亏%", min: 56)),
+            ("", nil),   // 吃掉剩余宽度
+        ]
+    }
+
+    /// 字符显示宽度：中文/全角按 2 个单位，ASCII 按 1 个
+    private func textUnits(_ text: String) -> Int {
+        var total = 0
+        for scalar in text.unicodeScalars {
+            total += scalar.value > 127 ? 2 : 1
+        }
+        return total
+    }
 
     var body: some View {
         // 标题「逐笔交易明细（N 笔）」已上移到页面级行情工具条（见 SimulationView）
         VStack(alignment: .leading, spacing: 0) {
+            filterBar
             // 表头与数据行包进横向滚动（表头随横向同步移动、纵向固定），列总宽超出右栏时不裁切
             ScrollView(.horizontal) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1128,6 +1184,42 @@ struct TradeDetailTable: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .sheet(item: $detailTrade) { trade in
             tradeDetailSheet(trade)
+        }
+    }
+
+    // ---- 过滤条：日期切片 + 最新在前（与历史成交弹窗同口径）----
+
+    private var filterBar: some View {
+        HStack(spacing: 6) {
+            dateRangeBar
+            Spacer(minLength: 0)
+            AppButton(newestFirst ? "最新在前" : "最新在后", variant: .secondary, size: .inline) {
+                newestFirst.toggle()
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.04))
+    }
+
+    private var dateRangeBar: some View {
+        HStack(spacing: 2) {
+            ForEach([("all", "全部日期"), ("1y", "1 年"), ("30d", "30天"), ("today", "今日")], id: \.0) { key, title in
+                Button {
+                    dateRange = key
+                } label: {
+                    Text(title)
+                        .font(.system(size: 11, weight: dateRange == key ? .semibold : .regular))
+                        .foregroundColor(dateRange == key ? ChartPalette.infoText : ChartPalette.dimText)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(dateRange == key ? Color.white.opacity(0.10) : Color.clear)
+                        .cornerRadius(8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+            }
         }
     }
 
@@ -1212,21 +1304,16 @@ struct TradeDetailTable: View {
         }
     }
 
-    // ---- 数据装配：类型 / 盈亏% / 逐笔余额 ----
+    // ---- 数据装配：类型 / 盈亏%（FIFO 配对）----
 
     private var rows: [TradeDetailRow] {
         let filtered = trades.filter { target in
             guard let varietyCode else { return true }
             return ChartTool.variety(target.symbol) == varietyCode
+                && ChartTool.isTrade(target.tradeTime, inRange: dateRange)
         }
         // FIFO 开仓价池：平仓行的盈亏% 用队首开仓价算（部分平仓共享同一笔开仓）
         var pools: [Bool: [Double]] = [true: [], false: []]   // isLong -> 开仓价队列
-        let hasEquity = balance != nil
-        // 初始资金 = 当前权益 − 每笔(已实现盈亏 − 手续费)合计，再逐笔回放
-        let netSum = filtered.reduce(0.0) { sum, trade in
-            sum + (trade.realizedProfit ?? 0) - (trade.commission ?? 0)
-        }
-        var balanceNow = (balance ?? 0) - netSum
 
         var result: [TradeDetailRow] = []
         for trade in filtered {
@@ -1244,24 +1331,32 @@ struct TradeDetailTable: View {
                     percent = (price - openPrice) / openPrice * (type.isLong ? 1 : -1) * 100
                 }
             }
-            balanceNow += (trade.realizedProfit ?? 0) - (trade.commission ?? 0)
             result.append(
                 TradeDetailRow(
                     trade: trade,
                     typeText: type.text,
                     isLong: type.isLong,
-                    profitPercent: percent,
-                    balance: hasEquity ? balanceNow : nil
+                    profitPercent: percent
                 )
             )
         }
-        return result
+        return newestFirst ? Array(result.reversed()) : result
     }
 
     // ---- 视图 ----
 
-    private func width(of title: String) -> CGFloat {
-        columns.first { $0.title == title }?.width ?? 60
+    /// 单元格文本（列宽自适应统计用，需与 dataRow 各列渲染口径一致）
+    private func cellText(for title: String, row: TradeDetailRow) -> String {
+        switch title {
+        case "合约": return row.trade.symbol
+        case "类型": return row.typeText
+        case "日期": return ChartTool.splitTradeTime(row.trade.tradeTime).date
+        case "时间": return ChartTool.splitTradeTime(row.trade.tradeTime).time
+        case "价格": return priceText(row.trade.price)
+        case "盈亏": return row.trade.realizedProfit.map(ChartTool.formatProfit) ?? ""
+        case "盈亏%": return row.profitPercent.map { String(format: "%+.2f%%", $0) } ?? ""
+        default: return ""
+        }
     }
 
     private var headerRow: some View {
@@ -1271,6 +1366,7 @@ struct TradeDetailTable: View {
                     .font(.system(size: 12))
                     .foregroundColor(ChartPalette.dimText)
                     .frame(width: column.width, alignment: .leading)
+                if column.width == nil { Spacer(minLength: 0) }
             }
         }
         .padding(.horizontal, 12)
@@ -1280,15 +1376,11 @@ struct TradeDetailTable: View {
 
     private func dataRow(_ row: TradeDetailRow) -> some View {
         HStack(spacing: 0) {
-            textCell(row.trade.symbol, width: width(of: "合约"))
-            typeCell(row.typeText, isLong: row.isLong, width: width(of: "类型"))
-            textCell(ChartTool.splitTradeTime(row.trade.tradeTime).date, width: width(of: "日期"))
-            textCell(ChartTool.splitTradeTime(row.trade.tradeTime).time, width: width(of: "时间"))
-            textCell(priceText(row.trade.price), width: width(of: "价格"))
-            profitCell(row.trade.realizedProfit, width: width(of: "盈亏"))
-            percentCell(row.profitPercent, width: width(of: "盈亏%"))
-            textCell(row.balance.map { String(format: "%.0f", $0) } ?? "",
-                     width: width(of: "余额"))
+            ForEach(columns, id: \.title) { column in
+                cellView(column.title, row: row)
+                    .frame(width: column.width, alignment: .leading)
+                if column.width == nil { Spacer(minLength: 0) }
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: 34)
@@ -1297,39 +1389,49 @@ struct TradeDetailTable: View {
         .onTapGesture { handleTap(row.trade) }
     }
 
+    @ViewBuilder
+    private func cellView(_ title: String, row: TradeDetailRow) -> some View {
+        switch title {
+        case "合约": textCell(row.trade.symbol)
+        case "类型": typeCell(row.typeText, isLong: row.isLong)
+        case "日期": textCell(ChartTool.splitTradeTime(row.trade.tradeTime).date)
+        case "时间": textCell(ChartTool.splitTradeTime(row.trade.tradeTime).time)
+        case "价格": textCell(priceText(row.trade.price))
+        case "盈亏": profitCell(row.trade.realizedProfit)
+        case "盈亏%": percentCell(row.profitPercent)
+        default: EmptyView()
+        }
+    }
+
     private func priceText(_ price: Double?) -> String {
         price.map { String(format: "%.0f", $0) } ?? ""
     }
 
-    private func textCell(_ text: String, width: CGFloat, color: Color = ChartPalette.infoText) -> some View {
+    private func textCell(_ text: String, color: Color = ChartPalette.infoText) -> some View {
         Text(text)
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(color)
             .lineLimit(1)
-            .frame(width: width, alignment: .leading)
     }
 
-    private func typeCell(_ text: String, isLong: Bool, width: CGFloat) -> some View {
+    private func typeCell(_ text: String, isLong: Bool) -> some View {
         Text(text)
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(isLong ? ChartPalette.up : ChartPalette.down)
-            .frame(width: width, alignment: .leading)
     }
 
-    private func profitCell(_ profit: Double?, width: CGFloat) -> some View {
+    private func profitCell(_ profit: Double?) -> some View {
         let color = profit.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
         return Text(profit.map(ChartTool.formatProfit) ?? "")
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(color)
-            .frame(width: width, alignment: .leading)
     }
 
-    private func percentCell(_ percent: Double?, width: CGFloat) -> some View {
+    private func percentCell(_ percent: Double?) -> some View {
         let color = percent.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
         return Text(percent.map { String(format: "%+.2f%%", $0) } ?? "")
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(color)
-            .frame(width: width, alignment: .leading)
     }
 }
 

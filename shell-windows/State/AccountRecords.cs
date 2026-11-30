@@ -20,15 +20,6 @@ public sealed class AccountSnapshot
     public double? PreBalance { get; init; }
     public double? StaticBalance { get; init; }
 
-    /// <summary>
-    /// 明细表余额列的锚点：剔除持仓盈亏的动态权益，只保留已实现盈亏与手续费。
-    /// 动态权益含随行情跳动的持仓盈亏，直接拿来反推会让全部历史行一起漂移。
-    /// </summary>
-    public double? AnchoredBalance =>
-        Balance is { } balance && PositionProfit is { } positionProfit
-            ? balance - positionProfit
-            : Balance;
-
     public static AccountSnapshot From(JsonObject? dict)
     {
         if (dict is null)
@@ -313,6 +304,26 @@ public static class ChartTool
         return ($"{(isOpen ? "开" : "平")}{(isLong ? "多" : "空")}", isLong);
     }
 
+    /// <summary>
+    /// 成交时间是否落在指定日期范围，口径对齐后端 trading.records 的 date_range：
+    /// today=北京时间当日、30d=最近 29 天（含今日）、1y=最近 365 天（含今日）、all=不限。
+    /// 日期串 yyyy-MM-dd 字典序即时间序，直接比较即可。
+    /// </summary>
+    public static bool IsTradeInRange(string tradeTime, string dateRange)
+    {
+        if (dateRange == "all") return true;
+        var day = tradeTime.Length >= 10 ? tradeTime[..10] : "";
+        if (day.Length != 10) return false;
+        var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.Date;
+        return dateRange switch
+        {
+            "today" => day == now.ToString("yyyy-MM-dd"),
+            "30d" => string.CompareOrdinal(day, now.AddDays(-29).ToString("yyyy-MM-dd")) >= 0,
+            "1y" => string.CompareOrdinal(day, now.AddDays(-365).ToString("yyyy-MM-dd")) >= 0,
+            _ => true,
+        };
+    }
+
     /// <summary>成交量格式：≥1万 显示 x.x万，否则整数（对齐设计稿 20.4万 / 63758）</summary>
     public static string FormatVolume(double v) =>
         v >= 10_000
@@ -472,29 +483,28 @@ public static class ChartTool
     }
 }
 
-/// <summary>逐笔交易明细表行：类型 / 盈亏% / 逐笔余额在装配时算好</summary>
+/// <summary>逐笔交易明细表行：类型 / 盈亏% 在装配时算好</summary>
 public sealed class TradeDetailRow
 {
     public TradeRecord Trade { get; init; } = new();
     public string TypeText { get; init; } = "";
     public bool IsLong { get; init; }
     public double? ProfitPercent { get; init; }
-    public double? Balance { get; init; }
 }
 
-/// <summary>逐笔明细装配：FIFO 开仓价池算盈亏%，权益反推初始资金逐笔回放余额</summary>
+/// <summary>逐笔明细装配：FIFO 开仓价池算盈亏%</summary>
 public static class TradeDetailBuilder
 {
     public static IReadOnlyList<TradeDetailRow> Build(
-        IEnumerable<TradeRecord> trades, string? varietyCode, double? balance)
+        IEnumerable<TradeRecord> trades, string? varietyCode,
+        string dateRange = "all", bool newestFirst = true)
     {
         var filtered = trades
-            .Where(t => varietyCode is null || ChartTool.Variety(t.Symbol) == varietyCode)
+            .Where(t => (varietyCode is null || ChartTool.Variety(t.Symbol) == varietyCode)
+                        && ChartTool.IsTradeInRange(t.TradeTime, dateRange))
             .ToList();
 
         var pools = new Dictionary<bool, List<double>> { [true] = [], [false] = [] };
-        var hasEquity = balance is not null;
-        var balanceNow = (balance ?? 0) - filtered.Sum(t => (t.RealizedProfit ?? 0) - (t.Commission ?? 0));
 
         var rows = new List<TradeDetailRow>();
         foreach (var trade in filtered)
@@ -517,16 +527,14 @@ public static class TradeDetailBuilder
                     percent = (closePrice - firstOpen) / firstOpen * (isLong ? 1 : -1) * 100;
                 }
             }
-            balanceNow += (trade.RealizedProfit ?? 0) - (trade.Commission ?? 0);
             rows.Add(new TradeDetailRow
             {
                 Trade = trade,
                 TypeText = text,
                 IsLong = isLong,
                 ProfitPercent = percent,
-                Balance = hasEquity ? balanceNow : null,
             });
         }
-        return rows;
+        return newestFirst ? rows.AsEnumerable().Reverse().ToList() : rows;
     }
 }

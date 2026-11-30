@@ -238,6 +238,9 @@ struct SimulationView: View {
     // 明细表单击 → K 线图跳转焦点（seq 让同一行重复点击也能再次居中）
     @State private var chartJumpRequest: ChartJumpRequest?
     @State private var chartJumpSeq = 0
+    // 明细表日期范围与排序（与历史成交弹窗同口径；本会话内有效）
+    @State private var detailDateRange = "all"
+    @State private var detailNewestFirst = true
 
     // 行情工具条：三区可拖隐形条（项与布局模型见 ChartView.swift），OHLC 悬停数据由 K 线图上报
     @ObservedObject private var klineToolbarOrder = KlineToolbarOrderStore.shared
@@ -261,15 +264,16 @@ struct SimulationView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 TradeDetailTable(
                     trades: appState.simTradeHistory,
-                    balance: appState.cachedRecords["sim"]?.first?.account.anchoredBalance,
                     varietyCode: ChartTool.variety(appState.klineSymbol),
+                    dateRange: $detailDateRange,
+                    newestFirst: $detailNewestFirst,
                     onRowClick: { timeMs in
                         chartJumpSeq += 1
                         chartJumpRequest = ChartJumpRequest(timeMs: timeMs, seq: chartJumpSeq)
                     },
                     sourceFormatter: { appState.displaySource($0, kind: "sim") }
                 )
-                // 628 = 明细表 8 列总宽 604 + 左右内边距，恰好放下全部列不横向滚动
+                // 容器宽度不变（K 线吃剩余）；列宽按内容自适应，末列吃掉剩余空间
                 .frame(width: 628)
                 .frame(maxHeight: .infinity)
             }
@@ -528,9 +532,12 @@ struct SimulationView: View {
         return f
     }()
 
-    /// 明细标题计数：按当前品种过滤的历史成交笔数（与 TradeDetailTable 的行过滤同规则）
+    /// 明细标题计数：按当前品种与日期范围过滤的历史成交笔数（与 TradeDetailTable 的行过滤同规则）
     private var klineDetailTitle: String {
-        let count = appState.simTradeHistory.filter { ChartTool.variety($0.symbol) == klineVarietyCode }.count
+        let count = appState.simTradeHistory.filter {
+            ChartTool.variety($0.symbol) == klineVarietyCode
+                && ChartTool.isTrade($0.tradeTime, inRange: detailDateRange)
+        }.count
         return "逐笔交易明细（\(count) 笔）"
     }
 

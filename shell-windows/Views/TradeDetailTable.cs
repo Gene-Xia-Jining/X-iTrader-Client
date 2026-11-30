@@ -1,3 +1,4 @@
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -7,19 +8,22 @@ using XTrader.Shell.State;
 namespace XTrader.Shell.Views;
 
 /// <summary>
-/// 逐笔交易明细表（行情区右侧栏，外观按设计稿复刻）：合约/类型/日期/时间/价格/盈亏/
-/// 盈亏%/余额 八列，窄栏放不下时横向滚动。数据装配见
+/// 逐笔交易明细表（行情区右侧栏）：合约/类型/日期/时间/价格/盈亏/盈亏% 七列，
+/// 列宽按内容自适应，末尾一列吃掉剩余宽度。数据装配见
 /// <see cref="TradeDetailBuilder.Build"/>，行元素每次清空重建。
 /// </summary>
 internal sealed class TradeDetailTable : Grid
 {
     private const double RowHeight = 34;
 
-    // 列宽（总宽超出右栏时横向滚动，与设计稿一致）；日期+时间两列合计仍是原时间列宽 200
-    private static readonly (string Title, double Width)[] Columns =
+    /// <summary>列定义：Width 为 null 表示吃掉剩余宽度</summary>
+    private sealed record ColumnSpec(string Title, double? MinWidth);
+
+    // 列宽按内容自适应（同历史成交表口径）：max(下限, 最大字符宽 × 系数 + 边距)
+    private static readonly ColumnSpec[] Columns =
     [
-        ("合约", 92), ("类型", 56), ("日期", 96), ("时间", 104), ("价格", 64),
-        ("盈亏", 64), ("盈亏%", 64), ("余额", 64),
+        new("合约", 60), new("类型", 44), new("日期", 84), new("时间", 88),
+        new("价格", 56), new("盈亏", 56), new("盈亏%", 56), new("", null),
     ];
 
     private readonly Grid _header = new();
@@ -34,10 +38,24 @@ internal sealed class TradeDetailTable : Grid
     /// <summary>来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径</summary>
     public Func<string, string>? SourceFormatter { get; set; }
 
+    /// <summary>当前日期范围与排序（供页面刷新标题笔数）</summary>
+    public string DateRange => _dateRange;
+    public bool NewestFirst => _newestFirst;
+
     private string? _selectedId;
     private IReadOnlyList<TradeRecord> _lastTrades = Array.Empty<TradeRecord>();
-    private double? _lastBalance;
     private string? _lastVariety;
+    private string _dateRange = "all";
+    private bool _newestFirst = true;
+
+    /// <summary>过滤条件变更：页面据此重绘表格并刷新标题笔数</summary>
+    public event Action? FilterChanged;
+
+    /// <summary>共用的分段胶囊样式（App.xaml），取不到时退回默认 Button 模板</summary>
+    private static Style? SegmentSliceStyle() =>
+        Application.Current?.Resources.TryGetValue("SegmentSliceButtonStyle", out var style) == true
+            ? style as Style
+            : null;
 
     // 单击延迟派发，双击命中则取消，避免「跳图 + 弹窗」同时触发
     private readonly DispatcherTimer _singleTapTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
@@ -50,14 +68,18 @@ internal sealed class TradeDetailTable : Grid
         _singleTapTimer.Tick += OnSingleTapTimerTick;
         Background = new SolidColorBrush(StyleHelper.FromHex("#FF2A2E39"));
 
+        // 标题「逐笔交易明细（N 笔）」已上移到页面级行情工具条（见 SimulationPage）
+        // 三行：表头 / 过滤条 / 数据区
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // 标题「逐笔交易明细（N 笔）」已上移到页面级行情工具条（见 SimulationPage）
-
         BuildHeader();
+        BuildFilterBar();
         Grid.SetRow(_header, 0);
         Children.Add(_header);
+        Grid.SetRow(_filterBar, 1);
+        Children.Add(_filterBar);
 
         var scroll = new ScrollViewer
         {
@@ -65,37 +87,174 @@ internal sealed class TradeDetailTable : Grid
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
-        Grid.SetRow(scroll, 1);
+        Grid.SetRow(scroll, 2);
         Children.Add(scroll);
+    }
+
+    private readonly StackPanel _filterBar = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Padding = new Thickness(10, 5, 10, 5),
+        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(10, 255, 255, 255)),
+    };
+
+    private readonly List<Button> _dateChips = [];
+    private Button? _orderChip;
+
+    private void BuildFilterBar()
+    {
+        var dateGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        foreach (var (key, label) in new[]
+                 {
+                     ("all", "全部日期"), ("1y", "1 年"), ("30d", "30天"), ("today", "今日"),
+                 })
+        {
+            var chip = BuildSegmentChip(key, label, selected: key == _dateRange, key =>
+            {
+                _dateRange = key;
+                RefreshFilterBar();
+                FilterChanged?.Invoke();
+            });
+            _dateChips.Add(chip);
+            dateGroup.Children.Add(chip);
+        }
+        _filterBar.Children.Add(dateGroup);
+
+        _orderChip = BuildSegmentChip("order", _newestFirst ? "最新在前" : "最新在后",
+            selected: _newestFirst, _ =>
+            {
+                _newestFirst = !_newestFirst;
+                RefreshFilterBar();
+                FilterChanged?.Invoke();
+            });
+        _orderChip.Margin = new Thickness(8, 0, 0, 0);
+        _filterBar.Children.Add(_orderChip);
+    }
+
+    private Button BuildSegmentChip(string key, string label, bool selected, Action<string> onSelect)
+    {
+        var btn = new Button
+        {
+            Style = SegmentSliceStyle(),
+            Tag = key,
+            Content = label,
+            FontSize = 11,
+            Padding = new Thickness(7, 3, 7, 3),
+            CornerRadius = new CornerRadius(8),
+            Background = selected
+                ? new SolidColorBrush(Windows.UI.Color.FromArgb(26, 255, 255, 255))
+                : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Foreground = new SolidColorBrush(StyleHelper.FromHex(selected ? "#FFD8DCE6" : "#FF8A919E")),
+            FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
+        };
+        btn.Click += (_, _) => onSelect(key);
+        return btn;
+    }
+
+    /// <summary>刷新过滤条切片选中态：日期切片嵌在 StackPanel 里，用字段列表逐个更新</summary>
+    private void RefreshFilterBar()
+    {
+        foreach (var chip in _dateChips)
+        {
+            ApplyChipStyle(chip, selected: chip.Tag is string key && key == _dateRange);
+        }
+        if (_orderChip is { } order)
+        {
+            order.Content = _newestFirst ? "最新在前" : "最新在后";
+            ApplyChipStyle(order, selected: _newestFirst);
+        }
+    }
+
+    private static void ApplyChipStyle(Button chip, bool selected)
+    {
+        chip.Background = selected
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(26, 255, 255, 255))
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        chip.Foreground = new SolidColorBrush(StyleHelper.FromHex(selected ? "#FFD8DCE6" : "#FF8A919E"));
+        chip.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
     }
 
     private void BuildHeader()
     {
         _header.ColumnSpacing = 0;
-        foreach (var (title, width) in Columns)
+        _header.ColumnDefinitions.Clear();
+        var widths = ColumnWidths(Array.Empty<TradeDetailRow>());
+        for (var i = 0; i < Columns.Length; i++)
         {
-            _header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width) });
+            _header.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = widths[i] is { } w ? new GridLength(w) : new GridLength(1, GridUnitType.Star),
+            });
             _header.Children.Add(new TextBlock
             {
-                Text = title,
+                Text = Columns[i].Title,
                 FontSize = 12,
                 Foreground = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E")),
                 Margin = new Thickness(0, 6, 0, 6),
             });
-            Grid.SetColumn(_header.Children[^1], _header.ColumnDefinitions.Count - 1);
+            Grid.SetColumn(_header.Children[^1], i);
         }
         _header.Padding = new Thickness(12, 0, 12, 0);
         _header.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(10, 255, 255, 255));
     }
 
-    /// <summary>重建行：trades 已由调用方传入全量，品种过滤与逐笔余额在 Build 里完成</summary>
-    public void Render(IReadOnlyList<TradeRecord> trades, double? balance, string? varietyCode)
+    /// <summary>按当前显示行计算各列宽度：max(下限, 最大字符宽 × 8 + 16)；null 列吃掉剩余</summary>
+    private static double?[] ColumnWidths(IReadOnlyList<TradeDetailRow> rows)
+    {
+        var widths = new double?[Columns.Length];
+        for (var i = 0; i < Columns.Length; i++)
+        {
+            var spec = Columns[i];
+            if (spec.MinWidth is null) continue;   // 末列 Star
+            var maxUnits = TextUnits(spec.Title);
+            foreach (var row in rows)
+            {
+                maxUnits = Math.Max(maxUnits, TextUnits(CellText(i, row)));
+            }
+            widths[i] = Math.Max(spec.MinWidth.Value, maxUnits * 8.0 + 16);
+        }
+        return widths;
+    }
+
+    /// <summary>字符显示宽度：中文/全角按 2 个单位，ASCII 按 1 个（对齐历史成交表口径）</summary>
+    private static int TextUnits(string text)
+    {
+        var total = 0;
+        foreach (var ch in text) total += ch > 127 ? 2 : 1;
+        return total;
+    }
+
+    /// <summary>单元格文本（列宽自适应统计与渲染共用同一口径）</summary>
+    private static string CellText(int column, TradeDetailRow row) => column switch
+    {
+        0 => row.Trade.Symbol,
+        1 => row.TypeText,
+        2 => ChartTool.SplitTradeTime(row.Trade.TradeTime).date,
+        3 => ChartTool.SplitTradeTime(row.Trade.TradeTime).time,
+        4 => row.Trade.Price is { } price ? $"{price:0}" : "",
+        5 => row.Trade.RealizedProfit is { } profit ? ChartTool.FormatProfit(profit) : "",
+        6 => row.ProfitPercent is { } percent ? $"{percent:+0.00;-0.00}%" : "",
+        _ => "",
+    };
+
+    /// <summary>重建行：trades 已由调用方传入全量，品种过滤与 FIFO 盈亏% 在 Build 里完成</summary>
+    public void Render(IReadOnlyList<TradeRecord> trades, string? varietyCode)
     {
         _lastTrades = trades;
-        _lastBalance = balance;
         _lastVariety = varietyCode;
-        var rows = TradeDetailBuilder.Build(trades, varietyCode, balance);
+        var rows = TradeDetailBuilder.Build(trades, varietyCode, _dateRange, _newestFirst);
         _body.Children.Clear();
+        var widths = ColumnWidths(rows);
+
+        // 表头与数据行共用同一套列宽
+        _header.ColumnDefinitions.Clear();
+        for (var i = 0; i < Columns.Length; i++)
+        {
+            _header.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = widths[i] is { } w ? new GridLength(w) : new GridLength(1, GridUnitType.Star),
+            });
+        }
 
         foreach (var row in rows)
         {
@@ -107,26 +266,29 @@ internal sealed class TradeDetailTable : Grid
                 Background = new SolidColorBrush(Windows.UI.Color.FromArgb(row.Trade.Id == _selectedId ? (byte)20 : (byte)5, 255, 255, 255)),
             };
             grid.Tapped += (_, _) => SelectRow(row.Trade);
-            foreach (var column in Columns)
+            for (var i = 0; i < Columns.Length; i++)
             {
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(column.Width) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition
+                {
+                    Width = widths[i] is { } w ? new GridLength(w) : new GridLength(1, GridUnitType.Star),
+                });
             }
 
             var up = new SolidColorBrush(StyleHelper.FromHex("#FFE0524D"));
             var down = new SolidColorBrush(StyleHelper.FromHex("#FF4EB87A"));
             var info = new SolidColorBrush(StyleHelper.FromHex("#FFD8DCE6"));
 
-            var (date, time) = ChartTool.SplitTradeTime(row.Trade.TradeTime);
-            AddCell(grid, 0, row.Trade.Symbol, info);
-            AddCell(grid, 1, row.TypeText, row.IsLong ? up : down);
-            AddCell(grid, 2, date, info);
-            AddCell(grid, 3, time, info);
-            AddCell(grid, 4, row.Trade.Price is { } price ? $"{price:0}" : "", info);
-            AddCell(grid, 5, row.Trade.RealizedProfit is { } profit ? ChartTool.FormatProfit(profit) : "",
-                row.Trade.RealizedProfit is { } p ? (p >= 0 ? up : down) : info);
-            AddCell(grid, 6, row.ProfitPercent is { } percent ? $"{percent:+0.00;-0.00}%" : "",
-                row.ProfitPercent is { } q ? (q >= 0 ? up : down) : info);
-            AddCell(grid, 7, row.Balance is { } b ? $"{b:0}" : "", info);
+            for (var i = 0; i < Columns.Length - 1; i++)   // 末列无内容，只吃剩余
+            {
+                var brush = i switch
+                {
+                    1 => row.IsLong ? up : down,
+                    5 => row.Trade.RealizedProfit is { } p ? (p >= 0 ? up : down) : info,
+                    6 => row.ProfitPercent is { } q ? (q >= 0 ? up : down) : info,
+                    _ => info,
+                };
+                AddCell(grid, i, CellText(i, row), brush);
+            }
 
             _body.Children.Add(grid);
         }
@@ -146,7 +308,7 @@ internal sealed class TradeDetailTable : Grid
             _singleTapTimer.Stop();
             _pendingSingleTap = null;
             _selectedId = trade.Id;
-            Render(_lastTrades, _lastBalance, _lastVariety);
+            Render(_lastTrades, _lastVariety);
             RowDoubleClicked?.Invoke(trade);
             return;
         }
@@ -163,7 +325,7 @@ internal sealed class TradeDetailTable : Grid
         if (_pendingSingleTap is not { } trade) return;
         _pendingSingleTap = null;
         _selectedId = trade.Id;
-        Render(_lastTrades, _lastBalance, _lastVariety);
+        Render(_lastTrades, _lastVariety);
         if (ChartTool.ParseTradeTime(trade.TradeTime) is { } timeMs)
         {
             RowClicked?.Invoke(timeMs);
