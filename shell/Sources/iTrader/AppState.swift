@@ -1092,4 +1092,45 @@ final class AppState: ObservableObject {
         connState = .stopped
         Task { await runAction(method: "app.quit") }
     }
+
+    // ---- 成交来源展示（历史成交表 / 行情明细双击弹窗共用）----
+
+    /// 策略别名：服务器策略目录匹配 id/name/alias 后取 alias，兜底 supertrend → 1003
+    func strategyAlias(_ key: String) -> String {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        if let matched = serverStrategies.first(where: {
+            $0.id.caseInsensitiveCompare(trimmed) == .orderedSame ||
+            $0.name.caseInsensitiveCompare(trimmed) == .orderedSame ||
+            $0.alias.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            if !matched.alias.isEmpty { return matched.alias }
+            if !matched.name.isEmpty && matched.name.caseInsensitiveCompare(matched.id) != .orderedSame {
+                return matched.name
+            }
+            return matched.id
+        }
+        if trimmed.lowercased() == "supertrend" { return "1003" }
+        return trimmed
+    }
+
+    /// 来源显示：策略｜1003 格式，手动显示为 手动
+    /// - Parameter kind: 账户类别（sim/live），用于「智能信号」时取该类账户配置的策略
+    func displaySource(_ source: String, kind: String) -> String {
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "手动/外部" || trimmed == "手动" { return "手动" }
+        if trimmed.hasPrefix("策略｜") { return "策略｜\(strategyAlias(String(trimmed.dropFirst(3))))" }
+        if trimmed.hasPrefix("策略|") { return "策略｜\(strategyAlias(String(trimmed.dropFirst(3))))" }
+        if trimmed.hasPrefix("策略 | ") { return "策略｜\(strategyAlias(String(trimmed.dropFirst(5))))" }
+        if trimmed == "智能信号" {
+            if let sim = accounts.first(where: { $0.kind == kind }), !sim.strategy.isEmpty {
+                return "策略｜\(strategyAlias(sim.strategy))"
+            }
+            if let first = serverStrategies.first, !first.alias.isEmpty || !first.name.isEmpty {
+                return "策略｜\(!first.alias.isEmpty ? first.alias : first.name)"
+            }
+            return "策略｜智能信号"
+        }
+        return "策略｜\(strategyAlias(trimmed))"
+    }
 }

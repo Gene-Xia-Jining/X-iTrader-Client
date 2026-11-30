@@ -734,61 +734,9 @@ struct AccountInfoView: View {
         return letters
     }
 
-    /// 解析策略的编码别名（如 supertrend -> 1003）
-    private func strategyAlias(for key: String) -> String {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "" }
-        if let matched = appState.serverStrategies.first(where: {
-            $0.id.caseInsensitiveCompare(trimmed) == .orderedSame ||
-            $0.name.caseInsensitiveCompare(trimmed) == .orderedSame ||
-            $0.alias.caseInsensitiveCompare(trimmed) == .orderedSame
-        }) {
-            if !matched.alias.isEmpty {
-                return matched.alias
-            }
-            if !matched.name.isEmpty && matched.name.caseInsensitiveCompare(matched.id) != .orderedSame {
-                return matched.name
-            }
-            return matched.id
-        }
-        // 内置策略兜底映射（即使网络尚未拉取到策略列表也能正确显示）
-        if trimmed.lowercased() == "supertrend" {
-            return "1003"
-        }
-        return trimmed
-    }
-
-    /// 来源显示：策略｜1003 格式，手动显示为 手动
+    /// 来源显示：策略｜1003 格式，手动显示为 手动；转调 AppState 共享实现
     private func displaySource(_ source: String) -> String {
-        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed == "手动/外部" || trimmed == "手动" {
-            return "手动"
-        }
-        if trimmed.hasPrefix("策略｜") {
-            let inner = String(trimmed.dropFirst(3))
-            return "策略｜\(strategyAlias(for: inner))"
-        }
-        if trimmed.hasPrefix("策略|") {
-            let inner = String(trimmed.dropFirst(3))
-            return "策略｜\(strategyAlias(for: inner))"
-        }
-        if trimmed.hasPrefix("策略 | ") {
-            let inner = String(trimmed.dropFirst(5))
-            return "策略｜\(strategyAlias(for: inner))"
-        }
-        if trimmed == "智能信号" {
-            if let sim = appState.accounts.first(where: { $0.kind == kind.rawValue }),
-               !sim.strategy.isEmpty {
-                return "策略｜\(strategyAlias(for: sim.strategy))"
-            }
-            if let first = appState.serverStrategies.first, !first.alias.isEmpty || !first.name.isEmpty {
-                let alias = !first.alias.isEmpty ? first.alias : first.name
-                return "策略｜\(alias)"
-            }
-            return "策略｜智能信号"
-        }
-        let alias = strategyAlias(for: trimmed)
-        return "策略｜\(alias)"
+        appState.displaySource(source, kind: kind.rawValue)
     }
 
     /// 从当前所有成交记录中提取可用且去重的品种列表（格式如「SA｜纯碱」）

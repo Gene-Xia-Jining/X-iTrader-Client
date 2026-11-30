@@ -1087,6 +1087,8 @@ struct TradeDetailTable: View {
     let varietyCode: String?
     /// 行单击回调：传该行成交的毫秒时间（解析失败不回调），行情图跳转定位用
     var onRowClick: ((Int64) -> Void)? = nil
+    /// 来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径
+    var sourceFormatter: ((String) -> String)? = nil
 
     // 单击选中的行（跳图反馈；跳转状态由图表侧持有）
     @State private var selectedId: String?
@@ -1100,7 +1102,7 @@ struct TradeDetailTable: View {
     // 列宽（总宽超出右栏时横向滚动，与设计稿一致）；日期+时间两列合计仍是原时间列宽 200
     private let columns: [(title: String, width: CGFloat)] = [
         ("合约", 92), ("类型", 56), ("日期", 96), ("时间", 104), ("价格", 64),
-        ("盈亏", 64), ("盈亏%", 64), ("手续费", 60), ("余额", 64),
+        ("盈亏", 64), ("盈亏%", 64), ("余额", 64),
     ]
 
     var body: some View {
@@ -1182,7 +1184,7 @@ struct TradeDetailTable: View {
                 if let commission = trade.commission {
                     detailRow("手续费", ChartTool.detailMoney(commission))
                 }
-                detailRow("来源策略", trade.source)
+                detailRow("来源策略", sourceFormatter?(trade.source) ?? trade.source)
                 detailRow("成交时间", trade.tradeTime)
                 if !trade.id.isEmpty { detailRow("成交编号", trade.id) }
                 if !trade.orderId.isEmpty { detailRow("委托编号", trade.orderId) }
@@ -1284,8 +1286,6 @@ struct TradeDetailTable: View {
             textCell(priceText(row.trade.price), width: width(of: "价格"))
             profitCell(row.trade.realizedProfit, width: width(of: "盈亏"))
             percentCell(row.profitPercent, width: width(of: "盈亏%"))
-            textCell(row.trade.commission.map { String(format: "%.0f", $0) } ?? "0",
-                     width: width(of: "手续费"), color: ChartPalette.dimText)
             textCell(row.balance.map { String(format: "%.0f", $0) } ?? "",
                      width: width(of: "余额"))
         }

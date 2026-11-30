@@ -1757,6 +1757,50 @@ public sealed class AppState : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
         return true;
     }
+
+    // ---- 成交来源展示（历史成交表 / 行情明细双击弹窗共用）----
+
+    /// <summary>策略别名：服务器策略目录匹配 id/name/alias 后取 alias，兜底 supertrend → 1003</summary>
+    public string StrategyAlias(string key)
+    {
+        var trimmed = key?.Trim() ?? "";
+        if (string.IsNullOrEmpty(trimmed)) return "";
+        var matched = ServerStrategies.FirstOrDefault(s =>
+            string.Equals(s.Id, trimmed, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(s.Name, trimmed, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(s.Alias, trimmed, StringComparison.OrdinalIgnoreCase));
+        if (matched is not null)
+        {
+            if (!string.IsNullOrEmpty(matched.Alias)) return matched.Alias;
+            if (!string.IsNullOrEmpty(matched.Name) && !string.Equals(matched.Name, matched.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return matched.Name;
+            }
+            return matched.Id;
+        }
+        if (string.Equals(trimmed, "supertrend", StringComparison.OrdinalIgnoreCase)) return "1003";
+        return trimmed;
+    }
+
+    /// <summary>来源显示：策略｜1003 格式，手动显示为 手动。kind 用于「智能信号」时取该类账户策略</summary>
+    public string DisplaySource(string source, string kind)
+    {
+        var trimmed = source?.Trim() ?? "";
+        if (string.IsNullOrEmpty(trimmed) || trimmed is "手动/外部" or "手动") return "手动";
+        if (trimmed.StartsWith("策略｜")) return "策略｜" + StrategyAlias(trimmed[3..]);
+        if (trimmed.StartsWith("策略|")) return "策略｜" + StrategyAlias(trimmed[3..]);
+        if (trimmed.StartsWith("策略 | ")) return "策略｜" + StrategyAlias(trimmed[5..]);
+        if (trimmed == "智能信号")
+        {
+            var acc = Accounts.FirstOrDefault(a => a.Kind == kind);
+            if (!string.IsNullOrEmpty(acc?.Strategy)) return $"策略｜{StrategyAlias(acc.Strategy)}";
+            var first = ServerStrategies.FirstOrDefault();
+            if (!string.IsNullOrEmpty(first?.Alias)) return $"策略｜{first.Alias}";
+            if (!string.IsNullOrEmpty(first?.Name)) return $"策略｜{first.Name}";
+            return "策略｜智能信号";
+        }
+        return $"策略｜{StrategyAlias(trimmed)}";
+    }
 }
 
 /// <summary>JsonNode 读取小工具（协议里的列表字段形态不固定）。</summary>

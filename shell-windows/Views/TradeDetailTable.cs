@@ -8,7 +8,7 @@ namespace XTrader.Shell.Views;
 
 /// <summary>
 /// 逐笔交易明细表（行情区右侧栏，外观按设计稿复刻）：合约/类型/日期/时间/价格/盈亏/
-/// 盈亏%/手续费/余额 九列，窄栏放不下时横向滚动。数据装配见
+/// 盈亏%/余额 八列，窄栏放不下时横向滚动。数据装配见
 /// <see cref="TradeDetailBuilder.Build"/>，行元素每次清空重建。
 /// </summary>
 internal sealed class TradeDetailTable : Grid
@@ -19,7 +19,7 @@ internal sealed class TradeDetailTable : Grid
     private static readonly (string Title, double Width)[] Columns =
     [
         ("合约", 92), ("类型", 56), ("日期", 96), ("时间", 104), ("价格", 64),
-        ("盈亏", 64), ("盈亏%", 64), ("手续费", 60), ("余额", 64),
+        ("盈亏", 64), ("盈亏%", 64), ("余额", 64),
     ];
 
     private readonly Grid _header = new();
@@ -30,6 +30,9 @@ internal sealed class TradeDetailTable : Grid
 
     /// <summary>行双击：传整条成交记录，页面弹出成交详情</summary>
     public event Action<TradeRecord>? RowDoubleClicked;
+
+    /// <summary>来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径</summary>
+    public Func<string, string>? SourceFormatter { get; set; }
 
     private string? _selectedId;
     private IReadOnlyList<TradeRecord> _lastTrades = Array.Empty<TradeRecord>();
@@ -112,7 +115,6 @@ internal sealed class TradeDetailTable : Grid
             var up = new SolidColorBrush(StyleHelper.FromHex("#FFE0524D"));
             var down = new SolidColorBrush(StyleHelper.FromHex("#FF4EB87A"));
             var info = new SolidColorBrush(StyleHelper.FromHex("#FFD8DCE6"));
-            var dim = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E"));
 
             var (date, time) = ChartTool.SplitTradeTime(row.Trade.TradeTime);
             AddCell(grid, 0, row.Trade.Symbol, info);
@@ -124,8 +126,7 @@ internal sealed class TradeDetailTable : Grid
                 row.Trade.RealizedProfit is { } p ? (p >= 0 ? up : down) : info);
             AddCell(grid, 6, row.ProfitPercent is { } percent ? $"{percent:+0.00;-0.00}%" : "",
                 row.ProfitPercent is { } q ? (q >= 0 ? up : down) : info);
-            AddCell(grid, 7, row.Trade.Commission is { } c ? $"{c:0}" : "0", dim);
-            AddCell(grid, 8, row.Balance is { } b ? $"{b:0}" : "", info);
+            AddCell(grid, 7, row.Balance is { } b ? $"{b:0}" : "", info);
 
             _body.Children.Add(grid);
         }

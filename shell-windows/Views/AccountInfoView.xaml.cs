@@ -882,64 +882,8 @@ public sealed partial class AccountInfoView : UserControl
         return letters;
     }
 
-    private string StrategyAlias(string key)
-    {
-        var trimmed = key?.Trim() ?? "";
-        if (string.IsNullOrEmpty(trimmed)) return "";
-        if (_state is not null)
-        {
-            var matched = _state.ServerStrategies.FirstOrDefault(s =>
-                string.Equals(s.Id, trimmed, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(s.Name, trimmed, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(s.Alias, trimmed, StringComparison.OrdinalIgnoreCase));
-            if (matched is not null)
-            {
-                if (!string.IsNullOrEmpty(matched.Alias)) return matched.Alias;
-                if (!string.IsNullOrEmpty(matched.Name) && !string.Equals(matched.Name, matched.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    return matched.Name;
-                }
-                return matched.Id;
-            }
-        }
-        if (string.Equals(trimmed, "supertrend", StringComparison.OrdinalIgnoreCase))
-        {
-            return "1003";
-        }
-        return trimmed;
-    }
-
-    private string DisplaySource(string source)
-    {
-        var trimmed = source?.Trim() ?? "";
-        if (string.IsNullOrEmpty(trimmed) || trimmed is "手动/外部" or "手动")
-        {
-            return "手动";
-        }
-        if (trimmed.StartsWith("策略｜")) return "策略｜" + StrategyAlias(trimmed[3..]);
-        if (trimmed.StartsWith("策略|")) return "策略｜" + StrategyAlias(trimmed[3..]);
-        if (trimmed.StartsWith("策略 | ")) return "策略｜" + StrategyAlias(trimmed[5..]);
-
-        if (trimmed == "智能信号")
-        {
-            var acc = _state?.Accounts.FirstOrDefault(a => a.Kind == _kind);
-            if (!string.IsNullOrEmpty(acc?.Strategy))
-            {
-                return $"策略｜{StrategyAlias(acc.Strategy)}";
-            }
-            var first = _state?.ServerStrategies.FirstOrDefault();
-            if (!string.IsNullOrEmpty(first?.Alias))
-            {
-                return $"策略｜{first.Alias}";
-            }
-            if (!string.IsNullOrEmpty(first?.Name))
-            {
-                return $"策略｜{first.Name}";
-            }
-            return "策略｜智能信号";
-        }
-        return $"策略｜{StrategyAlias(trimmed)}";
-    }
+    // 转调 AppState 共享实现（历史成交表 / 行情明细双击弹窗同口径）
+    private string DisplaySource(string source) => _state?.DisplaySource(source, _kind) ?? source;
 
     private List<string> AvailableVarieties(IReadOnlyList<TradeRecord> trades) =>
         trades.Select(t => DisplayVariety(t.Symbol))

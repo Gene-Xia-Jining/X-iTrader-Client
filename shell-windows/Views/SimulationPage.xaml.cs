@@ -882,7 +882,8 @@ public sealed partial class SimulationPage : Page
         {
             Row("手续费", ChartTool.DetailMoney(commission));
         }
-        Row("来源策略", trade.Source == "手动" || trade.Source == "手动/外部" ? "手动下单" : trade.Source);
+        var sourceDisplay = _tradeDetail?.SourceFormatter?.Invoke(trade.Source) ?? trade.Source;
+        Row("来源策略", sourceDisplay == "手动" ? "手动下单" : sourceDisplay);
         Row("成交时间", trade.TradeTime);
         if (trade.Id.Length > 0) Row("成交编号", trade.Id);
         if (trade.OrderId.Length > 0) Row("委托编号", trade.OrderId);
@@ -978,7 +979,10 @@ public sealed partial class SimulationPage : Page
         _klineChart = new KlineChart(State);
         KlineChartHost.Child = _klineChart;
 
-        _tradeDetail = new TradeDetailTable();
+        _tradeDetail = new TradeDetailTable
+        {
+            SourceFormatter = source => State.DisplaySource(source, "sim"),
+        };
         TradeDetailHost.Child = _tradeDetail;
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += ms => _klineChart?.JumpTo(ms);

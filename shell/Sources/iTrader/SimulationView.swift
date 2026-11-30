@@ -253,10 +253,11 @@ struct SimulationView: View {
                     onRowClick: { timeMs in
                         chartJumpSeq += 1
                         chartJumpRequest = ChartJumpRequest(timeMs: timeMs, seq: chartJumpSeq)
-                    }
+                    },
+                    sourceFormatter: { appState.displaySource($0, kind: "sim") }
                 )
-                // 688 = 明细表 9 列总宽 664 + 左右内边距，恰好放下全部列不横向滚动
-                .frame(width: 688)
+                // 628 = 明细表 8 列总宽 604 + 左右内边距，恰好放下全部列不横向滚动
+                .frame(width: 628)
                 .frame(maxHeight: .infinity)
             }
         }
