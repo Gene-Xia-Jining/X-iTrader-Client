@@ -410,7 +410,7 @@ struct SimulationView: View {
         }
     }
 
-    // ---- 行情工具条：隐形三区（左 周期 / 中 OHLC / 右 明细标题），项可拖动重排 ----
+    // ---- 行情工具条：隐形两区（左 周期 / 中 OHLC），项可拖动重排 ----
     // 高度对齐上方入口工具条（32，同顶栏胶囊）；项的摆放持久化在 KlineToolbarOrderStore，
     // 拖动机制复用顶栏 PillStrip（不启用空白拖窗 / 双击缩放）。
 
@@ -442,10 +442,6 @@ struct SimulationView: View {
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .lineLimit(1)
                 .foregroundColor(AppTheme.dim(scheme))
-        case .detailTitle:
-            Text(klineDetailTitle)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(AppTheme.primary(scheme))
         }
     }
 
@@ -533,15 +529,6 @@ struct SimulationView: View {
         f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
         return f
     }()
-
-    /// 明细标题计数：按当前品种与日期范围过滤的历史成交笔数（与 TradeDetailTable 的行过滤同规则）
-    private var klineDetailTitle: String {
-        let count = appState.simTradeHistory.filter {
-            ChartTool.variety($0.symbol) == klineVarietyCode
-                && ChartTool.isTrade($0.tradeTime, inRange: detailDateRange)
-        }.count
-        return "逐笔交易明细（\(count) 笔）"
-    }
 
     /// 行情可选品种：服务器品种在前；当前订阅品种不在列表则置于首位
     private var klineChartSymbols: [String] {

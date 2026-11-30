@@ -79,7 +79,6 @@ internal sealed class TradeDetailTable : Grid
         _singleTapTimer.Tick += OnSingleTapTimerTick;
         Background = new SolidColorBrush(StyleHelper.FromHex("#FF2A2E39"));
 
-        // 标题「逐笔交易明细（N 笔）」已上移到页面级行情工具条（见 SimulationPage）
         // 四行：表头 / 过滤条 / 数据区 / 底部统计
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

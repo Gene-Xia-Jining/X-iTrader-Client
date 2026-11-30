@@ -1046,11 +1046,10 @@ public sealed partial class SimulationPage : Page
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += ms => _klineChart?.JumpTo(ms);
         _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
-        // 日期/排序过滤变更 → 重绘表格并刷新标题笔数
+        // 日期/排序过滤变更 → 重绘表格
         _tradeDetail.FilterChanged += () =>
         {
             _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
-            RefreshKlineDetailTitle();
         };
 
         BuildKlineToolbar();
@@ -1066,7 +1065,6 @@ public sealed partial class SimulationPage : Page
             if (args.PropertyName == nameof(AppState.SimTradeHistory))
             {
                 _tradeDetail?.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
-                RefreshKlineDetailTitle();
             }
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点
             else if (args.PropertyName is nameof(AppState.KlineSymbol) or nameof(AppState.KlineDuration))
@@ -1077,11 +1075,10 @@ public sealed partial class SimulationPage : Page
         };
         _klineChart.Redraw();
         RefreshKlineToolbarLabels();
-        RefreshKlineDetailTitle();
         _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
     }
 
-    // -------- 行情工具条（隐形三区：左 周期 / 中 OHLC / 右 明细标题）--------
+    // -------- 行情工具条（隐形两区：左 周期 / 右 OHLC）--------
 
     /// <summary>构建工具条左区的周期档位胶囊组（品种按钮已移到页顶入口行）</summary>
     private void BuildKlineToolbar()
@@ -1175,20 +1172,6 @@ public sealed partial class SimulationPage : Page
         button.Padding = new Thickness(8, 3, 8, 3);
         button.MinHeight = 24;
         button.Foreground = selected ? new SolidColorBrush(p) : Brush(Palette.Dim);
-    }
-
-    /// <summary>明细标题计数：按当前品种过滤的历史成交笔数（与明细表行过滤同规则）</summary>
-    private void RefreshKlineDetailTitle()
-    {
-        if (State is null || _tradeDetail is null)
-        {
-            return;
-        }
-        var variety = ChartTool.Variety(State.KlineSymbol);
-        var count = State.SimTradeHistory.Count(t =>
-            ChartTool.Variety(t.Symbol) == variety
-                && ChartTool.IsTradeInRange(t.TradeTime, _tradeDetail.DateRange));
-        KlineDetailTitle.Text = $"逐笔交易明细（{count} 笔）";
     }
 
     /// <summary>页顶入口行品种胶囊 → 行情品种选择弹层（与 K 线图共用弹层）</summary>

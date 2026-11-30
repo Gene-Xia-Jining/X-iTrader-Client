@@ -990,14 +990,13 @@ extension KlineDuration {
 enum KlineToolbarItem: String, CaseIterable, Codable, Identifiable {
     case period       // 周期胶囊组
     case infoText     // 悬停 / 最新根 OHLC + 持仓
-    case detailTitle  // 逐笔交易明细标题
 
     var id: String { rawValue }
 
-    /// 默认三区：周期贴左、OHLC 居中、明细标题贴右（品种已移到页顶入口行）。
+    /// 默认两区：周期贴左、OHLC 居中（明细标题已移除，品种已移到页顶入口行）。
     static let defaultLead: [KlineToolbarItem] = [.period]
     static let defaultCenter: [KlineToolbarItem] = [.infoText]
-    static let defaultTrailing: [KlineToolbarItem] = [.detailTitle]
+    static let defaultTrailing: [KlineToolbarItem] = []
 
     static var defaultArrangement: (order: [KlineToolbarItem], leadEnd: Int, centerEnd: Int) {
         (defaultLead + defaultCenter + defaultTrailing,
@@ -1021,8 +1020,9 @@ final class KlineToolbarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v2：移除已迁到页顶入口行的「品种」项（v1 存档里的 .symbol 会被 sanitized 丢弃）
-    private let storageKey = "sim.klineToolbarOrder.v2"
+    /// v3：移除「逐笔交易明细」标题项（v2 存档含已删除的 .detailTitle，解码即失败；
+    /// 且该项可能被拖到左/中区导致分界错位，故升 key 让旧布局作废回到默认两区）
+    private let storageKey = "sim.klineToolbarOrder.v3"
 
     static let shared = KlineToolbarOrderStore()
 
@@ -1167,7 +1167,6 @@ struct TradeDetailTable: View {
     }
 
     var body: some View {
-        // 标题「逐笔交易明细（N 笔）」已上移到页面级行情工具条（见 SimulationView）
         VStack(alignment: .leading, spacing: 0) {
             filterBar
             // 表头与数据行包进横向滚动（表头随横向同步移动、纵向固定），列总宽超出右栏时不裁切

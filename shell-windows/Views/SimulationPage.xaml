@@ -80,21 +80,18 @@
         </Grid>
 
         <!--
-          行情工具条：隐形三区（左 周期 / 中 OHLC / 右 明细标题），
+          行情工具条：隐形两区（左 周期 / 右 OHLC），
           高度对齐上方入口胶囊行（34）。控件在代码里建，内容随 K 线事件刷新。
         -->
         <Grid Grid.Row="1" x:Name="KlineToolbar" Height="36" Margin="24,0,24,8" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel x:Name="KlineToolbarLead" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" />
             <TextBlock x:Name="KlineInfoText" Grid.Column="1" FontSize="12" FontWeight="Medium"
                        HorizontalAlignment="Right" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" />
-            <TextBlock x:Name="KlineDetailTitle" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
-                       VerticalAlignment="Center" />
         </Grid>
 
         <!-- 主体：实时行情（左 K 线图 + 右逐笔交易明细），控件在代码里建 -->
