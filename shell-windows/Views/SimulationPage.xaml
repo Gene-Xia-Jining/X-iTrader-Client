@@ -45,8 +45,9 @@
         </Grid.RowDefinitions>
 
         <!--
-          页顶入口工具条：隐形三区（左 品种…默认四颗全在左列 / 中 空 / 右 空），
-          高度对齐胶囊（34），结构槽位与 mac 壳的 SimEntryItem 三区一致（Windows 无拖动）。
+          页顶入口工具条：所有入口项在同一行，可拖动重排，顺序持久化到 ShellPrefs
+          （对齐 mac 壳的 SimEntryOrderStore）；高度对齐胶囊（34）。
+          Tag 与 mac 壳 SimEntryItem.rawValue 一致，存档顺序按 Tag 读写。
         -->
         <Grid Grid.Row="0" Height="36" Margin="24,16,24,8" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
@@ -54,26 +55,26 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Button x:Name="StartEntryButton" Content="快速开始" Click="OnStartDialogClick"
+            <StackPanel x:Name="EntryRowPanel" Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Button x:Name="StartEntryButton" Tag="start" Content="快速开始" Click="OnStartDialogClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0" />
-                <!-- 行情品种：紧跟「快速开始」，与入口胶囊同高（随主题由 ApplyPalette 上色） -->
-                <Button x:Name="KlineSymbolEntryButton" Click="OnKlineSymbolChipClick"
+                <!-- 行情品种：与入口胶囊同高，文案随订阅品种刷新（随主题由 ApplyPalette 上色） -->
+                <Button x:Name="KlineSymbolEntryButton" Tag="symbol" Click="OnKlineSymbolChipClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0">
                     <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12" FontWeight="SemiBold"
                                VerticalAlignment="Center" />
                 </Button>
-                <!-- 显示交易开关：控制 K 线成交标记，紧跟「快速开始」，与入口胶囊同高 -->
-                <ToggleSwitch x:Name="ShowTradeToggle"
+                <!-- 显示交易开关：控制 K 线成交标记 -->
+                <ToggleSwitch x:Name="ShowTradeToggle" Tag="showTrade"
                               OnContent="显示交易" OffContent="显示交易"
                               MinWidth="0" MinHeight="0" FontSize="12"
                               VerticalAlignment="Center"
                               Toggled="OnShowTradeToggled" />
-                <Button x:Name="AccountEntryButton" Content="账户信息" Click="OnAccountDialogClick"
+                <Button x:Name="AccountEntryButton" Tag="account" Content="账户信息" Click="OnAccountDialogClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0" />
-                <Button x:Name="TradesEntryButton" Content="历史成交" Click="OnTradesDialogClick"
+                <Button x:Name="TradesEntryButton" Tag="trades" Content="历史成交" Click="OnTradesDialogClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0" />
-                <Button x:Name="FaqEntryButton" Content="常见问题" Click="OnFaqDialogClick"
+                <Button x:Name="FaqEntryButton" Tag="faq" Content="常见问题" Click="OnFaqDialogClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0" />
             </StackPanel>
         </Grid>

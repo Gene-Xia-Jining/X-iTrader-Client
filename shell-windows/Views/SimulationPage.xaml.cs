@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using Windows.ApplicationModel.DataTransfer;
 using XTrader.Shell.Core;
 using XTrader.Shell.State;
 
@@ -94,6 +95,16 @@ public sealed partial class SimulationPage : Page
     // 浮盈红绿（与 K 线图同款：正=红、负=绿）
     private static readonly SolidColorBrush _profitUp = new(StyleHelper.FromHex("#FFE0524D"));
     private static readonly SolidColorBrush _profitDown = new(StyleHelper.FromHex("#FF4EB87A"));
+
+    // -------- 页顶入口行：拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 SimEntryItem）--------
+
+    /// <summary>入口项键：与 XAML 里的 Tag、mac 壳 SimEntryItem.rawValue 一致</summary>
+    private const string EntryOrderPrefKey = "sim.entryOrder";
+    private static readonly string[] EntryKeys = ["start", "symbol", "showTrade", "account", "trades", "faq"];
+    /// <summary>当前入口顺序；也是重排 StackPanel.Children 的唯一依据</summary>
+    private readonly List<string> _entryOrder;
+    /// <summary>拖拽中的入口项键</summary>
+    private string? _draggingEntry;
 
     // -------- 常见问题（弹窗内只列问题，点问题弹窗看详细）--------
 
@@ -229,6 +240,9 @@ public sealed partial class SimulationPage : Page
         InitializeComponent();
         ShowTradeToggle.IsOn = KlineChart.ReadSavedShowTradeMarks();
         _theme = new ThemedPage(this, ApplyPalette, OnStateChanged);
+        _entryOrder = LoadEntryOrder();
+        ApplyEntryOrder();
+        SetupEntryDrag();
         BuildDownloadDialog();
         BuildAccountEditor();
         BuildSymbolDialog();
@@ -1186,6 +1200,100 @@ public sealed partial class SimulationPage : Page
     private void OnTradesDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Trades);
 
     private void OnFaqDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Faq);
+
+    // -------- 页顶入口行：拖动重排（顺序存 ShellPrefs，重启后保持）--------
+
+    /// <summary>从存档恢复顺序；缺项补到尾部、未知项丢弃（与 mac 的 SimEntryItem.sanitized 同规则）</summary>
+    private static List<string> LoadEntryOrder()
+    {
+        var saved = ShellPrefs.Get(EntryOrderPrefKey)?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var clean = saved.Where(EntryKeys.Contains).Distinct().ToList();
+        foreach (var key in EntryKeys)
+        {
+            if (!clean.Contains(key)) clean.Add(key);
+        }
+        return clean;
+    }
+
+    /// <summary>按当前顺序重排入口行的 Children（控件本身不重建，事件绑定不受影响）</summary>
+    private void ApplyEntryOrder()
+    {
+        var panel = EntryRowPanel;
+        var byKey = panel.Children.OfType<FrameworkElement>()
+            .ToDictionary(c => c.Tag as string ?? "");
+        foreach (var key in _entryOrder)
+        {
+            if (byKey.TryGetValue(key, out var child))
+            {
+                panel.Children.Remove(child);
+                panel.Children.Add(child);
+            }
+        }
+    }
+
+    /// <summary>给每个入口控件挂可拖 / 可落，并落位时交换顺序持久化</summary>
+    private void SetupEntryDrag()
+    {
+        foreach (var control in EntryRowPanel.Children.OfType<FrameworkElement>())
+        {
+            control.CanDrag = true;
+            control.AllowDrop = true;
+
+            control.DragStarting += (_, args) =>
+            {
+                _draggingEntry = control.Tag as string;
+                args.Data.RequestedOperation = DataPackageOperation.Move;
+                args.Data.SetText(_draggingEntry ?? "");
+                control.Opacity = 0.5;
+            };
+            control.DragEnter += (_, args) =>
+            {
+                if (_draggingEntry is not null && _draggingEntry != (control.Tag as string))
+                {
+                    args.AcceptedOperation = DataPackageOperation.Move;
+                }
+            };
+            control.DragOver += (_, args) =>
+            {
+                if (_draggingEntry is not null && _draggingEntry != (control.Tag as string))
+                {
+                    args.AcceptedOperation = DataPackageOperation.Move;
+                }
+                args.Handled = true;
+            };
+            control.Drop += (_, args) =>
+            {
+                args.Handled = true;
+                var source = _draggingEntry;
+                _draggingEntry = null;
+                ResetEntryDragVisuals();
+                var target = control.Tag as string;
+                if (source is null || target is null || source == target) return;
+
+                var from = _entryOrder.IndexOf(source);
+                var to = _entryOrder.IndexOf(target);
+                if (from < 0 || to < 0) return;
+
+                (_entryOrder[from], _entryOrder[to]) = (_entryOrder[to], _entryOrder[from]);
+                ShellPrefs.Set(EntryOrderPrefKey, string.Join(',', _entryOrder));
+                ApplyEntryOrder();
+            };
+            control.DropCompleted += (_, _) =>
+            {
+                // 拖拽取消（Esc）不会走 Drop，这里兜底清掉状态与不透明度
+                _draggingEntry = null;
+                ResetEntryDragVisuals();
+            };
+        }
+    }
+
+    private void ResetEntryDragVisuals()
+    {
+        foreach (var control in EntryRowPanel.Children.OfType<FrameworkElement>())
+        {
+            control.Opacity = 1.0;
+        }
+    }
 
     private void OnDialogCloseClick(object sender, RoutedEventArgs e) => HideDialog();
 
