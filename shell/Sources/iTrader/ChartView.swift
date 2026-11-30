@@ -267,13 +267,10 @@ struct ChartJumpRequest: Equatable {
 
 struct MarketChartView: View {
     @ObservedObject var appState: AppState
+    @Environment(\.colorScheme) private var scheme
 
     /// 明细表单击跳转请求（见 ChartJumpRequest）
     var jumpRequest: ChartJumpRequest? = nil
-
-    /// 悬停根变化上报：OHLC 信息行已升格为页面级工具条（见 SimulationView），
-    /// 悬停数据仍在图内，经此回调推给工具条展示
-    var onHoveredBarChange: ((KlineBar?) -> Void)? = nil
 
     // 缩放状态：蜡烛宽度（点），存档跨启动记住。适应 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = KlineBarDefaults.candleWidth
@@ -298,6 +295,8 @@ struct MarketChartView: View {
     private let timeAxisHeight: CGFloat = 12  // 底部时间轴（日期贴底缘，图形整体下移）
     private let leftInset: CGFloat = 8        // 蜡烛区左缘留白（左标注区内侧）
     private let rightInset: CGFloat = 8       // 蜡烛区右缘留白（右标注区内侧）
+    // 主图与成交量副图之间的横带：周期 / OHLC / 缩放同排落在这里（替代原页面级隐形工具条）
+    private let midBandHeight: CGFloat = 32
 
     var body: some View {
         chartBody
@@ -317,11 +316,6 @@ struct MarketChartView: View {
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧焦点
             .onChange(of: appState.klineSymbol) { _ in resetView() }
             .onChange(of: appState.klineDuration) { _ in resetView() }
-            // 悬停根推给工具条：hover 位移或数据更新（悬停中内容会变）都补报
-            .onChange(of: hoverX) { _ in reportHoveredBar() }
-            .onChange(of: appState.klineBars) { _ in
-                if hoverX != nil { reportHoveredBar() }
-            }
             // 明细表单击 → 目标 K 线移到视口中央并高亮。
             // 用 newValue 参数读本次请求：target 与 seq 在同一帧更新时，闭包捕获到的 jumpRequest 是旧值，
             // 直接观察整个请求用 newValue 才能拿到刚点的那一行（seq 递增保证同一行重复点击也触发）。
@@ -329,10 +323,6 @@ struct MarketChartView: View {
                 guard let request = newRequest else { return }
                 jump(to: request.timeMs)
             }
-    }
-
-    private func reportHoveredBar() {
-        onHoveredBarChange?(hoverX == nil ? nil : hoveredBar)
     }
 
     // ---- 图区 ----
@@ -343,27 +333,124 @@ struct MarketChartView: View {
         KlineDuration(rawValue: appState.klineDuration) ?? .m15
     }
 
+    /// 主图底边（= 中间横带顶边）：Canvas 与主图/副图之间的横带共用同一口径
+    private func priceAreaBottom(for height: CGFloat) -> CGFloat {
+        let contentHeight = height - timeAxisHeight - midBandHeight
+        return contentHeight - contentHeight * 0.24
+    }
+
     private var chartBody: some View {
         GeometryReader { geo in
-            ZStack(alignment: .topTrailing) {
+            ZStack {
                 ScrollWheelHost(onScrollX: handleScrollX) {
                     canvas(size: geo.size)
                 }
-                zoomControls
-                    .padding(.trailing, axisWidth + 10)
-                    .padding(.top, 8)
                 if let overlay = overlayText {
                     Text(overlay)
                         .font(AppTheme.dimFont)
                         .foregroundColor(ChartPalette.dimText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                // 周期 / OHLC / 缩放同排，落在主图与成交量副图之间的横带
+                midBand
+                    .frame(width: geo.size.width, height: midBandHeight)
+                    .position(x: geo.size.width / 2,
+                              y: priceAreaBottom(for: geo.size.height) + midBandHeight / 2)
             }
             .onAppear { chartSize = geo.size }
             .onChange(of: geo.size) { chartSize = $0 }
         }
         .clipped()
     }
+
+    /// 主图与副图之间的横带：左周期胶囊组、右 OHLC 信息 + 缩放控件
+    private var midBand: some View {
+        HStack(spacing: 12) {
+            klinePeriodPicker
+            Spacer(minLength: 8)
+            klineInfoText
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .lineLimit(1)
+                .foregroundColor(AppTheme.dim(scheme))
+                .frame(minWidth: 0)
+            zoomControls
+        }
+        .padding(.horizontal, axisWidth + leftInset)
+    }
+
+    // ---- 周期胶囊组（原页面级工具条项，现落在图内横带）----
+
+    /// 周期胶囊组：档位平铺直接点选（不用下拉），当前档主题色淡底高亮
+    private var klinePeriodPicker: some View {
+        HStack(spacing: 4) {
+            ForEach(KlineDuration.allCases) { d in
+                periodChip(d)
+            }
+        }
+    }
+
+    private func periodChip(_ d: KlineDuration) -> some View {
+        let selected = currentDuration == d
+        return Button {
+            appState.setKlineRequest(duration: d.rawValue)
+        } label: {
+            Text(d.rawValue.uppercased())
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(selected ? AppTheme.primary(scheme) : AppTheme.dim(scheme))
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(selected ? AppTheme.primary(scheme).opacity(0.08) : Color.clear)
+                .cornerRadius(6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+        .help("切换 K 线周期")
+    }
+
+    // ---- OHLC 信息（原页面级工具条项，现落在图内横带）----
+
+    /// 悬停根（或最新根）的时间与 OHLC + 持仓段
+    private var klineInfoText: Text {
+        let bar = hoveredBar ?? appState.klineBars.last
+        var parts: [String] = []
+        if let bar {
+            parts.append(klineTimeText(bar.datetime))
+            if let o = bar.open { parts.append("O \(ChartTool.formatPrice(o))") }
+            if let h = bar.high { parts.append("H \(ChartTool.formatPrice(h))") }
+            if let l = bar.low { parts.append("L \(ChartTool.formatPrice(l))") }
+            if let c = bar.close { parts.append("C \(ChartTool.formatPrice(c))") }
+            if let v = bar.volume { parts.append("量 \(ChartTool.formatVolume(v))") }
+        }
+        var text = Text(parts.joined(separator: "  "))
+        if let pos = klineMatchedPosition {
+            text = text + Text("    持 \(pos.volume) \(pos.direction == "多" ? "多" : "空")")
+            if let profit = pos.floatProfit {
+                text = text + Text("  浮 \(ChartTool.formatProfit(profit))")
+                    .foregroundColor(profit >= 0 ? ChartPalette.up : ChartPalette.down)
+            }
+        }
+        return text
+    }
+
+    /// 当前品种的持仓（横带「持 N 多 / 浮 ±x」）
+    private var klineMatchedPosition: PositionRecord? {
+        appState.cachedRecords["sim"]?.first?.positions.first {
+            ChartTool.variety($0.symbol) == varietyCode && $0.volume > 0
+        }
+    }
+
+    private func klineTimeText(_ ms: Int64) -> String {
+        Self.klineTimeFormatter.dateFormat = currentDuration == .day ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm"
+        return Self.klineTimeFormatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+    }
+
+    private static let klineTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        return f
+    }()
 
     /// 错误 / 空态文案：优先订阅错误（如未配置模拟账户），其次加载中
     private var overlayText: String? {
@@ -423,9 +510,10 @@ struct MarketChartView: View {
         Canvas { ctx, canvasSize in
             let width = canvasSize.width
             let height = canvasSize.height
-            // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
-            let volumeHeight = (height - timeAxisHeight) * 0.24
-            let priceAreaBottom = height - volumeHeight - timeAxisHeight
+            // 主图与副图之间留出 midBand 放周期 / OHLC / 缩放；成交量带占剩余绘图区的 24%
+            let contentHeight = height - timeAxisHeight - midBandHeight
+            let volumeHeight = contentHeight * 0.24
+            let priceAreaBottom = contentHeight - volumeHeight
             let plotLeft = axisWidth + leftInset
             let plotRight = width - axisWidth - rightInset
             let plotWidth = plotRight - plotLeft
@@ -693,8 +781,8 @@ struct MarketChartView: View {
                            style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
             }
 
-            // ---- 成交量副图 ----
-            let volTop = priceAreaBottom + 4
+            // ---- 成交量副图（落在中间横带下方）----
+            let volTop = priceAreaBottom + midBandHeight + 4
             let volBottom = height - timeAxisHeight - 4
             let volHeight = max(8, volBottom - volTop)
             // 最新一根不在视口内时（平移/跳转）其量也纳入基准，右缘量标注才不越过量带顶
@@ -981,125 +1069,6 @@ extension KlineDuration {
         case .m15: return 900
         case .m5: return 300
         }
-    }
-}
-
-// MARK: - 行情工具条（隐形三区：项可拖动重排，布局存 UserDefaults）
-
-/// 行情工具条可排序项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
-enum KlineToolbarItem: String, CaseIterable, Codable, Identifiable {
-    case period       // 周期胶囊组
-    case infoText     // 悬停 / 最新根 OHLC + 持仓
-
-    var id: String { rawValue }
-
-    /// 默认两区：周期贴左、OHLC 居中（明细标题已移除，品种已移到页顶入口行）。
-    static let defaultLead: [KlineToolbarItem] = [.period]
-    static let defaultCenter: [KlineToolbarItem] = [.infoText]
-    static let defaultTrailing: [KlineToolbarItem] = []
-
-    static var defaultArrangement: (order: [KlineToolbarItem], leadEnd: Int, centerEnd: Int) {
-        (defaultLead + defaultCenter + defaultTrailing,
-         defaultLead.count, defaultLead.count + defaultCenter.count)
-    }
-
-    /// 去重 + 补缺失：旧档缺项追加到尾部（与顶栏 TopBarPill.sanitized 同规则）。
-    static func sanitized(_ order: [KlineToolbarItem]) -> [KlineToolbarItem] {
-        var seen = Set<KlineToolbarItem>()
-        var clean = order.filter { seen.insert($0).inserted }
-        for item in allCases where !seen.contains(item) { clean.append(item) }
-        return clean
-    }
-}
-
-/// 行情工具条三区顺序仓库：照顶栏 TopBarOrderStore，一份全局序 + 两个分界。
-@MainActor
-final class KlineToolbarOrderStore: ObservableObject {
-    @Published private(set) var order: [KlineToolbarItem]
-    @Published private(set) var leadEnd: Int
-    @Published private(set) var centerEnd: Int
-
-    private let defaults: UserDefaults
-    /// v3：移除「逐笔交易明细」标题项（v2 存档含已删除的 .detailTitle，解码即失败；
-    /// 且该项可能被拖到左/中区导致分界错位，故升 key 让旧布局作废回到默认两区）
-    private let storageKey = "sim.klineToolbarOrder.v3"
-
-    static let shared = KlineToolbarOrderStore()
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        let restored: (order: [KlineToolbarItem], leadEnd: Int, centerEnd: Int)
-        var seeded = false
-        if let data = defaults.data(forKey: storageKey),
-           let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
-            restored = (snapshot.order, snapshot.lead, snapshot.center)
-        } else {
-            restored = KlineToolbarItem.defaultArrangement
-            seeded = true
-        }
-        let clean = KlineToolbarItem.sanitized(restored.order)
-        let lead = min(max(restored.leadEnd, 0), clean.count)
-        let center = min(max(restored.centerEnd, lead), clean.count)
-        order = clean
-        leadEnd = lead
-        centerEnd = center
-        if seeded { save() } // 默认顺序立即落盘，不拖动也留下存档
-    }
-
-    func zoneItems(_ zone: ToolbarZone) -> [KlineToolbarItem] {
-        switch zone {
-        case .lead: return Array(order.prefix(leadEnd))
-        case .center: return Array(order.dropFirst(leadEnd).prefix(centerEnd - leadEnd))
-        case .trailing: return Array(order.dropFirst(centerEnd))
-        }
-    }
-
-    /// 把 item 落到目标区可见项的第 visibleIndex 位（与 TopBarOrderStore.move 同逻辑）。
-    func move(_ item: KlineToolbarItem, to zone: ToolbarZone, visibleIndex: Int, visibleZone: [KlineToolbarItem]) {
-        let anchors = visibleZone.filter { $0 != item }
-        guard let oldPos = order.firstIndex(of: item) else { return }
-        var next = order
-        next.remove(at: oldPos)
-        var lead = leadEnd - (oldPos < leadEnd ? 1 : 0)
-        var center = centerEnd - (oldPos < centerEnd ? 1 : 0)
-
-        let insertAt: Int
-        if visibleIndex < anchors.count, let pos = next.firstIndex(of: anchors[visibleIndex]) {
-            insertAt = pos
-        } else if let last = anchors.last, let pos = next.firstIndex(of: last) {
-            insertAt = pos + 1
-        } else {
-            switch zone {
-            case .lead: insertAt = lead
-            case .center: insertAt = center
-            case .trailing: insertAt = next.count
-            }
-        }
-
-        switch zone {
-        case .lead: lead += 1; center += 1
-        case .center: center += 1
-        case .trailing: break
-        }
-        next.insert(item, at: min(insertAt, next.count))
-
-        guard next != order || lead != leadEnd || center != centerEnd else { return }
-        order = next
-        leadEnd = lead
-        centerEnd = center
-        save()
-    }
-
-    private func save() {
-        guard let data = try? JSONEncoder().encode(Snapshot(order: order, lead: leadEnd, center: centerEnd))
-        else { return }
-        defaults.set(data, forKey: storageKey)
-    }
-
-    private struct Snapshot: Codable {
-        var order: [KlineToolbarItem]
-        var lead: Int
-        var center: Int
     }
 }
 

@@ -90,11 +90,6 @@ public sealed partial class SimulationPage : Page
     /// <summary>行情区：K 线图与逐笔明细表（控件在构造时建，事件驱动重绘）</summary>
     private KlineChart? _klineChart;
     private TradeDetailTable? _tradeDetail;
-    // 行情工具条左区的周期档位胶囊组（选中态随周期切换刷新）；品种按钮已移到页顶入口行
-    private readonly List<Button> _klinePeriodButtons = new();
-    // 浮盈红绿（与 K 线图同款：正=红、负=绿）
-    private static readonly SolidColorBrush _profitUp = new(StyleHelper.FromHex("#FFE0524D"));
-    private static readonly SolidColorBrush _profitDown = new(StyleHelper.FromHex("#FF4EB87A"));
 
     // -------- 页顶入口行：拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 SimEntryItem）--------
 
@@ -1052,13 +1047,12 @@ public sealed partial class SimulationPage : Page
             _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
         };
 
-        BuildKlineToolbar();
-
         // K 线事件由 AppState 的 Post 投递到 UI 线程，直接重绘即可
+        // 品种中文名由服务器异步下发，随 K 线刷新一并重试
         State.KlinesUpdated += () =>
         {
             _klineChart?.Redraw();
-            RefreshKlineToolbarLabels();
+            RefreshKlineSymbolLabel();
         };
         State.PropertyChanged += (_, args) =>
         {
@@ -1069,57 +1063,20 @@ public sealed partial class SimulationPage : Page
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点
             else if (args.PropertyName is nameof(AppState.KlineSymbol) or nameof(AppState.KlineDuration))
             {
+                RefreshKlineSymbolLabel();
                 _klineChart?.ResetView();
-                RefreshKlineToolbarLabels();
+                _klineChart?.OnKlineRequestChanged();
             }
         };
+        RefreshKlineSymbolLabel();
         _klineChart.Redraw();
-        RefreshKlineToolbarLabels();
         _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
     }
 
-    // -------- 行情工具条（隐形两区：左 周期 / 右 OHLC）--------
+    // -------- 页顶入口行品种胶囊文案 --------
 
-    /// <summary>构建工具条左区的周期档位胶囊组（品种按钮已移到页顶入口行）</summary>
-    private void BuildKlineToolbar()
-    {
-        // 周期档位胶囊组：平铺直接点选（不用下拉），文案即 Code（1d/1h/30m/15m/5m）
-        var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        foreach (var duration in KlineDuration.All)
-        {
-            var chip = new Button { Tag = duration.Code };
-            chip.Click += OnKlinePeriodChipClick;
-            chip.Content = new TextBlock
-            {
-                Text = duration.Code.ToUpperInvariant(),
-                FontSize = 12,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            SetupKlinePeriodChip(chip, selected: false);
-            periodGroup.Children.Add(chip);
-            _klinePeriodButtons.Add(chip);
-        }
-        KlineToolbarLead.Children.Add(periodGroup);
-
-        // OHLC 悬停/最新根数据由 K 线图解析，这里只负责渲染（浮盈段红绿着色）
-        _klineChart!.InfoRowChanged += (main, floatProfit) =>
-        {
-            KlineInfoText.Inlines.Clear();
-            KlineInfoText.Inlines.Add(new Run { Text = main });
-            if (floatProfit is { } profit)
-            {
-                KlineInfoText.Inlines.Add(new Run
-                {
-                    Text = $"  浮 {ChartTool.FormatProfit(profit)}",
-                    Foreground = new SolidColorBrush(profit >= 0 ? _profitUp : _profitDown),
-                });
-            }
-        };
-    }
-
-    /// <summary>刷新页顶入口行的品种胶囊文案与周期档位选中态（品种/周期切换、进入页面时调用）</summary>
-    private void RefreshKlineToolbarLabels()
+    /// <summary>刷新页顶入口行的品种胶囊文案（品种切换、进入页面时调用）</summary>
+    private void RefreshKlineSymbolLabel()
     {
         if (State is null)
         {
@@ -1130,61 +1087,10 @@ public sealed partial class SimulationPage : Page
         KlineSymbolEntryLabel.Text = State.ServerSymbolNames.TryGetValue(symbol, out var name) && name.Length > 0
             ? $"{variety} | {name}"
             : variety;
-        RefreshKlinePeriodSelection();
-    }
-
-    /// <summary>周期档位胶囊组：按当前周期刷选中态（选中=主题色淡底，未选中=透明底灰字）</summary>
-    private void RefreshKlinePeriodSelection()
-    {
-        if (State is null)
-        {
-            return;
-        }
-        foreach (var chip in _klinePeriodButtons)
-        {
-            var selected = chip.Tag is string code && code == State.KlineDuration;
-            SetupKlinePeriodChip(chip, selected);
-        }
-    }
-
-    /// <summary>周期档位胶囊点击 → 切换周期（数据链路与原菜单一致）</summary>
-    private void OnKlinePeriodChipClick(object sender, RoutedEventArgs e)
-    {
-        if (State is null || (sender as FrameworkElement)?.Tag is not string code)
-        {
-            return;
-        }
-        State.SetKlineRequest(duration: code);
-    }
-
-    /// <summary>
-    /// 周期档位胶囊配色：选中=主题色淡底+主题色字（对齐品种胶囊），
-    /// 未选中=透明底+灰字。Tag 是档位码，这里不动它。主题切换由 ApplyPalette 重刷。
-    /// </summary>
-    private void SetupKlinePeriodChip(Button button, bool selected)
-    {
-        var p = Palette.Primary;
-        button.Background = selected
-            ? new SolidColorBrush(Windows.UI.Color.FromArgb(20, p.R, p.G, p.B))
-            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        button.BorderThickness = new Thickness(0);
-        button.CornerRadius = new CornerRadius(6);
-        button.Padding = new Thickness(8, 3, 8, 3);
-        button.MinHeight = 24;
-        button.Foreground = selected ? new SolidColorBrush(p) : Brush(Palette.Dim);
     }
 
     /// <summary>页顶入口行品种胶囊 → 行情品种选择弹层（与 K 线图共用弹层）</summary>
     private void OnKlineSymbolChipClick(object sender, RoutedEventArgs e) => ShowKlineSymbolDialog();
-
-    /// <summary>主题切换时重刷周期档位选中态（品种按钮已移到页顶入口行，由 ApplyPalette 统一上色）</summary>
-    private void ApplyKlineToolbarPalette()
-    {
-        if (State is not null)
-        {
-            RefreshKlinePeriodSelection();
-        }
-    }
 
     // -------- 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）--------
 
@@ -1393,9 +1299,6 @@ public sealed partial class SimulationPage : Page
             button.BorderThickness = new Thickness(1);
             button.Foreground = Brush(Palette.Ink);
         }
-
-        // 行情工具条胶囊：主题色淡底随主题重刷
-        ApplyKlineToolbarPalette();
 
         // 入口弹窗卡片：外观随主题
         DialogCard.Background = Brush(Palette.Card);

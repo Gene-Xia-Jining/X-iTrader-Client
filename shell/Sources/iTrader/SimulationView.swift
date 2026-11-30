@@ -47,7 +47,7 @@ enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-/// 页顶入口工具条三区顺序仓库：照 KlineToolbarOrderStore（一份全局序 + 两个分界）。
+/// 页顶入口工具条三区顺序仓库：照顶栏 TopBarOrderStore（一份全局序 + 两个分界）。
 @MainActor
 final class SimEntryOrderStore: ObservableObject {
     @Published private(set) var order: [SimEntryItem]
@@ -242,9 +242,6 @@ struct SimulationView: View {
     @State private var detailDateRange = "all"
     @State private var detailNewestFirst = true
 
-    // 行情工具条：三区可拖隐形条（项与布局模型见 ChartView.swift），OHLC 悬停数据由 K 线图上报
-    @ObservedObject private var klineToolbarOrder = KlineToolbarOrderStore.shared
-    @State private var klineHoveredBar: KlineBar?
     @State private var showKlineSymbolPicker = false
     /// 品种按钮在页面坐标系里的 frame（由 preference 上报），供弹层锚定到按钮附近
     @State private var klinePickerAnchor: CGRect = .zero
@@ -254,12 +251,10 @@ struct SimulationView: View {
     var body: some View {
         VStack(spacing: 12) {
             entryRow
-            klineToolbar
             HStack(alignment: .top, spacing: 12) {
                 MarketChartView(
                     appState: appState,
-                    jumpRequest: chartJumpRequest,
-                    onHoveredBarChange: { klineHoveredBar = $0 }
+                    jumpRequest: chartJumpRequest
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 TradeDetailTable(
@@ -410,41 +405,6 @@ struct SimulationView: View {
         }
     }
 
-    // ---- 行情工具条：隐形两区（左 周期 / 中 OHLC），项可拖动重排 ----
-    // 高度对齐上方入口工具条（32，同顶栏胶囊）；项的摆放持久化在 KlineToolbarOrderStore，
-    // 拖动机制复用顶栏 PillStrip（不启用空白拖窗 / 双击缩放）。
-
-    private var klineToolbar: some View {
-        PillStrip(
-            lead: klineToolbarOrder.zoneItems(.lead),
-            center: klineToolbarOrder.zoneItems(.center),
-            trailing: klineToolbarOrder.zoneItems(.trailing),
-            content: { item in
-                klineToolbarItem(item)
-                    // 统一项高：区内顶对齐时文本与胶囊的垂直中心仍一致
-                    .frame(minHeight: 24, alignment: .center)
-            },
-            onMove: { item, zone, index in
-                klineToolbarOrder.move(item, to: zone, visibleIndex: index,
-                                       visibleZone: klineToolbarOrder.zoneItems(zone))
-            }
-        )
-            .frame(height: 32)
-    }
-
-    @ViewBuilder
-    private func klineToolbarItem(_ item: KlineToolbarItem) -> some View {
-        switch item {
-        case .period:
-            klinePeriodPicker
-        case .infoText:
-            klineInfoText
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .lineLimit(1)
-                .foregroundColor(AppTheme.dim(scheme))
-        }
-    }
-
     /// 品种短文案：代码 | 中文名（与设计稿「SA | 纯碱」一致）
     private var klineShortSymbolLabel: String {
         let symbol = appState.klineSymbol
@@ -455,80 +415,6 @@ struct SimulationView: View {
     }
 
     private var klineVarietyCode: String { ChartTool.variety(appState.klineSymbol) }
-
-    /// 周期胶囊组：档位平铺直接点选（不用下拉），当前档主题色淡底高亮
-    private var klinePeriodPicker: some View {
-        HStack(spacing: 4) {
-            ForEach(KlineDuration.allCases) { d in
-                periodChip(d)
-            }
-        }
-    }
-
-    private func periodChip(_ d: KlineDuration) -> some View {
-        let selected = klineCurrentDuration == d
-        return Button {
-            appState.setKlineRequest(duration: d.rawValue)
-        } label: {
-            Text(d.rawValue.uppercased())
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(selected ? AppTheme.primary(scheme) : AppTheme.dim(scheme))
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(selected ? AppTheme.primary(scheme).opacity(0.08) : Color.clear)
-                .cornerRadius(6)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointerCursor()
-        .help("切换 K 线周期")
-    }
-
-    private var klineCurrentDuration: KlineDuration {
-        KlineDuration(rawValue: appState.klineDuration) ?? .m15
-    }
-
-    /// 悬停根（或最新根）的时间与 OHLC + 持仓段（悬停数据由 K 线图经 onHoveredBarChange 上报）
-    private var klineInfoText: Text {
-        let bar = klineHoveredBar ?? appState.klineBars.last
-        var parts: [String] = []
-        if let bar {
-            parts.append(klineTimeText(bar.datetime))
-            if let o = bar.open { parts.append("O \(ChartTool.formatPrice(o))") }
-            if let h = bar.high { parts.append("H \(ChartTool.formatPrice(h))") }
-            if let l = bar.low { parts.append("L \(ChartTool.formatPrice(l))") }
-            if let c = bar.close { parts.append("C \(ChartTool.formatPrice(c))") }
-            if let v = bar.volume { parts.append("量 \(ChartTool.formatVolume(v))") }
-        }
-        var text = Text(parts.joined(separator: "  "))
-        if let pos = klineMatchedPosition {
-            text = text + Text("    持 \(pos.volume) \(pos.direction == "多" ? "多" : "空")")
-            if let profit = pos.floatProfit {
-                text = text + Text("  浮 \(ChartTool.formatProfit(profit))")
-                    .foregroundColor(profit >= 0 ? ChartPalette.up : ChartPalette.down)
-            }
-        }
-        return text
-    }
-
-    /// 当前品种的持仓（工具条「持 N 多 / 浮 ±x」）
-    private var klineMatchedPosition: PositionRecord? {
-        appState.cachedRecords["sim"]?.first?.positions.first {
-            ChartTool.variety($0.symbol) == klineVarietyCode && $0.volume > 0
-        }
-    }
-
-    private func klineTimeText(_ ms: Int64) -> String {
-        Self.klineTimeFormatter.dateFormat = klineCurrentDuration == .day ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm"
-        return Self.klineTimeFormatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
-    }
-
-    private static let klineTimeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
-        return f
-    }()
 
     /// 行情可选品种：服务器品种在前；当前订阅品种不在列表则置于首位
     private var klineChartSymbols: [String] {
