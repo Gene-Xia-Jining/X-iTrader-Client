@@ -63,12 +63,15 @@
                     <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12" FontWeight="SemiBold"
                                VerticalAlignment="Center" />
                 </Button>
-                <!-- 显示交易开关：控制 K 线成交标记 -->
-                <ToggleSwitch x:Name="ShowTradeToggle" Tag="showTrade"
-                              OnContent="显示交易" OffContent="显示交易"
-                              MinWidth="0" MinHeight="0" FontSize="12"
-                              VerticalAlignment="Center"
-                              Toggled="OnShowTradeToggled" />
+                <!-- 显示交易开关：描边胶囊（同快速开始），内部保留开关 -->
+                <Border x:Name="ShowTradeCapsule" CornerRadius="18" MinHeight="36" Padding="20,0"
+                        BorderThickness="1" VerticalAlignment="Center">
+                    <ToggleSwitch x:Name="ShowTradeToggle" Tag="showTrade"
+                                  OnContent="显示交易" OffContent="显示交易"
+                                  MinWidth="0" MinHeight="0" FontSize="12"
+                                  VerticalAlignment="Center"
+                                  Toggled="OnShowTradeToggled" />
+                </Border>
                 <Button x:Name="AccountEntryButton" Tag="account" Content="账户信息" Click="OnAccountDialogClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0" />
                 <Button x:Name="TradesEntryButton" Tag="trades" Content="历史成交" Click="OnTradesDialogClick"

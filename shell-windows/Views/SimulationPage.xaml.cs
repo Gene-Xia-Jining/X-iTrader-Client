@@ -1299,6 +1299,9 @@ public sealed partial class SimulationPage : Page
             button.BorderThickness = new Thickness(1);
             button.Foreground = Brush(Palette.Ink);
         }
+        // 显示交易：同款描边胶囊（内部保留开关）
+        ShowTradeCapsule.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        ShowTradeCapsule.BorderBrush = Brush(Palette.Hairline);
 
         // 入口弹窗卡片：外观随主题
         DialogCard.Background = Brush(Palette.Card);

@@ -267,7 +267,6 @@ struct ChartJumpRequest: Equatable {
 
 struct MarketChartView: View {
     @ObservedObject var appState: AppState
-    @Environment(\.colorScheme) private var scheme
 
     /// 明细表单击跳转请求（见 ChartJumpRequest）
     var jumpRequest: ChartJumpRequest? = nil
@@ -343,10 +342,10 @@ struct MarketChartView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 // 周期贴左上、缩放贴右上（覆盖在图上，不占绘图区高度）
+                // 周期左缘贴图表左缘 = 页面左缘（与页顶入口行首颗胶囊对齐）
                 klinePeriodPicker
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.leading, axisWidth + leftInset)
-                    .padding(.top, 8)
+                    .padding(.top, 2)
                 zoomControls
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .padding(.trailing, axisWidth + 10)
@@ -360,9 +359,9 @@ struct MarketChartView: View {
 
     // ---- 周期胶囊组（图内左上角）----
 
-    /// 周期胶囊组：档位平铺直接点选（不用下拉），当前档主题色淡底高亮
+    /// 周期药丸组：档位平铺直接点选（不用下拉），样式同顶栏「模拟交易」导航药丸
     private var klinePeriodPicker: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(KlineDuration.allCases) { d in
                 periodChip(d)
             }
@@ -370,22 +369,37 @@ struct MarketChartView: View {
     }
 
     private func periodChip(_ d: KlineDuration) -> some View {
-        let selected = currentDuration == d
-        return Button {
+        PeriodPill(title: d.rawValue.uppercased(), isSelected: currentDuration == d) {
             appState.setKlineRequest(duration: d.rawValue)
-        } label: {
-            Text(d.rawValue.uppercased())
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(selected ? AppTheme.primary(scheme) : AppTheme.dim(scheme))
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(selected ? AppTheme.primary(scheme).opacity(0.08) : Color.clear)
-                .cornerRadius(6)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .pointerCursor()
-        .help("切换 K 线周期")
+    }
+
+    /// 周期药丸：照顶栏 NavPill（高 32、12 号字、选中/悬停淡底、胶囊），仅字号略小以配图区
+    private struct PeriodPill: View {
+        let title: String
+        let isSelected: Bool
+        let action: () -> Void
+
+        @Environment(\.colorScheme) private var scheme
+        @State private var hovering = false
+
+        var body: some View {
+            Button(action: action) {
+                Text(title)
+                    .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
+                    .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 13)
+                    .frame(height: 32)
+                    .background(isSelected || hovering ? HUDTheme.foreground(scheme == .dark).opacity(0.06) : Color.clear)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .pointerCursor()
+            .help("切换 K 线周期")
+        }
     }
 
     /// 错误 / 空态文案：优先订阅错误（如未配置模拟账户），其次加载中

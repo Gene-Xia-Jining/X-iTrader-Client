@@ -97,20 +97,21 @@ internal sealed class KlineChart : Grid
         TradeMarksVisibilityChanged += onMarksChanged;
         Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
 
-        // 周期胶囊组（档位平铺直接点选），覆盖在 K 线图左上角
-        var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        // 周期药丸组（样式同顶栏导航药丸），覆盖在 K 线图左上角；左缘贴图表左缘 = 页面左缘（与入口行首颗对齐）
+        var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         periodGroup.HorizontalAlignment = HorizontalAlignment.Left;
         periodGroup.VerticalAlignment = VerticalAlignment.Top;
-        periodGroup.Margin = new Thickness(AxisWidth + LeftInset, 8, 0, 0);
+        periodGroup.Margin = new Thickness(0, 2, 0, 0);
         foreach (var duration in KlineDuration.All)
         {
-            var chip = new Button { Tag = duration.Code, MinHeight = 24 };
+            var chip = new Button { Tag = duration.Code, MinHeight = 32 };
             chip.Click += OnKlinePeriodChipClick;
+            chip.PointerEntered += (_, _) => SetupKlinePeriodChip(chip, chip.Tag is string c && c == _state.KlineDuration, true);
+            chip.PointerExited += (_, _) => SetupKlinePeriodChip(chip, chip.Tag is string c && c == _state.KlineDuration, false);
             chip.Content = new TextBlock
             {
                 Text = duration.Code.ToUpperInvariant(),
                 FontSize = 12,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             periodGroup.Children.Add(chip);
@@ -866,17 +867,30 @@ internal sealed class KlineChart : Grid
         _state.SetKlineRequest(duration: code);
     }
 
-    /// <summary>刷新周期档位选中态（主题由控件固定配色，选中=主题色淡底）</summary>
+    /// <summary>刷新周期档位选中态（样式同顶栏导航药丸：高 32 胶囊、选中/悬停淡底）</summary>
     private void RefreshKlinePeriodSelection()
     {
         foreach (var chip in _klinePeriodButtons)
         {
-            var selected = chip.Tag is string code && code == _state.KlineDuration;
-            chip.Background = new SolidColorBrush(selected ? FromHex("#14DEE2E8") : Windows.UI.Colors.Transparent);
-            chip.BorderThickness = new Thickness(0);
-            chip.CornerRadius = new CornerRadius(6);
-            chip.Padding = new Thickness(8, 3, 8, 3);
-            chip.Foreground = new SolidColorBrush(selected ? InfoColor : DimColor);
+            SetupKlinePeriodChip(chip, chip.Tag is string code && code == _state.KlineDuration, false);
+        }
+    }
+
+    /// <summary>周期药丸配色：选中/悬停淡底、半粗字重，未选中透明底；Tag 是档位码，不动它</summary>
+    private void SetupKlinePeriodChip(Button chip, bool selected, bool hovering)
+    {
+        chip.Background = new SolidColorBrush(selected || hovering
+            ? FromHex("#10DEE2E8")
+            : Windows.UI.Colors.Transparent);
+        chip.BorderThickness = new Thickness(0);
+        chip.CornerRadius = new CornerRadius(16);
+        chip.Padding = new Thickness(13, 0, 13, 0);
+        chip.Foreground = new SolidColorBrush(DimColor);
+        if (chip.Content is TextBlock label)
+        {
+            label.FontWeight = selected
+                ? Microsoft.UI.Text.FontWeights.SemiBold
+                : Microsoft.UI.Text.FontWeights.Normal;
         }
     }
 

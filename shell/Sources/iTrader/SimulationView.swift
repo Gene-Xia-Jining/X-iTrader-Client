@@ -355,19 +355,9 @@ struct SimulationView: View {
     @ViewBuilder
     private func simEntryItemView(_ item: SimEntryItem) -> some View {
         if item == .showTrade {
-            // 文字与入口胶囊同款字号，只把 switch 滑块缩小（整体 scale 会把文字一起缩小）
-            HStack(spacing: 8) {
-                Text("显示交易")
-                    .font(AppTheme.dimFont.weight(.semibold))
-                    .foregroundColor(AppTheme.primary(scheme))
-                Toggle("", isOn: $showTradeMarks)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .scaleEffect(0.75)
-                    .frame(width: 32, height: 18)
-            }
-            .frame(minHeight: 32)
-            .help("控制 K 线上的成交连线、三角形与本单开仓价线")
+            // 描边胶囊（同「快速开始」入口样式），内部保留缩小开关；整体 hover 淡底
+            ShowTradeCapsule(scheme: scheme, isOn: $showTradeMarks)
+                .help("控制 K 线上的成交连线、三角形与本单开仓价线")
         } else if item == .symbol {
             // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名）
             Button { showKlineSymbolPicker = true } label: {
@@ -770,6 +760,34 @@ struct SimulationView: View {
                 Capsule().stroke(hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
             )
             .cornerRadius(height / 2)
+            .onHover { hovering = $0 }
+        }
+    }
+
+    /// 「显示交易」入口：外观同快速开始等描边胶囊，内部保留缩小开关
+    private struct ShowTradeCapsule: View {
+        let scheme: ColorScheme
+        @Binding var isOn: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            HStack(spacing: 8) {
+                Text("显示交易")
+                    .font(AppTheme.dimFont.weight(.semibold))
+                    .foregroundColor(AppTheme.primary(scheme))
+                Toggle("", isOn: $isOn)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .scaleEffect(0.75)
+                    .frame(width: 32, height: 18)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
+            .background(hovering ? AppTheme.sidebarHover(scheme) : Color.clear)
+            .overlay(
+                Capsule().stroke(hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
+            )
+            .cornerRadius(16)
             .onHover { hovering = $0 }
         }
     }
