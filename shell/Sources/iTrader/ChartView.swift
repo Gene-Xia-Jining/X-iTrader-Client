@@ -1354,6 +1354,13 @@ struct KlineSymbolPickerOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
+            // anchor 是 .global 坐标，换算到弹层（overlay）本地坐标
+            let local = CGRect(
+                x: anchor.minX - proxy.frame(in: .global).minX,
+                y: anchor.minY - proxy.frame(in: .global).minY,
+                width: anchor.width,
+                height: anchor.height
+            )
             ZStack(alignment: .topLeading) {
                 Button { onClose() } label: {
                     Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
@@ -1363,19 +1370,20 @@ struct KlineSymbolPickerOverlay: View {
 
                 card
                     .frame(width: cardWidth, height: cardHeight)
-                    .position(x: cardX(in: proxy.size), y: cardY(in: proxy.size))
+                    .position(x: cardX(anchor: local, in: proxy.size),
+                              y: cardY(anchor: local, in: proxy.size))
             }
         }
     }
 
     /// 贴按钮左缘；靠右放不下时向左收，始终留出边距。返回中心 x 供 .position 使用。
-    private func cardX(in size: CGSize) -> CGFloat {
+    private func cardX(anchor: CGRect, in size: CGSize) -> CGFloat {
         let left = min(max(anchor.minX, margin), max(margin, size.width - cardWidth - margin))
         return left + cardWidth / 2
     }
 
-    /// 贴按钮下方；下方放不下时翻到按钮上方，始终留出边距
-    private func cardY(in size: CGSize) -> CGFloat {
+    /// 贴按钮下方一点；下方放不下时翻到按钮上方，始终留出边距
+    private func cardY(anchor: CGRect, in size: CGSize) -> CGFloat {
         let below = anchor.maxY + 8
         if below + cardHeight + margin <= size.height {
             return below + cardHeight / 2
@@ -1400,11 +1408,12 @@ struct KlineSymbolPickerOverlay: View {
                             .font(.system(size: 12).weight(isOn ? .semibold : .regular))
                             .padding(.horizontal, 14)
                             .frame(minHeight: 30)
-                            .foregroundColor(isOn ? .white : AppTheme.ink(scheme))
-                            .background(isOn ? AppTheme.primary(scheme) : Color.clear)
+                            // 选中态与 hover 同款：淡底 + 描边 + 常规字色，不用实心主色
+                            .foregroundColor(AppTheme.ink(scheme))
+                            .background(isOn ? AppTheme.sidebarHover(scheme) : Color.clear)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 15)
-                                    .stroke(isOn ? AppTheme.primary(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
+                                    .stroke(isOn ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
                             )
                             .cornerRadius(15)
                     }
@@ -1422,8 +1431,9 @@ struct KlineSymbolPickerOverlay: View {
                     ForEach(filtered, id: \.self) { symbol in
                         SymbolCapsule(
                             label: labelFor(symbol),
+                            // selected 可能是主连/实际合约，与裸码列表按品种码归一后比较
                             isOn: Binding(
-                                get: { selected == symbol },
+                                get: { ChartTool.variety(selected) == ChartTool.variety(symbol) },
                                 set: { _ in onSelect(symbol); onClose() }
                             )
                         )

@@ -619,10 +619,11 @@ public sealed partial class SimulationPage : Page
             {
                 chip.Content = text;
             }
-            chip.Background = new SolidColorBrush(isOn ? Palette.Primary : Microsoft.UI.Colors.Transparent);
-            chip.BorderBrush = new SolidColorBrush(isOn ? Palette.Primary : Palette.Hairline);
+            // 选中态与 hover 同款：淡底 + 描边 + 常规字色
+            chip.Background = Brush(isOn ? Palette.SidebarHover : Microsoft.UI.Colors.Transparent);
+            chip.BorderBrush = Brush(isOn ? Palette.Dim : Palette.Hairline);
             chip.BorderThickness = new Thickness(1);
-            chip.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink);
+            chip.Foreground = Brush(Palette.Ink);
             chip.FontWeight = isOn ? FontWeights.SemiBold : FontWeights.Normal;
         }
     }
@@ -746,10 +747,11 @@ public sealed partial class SimulationPage : Page
             {
                 chip.Content = text;
             }
-            chip.Background = new SolidColorBrush(isOn ? Palette.Primary : Microsoft.UI.Colors.Transparent);
-            chip.BorderBrush = new SolidColorBrush(isOn ? Palette.Primary : Palette.Hairline);
+            // 选中态与 hover 同款：淡底 + 描边 + 常规字色
+            chip.Background = Brush(isOn ? Palette.SidebarHover : Microsoft.UI.Colors.Transparent);
+            chip.BorderBrush = Brush(isOn ? Palette.Dim : Palette.Hairline);
             chip.BorderThickness = new Thickness(1);
-            chip.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink);
+            chip.Foreground = Brush(Palette.Ink);
             chip.FontWeight = isOn ? FontWeights.SemiBold : FontWeights.Normal;
         }
 
@@ -757,7 +759,8 @@ public sealed partial class SimulationPage : Page
         var panel = new WrapPanel { Spacing = 10 };
         foreach (var symbol in symbols.Where(s => _klineSymbolFilter.Matches(s)))
         {
-            var isOn = State is not null && State.KlineSymbol == symbol;
+            // 订阅品种可能是主连/实际合约，与裸码列表按品种码归一后比较
+            var isOn = State is not null && ChartTool.Variety(State.KlineSymbol) == ChartTool.Variety(symbol);
             var capsule = new Button
             {
                 Content = State?.DisplaySymbol(symbol) ?? symbol,
@@ -765,10 +768,21 @@ public sealed partial class SimulationPage : Page
                 MinHeight = 30,
                 Padding = new Thickness(14, 0, 14, 0),
                 CornerRadius = new CornerRadius(15),
-                Background = new SolidColorBrush(isOn ? Palette.Primary : Microsoft.UI.Colors.Transparent),
+                // 选中态与 hover 态同款：淡底 + 描边 + 常规字色
+                Background = Brush(isOn ? Palette.SidebarHover : Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(isOn ? Palette.Primary : Palette.Hairline),
-                Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink),
+                BorderBrush = Brush(isOn ? Palette.Dim : Palette.Hairline),
+                Foreground = Brush(Palette.Ink),
+            };
+            capsule.PointerEntered += (_, _) =>
+            {
+                capsule.Background = Brush(Palette.SidebarHover);
+                capsule.BorderBrush = Brush(Palette.Dim);
+            };
+            capsule.PointerExited += (_, _) =>
+            {
+                capsule.Background = Brush(isOn ? Palette.SidebarHover : Microsoft.UI.Colors.Transparent);
+                capsule.BorderBrush = Brush(isOn ? Palette.Dim : Palette.Hairline);
             };
             var captured = symbol;
             capsule.Click += (_, _) =>

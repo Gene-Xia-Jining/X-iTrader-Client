@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 行情品种按钮在页面坐标系里的位置，供品种弹层锚定到按钮附近。
+/// 行情品种按钮的屏幕坐标（.global），供品种弹层锚定到按钮下方。
+/// 用 global 而非命名坐标系：弹层 overlay 不在页面命名坐标系内，读命名坐标会恒为 .zero。
 private struct KlinePickerAnchorKey: PreferenceKey {
     static var defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
@@ -275,7 +276,6 @@ struct SimulationView: View {
         }
         // 底部只留 4：K 线日期标签贴底缘（顶部/左右保持页面统一 16）
         .padding(.init(top: 16, leading: 16, bottom: 4, trailing: 16))
-        .coordinateSpace(name: "klinePickerSpace")
         .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
         .onAppear {
             fillFromAccount()
@@ -382,12 +382,12 @@ struct SimulationView: View {
             .buttonStyle(.plain)
             .pointerCursor()
             .help("选择行情品种")
-            // 上报按钮 frame，弹层锚定到它下方
+            // 上报按钮屏幕坐标（global），弹层用同一坐标系锚定到它下方
             .background(
                 GeometryReader { geo in
                     Color.clear.preference(
                         key: KlinePickerAnchorKey.self,
-                        value: geo.frame(in: .named("klinePickerSpace"))
+                        value: geo.frame(in: .global)
                     )
                 }
             )
@@ -1496,11 +1496,12 @@ struct SimulationView: View {
                     .font(AppTheme.dimFont.weight(isOn ? .semibold : .regular))
                     .padding(.horizontal, 14)
                     .frame(minHeight: 30)
-                    .foregroundColor(isOn ? .white : AppTheme.ink(scheme))
-                    .background(isOn ? AppTheme.primary(scheme) : Color.clear)
+                    // 选中态与 hover 同款：淡底 + 描边 + 常规字色
+                    .foregroundColor(AppTheme.ink(scheme))
+                    .background(isOn ? AppTheme.sidebarHover(scheme) : Color.clear)
                     .overlay(
                         RoundedRectangle(cornerRadius: 15)
-                            .stroke(isOn ? AppTheme.primary(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
+                            .stroke(isOn ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
                     )
                     .cornerRadius(15)
             }
@@ -2099,18 +2100,15 @@ struct SymbolCapsule: View {
         .pointerCursor()
     }
 
-    private var fgColor: Color {
-        isOn ? .white : AppTheme.ink(scheme)
-    }
+    // 选中态与 hover 态同款：淡底 + 描边 + 常规字色，不用实心主色高亮
+    private var fgColor: Color { AppTheme.ink(scheme) }
 
     private var bgColor: Color {
-        if isOn { return hovering ? AppTheme.primaryHover(scheme) : AppTheme.primary(scheme) }
-        return hovering ? AppTheme.sidebarHover(scheme) : .clear
+        (isOn || hovering) ? AppTheme.sidebarHover(scheme) : .clear
     }
 
     private var borderColor: Color {
-        if isOn { return AppTheme.primary(scheme) }
-        return hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme)
+        (isOn || hovering) ? AppTheme.dim(scheme) : AppTheme.hairline(scheme)
     }
 }
 
