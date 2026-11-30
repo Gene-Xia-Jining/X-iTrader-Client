@@ -28,6 +28,17 @@ internal sealed class TradeDetailTable : Grid
 
     private readonly Grid _header = new();
     private readonly StackPanel _body = new();
+    private StackPanel? _summaryHost;
+    private readonly TextBlock _summaryText = new()
+    {
+        FontSize = 12,
+        Foreground = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E")),
+    };
+    private readonly TextBlock _summaryProfit = new()
+    {
+        FontSize = 12,
+        FontWeight = FontWeights.SemiBold,
+    };
 
     /// <summary>行单击：传该行成交的毫秒时间（解析失败不触发），页面接住后让 K 线图跳转</summary>
     public event Action<long>? RowClicked;
@@ -69,10 +80,11 @@ internal sealed class TradeDetailTable : Grid
         Background = new SolidColorBrush(StyleHelper.FromHex("#FF2A2E39"));
 
         // 标题「逐笔交易明细（N 笔）」已上移到页面级行情工具条（见 SimulationPage）
-        // 三行：表头 / 过滤条 / 数据区
+        // 四行：表头 / 过滤条 / 数据区 / 底部统计
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         BuildHeader();
         BuildFilterBar();
@@ -89,6 +101,26 @@ internal sealed class TradeDetailTable : Grid
         };
         Grid.SetRow(scroll, 2);
         Children.Add(scroll);
+
+        var summaryPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Padding = new Thickness(12, 8, 12, 8),
+        };
+        summaryPanel.Children.Add(_summaryText);
+        summaryPanel.Children.Add(_summaryProfit);
+        // 顶部分隔线（对齐历史成交统计栏）
+        _summaryHost = new StackPanel();
+        _summaryHost.Children.Add(new Rectangle
+        {
+            Height = 1,
+            Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(15, 255, 255, 255)),
+            Margin = new Thickness(12, 0, 12, 0),
+        });
+        _summaryHost.Children.Add(summaryPanel);
+        Grid.SetRow(_summaryHost, 3);
+        Children.Add(_summaryHost);
     }
 
     private readonly StackPanel _filterBar = new()
@@ -292,7 +324,38 @@ internal sealed class TradeDetailTable : Grid
 
             _body.Children.Add(grid);
         }
+
+        UpdateSummary(rows);
     }
+
+    /// <summary>底部统计：与历史成交弹窗同口径，基于当前过滤后的行</summary>
+    private void UpdateSummary(IReadOnlyList<TradeDetailRow> rows)
+    {
+        var totalVol = rows.Sum(r => r.Trade.Volume);
+        var openVol = rows.Where(r => r.Trade.OffsetText == "开仓").Sum(r => r.Trade.Volume);
+        var closeVol = rows.Where(r => r.Trade.OffsetText != "开仓").Sum(r => r.Trade.Volume);
+        var closeProfits = rows.Where(r => r.Trade.RealizedProfit is not null)
+            .Select(r => r.Trade.RealizedProfit!.Value).ToList();
+        var totalRealized = closeProfits.Sum();
+
+        if (_summaryHost is { } host) host.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _summaryText.Text = rows.Count > 0
+            ? $"共 {rows.Count} 笔成交 · 累计 {totalVol} 手（开仓 {openVol} 手 / 平仓 {closeVol} 手）"
+            : "";
+        if (closeProfits.Count > 0 && rows.Count > 0)
+        {
+            _summaryProfit.Text = $" · 平仓盈亏合计: {FormatSigned(totalRealized)}";
+            _summaryProfit.Foreground = new SolidColorBrush(totalRealized >= 0
+                ? StyleHelper.FromHex("#FFE0524D") : StyleHelper.FromHex("#FF4EB87A"));
+        }
+        else
+        {
+            _summaryProfit.Text = "";
+        }
+    }
+
+    /// <summary>盈亏带符号格式（两位小数，与历史成交统计栏同口径）</summary>
+    private static string FormatSigned(double value) => $"{value:+0.00;-0.00}";
 
     /// <summary>行点击：300ms 内同一行第二次点击判为双击，否则延迟派发单击跳图</summary>
     private void SelectRow(TradeRecord trade)

@@ -63,6 +63,11 @@ enum ChartTool {
         String(format: "%+.0f", v)
     }
 
+    /// 盈亏带符号格式（两位小数，统计栏口径）：+300.00 / -340.00
+    static func formatSigned(_ v: Double) -> String {
+        String(format: "%+.2f", v)
+    }
+
     /// 后端 trade_time（"yyyy-MM-dd HH:mm:ss[.SSS]"，北京时间）→ 毫秒时间戳。
     /// 天勤成交时间带毫秒段（见后端 _time_text），精确解析失败再退无毫秒格式
     private static let tradeTimeFormatters: [DateFormatter] = {
@@ -1178,12 +1183,42 @@ struct TradeDetailTable: View {
                     }
                 }
             }
+            summaryBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ChartPalette.background)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .sheet(item: $detailTrade) { trade in
             tradeDetailSheet(trade)
+        }
+    }
+
+    /// 底部统计：与历史成交弹窗同口径，基于当前过滤后的行；无数据时不显示
+    @ViewBuilder
+    private var summaryBar: some View {
+        let displayTrades = rows.map { $0.trade }
+        if !displayTrades.isEmpty {
+            let totalVol = displayTrades.reduce(0) { $0 + $1.volume }
+            let openVol = displayTrades.filter { $0.offsetText == "开仓" }.reduce(0) { $0 + $1.volume }
+            let closeVol = displayTrades.filter { $0.offsetText != "开仓" }.reduce(0) { $0 + $1.volume }
+            let closeProfits = displayTrades.compactMap { $0.realizedProfit }
+            let totalRealized = closeProfits.reduce(0, +)
+            VStack(spacing: 0) {
+                Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
+                HStack(spacing: 2) {
+                    Text("共 \(displayTrades.count) 笔成交 · 累计 \(totalVol) 手（开仓 \(openVol) 手 / 平仓 \(closeVol) 手）")
+                        .font(.system(size: 12))
+                        .foregroundColor(ChartPalette.dimText)
+                    if !closeProfits.isEmpty {
+                        Text(" · 平仓盈亏合计: \(ChartTool.formatSigned(totalRealized))")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(totalRealized >= 0 ? ChartPalette.up : ChartPalette.down)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
         }
     }
 
