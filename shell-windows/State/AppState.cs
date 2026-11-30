@@ -660,6 +660,9 @@ public sealed class AppState : INotifyPropertyChanged
                     }
                 });
                 await RefreshAllAsync(ct);
+                // 冷启动预热品种/策略：缓存命中时后端直接返回，UI 无需等切页或点刷新。
+                FetchSymbols();
+                FetchStrategies();
                 // 连接成功即启动定时更新检查（首次立即静默探测，之后每小时一次）
                 Post(StartPeriodicUpdateCheck);
                 return;
@@ -1103,7 +1106,8 @@ public sealed class AppState : INotifyPropertyChanged
         _ = Task.Run(() => RunActionAsync("config.save", parameters));
     }
 
-    internal void FetchSymbols()
+    /// <summary>force=true 时绕过本地每日缓存，立即向服务器拉取（顶栏「刷新」用）。</summary>
+    internal void FetchSymbols(bool force = false)
     {
         if (SymbolsFetching)
         {
@@ -1115,7 +1119,9 @@ public sealed class AppState : INotifyPropertyChanged
             try
             {
                 Post(() => LastActionError = "");
-                var resp = await CallAsync("symbols.fetch");
+                var parameters = new JsonObject();
+                if (force) parameters["force"] = true;
+                var resp = await CallAsync("symbols.fetch", parameters);
                 var symbols = new List<string>();
                 var names = new Dictionary<string, string>();
                 if (resp["symbols"] is JsonArray list)

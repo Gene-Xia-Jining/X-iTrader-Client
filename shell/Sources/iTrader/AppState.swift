@@ -454,6 +454,10 @@ final class AppState: ObservableObject {
                     updateInstalling = false
                 }
                 await refreshAll()
+                // 冷启动预热品种/策略：缓存命中时后端直接返回，UI 无需等切页或点刷新。
+                // 恢复上次页面若正好是模拟/实盘，此时列表已就绪，不会只剩兜底品种。
+                fetchSymbols()
+                fetchStrategies()
                 startPeriodicUpdateCheck()
                 return
             } catch {
@@ -722,14 +726,15 @@ final class AppState: ObservableObject {
         Task { await runAction(method: "config.save", params: params) }
     }
 
-    func fetchSymbols() {
+    /// force=true 时绕过本地每日缓存，立即向服务器拉取（顶栏「刷新」用）
+    func fetchSymbols(force: Bool = false) {
         guard !symbolsFetching else { return }
         symbolsFetching = true
         Task {
             defer { symbolsFetching = false }
             do {
                 lastActionError = ""
-                let resp = try await call(method: "symbols.fetch")
+                let resp = try await call(method: "symbols.fetch", params: force ? ["force": true] : [:])
                 var symbols: [String] = []
                 var names: [String: String] = [:]
                 if let list = resp["symbols"] as? [[String: Any]] {

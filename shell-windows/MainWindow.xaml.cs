@@ -356,8 +356,8 @@ public sealed partial class MainWindow : Window
 
     private void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        // 与 mac 壳一致：刷新即重新拉取品种/策略，当前页保持不变
-        _state.FetchSymbols();
+        // 与 mac 壳一致：刷新即绕过本地缓存重新拉取品种/策略，当前页保持不变
+        _state.FetchSymbols(force: true);
         _state.FetchStrategies();
     }
 

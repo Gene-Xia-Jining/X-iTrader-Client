@@ -10,6 +10,7 @@ EventBus 事件经 _on_event 序列化后广播给所有已连接的 RPC 客户�
 """
 
 import asyncio
+import datetime
 import inspect
 import logging
 import os
@@ -23,6 +24,7 @@ from .. import __version__
 from ..application.bootstrap import Bootstrap
 from ..application.trading_engine import TradingEngine
 from ..domain.entities import Account, TradingConfiguration
+from ..domain.trading_hours import beijing_now
 from ..domain.events import (
     ConfigChangedEvent,
     EventBus,
@@ -65,6 +67,37 @@ from ..infrastructure.updater import (
     fetch_latest_release,
     is_newer,
 )
+
+
+# 品种列表本地缓存键（data/client.db 的 app_cache 表）
+_SYMBOLS_CACHE_KEY = "server.symbols"
+
+
+def _cache_date(updated_at: int) -> datetime.date:
+    """把缓存的 Unix 秒时间戳换算成北京时间日期。
+
+    与 beijing_now() 同口径：固定 UTC+8（Windows 无系统 tz 数据库）。
+    """
+    beijing = datetime.timezone(datetime.timedelta(hours=8))
+    return datetime.datetime.fromtimestamp(updated_at, tz=datetime.timezone.utc).astimezone(beijing).date()
+
+
+def _cached_symbols(cached, today: datetime.date) -> tuple[list, bool]:
+    """从缓存记录里取出可用品种列表，并判断是否当天刷新过。
+
+    返回 (symbols, fresh)。空列表或结构不对视为不可用，让调用方重新拉取——
+    否则「缓存了空列表」会让弹窗退回只剩兜底品种，正是本功能要修的问题。
+    """
+    if cached is None:
+        return [], False
+    payload, updated_at = cached
+    if not isinstance(payload, list) or not payload:
+        return [], False
+    try:
+        fresh = _cache_date(int(updated_at)) == today
+    except (TypeError, ValueError, OSError, OverflowError):
+        fresh = False
+    return payload, fresh
 
 
 class EngineStartBlockedError(RuntimeError):
@@ -877,12 +910,42 @@ class BackendService:
         return {"message": "连接成功"}
 
     async def fetch_symbols(self, params: dict) -> dict:
+        """服务器品种列表，带本地每日缓存。
+
+        当天已成功拉取过就直接回缓存（避免网络失败时只剩兜底品种）；跨天或
+        force 时重新拉取并落盘。刷新失败时保留旧缓存，让界面仍有完整列表可用。
+        """
+        config_service = self.bootstrap.config_service
+        today = beijing_now().date()
+        cached, fresh = _cached_symbols(config_service.load_cache(_SYMBOLS_CACHE_KEY), today)
+        force = bool(params.get("force"))
+
+        if fresh and not force:
+            return {
+                "symbols": cached,
+                "message": f"获取成功，共 {len(cached)} 个品种（本地缓存）",
+            }
+
         server_url = self.bootstrap.config.server_url
         if not server_url:
+            # 无服务器地址时仍可用旧缓存顶上，不把界面打回只剩兜底品种
+            if cached:
+                return {"symbols": cached, "message": f"使用本地缓存，共 {len(cached)} 个品种"}
             raise ValueError("未配置服务器地址")
-        symbols = await fetch_server_symbols(
-            server_url, token_service=self.bootstrap.token_service
-        )
+        try:
+            symbols = await fetch_server_symbols(
+                server_url, token_service=self.bootstrap.token_service
+            )
+        except Exception as e:
+            # 拉取失败：保留旧缓存并说明原因；完全没有缓存时才把错误抛给界面
+            if cached:
+                return {
+                    "symbols": cached,
+                    "message": f"刷新失败，使用本地缓存（{e}）",
+                }
+            raise
+        if symbols:
+            config_service.save_cache(_SYMBOLS_CACHE_KEY, symbols)
         return {"symbols": symbols, "message": f"获取成功，共 {len(symbols)} 个品种"}
 
     async def fetch_strategies(self, params: dict) -> dict:

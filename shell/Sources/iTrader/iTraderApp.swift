@@ -497,7 +497,7 @@ struct TopBar: View {
             autoTradePill
         case .refresh:
             BarPill(title: "刷新", systemImage: "arrow.clockwise") {
-                appState.fetchSymbols()
+                appState.fetchSymbols(force: true)
                 appState.fetchStrategies()
             }
             .disabled(appState.symbolsFetching || appState.strategiesFetching)

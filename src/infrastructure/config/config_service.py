@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Optional
@@ -129,6 +130,15 @@ class ConfigService:
                     total_profit REAL NOT NULL DEFAULT 0,
                     updated_at  INTEGER NOT NULL,
                     PRIMARY KEY (account_id, symbol)
+                )
+            """)
+            # 轻量缓存表：品种列表等低频数据的本地快照，按自然日刷新。
+            # payload 为 JSON 字符串，updated_at 为 Unix 秒（与 api_token_history 同范式）。
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS app_cache (
+                    key        TEXT PRIMARY KEY,
+                    payload    TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
                 )
             """)
             self._migrate_legacy_account(db)
@@ -304,3 +314,37 @@ class ConfigService:
             if account.id == account_id:
                 return account
         return None
+
+    # -------- 轻量缓存（品种列表等低频数据） --------
+
+    def load_cache(self, key: str) -> Optional[tuple[object, int]]:
+        """读取缓存，返回 (payload, updated_at)；不存在或损坏返回 None。
+
+        payload 反序列化失败按未命中处理，让调用方重新拉取一次，
+        避免坏数据永久占住缓存。
+        """
+        with self._conn() as db:
+            row = db.execute(
+                "SELECT payload, updated_at FROM app_cache WHERE key = ?", (key,)
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            return json.loads(row[0]), int(row[1])
+        except (ValueError, TypeError):
+            return None
+
+    def save_cache(self, key: str, payload: object, now: Optional[int] = None) -> None:
+        """写入/覆盖缓存，updated_at 缺省为当前时间（Unix 秒）。"""
+        stamp = int(time.time()) if now is None else int(now)
+        with self._conn() as db:
+            db.execute(
+                """
+                INSERT INTO app_cache (key, payload, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    payload = excluded.payload,
+                    updated_at = excluded.updated_at
+                """,
+                (key, json.dumps(payload, ensure_ascii=False), stamp),
+            )
+            db.commit()
