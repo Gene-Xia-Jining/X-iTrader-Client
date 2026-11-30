@@ -1338,6 +1338,8 @@ struct TradeDetailTable: View {
 struct KlineSymbolPickerOverlay: View {
     let symbols: [String]
     let selected: String
+    /// 品种按钮在页面坐标系里的 frame，弹层锚定到它下方
+    let anchor: CGRect
     /// 品种显示文案（代码｜中文名），由调用方接 AppState
     let labelFor: (String) -> String
     let onSelect: (String) -> Void
@@ -1346,9 +1348,13 @@ struct KlineSymbolPickerOverlay: View {
     @Environment(\.colorScheme) private var scheme
     @State private var filter: SymbolFilter = .all
 
+    private let cardWidth: CGFloat = 640
+    private let cardHeight: CGFloat = 480
+    private let margin: CGFloat = 16
+
     var body: some View {
         GeometryReader { proxy in
-            ZStack(alignment: .top) {
+            ZStack(alignment: .topLeading) {
                 Button { onClose() } label: {
                     Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
                 }
@@ -1356,9 +1362,26 @@ struct KlineSymbolPickerOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 card
-                    .padding(.top, max((proxy.size.height - 380) / 2, 40))
+                    .frame(width: cardWidth, height: cardHeight)
+                    .position(x: cardX(in: proxy.size), y: cardY(in: proxy.size))
             }
         }
+    }
+
+    /// 贴按钮左缘；靠右放不下时向左收，始终留出边距。返回中心 x 供 .position 使用。
+    private func cardX(in size: CGSize) -> CGFloat {
+        let left = min(max(anchor.minX, margin), max(margin, size.width - cardWidth - margin))
+        return left + cardWidth / 2
+    }
+
+    /// 贴按钮下方；下方放不下时翻到按钮上方，始终留出边距
+    private func cardY(in size: CGSize) -> CGFloat {
+        let below = anchor.maxY + 8
+        if below + cardHeight + margin <= size.height {
+            return below + cardHeight / 2
+        }
+        let above = anchor.minY - 8 - cardHeight
+        return max(margin + cardHeight / 2, above + cardHeight / 2)
     }
 
     private var filtered: [String] {
@@ -1413,10 +1436,10 @@ struct KlineSymbolPickerOverlay: View {
                         .foregroundColor(AppTheme.dim(scheme))
                 }
             }
-            .frame(maxHeight: 240)
+            .frame(maxHeight: .infinity)
         }
         .padding(20)
-        .frame(width: 640)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.card(scheme))
         .cornerRadius(14)
         .overlay(

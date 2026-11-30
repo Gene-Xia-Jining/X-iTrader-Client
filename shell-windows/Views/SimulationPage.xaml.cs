@@ -681,7 +681,39 @@ public sealed partial class SimulationPage : Page
     {
         RenderKlineSymbolCapsules();
         KlineSymbolOverlay.Visibility = Visibility.Visible;
+        PositionKlineSymbolDialog();
         KlineSymbolDialogClose.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>把品种弹层锚定到入口行品种按钮下方（贴左缘；放不下时左收 / 翻到上方）</summary>
+    private void PositionKlineSymbolDialog()
+    {
+        const double cardWidth = 640;
+        const double cardHeight = 480;
+        const double gap = 8;
+        const double margin = 16;
+
+        var transform = KlineSymbolEntryButton.TransformToVisual(KlineSymbolOverlay);
+        var button = transform.TransformBounds(
+            new Windows.Foundation.Rect(0, 0, KlineSymbolEntryButton.ActualWidth, KlineSymbolEntryButton.ActualHeight));
+
+        var hostSize = KlineSymbolOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
+            KlineSymbolOverlay.ActualWidth, KlineSymbolOverlay.ActualHeight);
+        var hostWidth = hostSize.Width;
+        var hostHeight = hostSize.Height;
+
+        var left = Math.Clamp(button.Left, margin, Math.Max(margin, hostWidth - cardWidth - margin));
+        double top;
+        if (button.Bottom + gap + cardHeight + margin <= hostHeight)
+        {
+            top = button.Bottom + gap;
+        }
+        else
+        {
+            top = button.Top - gap - cardHeight;
+            if (top < margin) top = margin;
+        }
+        KlineSymbolDialogCard.Margin = new Thickness(left, top, 0, 0);
     }
 
     private void OnKlineSymbolDialogCloseClick(object sender, RoutedEventArgs e) => HideKlineSymbolDialog();

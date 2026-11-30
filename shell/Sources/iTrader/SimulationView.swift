@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// 行情品种按钮在页面坐标系里的位置，供品种弹层锚定到按钮附近。
+private struct KlinePickerAnchorKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        value = nextValue()
+    }
+}
+
 // MARK: - 页顶入口工具条（隐形三区：项可拖动重排，布局存 UserDefaults）
 
 /// 页顶入口胶囊项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
@@ -234,6 +242,8 @@ struct SimulationView: View {
     @ObservedObject private var klineToolbarOrder = KlineToolbarOrderStore.shared
     @State private var klineHoveredBar: KlineBar?
     @State private var showKlineSymbolPicker = false
+    /// 品种按钮在页面坐标系里的 frame（由 preference 上报），供弹层锚定到按钮附近
+    @State private var klinePickerAnchor: CGRect = .zero
     // 页顶入口工具条：四颗入口胶囊同款三区可拖（见文件头部 SimEntryItem / SimEntryOrderStore）
     @ObservedObject private var simEntryOrder = SimEntryOrderStore.shared
 
@@ -265,6 +275,8 @@ struct SimulationView: View {
         }
         // 底部只留 4：K 线日期标签贴底缘（顶部/左右保持页面统一 16）
         .padding(.init(top: 16, leading: 16, bottom: 4, trailing: 16))
+        .coordinateSpace(name: "klinePickerSpace")
+        .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
         .onAppear {
             fillFromAccount()
             fillServerUrl()
@@ -307,12 +319,13 @@ struct SimulationView: View {
                 symbolPickerOverlay
             }
         }
-        // 行情品种选择弹层（由行情工具条的品种胶囊打开）：声明在最后，盖住其他弹层
+        // 行情品种选择弹层（锚定到页顶品种按钮）：声明在最后，盖住其他弹层
         .overlay {
             if showKlineSymbolPicker {
                 KlineSymbolPickerOverlay(
                     symbols: klineChartSymbols,
                     selected: appState.klineSymbol,
+                    anchor: klinePickerAnchor,
                     labelFor: { appState.displaySymbol($0) },
                     onSelect: { appState.setKlineRequest(symbol: $0) },
                     onClose: { showKlineSymbolPicker = false }
@@ -357,23 +370,27 @@ struct SimulationView: View {
         } else if item == .symbol {
             // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名）
             Button { showKlineSymbolPicker = true } label: {
-                HStack(spacing: 6) {
-                    Text(klineShortSymbolLabel)
-                        .font(AppTheme.dimFont.weight(.semibold))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundColor(AppTheme.dim(scheme))
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 32)
-                .foregroundColor(AppTheme.primary(scheme))
-                .background(
-                    Capsule().stroke(AppTheme.hairline(scheme), lineWidth: 1)
-                )
+                Text(klineShortSymbolLabel)
+                    .font(AppTheme.dimFont.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .foregroundColor(AppTheme.primary(scheme))
+                    .background(
+                        Capsule().stroke(AppTheme.hairline(scheme), lineWidth: 1)
+                    )
             }
             .buttonStyle(.plain)
             .pointerCursor()
             .help("选择行情品种")
+            // 上报按钮 frame，弹层锚定到它下方
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: KlinePickerAnchorKey.self,
+                        value: geo.frame(in: .named("klinePickerSpace"))
+                    )
+                }
+            )
         } else {
             entryCapsule(item.title, height: 32) {
                 switch item {

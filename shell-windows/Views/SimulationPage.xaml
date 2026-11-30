@@ -60,11 +60,8 @@
                 <!-- 行情品种：紧跟「快速开始」，与入口胶囊同高（随主题由 ApplyPalette 上色） -->
                 <Button x:Name="KlineSymbolEntryButton" Click="OnKlineSymbolChipClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12" FontWeight="SemiBold"
-                                   VerticalAlignment="Center" />
-                        <TextBlock Text="▾" FontSize="10" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12" FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
                 </Button>
                 <!-- 显示交易开关：控制 K 线成交标记，紧跟「快速开始」，与入口胶囊同高 -->
                 <ToggleSwitch x:Name="ShowTradeToggle"
@@ -308,8 +305,8 @@
         <!-- 行情品种选择弹层（与交易品种弹层同形态，选中即切换 K 线订阅；代码构建内容） -->
         <Grid x:Name="KlineSymbolOverlay" Visibility="Collapsed" Background="#33000000">
             <Border x:Name="KlineSymbolDialogCard" BorderThickness="1" CornerRadius="14"
-                    Padding="20" HorizontalAlignment="Center" VerticalAlignment="Top"
-                    Width="620">
+                    Padding="20" HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Width="640" Height="480">
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -323,7 +320,7 @@
                                 Padding="14,0" CornerRadius="8" VerticalAlignment="Center" />
                     </Grid>
                     <Rectangle x:Name="KlineSymbolDialogDivider" Height="1" />
-                    <ScrollViewer MaxHeight="460" HorizontalScrollMode="Disabled"
+                    <ScrollViewer MaxHeight="360" HorizontalScrollMode="Disabled"
                                   HorizontalScrollBarVisibility="Disabled">
                         <StackPanel x:Name="KlineSymbolDialogBody" Spacing="6" />
                     </ScrollViewer>
