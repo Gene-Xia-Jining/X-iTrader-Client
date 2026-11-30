@@ -43,6 +43,8 @@ internal sealed class KlineChart : Grid
 
     private readonly AppState _state;
     private readonly Canvas _plot = new();
+    // 缩放控件宿主：高度锁定为价格区（最高/最低价之间），内部纵向居中
+    private readonly Grid _zoomHost = new();
     private readonly List<Button> _klinePeriodButtons = new();
     private readonly TextBlock _overlayText = new()
     {
@@ -85,6 +87,9 @@ internal sealed class KlineChart : Grid
             // 平移/跳转历史时开仓价横线与盈亏三角形锚定视口外的最新一根，线段伸出画布；
             // Canvas 不裁剪子元素，须显式裁剪（与 mac 端 SwiftUI Canvas 自带裁剪一致）
             _plot.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+            // 缩放宿主高度 = 价格区（总高 - 成交量带 - 时间轴），与绘制口径一致；
+            // 最高/最低价标注落在该区上下端，缩放组在其内垂直居中即处于两者之间
+            _zoomHost.Height = Math.Max(0, _plotHeight - (_plotHeight - TimeAxisHeight) * 0.24 - TimeAxisHeight);
             Redraw();
         };
 
@@ -97,9 +102,9 @@ internal sealed class KlineChart : Grid
         TradeMarksVisibilityChanged += onMarksChanged;
         Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
 
-        // 周期药丸组（样式同顶栏导航药丸），覆盖在 K 线图左上角；左缘贴图表左缘 = 页面左缘（与入口行首颗对齐）
+        // 周期药丸组（样式同顶栏导航药丸），在图内顶部水平居中
         var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        periodGroup.HorizontalAlignment = HorizontalAlignment.Left;
+        periodGroup.HorizontalAlignment = HorizontalAlignment.Center;
         periodGroup.VerticalAlignment = VerticalAlignment.Top;
         periodGroup.Margin = new Thickness(0, 2, 0, 0);
         foreach (var duration in KlineDuration.All)
@@ -118,25 +123,28 @@ internal sealed class KlineChart : Grid
             _klinePeriodButtons.Add(chip);
         }
 
-        // 缩放控件：覆盖在 K 线图右上角
+        // 缩放控件：移到左标注区、价格区（最高价/最低价之间）纵向居中
         var zoomPanel = new StackPanel
         {
-            Orientation = Orientation.Horizontal,
+            Orientation = Orientation.Vertical,
             Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 8, AxisWidth + 10, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         zoomPanel.Children.Add(ZoomCircleButton("+", () => SetCandleWidth(_candleWidth + 2)));
         zoomPanel.Children.Add(ZoomCircleButton("−", () => SetCandleWidth(_candleWidth - 2)));
         zoomPanel.Children.Add(ZoomTextButton("适应", FitAllBars));
         zoomPanel.Children.Add(ZoomTextButton("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; }));
+        _zoomHost.Width = AxisWidth;
+        _zoomHost.HorizontalAlignment = HorizontalAlignment.Left;
+        _zoomHost.VerticalAlignment = VerticalAlignment.Top;
+        _zoomHost.Children.Add(zoomPanel);
 
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
         chartArea.Children.Add(_overlayText);
         chartArea.Children.Add(periodGroup);
-        chartArea.Children.Add(zoomPanel);
+        chartArea.Children.Add(_zoomHost);
         // 透明画刷保证画布空白区也参与指针命中（悬停 + 拖拽平移）
         _plot.Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
         _plot.PointerPressed += OnPlotPointerPressed;

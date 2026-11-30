@@ -250,6 +250,17 @@ public sealed partial class SimulationPage : Page
         SetupCapsuleHover(AccountCapsule);
         SetupCapsuleHover(TokenCapsule);
         SetupCapsuleHover(SymbolCapsule);
+        // 行情品种入口胶囊：默认模板的 PointerOver 会盖掉主题灰底，这里自己管底色与描边
+        KlineSymbolEntryButton.PointerEntered += (_, _) =>
+        {
+            KlineSymbolEntryButton.Background = Brush(Palette.SidebarHover);
+            KlineSymbolEntryButton.BorderBrush = Brush(Palette.Dim);
+        };
+        KlineSymbolEntryButton.PointerExited += (_, _) =>
+        {
+            KlineSymbolEntryButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            KlineSymbolEntryButton.BorderBrush = Brush(Palette.Hairline);
+        };
 
         ServerBox.LostFocus += (_, _) => SaveServerIfChanged();
         ServerBox.KeyDown += (_, e) =>

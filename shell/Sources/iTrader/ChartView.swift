@@ -329,6 +329,13 @@ struct MarketChartView: View {
         KlineDuration(rawValue: appState.klineDuration) ?? .m15
     }
 
+    /// 价格区（K 线主图）高度：总高 - 成交量带 - 底部时间轴，与 canvas 内口径一致。
+    /// 最高/最低价标注落在该区上下端，缩放组在此高度内垂直居中即处于两者之间。
+    private func priceAreaHeight(for totalHeight: CGFloat) -> CGFloat {
+        let volumeHeight = (totalHeight - timeAxisHeight) * 0.24
+        return max(0, totalHeight - volumeHeight - timeAxisHeight)
+    }
+
     private var chartBody: some View {
         GeometryReader { geo in
             ZStack {
@@ -341,15 +348,13 @@ struct MarketChartView: View {
                         .foregroundColor(ChartPalette.dimText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                // 周期贴左上、缩放贴右上（覆盖在图上，不占绘图区高度）
-                // 周期左缘贴图表左缘 = 页面左缘（与页顶入口行首颗胶囊对齐）
+                // 周期在图内顶部居中；缩放移到左标注区、价格区（最高价/最低价之间）纵向居中
                 klinePeriodPicker
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, 2)
                 zoomControls
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(.trailing, axisWidth + 10)
-                    .padding(.top, 8)
+                    .frame(width: axisWidth, height: priceAreaHeight(for: geo.size.height))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .onAppear { chartSize = geo.size }
             .onChange(of: geo.size) { chartSize = $0 }
@@ -392,7 +397,11 @@ struct MarketChartView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 13)
                     .frame(height: 32)
-                    .background(isSelected || hovering ? HUDTheme.foreground(scheme == .dark).opacity(0.06) : Color.clear)
+                    .background(
+                        Capsule().fill(isSelected || hovering
+                            ? HUDTheme.foreground(scheme == .dark).opacity(0.06)
+                            : Color.clear)
+                    )
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -872,10 +881,10 @@ struct MarketChartView: View {
         return nil
     }
 
-    // ---- 右上角缩放控件（+ / − 圆钮 + 适应 / 重置）----
+    // ---- 左标注区缩放控件（+ / − 圆钮 + 适应 / 重置，价格区纵向居中）----
 
     private var zoomControls: some View {
-        HStack(spacing: 8) {
+        VStack(spacing: 8) {
             circleButton("+") { setZoom(candleWidth + 2) }
             circleButton("−") { setZoom(candleWidth - 2) }
             zoomTextButton("适应") { fitAllBars() }
@@ -884,6 +893,7 @@ struct MarketChartView: View {
                 endOffset = 0
             }
         }
+        .frame(width: axisWidth)
     }
 
     /// 缩放级别写入：收敛到合法范围后生效并存档（跨启动记住用户调的缩放）

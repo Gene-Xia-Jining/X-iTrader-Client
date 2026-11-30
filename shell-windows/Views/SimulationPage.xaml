@@ -35,6 +35,39 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!--
+          行情品种入口胶囊：默认 Button 模板的 PointerOver 会叠加主题灰底，盖掉代码
+          按 Palette 设的悬停色。模板退化成纯 Border + ContentPresenter，PointerOver
+          留空，悬停底色 / 描边由 SimulationPage.xaml.cs 的 PointerEntered 设置。
+        -->
+        <Style x:Key="SymbolEntryButtonStyle" TargetType="Button">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver" />
+                                    <VisualState x:Name="Pressed" />
+                                    <VisualState x:Name="Disabled" />
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Page.Resources>
 
     <Grid>
@@ -59,6 +92,7 @@
                         CornerRadius="18" MinHeight="36" Padding="20,0" />
                 <!-- 行情品种：与入口胶囊同高，文案随订阅品种刷新（随主题由 ApplyPalette 上色） -->
                 <Button x:Name="KlineSymbolEntryButton" Tag="symbol" Click="OnKlineSymbolChipClick"
+                        Style="{StaticResource SymbolEntryButtonStyle}"
                         CornerRadius="18" MinHeight="36" Padding="20,0">
                     <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12" FontWeight="SemiBold"
                                VerticalAlignment="Center" />

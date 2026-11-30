@@ -243,6 +243,8 @@ struct SimulationView: View {
     @State private var detailNewestFirst = true
 
     @State private var showKlineSymbolPicker = false
+    /// 品种按钮悬停淡底（与入口胶囊同款 hover 反馈）
+    @State private var symbolHover = false
     /// 品种按钮在页面坐标系里的 frame（由 preference 上报），供弹层锚定到按钮附近
     @State private var klinePickerAnchor: CGRect = .zero
     // 页顶入口工具条：四颗入口胶囊同款三区可拖（见文件头部 SimEntryItem / SimEntryOrderStore）
@@ -359,7 +361,7 @@ struct SimulationView: View {
             ShowTradeCapsule(scheme: scheme, isOn: $showTradeMarks)
                 .help("控制 K 线上的成交连线、三角形与本单开仓价线")
         } else if item == .symbol {
-            // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名）
+            // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
             Button { showKlineSymbolPicker = true } label: {
                 Text(klineShortSymbolLabel)
                     .font(AppTheme.dimFont.weight(.semibold))
@@ -367,11 +369,15 @@ struct SimulationView: View {
                     .frame(height: 32)
                     .foregroundColor(AppTheme.primary(scheme))
                     .background(
-                        Capsule().stroke(AppTheme.hairline(scheme), lineWidth: 1)
+                        Capsule().fill(symbolHover ? AppTheme.sidebarHover(scheme) : Color.clear)
+                    )
+                    .overlay(
+                        Capsule().stroke(symbolHover ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
                     )
             }
             .buttonStyle(.plain)
             .pointerCursor()
+            .onHover { symbolHover = $0 }
             .help("选择行情品种")
             // 上报按钮屏幕坐标（global），弹层用同一坐标系锚定到它下方
             .background(
