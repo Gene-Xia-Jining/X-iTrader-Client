@@ -1,4 +1,3 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -14,7 +13,7 @@ namespace XTrader.Shell.Views;
 
 /// <summary>
 /// 行情 K 线图（无底色，透出页面背景）：蜡烛主图 + 成交量副图 + 底部时间轴 +
-/// 左侧价格/成交量两档标注 + 右缘最新价/量 + 右上角缩放控件。
+/// 左侧价格/成交量两档标注 + 右缘最新价/量 + 左上周期 / 右上缩放。
 ///
 /// 客户端只画 K 线原始数据与本账户成交标记（开仓价虚线 / 开平交易连线），
 /// 不做任何策略指标计算。数据与订阅状态来自 <see cref="AppState"/>，数据到达后调
@@ -35,8 +34,6 @@ internal sealed class KlineChart : Grid
     private const double TimeAxisHeight = 12; // 底部时间轴（日期贴底缘，图形整体下移）
     private const double LeftInset = 8;   // 蜡烛区左缘留白（左标注区内侧）
     private const double RightInset = 8;  // 蜡烛区右缘留白（右标注区内侧）
-    // 主图与成交量副图之间的横带：周期 / OHLC / 缩放同排落在这里（替代原页面级隐形工具条）
-    private const double MidBandHeight = 32;
 
     private const double DefaultCandleWidth = 8;
     // 下限 0.2：让「适应」能把全部 4000 根铺进图宽（约 0.31/根），与 mac 端一致；
@@ -46,19 +43,6 @@ internal sealed class KlineChart : Grid
 
     private readonly AppState _state;
     private readonly Canvas _plot = new();
-    // 主图/副图之间的横带：周期胶囊 + OHLC 信息 + 缩放，跟随绘图区高度定位
-    private readonly Grid _midBand = new()
-    {
-        VerticalAlignment = VerticalAlignment.Top,
-        ColumnSpacing = 12,
-    };
-    private readonly TextBlock _klineInfoText = new()
-    {
-        FontSize = 12,
-        FontWeight = Microsoft.UI.Text.FontWeights.Medium,
-        TextTrimming = TextTrimming.CharacterEllipsis,
-        VerticalAlignment = VerticalAlignment.Center,
-    };
     private readonly List<Button> _klinePeriodButtons = new();
     private readonly TextBlock _overlayText = new()
     {
@@ -76,7 +60,6 @@ internal sealed class KlineChart : Grid
     public static event Action? TradeMarksVisibilityChanged;
     private double _plotWidth;
     private double _plotHeight;
-    private int? _hoverIndex;
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     private int _endOffset;
     // 明细表单击跳转的焦点时刻（画顶部时间标签 + 定位虚线）
@@ -94,8 +77,7 @@ internal sealed class KlineChart : Grid
         // 透明底：透出页面背景；同时保证画布空白区参与指针命中（悬停 + 拖拽平移）
         Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
 
-        // ---- 图区：Canvas + 错误/空态覆盖 + 主图/副图之间的横带 ----
-        // 周期 / OHLC / 缩放同排落在横带里；悬停解析也在本控件内，信息直接写 _klineInfoText。
+        // ---- 图区：Canvas + 错误/空态覆盖 + 左上周期 / 右上缩放 ----
         _plot.SizeChanged += (_, e) =>
         {
             _plotWidth = e.NewSize.Width;
@@ -103,7 +85,6 @@ internal sealed class KlineChart : Grid
             // 平移/跳转历史时开仓价横线与盈亏三角形锚定视口外的最新一根，线段伸出画布；
             // Canvas 不裁剪子元素，须显式裁剪（与 mac 端 SwiftUI Canvas 自带裁剪一致）
             _plot.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
-            PositionMidBand();
             Redraw();
         };
 
@@ -116,13 +97,11 @@ internal sealed class KlineChart : Grid
         TradeMarksVisibilityChanged += onMarksChanged;
         Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
 
-        // 横带三列：周期贴左 / OHLC 信息吃中间 / 缩放贴右
-        _midBand.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _midBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _midBand.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        // 周期胶囊组（档位平铺直接点选）
-        var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        // 周期胶囊组（档位平铺直接点选），覆盖在 K 线图左上角
+        var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        periodGroup.HorizontalAlignment = HorizontalAlignment.Left;
+        periodGroup.VerticalAlignment = VerticalAlignment.Top;
+        periodGroup.Margin = new Thickness(AxisWidth + LeftInset, 8, 0, 0);
         foreach (var duration in KlineDuration.All)
         {
             var chip = new Button { Tag = duration.Code, MinHeight = 24 };
@@ -137,51 +116,35 @@ internal sealed class KlineChart : Grid
             periodGroup.Children.Add(chip);
             _klinePeriodButtons.Add(chip);
         }
-        Grid.SetColumn(periodGroup, 0);
-        _midBand.Children.Add(periodGroup);
 
-        var infoHolder = new Grid { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        infoHolder.Children.Add(_klineInfoText);
-        Grid.SetColumn(infoHolder, 1);
-        _midBand.Children.Add(infoHolder);
-
+        // 缩放控件：覆盖在 K 线图右上角
         var zoomPanel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
-            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 8, AxisWidth + 10, 0),
         };
         zoomPanel.Children.Add(ZoomCircleButton("+", () => SetCandleWidth(_candleWidth + 2)));
         zoomPanel.Children.Add(ZoomCircleButton("−", () => SetCandleWidth(_candleWidth - 2)));
         zoomPanel.Children.Add(ZoomTextButton("适应", FitAllBars));
         zoomPanel.Children.Add(ZoomTextButton("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; }));
-        Grid.SetColumn(zoomPanel, 2);
-        _midBand.Children.Add(zoomPanel);
 
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
         chartArea.Children.Add(_overlayText);
-        chartArea.Children.Add(_midBand);
+        chartArea.Children.Add(periodGroup);
+        chartArea.Children.Add(zoomPanel);
         // 透明画刷保证画布空白区也参与指针命中（悬停 + 拖拽平移）
         _plot.Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
         _plot.PointerPressed += OnPlotPointerPressed;
         _plot.PointerMoved += OnPlotPointerMoved;
         _plot.PointerReleased += OnPlotPointerReleased;
         _plot.PointerCaptureLost += OnPlotPointerReleased;
-        _plot.PointerExited += (_, _) => { _hoverIndex = null; UpdateInfoRow(); };
 
         Children.Add(chartArea);
         RefreshKlinePeriodSelection();
-    }
-
-    /// <summary>把横带定位到主图底边与副图顶边之间（与主图/副图共用同一纵向切分口径）</summary>
-    private void PositionMidBand()
-    {
-        var contentHeight = _plotHeight - TimeAxisHeight - MidBandHeight;
-        var priceAreaBottom = contentHeight - contentHeight * 0.24;
-        var inset = AxisWidth + LeftInset;
-        _midBand.Margin = new Thickness(inset, priceAreaBottom, inset, 0);
-        _midBand.Height = MidBandHeight;
     }
 
     private static Windows.UI.Color FromHex(string hex) => StyleHelper.FromHex(hex);
@@ -268,10 +231,9 @@ internal sealed class KlineChart : Grid
         TradeMarksVisibilityChanged?.Invoke();
     }
 
-    /// <summary>数据或布局变化后重绘整个图区（信息行一并刷新）</summary>
+    /// <summary>数据或布局变化后重绘整个图区</summary>
     public void Redraw()
     {
-        UpdateInfoRow();
         _plot.Children.Clear();
         _overlayText.Visibility = Visibility.Collapsed;
 
@@ -292,10 +254,9 @@ internal sealed class KlineChart : Grid
         var plotLeft = PlotLeft;
         var plotRight = PlotRight;
         var plotWidth = plotRight - plotLeft;
-        // 主图/副图之间留出 MidBand 放周期/OHLC/缩放；成交量带占剩余绘图区的 24%
-        var contentHeight = _plotHeight - TimeAxisHeight - MidBandHeight;
-        var volumeHeight = contentHeight * 0.24;
-        var priceAreaBottom = contentHeight - volumeHeight;
+        // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
+        var volumeHeight = (_plotHeight - TimeAxisHeight) * 0.24;
+        var priceAreaBottom = _plotHeight - volumeHeight - TimeAxisHeight;
         if (plotWidth <= 0 || priceAreaBottom <= 40)
         {
             return;
@@ -654,8 +615,8 @@ internal sealed class KlineChart : Grid
             }
         }
 
-        // ---- 成交量副图（落在中间横带下方）----
-        var volTop = priceAreaBottom + MidBandHeight + 4;
+        // ---- 成交量副图 ----
+        var volTop = priceAreaBottom + 4;
         var volBottom = _plotHeight - TimeAxisHeight - 4;
         var volHeight = Math.Max(8, volBottom - volTop);
         // 最新一根不在视口内时（平移/跳转）其量也纳入基准，右缘量标注才不越过量带顶
@@ -839,29 +800,25 @@ internal sealed class KlineChart : Grid
 
     private void OnPlotPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        var position = e.GetCurrentPoint(_plot).Position;
-        if (_pointerDown)
+        if (!_pointerDown)
         {
-            // 横向位移超过阈值才进入平移，小幅按住仍按悬停处理
-            if (!_panning && Math.Abs(position.X - _pressPoint.X) <= 6)
-            {
-                return;
-            }
-            _panning = true;
-            // 拖左看历史、拖右回最新（与 mac 端、server 回测图一致）
-            var target = _pressOffset - (int)((position.X - _pressPoint.X) / _candleWidth);
-            _endOffset = Math.Max(0, Math.Min(MaxEndOffset, target));
-            if (_endOffset != _panLastOffset)
-            {
-                _panLastOffset = _endOffset;
-                _hoverIndex = null;
-                Redraw();
-            }
             return;
         }
-        var idx = (int)((position.X - PlotLeft) / _candleWidth);
-        _hoverIndex = idx >= 0 && idx < VisibleCount ? idx : null;
-        UpdateInfoRow();
+        var position = e.GetCurrentPoint(_plot).Position;
+        // 横向位移超过阈值才进入平移
+        if (!_panning && Math.Abs(position.X - _pressPoint.X) <= 6)
+        {
+            return;
+        }
+        _panning = true;
+        // 拖左看历史、拖右回最新（与 mac 端、server 回测图一致）
+        var target = _pressOffset - (int)((position.X - _pressPoint.X) / _candleWidth);
+        _endOffset = Math.Max(0, Math.Min(MaxEndOffset, target));
+        if (_endOffset != _panLastOffset)
+        {
+            _panLastOffset = _endOffset;
+            Redraw();
+        }
     }
 
     private void OnPlotPointerReleased(object sender, PointerRoutedEventArgs e)
@@ -900,50 +857,7 @@ internal sealed class KlineChart : Grid
         Redraw();
     }
 
-    /// <summary>横带信息文本：悬停根（或最新根）的时间与 OHLC + 持仓段，浮盈红绿着色</summary>
-    private void UpdateInfoRow()
-    {
-        var bars = _state.KlineBars;
-        var duration = KlineDuration.FromCode(_state.KlineDuration);
-        var visibleCount = VisibleCount;
-        KlineBar? bar = null;
-        if (bars.Count > 0)
-        {
-            var offset = Math.Max(0, bars.Count - visibleCount - _endOffset);
-            bar = _hoverIndex is { } idx && offset + idx < bars.Count ? bars[offset + idx] : bars[^1];
-        }
-
-        var parts = new List<string>();
-        if (bar is not null)
-        {
-            var time = DateTimeOffset.FromUnixTimeMilliseconds(bar.Datetime).AddHours(8).DateTime;
-            var format = duration == KlineDuration.Day ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm";
-            parts.Add(time.ToString(format, CultureInfo.InvariantCulture));
-            if (bar.Open is { } o) parts.Add($"O {ChartTool.FormatPrice(o)}");
-            if (bar.High is { } h) parts.Add($"H {ChartTool.FormatPrice(h)}");
-            if (bar.Low is { } l) parts.Add($"L {ChartTool.FormatPrice(l)}");
-            if (bar.Close is { } c) parts.Add($"C {ChartTool.FormatPrice(c)}");
-            if (bar.Volume is { } v) parts.Add($"量 {ChartTool.FormatVolume(v)}");
-        }
-        var position = _state.GetCachedRecords("sim").FirstOrDefault()?.Positions
-            .FirstOrDefault(p => ChartTool.Variety(p.Symbol) == ChartTool.Variety(_state.KlineSymbol) && p.Volume > 0);
-        if (position is not null)
-        {
-            parts.Add($"    持 {position.Volume} {(position.Direction == "多" ? "多" : "空")}");
-        }
-        _klineInfoText.Inlines.Clear();
-        _klineInfoText.Inlines.Add(new Run { Text = string.Join("  ", parts), Foreground = new SolidColorBrush(FromHex("#FFD8DCE6")) });
-        if (position?.FloatProfit is { } profit)
-        {
-            _klineInfoText.Inlines.Add(new Run
-            {
-                Text = $"  浮 {ChartTool.FormatProfit(profit)}",
-                Foreground = new SolidColorBrush(profit >= 0 ? UpColor : DownColor),
-            });
-        }
-    }
-
-    // ---- 横带周期胶囊 ----
+    // ---- 图内左上角周期胶囊 ----
 
     /// <summary>周期档位点击 → 切换周期（数据链路与原页面工具条一致）</summary>
     private void OnKlinePeriodChipClick(object sender, RoutedEventArgs e)
@@ -966,7 +880,7 @@ internal sealed class KlineChart : Grid
         }
     }
 
-    /// <summary>品种/周期切换后由页面调用，刷新横带周期选中态与视口</summary>
+    /// <summary>品种/周期切换后由页面调用，刷新周期选中态</summary>
     public void OnKlineRequestChanged()
     {
         RefreshKlinePeriodSelection();

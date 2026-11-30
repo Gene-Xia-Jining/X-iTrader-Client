@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - 行情区（模拟页主体）：左侧 K 线图 + 右侧逐笔交易明细
 //
 // 图表无底色（透出页面毛玻璃背景）、红涨绿跌、成交量副图、
-// 左侧价格/成交量两档标注、右缘最新价/量、右上角缩放控件。
+// 左侧价格/成交量两档标注、右缘最新价/量、左上周期 / 右上缩放。
 // 客户端只画 K 线原始数据与自己的成交记录，不做任何策略指标计算。
 
 /// 行情图固定配色（独立于客户端深浅色主题）；background 仅剩明细表底与跳转标签文字在用
@@ -287,7 +287,6 @@ struct MarketChartView: View {
     @State private var focusTimeMs: Int64?
     // 拖拽平移基线：进入平移时记录的 endOffset 与指针位置
     @State private var panBase: (offset: Int, x: CGFloat)?
-    @State private var hoverX: CGFloat?
     @State private var chartSize: CGSize = .zero
 
     // 布局常量：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
@@ -295,8 +294,6 @@ struct MarketChartView: View {
     private let timeAxisHeight: CGFloat = 12  // 底部时间轴（日期贴底缘，图形整体下移）
     private let leftInset: CGFloat = 8        // 蜡烛区左缘留白（左标注区内侧）
     private let rightInset: CGFloat = 8       // 蜡烛区右缘留白（右标注区内侧）
-    // 主图与成交量副图之间的横带：周期 / OHLC / 缩放同排落在这里（替代原页面级隐形工具条）
-    private let midBandHeight: CGFloat = 32
 
     var body: some View {
         chartBody
@@ -333,12 +330,6 @@ struct MarketChartView: View {
         KlineDuration(rawValue: appState.klineDuration) ?? .m15
     }
 
-    /// 主图底边（= 中间横带顶边）：Canvas 与主图/副图之间的横带共用同一口径
-    private func priceAreaBottom(for height: CGFloat) -> CGFloat {
-        let contentHeight = height - timeAxisHeight - midBandHeight
-        return contentHeight - contentHeight * 0.24
-    }
-
     private var chartBody: some View {
         GeometryReader { geo in
             ZStack {
@@ -351,11 +342,15 @@ struct MarketChartView: View {
                         .foregroundColor(ChartPalette.dimText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                // 周期 / OHLC / 缩放同排，落在主图与成交量副图之间的横带
-                midBand
-                    .frame(width: geo.size.width, height: midBandHeight)
-                    .position(x: geo.size.width / 2,
-                              y: priceAreaBottom(for: geo.size.height) + midBandHeight / 2)
+                // 周期贴左上、缩放贴右上（覆盖在图上，不占绘图区高度）
+                klinePeriodPicker
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.leading, axisWidth + leftInset)
+                    .padding(.top, 8)
+                zoomControls
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.trailing, axisWidth + 10)
+                    .padding(.top, 8)
             }
             .onAppear { chartSize = geo.size }
             .onChange(of: geo.size) { chartSize = $0 }
@@ -363,22 +358,7 @@ struct MarketChartView: View {
         .clipped()
     }
 
-    /// 主图与副图之间的横带：左周期胶囊组、右 OHLC 信息 + 缩放控件
-    private var midBand: some View {
-        HStack(spacing: 12) {
-            klinePeriodPicker
-            Spacer(minLength: 8)
-            klineInfoText
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .lineLimit(1)
-                .foregroundColor(AppTheme.dim(scheme))
-                .frame(minWidth: 0)
-            zoomControls
-        }
-        .padding(.horizontal, axisWidth + leftInset)
-    }
-
-    // ---- 周期胶囊组（原页面级工具条项，现落在图内横带）----
+    // ---- 周期胶囊组（图内左上角）----
 
     /// 周期胶囊组：档位平铺直接点选（不用下拉），当前档主题色淡底高亮
     private var klinePeriodPicker: some View {
@@ -408,50 +388,6 @@ struct MarketChartView: View {
         .help("切换 K 线周期")
     }
 
-    // ---- OHLC 信息（原页面级工具条项，现落在图内横带）----
-
-    /// 悬停根（或最新根）的时间与 OHLC + 持仓段
-    private var klineInfoText: Text {
-        let bar = hoveredBar ?? appState.klineBars.last
-        var parts: [String] = []
-        if let bar {
-            parts.append(klineTimeText(bar.datetime))
-            if let o = bar.open { parts.append("O \(ChartTool.formatPrice(o))") }
-            if let h = bar.high { parts.append("H \(ChartTool.formatPrice(h))") }
-            if let l = bar.low { parts.append("L \(ChartTool.formatPrice(l))") }
-            if let c = bar.close { parts.append("C \(ChartTool.formatPrice(c))") }
-            if let v = bar.volume { parts.append("量 \(ChartTool.formatVolume(v))") }
-        }
-        var text = Text(parts.joined(separator: "  "))
-        if let pos = klineMatchedPosition {
-            text = text + Text("    持 \(pos.volume) \(pos.direction == "多" ? "多" : "空")")
-            if let profit = pos.floatProfit {
-                text = text + Text("  浮 \(ChartTool.formatProfit(profit))")
-                    .foregroundColor(profit >= 0 ? ChartPalette.up : ChartPalette.down)
-            }
-        }
-        return text
-    }
-
-    /// 当前品种的持仓（横带「持 N 多 / 浮 ±x」）
-    private var klineMatchedPosition: PositionRecord? {
-        appState.cachedRecords["sim"]?.first?.positions.first {
-            ChartTool.variety($0.symbol) == varietyCode && $0.volume > 0
-        }
-    }
-
-    private func klineTimeText(_ ms: Int64) -> String {
-        Self.klineTimeFormatter.dateFormat = currentDuration == .day ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm"
-        return Self.klineTimeFormatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
-    }
-
-    private static let klineTimeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
-        return f
-    }()
-
     /// 错误 / 空态文案：优先订阅错误（如未配置模拟账户），其次加载中
     private var overlayText: String? {
         if !appState.klineError.isEmpty { return appState.klineError }
@@ -475,7 +411,6 @@ struct MarketChartView: View {
         scrollRemainder = total - CGFloat(bars)
         guard bars != 0 else { return }
         endOffset = min(max(0, endOffset + bars), maxEndOffset)
-        hoverX = nil
     }
 
     // 蜡烛绘图区左右缘：左右各占一档标注区 + 缘留白，中间为蜡烛区
@@ -487,33 +422,13 @@ struct MarketChartView: View {
         max(1, Int((plotRightX - plotLeftX) / candleWidth))
     }
 
-    /// 视口起点（全局下标）：跟随最新或按 endOffset 左移
-    private func windowStart(total: Int) -> Int {
-        max(0, total - visibleCount - endOffset)
-    }
-
-    private var visibleBars: [KlineBar] {
-        let total = appState.klineBars.count
-        guard total > 0 else { return [] }
-        let start = windowStart(total: total)
-        return Array(appState.klineBars[start..<min(total, start + visibleCount)])
-    }
-
-    private var hoveredBar: KlineBar? {
-        guard let hoverX, !visibleBars.isEmpty else { return nil }
-        let idx = Int((hoverX - plotLeftX) / candleWidth)
-        guard idx >= 0, idx < visibleBars.count else { return nil }
-        return visibleBars[idx]
-    }
-
     private func canvas(size: CGSize) -> some View {
         Canvas { ctx, canvasSize in
             let width = canvasSize.width
             let height = canvasSize.height
-            // 主图与副图之间留出 midBand 放周期 / OHLC / 缩放；成交量带占剩余绘图区的 24%
-            let contentHeight = height - timeAxisHeight - midBandHeight
-            let volumeHeight = contentHeight * 0.24
-            let priceAreaBottom = contentHeight - volumeHeight
+            // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
+            let volumeHeight = (height - timeAxisHeight) * 0.24
+            let priceAreaBottom = height - volumeHeight - timeAxisHeight
             let plotLeft = axisWidth + leftInset
             let plotRight = width - axisWidth - rightInset
             let plotWidth = plotRight - plotLeft
@@ -781,8 +696,8 @@ struct MarketChartView: View {
                            style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
             }
 
-            // ---- 成交量副图（落在中间横带下方）----
-            let volTop = priceAreaBottom + midBandHeight + 4
+            // ---- 成交量副图 ----
+            let volTop = priceAreaBottom + 4
             let volBottom = height - timeAxisHeight - 4
             let volHeight = max(8, volBottom - volTop)
             // 最新一根不在视口内时（平移/跳转）其量也纳入基准，右缘量标注才不越过量带顶
@@ -843,7 +758,7 @@ struct MarketChartView: View {
                 }
 
                 // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），红涨绿跌 ----
-                // 平移/跳转历史时最新一根在视口外，标注仍显示它的值（与顶行 OHLC 同源），指示线从视口最后一根伸到右缘
+                // 平移/跳转历史时最新一根在视口外，标注仍显示它的值（取最新一根 OHLC），指示线从视口最后一根伸到右缘
                 if let last = bars.last, let c = last.close {
                     let lastColor = last.open.map { $0 <= c ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
                     // 指示线：从视口最后一根中心连到标注文字左缘前 1pt（中性浅灰实线；跟随最新时即最新一根）
@@ -911,14 +826,11 @@ struct MarketChartView: View {
                         // 横向拖动平移视口：拖左看历史、拖右回最新（与 server 回测图一致）
                         endOffset = min(max(0, base.offset - Int((value.location.x - base.x) / candleWidth)),
                                         maxEndOffset)
-                        hoverX = nil
                     } else if abs(value.translation.width) > 6 {
                         panBase = (endOffset, value.location.x)
-                    } else {
-                        hoverX = value.location.x
                     }
                 }
-                .onEnded { _ in hoverX = nil; panBase = nil }
+                .onEnded { _ in panBase = nil }
         )
     }
 
