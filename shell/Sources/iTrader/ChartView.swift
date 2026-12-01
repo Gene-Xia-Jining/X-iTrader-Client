@@ -1417,7 +1417,8 @@ struct KlineSymbolPickerOverlay: View {
     @State private var filter: SymbolFilter = .all
 
     private let cardWidth: CGFloat = 640
-    private let cardHeight: CGFloat = 480
+    private let maxCardHeight: CGFloat = 480
+    private let minCardHeight: CGFloat = 280
     private let margin: CGFloat = 16
 
     var body: some View {
@@ -1429,6 +1430,8 @@ struct KlineSymbolPickerOverlay: View {
                 width: anchor.width,
                 height: anchor.height
             )
+            // 始终贴在按钮下方：高度按按钮下方的剩余空间收缩，不再翻到按钮上方
+            let height = cardHeight(anchor: local, in: proxy.size)
             ZStack(alignment: .topLeading) {
                 Button { onClose() } label: {
                     Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
@@ -1437,9 +1440,9 @@ struct KlineSymbolPickerOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 card
-                    .frame(width: cardWidth, height: cardHeight)
+                    .frame(width: cardWidth, height: height)
                     .position(x: cardX(anchor: local, in: proxy.size),
-                              y: cardY(anchor: local, in: proxy.size))
+                              y: cardY(anchor: local, height: height, in: proxy.size))
             }
         }
     }
@@ -1450,14 +1453,16 @@ struct KlineSymbolPickerOverlay: View {
         return left + cardWidth / 2
     }
 
-    /// 贴按钮下方一点；下方放不下时翻到按钮上方，始终留出边距
-    private func cardY(anchor: CGRect, in size: CGSize) -> CGFloat {
+    /// 卡片高度：取按钮下方剩余空间，最多 maxCardHeight，至少 minCardHeight
+    private func cardHeight(anchor: CGRect, in size: CGSize) -> CGFloat {
+        let available = size.height - anchor.maxY - 8 - margin
+        return min(maxCardHeight, max(minCardHeight, available))
+    }
+
+    /// 卡片顶边贴按钮下方一点，始终留出边距
+    private func cardY(anchor: CGRect, height: CGFloat, in size: CGSize) -> CGFloat {
         let below = anchor.maxY + 8
-        if below + cardHeight + margin <= size.height {
-            return below + cardHeight / 2
-        }
-        let above = anchor.minY - 8 - cardHeight
-        return max(margin + cardHeight / 2, above + cardHeight / 2)
+        return min(below + height / 2, size.height - margin - height / 2)
     }
 
     private var filtered: [String] {

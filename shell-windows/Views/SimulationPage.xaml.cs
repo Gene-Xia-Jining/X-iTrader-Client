@@ -707,11 +707,12 @@ public sealed partial class SimulationPage : Page
         KlineSymbolDialogClose.Focus(FocusState.Programmatic);
     }
 
-    /// <summary>把品种弹层锚定到入口行品种按钮下方（贴左缘；放不下时左收 / 翻到上方）</summary>
+    /// <summary>把品种弹层锚定到入口行品种按钮正下方（贴左缘；放不下时左收，高度按剩余空间收缩）</summary>
     private void PositionKlineSymbolDialog()
     {
         const double cardWidth = 640;
-        const double cardHeight = 480;
+        const double maxCardHeight = 480;
+        const double minCardHeight = 280;
         const double gap = 8;
         const double margin = 16;
 
@@ -725,17 +726,13 @@ public sealed partial class SimulationPage : Page
         var hostHeight = hostSize.Height;
 
         var left = Math.Clamp(button.Left, margin, Math.Max(margin, hostWidth - cardWidth - margin));
-        double top;
-        if (button.Bottom + gap + cardHeight + margin <= hostHeight)
-        {
-            top = button.Bottom + gap;
-        }
-        else
-        {
-            top = button.Top - gap - cardHeight;
-            if (top < margin) top = margin;
-        }
-        KlineSymbolDialogCard.Margin = new Thickness(left, top, 0, 0);
+        // 始终放在按钮下方：高度按按钮下方剩余空间收缩，不再翻到按钮上方
+        var available = hostHeight - button.Bottom - gap - margin;
+        var cardHeight = Math.Clamp(available, minCardHeight, maxCardHeight);
+        var top = Math.Min(button.Bottom + gap, hostHeight - cardHeight - margin);
+        KlineSymbolDialogCard.Width = cardWidth;
+        KlineSymbolDialogCard.Height = cardHeight;
+        KlineSymbolDialogCard.Margin = new Thickness(left, Math.Max(margin, top), 0, 0);
     }
 
     private void OnKlineSymbolDialogCloseClick(object sender, RoutedEventArgs e) => HideKlineSymbolDialog();
@@ -1242,6 +1239,7 @@ public sealed partial class SimulationPage : Page
             ? new Thickness(32, 20, 32, 32)
             : new Thickness(20);
         DialogOverlay.Visibility = Visibility.Visible;
+        PositionDialogCard(kind);
         if (kind == DialogKind.Account)
         {
             // 账户信息每次打开都重新取数（TqSdk 只给当日快照）
@@ -1254,6 +1252,35 @@ public sealed partial class SimulationPage : Page
             _tradesView?.Reload();
         }
         DialogClose.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>
+    /// 入口弹窗卡片定位：常见问题锚定到「常见问题」按钮下方，其余入口维持水平居中靠上。
+    /// </summary>
+    private void PositionDialogCard(DialogKind kind)
+    {
+        if (kind != DialogKind.Faq)
+        {
+            DialogCard.HorizontalAlignment = HorizontalAlignment.Center;
+            DialogCard.Margin = new Thickness(0, 24, 0, 24);
+            return;
+        }
+
+        const double gap = 8;
+        const double margin = 16;
+        const double cardWidth = 860;
+        const double maxCardHeight = 700;
+
+        var transform = FaqEntryButton.TransformToVisual(DialogOverlay);
+        var button = transform.TransformBounds(
+            new Windows.Foundation.Rect(0, 0, FaqEntryButton.ActualWidth, FaqEntryButton.ActualHeight));
+        var hostSize = DialogOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
+            DialogOverlay.ActualWidth, DialogOverlay.ActualHeight);
+
+        var left = Math.Clamp(button.Left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+        var top = Math.Min(button.Bottom + gap, Math.Max(margin, hostSize.Height - maxCardHeight - margin));
+        DialogCard.HorizontalAlignment = HorizontalAlignment.Left;
+        DialogCard.Margin = new Thickness(left, Math.Max(margin, top), 0, 0);
     }
 
     private void HideDialog()

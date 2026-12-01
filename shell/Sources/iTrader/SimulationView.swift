@@ -9,6 +9,14 @@ private struct KlinePickerAnchorKey: PreferenceKey {
     }
 }
 
+/// 「常见问题」入口胶囊的屏幕坐标（.global），供常见问题弹窗锚定到按钮下方。
+private struct FaqPickerAnchorKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        value = nextValue()
+    }
+}
+
 // MARK: - 页顶入口工具条（隐形三区：项可拖动重排，布局存 UserDefaults）
 
 /// 页顶入口胶囊项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
@@ -247,6 +255,8 @@ struct SimulationView: View {
     @State private var symbolHover = false
     /// 品种按钮在页面坐标系里的 frame（由 preference 上报），供弹层锚定到按钮附近
     @State private var klinePickerAnchor: CGRect = .zero
+    /// 「常见问题」入口胶囊的屏幕坐标（由 preference 上报），供弹窗锚定到按钮下方
+    @State private var faqPickerAnchor: CGRect = .zero
     // 页顶入口工具条：四颗入口胶囊同款三区可拖（见文件头部 SimEntryItem / SimEntryOrderStore）
     @ObservedObject private var simEntryOrder = SimEntryOrderStore.shared
 
@@ -283,6 +293,7 @@ struct SimulationView: View {
         // 底部只留 4：K 线日期标签贴底缘（顶部/左右保持页面统一 16）
         .padding(.init(top: 16, leading: 16, bottom: 4, trailing: 16))
         .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
+        .onPreferenceChange(FaqPickerAnchorKey.self) { faqPickerAnchor = $0 }
         .onAppear {
             fillFromAccount()
             fillServerUrl()
@@ -401,6 +412,15 @@ struct SimulationView: View {
                 case .showTrade, .symbol: break
                 }
             }
+            // 上报「常见问题」按钮屏幕坐标，弹窗锚定到它下方
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: FaqPickerAnchorKey.self,
+                        value: item == .faq ? geo.frame(in: .global) : .zero
+                    )
+                }
+            )
         }
     }
 
@@ -428,20 +448,51 @@ struct SimulationView: View {
     // 用自绘弹层而非 sheet：快速开始弹窗里还要再开品种弹层 / 账号编辑 sheet，
     // sheet 套 sheet 的呈现冲突在 macOS 上不可靠
 
+    /// 入口弹窗遮罩：点空白处关闭
+    private var dialogMask: some View {
+        Button { self.dialog = nil } label: {
+            Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     @ViewBuilder
     private func dialogContainer(for dialog: SimDialog) -> some View {
         GeometryReader { proxy in
-            ZStack {
-                Button { self.dialog = nil } label: {
-                    Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
+            if dialog == .faq {
+                // 常见问题弹窗锚定到「常见问题」按钮下方：从左上角按 offset 定位，
+                // 顶边贴按钮，不需要估算卡片高度
+                ZStack(alignment: .topLeading) {
+                    dialogMask
+                    dialogCard(for: dialog)
+                        .frame(maxHeight: proxy.size.height * 0.88)
+                        .offset(faqDialogOffset(in: proxy))
                 }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                dialogCard(for: dialog)
-                    .frame(maxHeight: proxy.size.height * 0.88)
+            } else {
+                // 其余入口弹窗维持居中
+                ZStack {
+                    dialogMask
+                    dialogCard(for: dialog)
+                        .frame(maxHeight: proxy.size.height * 0.88)
+                }
             }
         }
+    }
+
+    /// 常见问题弹窗相对左上角的偏移：横向贴按钮左缘、越界向左收；纵向贴按钮下方、不超出底边
+    private func faqDialogOffset(in proxy: GeometryProxy) -> CGSize {
+        let local = CGRect(
+            x: faqPickerAnchor.minX - proxy.frame(in: .global).minX,
+            y: faqPickerAnchor.minY - proxy.frame(in: .global).minY,
+            width: faqPickerAnchor.width,
+            height: faqPickerAnchor.height
+        )
+        let cardWidth = dialogWidth(.faq)
+        let left = min(max(local.minX, 16), max(16, proxy.size.width - cardWidth - 16))
+        // 卡片最多占 88% 高度，顶边最多下移到 12% - 16，保证底部留白
+        let top = min(local.maxY + 8, max(16, proxy.size.height * 0.12 - 16))
+        return CGSize(width: left, height: top)
     }
 
     @ViewBuilder

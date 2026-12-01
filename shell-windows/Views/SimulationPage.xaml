@@ -336,7 +336,12 @@
             <Border x:Name="KlineSymbolDialogCard" BorderThickness="1" CornerRadius="14"
                     Padding="20" HorizontalAlignment="Left" VerticalAlignment="Top"
                     Width="640" Height="480">
-                <StackPanel Spacing="12">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -348,12 +353,12 @@
                                 Click="OnKlineSymbolDialogCloseClick" FontSize="12" MinHeight="32"
                                 Padding="14,0" CornerRadius="8" VerticalAlignment="Center" />
                     </Grid>
-                    <Rectangle x:Name="KlineSymbolDialogDivider" Height="1" />
-                    <ScrollViewer MaxHeight="360" HorizontalScrollMode="Disabled"
+                    <Rectangle x:Name="KlineSymbolDialogDivider" Grid.Row="1" Height="1" />
+                    <ScrollViewer Grid.Row="2" HorizontalScrollMode="Disabled"
                                   HorizontalScrollBarVisibility="Disabled">
                         <StackPanel x:Name="KlineSymbolDialogBody" Spacing="6" />
                     </ScrollViewer>
-                </StackPanel>
+                </Grid>
             </Border>
         </Grid>
     </Grid>
