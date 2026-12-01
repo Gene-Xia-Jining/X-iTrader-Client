@@ -479,8 +479,8 @@ struct MarketChartView: View {
                 priceHigh = max(priceHigh, CGFloat(openPrice))
                 priceLow = min(priceLow, CGFloat(openPrice))
             }
-            // 最新一根（平移/跳转历史时在视口外）的收盘始终纳入值域：右缘最新价标注独立于标记层
-            if let lastClose = bars.last?.close {
+            // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
+            if end == bars.count, let lastClose = bars.last?.close {
                 priceHigh = max(priceHigh, CGFloat(lastClose))
                 priceLow = min(priceLow, CGFloat(lastClose))
             }
@@ -641,7 +641,8 @@ struct MarketChartView: View {
 
             // 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
             // 开仓根不在视口内时不画横线（避免看似贯穿图表）；图外段（最新根→右缘标注）中性色，
-            // 与最新价指示线同款（连到标注文字前留一点距离）。已平仓由历史三角形表达，不再画本单开仓价线与标注
+            // 与最新价指示线同款（从视口最后一根起笔、连到标注文字前留一点距离）。
+            // 已平仓由历史三角形表达，不再画本单开仓价线与标注
             if showTradeMarks, let openMark = lastOpenMark, let openPrice = lastOpenPrice,
                tradeMarks.last?.isOpen == true {
                 let color = openMark.isLong ? ChartPalette.up : ChartPalette.down
@@ -650,19 +651,22 @@ struct MarketChartView: View {
                 let xLast = xGlobal(bars.count - 1)
                 // 底边由盈亏三角形闭合路径统一描边（与斜边/竖边同色同深浅），这里不再单独画，
                 // 否则底边会被描两遍而更深。只有图外段 tail（中性色，通向价格标注）独立保留。
-                // tail 与最新价指示线同款：连到标注文字前留一点距离，不裁进绘图区。
-                var tail = Path()
-                tail.move(to: CGPoint(x: xLast, y: y))
-                tail.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(openPrice)), y: y))
-                ctx.stroke(tail, with: .color(ChartPalette.axisText.opacity(0.5)),
-                           style: StrokeStyle(lineWidth: 1))
-                ctx.draw(
-                    Text(ChartTool.formatPrice(openPrice))
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundColor(ChartPalette.axisText),
-                    at: CGPoint(x: width - 4, y: y),
-                    anchor: .trailing
-                )
+                // tail 与最新价指示线完全同款：从视口最后一根起笔，连到标注文字前留一点距离；
+                // 最新一根不在视口（平移/跳转历史）时，标注与 tail 都不画（水平线/三角形保留）。
+                if end == bars.count {
+                    var tail = Path()
+                    tail.move(to: CGPoint(x: xIndex(visible.count - 1), y: y))
+                    tail.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(openPrice)), y: y))
+                    ctx.stroke(tail, with: .color(ChartPalette.axisText.opacity(0.5)),
+                               style: StrokeStyle(lineWidth: 1))
+                    ctx.draw(
+                        Text(ChartTool.formatPrice(openPrice))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(ChartPalette.axisText),
+                        at: CGPoint(x: width - 4, y: y),
+                        anchor: .trailing
+                    )
+                }
                 // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
                 // 在右外（视口平移到开仓之前的历史）则不画——三角形会覆盖开仓之前的时间段
                 let startX: CGFloat?
@@ -723,9 +727,9 @@ struct MarketChartView: View {
             let volTop = priceAreaBottom + 4
             let volBottom = height - timeAxisHeight - 4
             let volHeight = max(8, volBottom - volTop)
-            // 最新一根不在视口内时（平移/跳转）其量也纳入基准，右缘量标注才不越过量带顶
+            // 最新一根的量纳入基准（右缘量标注用）；平移/跳转历史时它在视口外、标注不画，也不撑量轴
             let volMax = max(visible.compactMap { $0.volume }.max() ?? 0,
-                             bars.last?.volume ?? 0)
+                             end == bars.count ? (bars.last?.volume ?? 0) : 0)
             if volMax > 0 {
                 for fraction in [1.0, 0.5] {
                     let y = volBottom - volHeight * CGFloat(fraction)
@@ -781,8 +785,8 @@ struct MarketChartView: View {
                 }
 
                 // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），中性色 ----
-                // 平移/跳转历史时最新一根在视口外，标注仍显示它的值（取最新一根 OHLC），指示线从视口最后一根伸到右缘
-                if let last = bars.last, let c = last.close {
+                // 最新一根不在视口（平移/跳转历史）时不显示标注与指示线，避免标注指向视口外的数据
+                if end == bars.count, let last = bars.last, let c = last.close {
                     // 指示线：从视口最后一根中心连到标注文字左缘前 1pt（中性浅灰实线；跟随最新时即最新一根）
                     let lastX = xIndex(visible.count - 1)
                     var priceGuide = Path()

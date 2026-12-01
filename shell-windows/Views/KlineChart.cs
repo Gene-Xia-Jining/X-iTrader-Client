@@ -295,8 +295,8 @@ internal sealed class KlineChart : Grid
             priceHigh = Math.Max(priceHigh, lastOpen.Price);
             priceLow = Math.Min(priceLow, lastOpen.Price);
         }
-        // 最新一根（平移/跳转历史时在视口外）的收盘始终纳入值域：右缘最新价标注独立于标记层
-        if (bars[^1].Close is { } newestClose)
+        // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
+        if (end == bars.Count && bars[^1].Close is { } newestClose)
         {
             priceHigh = Math.Max(priceHigh, newestClose);
             priceLow = Math.Min(priceLow, newestClose);
@@ -521,17 +521,22 @@ internal sealed class KlineChart : Grid
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
-            // 图外段：最新根向右到标注，中性色实线；与最新价指示线同款（连到标注文字前留一点距离），不裁进绘图区
-            _plot.Children.Add(new Line
+            // 图外段：与最新价指示线完全同款——从视口最后一根起笔，连到标注文字前留一点距离；
+            // 最新一根不在视口（平移/跳转历史）时，标注与这段线都不画（水平线/三角形保留）
+            if (end == bars.Count)
             {
-                X1 = xLast,
-                Y1 = y,
-                X2 = _plotWidth - LabelW(ChartTool.FormatPrice(lastOpen.Price)) - 5,
-                Y2 = y,
-                Stroke = new SolidColorBrush(AxisColor) { Opacity = 0.5 },
-                StrokeThickness = 1,
-            });
-            AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, AxisColor);
+                var lastVisibleX = X(visible.Count - 1);
+                _plot.Children.Add(new Line
+                {
+                    X1 = lastVisibleX,
+                    Y1 = y,
+                    X2 = _plotWidth - LabelW(ChartTool.FormatPrice(lastOpen.Price)) - 5,
+                    Y2 = y,
+                    Stroke = new SolidColorBrush(AxisColor) { Opacity = 0.5 },
+                    StrokeThickness = 1,
+                });
+                AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, AxisColor);
+            }
             // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
             // 在右外（视口平移到开仓之前的历史）则不画——三角形会覆盖开仓之前的时间段
             double? startX = FindOpenX();
@@ -630,10 +635,10 @@ internal sealed class KlineChart : Grid
         var volTop = priceAreaBottom + 4;
         var volBottom = _plotHeight - TimeAxisHeight - 4;
         var volHeight = Math.Max(8, volBottom - volTop);
-        // 最新一根不在视口内时（平移/跳转）其量也纳入基准，右缘量标注才不越过量带顶
+        // 最新一根的量纳入基准（右缘量标注用）；平移/跳转历史时它在视口外、标注不画，也不撑量轴
         var volMax = Math.Max(
             visible.Where(b => b.Volume is { }).Select(b => b.Volume!.Value).DefaultIfEmpty(0).Max(),
-            bars[^1].Volume ?? 0);
+            end == bars.Count ? (bars[^1].Volume ?? 0) : 0);
         if (volMax > 0)
         {
             foreach (var fraction in new[] { 1.0, 0.5 })
@@ -721,9 +726,9 @@ internal sealed class KlineChart : Grid
         }
 
         // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），中性色 ----
-        // 平移/跳转历史时最新一根在视口外，标注仍显示它的值（与顶栏 OHLC 同源），指示线从视口最后一根伸到右缘
+        // 最新一根不在视口（平移/跳转历史）时不显示标注与指示线，避免标注指向视口外的数据
         var lastBar = bars[^1];
-        if (lastBar.Close is { } lastClose)
+        if (end == bars.Count && lastBar.Close is { } lastClose)
         {
             // 指示线：从视口最后一根中心连到标注文字左缘前（中性浅灰实线，文字宽估算同 AddRightLabel）
             var lastX = X(visible.Count - 1);
