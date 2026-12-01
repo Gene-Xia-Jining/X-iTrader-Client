@@ -79,8 +79,7 @@ internal sealed class TradeDetailTable : Grid
         _singleTapTimer.Tick += OnSingleTapTimerTick;
         Background = new SolidColorBrush(StyleHelper.FromHex("#FF2A2E39"));
 
-        // 四行：表头 / 过滤条 / 数据区 / 底部统计
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // 三行：表头 / 数据区 / 底部统计。过滤条在表格之外，由页面放到表格 Host 上方
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -89,8 +88,6 @@ internal sealed class TradeDetailTable : Grid
         BuildFilterBar();
         Grid.SetRow(_header, 0);
         Children.Add(_header);
-        Grid.SetRow(_filterBar, 1);
-        Children.Add(_filterBar);
 
         var scroll = new ScrollViewer
         {
@@ -98,7 +95,7 @@ internal sealed class TradeDetailTable : Grid
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
-        Grid.SetRow(scroll, 2);
+        Grid.SetRow(scroll, 1);
         Children.Add(scroll);
 
         var summaryPanel = new StackPanel
@@ -118,9 +115,12 @@ internal sealed class TradeDetailTable : Grid
             Margin = new Thickness(12, 0, 12, 0),
         });
         _summaryHost.Children.Add(summaryPanel);
-        Grid.SetRow(_summaryHost, 3);
+        Grid.SetRow(_summaryHost, 2);
         Children.Add(_summaryHost);
     }
+
+    /// <summary>过滤条（日期 + 最新在前）：由页面挂到表格上方的独立 Host，不属于表格本体</summary>
+    public UIElement FilterBar => _filterBar;
 
     private readonly StackPanel _filterBar = new()
     {

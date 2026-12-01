@@ -540,17 +540,21 @@ struct MarketChartView: View {
             }
             ctx.stroke(gridPath, with: .color(ChartPalette.grid), lineWidth: 1)
 
-            // 交易连线：配对开仓价 → 平仓价，多红空绿实线（三边统一实线样式）。
-            // 画在蜡烛之前，让 K 线盖在上层保证可读。
+            // 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一由一条闭合路径描边，
+            // 保证三边颜色/深浅完全一致。画在蜡烛之前让 K 线盖在上层保证可读。
             // 持仓区间横贯视口时端点在画布外（x 可为负或超右缘），而 Canvas 只按画布裁剪，
             // 会渗入左右轴区并越过首尾 K 线——裁进 K 线绘图区，只画到首尾 K 线为止
             if showTradeMarks {
                 ctx.drawLayer { layer in
                     layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
                     for line in lines {
+                        let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
+                        let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
                         var path = Path()
-                        path.move(to: CGPoint(x: xGlobal(line.openIdx), y: yPrice(line.openPrice)))
-                        path.addLine(to: CGPoint(x: xGlobal(line.closeIdx), y: yPrice(line.closePrice)))
+                        path.move(to: CGPoint(x: xO, y: yO))
+                        path.addLine(to: CGPoint(x: xC, y: yC))   // 斜边
+                        path.addLine(to: CGPoint(x: xC, y: yO))   // 竖边
+                        path.closeSubpath()                       // 底边（回到开仓根）
                         layer.stroke(
                             path,
                             with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)),
@@ -608,15 +612,14 @@ struct MarketChartView: View {
                 }
             }
 
-            // 历史交易三角形：底边（开仓价横线 开仓根→平仓根）+ 竖边（平仓根封口）+ 填充，
-            // 与交易连线（斜边，蜡烛之下）围成封闭三角形；三边统一实线，
-            // 填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清。
-            // 同连线裁进绘图区：区间包含视口时两端点在画布外，不裁会整幅越界出 K 线范围
+            // 历史交易三角形填充：三边已在蜡烛前的「三边闭合路径」统一描边（同色同深浅），
+            // 这里只补填充，不再重复描边，否则斜边会被画两遍而比另两边更深。
+            // 填充按该笔盈亏着色（盈红亏绿），面积远小于持仓三角形，透明度需更高才能看清。
+            // 同三边裁进绘图区：区间包含视口时两端点在画布外，不裁会整幅越界出 K 线范围
             if showTradeMarks {
                 ctx.drawLayer { layer in
                     layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
                     for line in lines {
-                        let edge = (line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)
                         let profit = line.isLong ? line.closePrice - line.openPrice : line.openPrice - line.closePrice
                         let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.12)
                         let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
@@ -627,7 +630,6 @@ struct MarketChartView: View {
                         tri.addLine(to: CGPoint(x: xC, y: yC))
                         tri.closeSubpath()
                         layer.fill(tri, with: .color(fill))
-                        layer.stroke(tri, with: .color(edge), lineWidth: 1)
                     }
                 }
             }
@@ -641,16 +643,11 @@ struct MarketChartView: View {
                 let y = yPrice(openPrice)
                 // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出右缘由画布裁剪，拖回跟随最新正好接上）
                 let xLast = xGlobal(bars.count - 1)
-                // 图内段横线、图外段 tail 与盈亏三角形都裁进绘图区：端点在视口外时不画进左右轴区。
-                // 只有价格文字标注留在轴区（线的终点止于绘图区右缘，与最新价指示线留空隙的做法一致）
+                // 底边由盈亏三角形闭合路径统一描边（与斜边/竖边同色同深浅），这里不再单独画，
+                // 否则底边会被描两遍而更深。只有图外段 tail（中性色，通向价格标注）独立保留。
+                // tail 与三角形都裁进绘图区：端点在视口外时不画进左右轴区；文字标注留在轴区。
                 ctx.drawLayer { layer in
                     layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
-                    if let oi = index(ofTimeMs: openMark.timeMs, in: visible) {
-                        var seg = Path()
-                        seg.move(to: CGPoint(x: xIndex(oi), y: y))
-                        seg.addLine(to: CGPoint(x: xLast, y: y))
-                        layer.stroke(seg, with: .color(color.opacity(0.4)), lineWidth: 1)
-                    }
                     var tail = Path()
                     tail.move(to: CGPoint(x: xLast, y: y))
                     tail.addLine(to: CGPoint(x: width - 4 - labelWidth(ChartTool.formatPrice(openPrice)) - 1, y: y))
@@ -1072,26 +1069,33 @@ struct TradeDetailTable: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 4) {
+            // 过滤条在表格容器之外：日期切片 + 最新在前，不属于表格本体
             filterBar
-            // 表头与数据行包进横向滚动（表头随横向同步移动、纵向固定），列总宽超出右栏时不裁切
-            ScrollView(.horizontal) {
-                VStack(alignment: .leading, spacing: 0) {
-                    headerRow
-                    ScrollView(.vertical) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(rows, id: \.trade.id) { row in
-                                dataRow(row)
+            // 表格本体：表头 + 数据行 + 统计，圆角背景只包这一块。
+            // layoutPriority(1) 让表格吃掉过滤条之外的剩余高度（外层 maxHeight 才传得下来）
+            VStack(alignment: .leading, spacing: 0) {
+                // 表头与数据行包进横向滚动（表头随横向同步移动、纵向固定），列总宽超出右栏时不裁切
+                ScrollView(.horizontal) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        headerRow
+                        ScrollView(.vertical) {
+                            LazyVStack(spacing: 0) {
+                                ForEach(rows, id: \.trade.id) { row in
+                                    dataRow(row)
+                                }
                             }
                         }
                     }
                 }
+                summaryBar
             }
-            summaryBar
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(ChartPalette.background)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .layoutPriority(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(ChartPalette.background)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
         .sheet(item: $detailTrade) { trade in
             tradeDetailSheet(trade)
         }

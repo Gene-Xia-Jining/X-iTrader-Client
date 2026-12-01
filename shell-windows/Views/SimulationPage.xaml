@@ -123,8 +123,16 @@
                 <ColumnDefinition Width="628" />
             </Grid.ColumnDefinitions>
             <Border x:Name="KlineChartHost" BorderThickness="1" CornerRadius="14" />
-            <!-- 底边对齐 K 线成交量副图底边：上移 12pt（K 线底部日期轴高度），不含日期轴 -->
-            <Border x:Name="TradeDetailHost" Grid.Column="1" Margin="0,0,0,12" BorderThickness="1" CornerRadius="14" />
+            <!-- 右栏：过滤条（日期/最新在前）在表格之外；表格底边对齐 K 线成交量副图底边 -->
+            <Grid Grid.Column="1" Margin="0,0,0,12" RowSpacing="4">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Border x:Name="TradeDetailFilterHost" Height="34" />
+                <!-- 底边对齐 K 线成交量副图底边：上移 12pt（K 线底部日期轴高度），不含日期轴 -->
+                <Border x:Name="TradeDetailHost" Grid.Row="1" BorderThickness="1" CornerRadius="14" />
+            </Grid>
         </Grid>
 
         <!--

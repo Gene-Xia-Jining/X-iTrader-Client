@@ -1049,6 +1049,8 @@ public sealed partial class SimulationPage : Page
             SourceFormatter = source => State.DisplaySource(source, "sim"),
         };
         TradeDetailHost.Child = _tradeDetail;
+        // 过滤条（日期/最新在前）挂到表格上方的独立 Host，不属于表格本体
+        TradeDetailFilterHost.Child = _tradeDetail.FilterBar;
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += ms => _klineChart?.JumpTo(ms);
         _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
