@@ -17,6 +17,37 @@ enum ChartPalette {
     static let down = Color(red: 0.306, green: 0.722, blue: 0.478)         // 绿跌（开空/亏损）
 }
 
+/// 行情图区通用药丸：周期档位与明细表过滤条共用（高 32、12 号字、选中/悬停淡底、胶囊）
+private struct ChartPill: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
+                .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 13)
+                .frame(height: 32)
+                .background(
+                    Capsule().fill(isSelected || hovering
+                        ? HUDTheme.foreground(scheme == .dark).opacity(0.06)
+                        : Color.clear)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .pointerCursor()
+    }
+}
+
 // MARK: - 工具函数
 
 enum ChartTool {
@@ -374,41 +405,10 @@ struct MarketChartView: View {
     }
 
     private func periodChip(_ d: KlineDuration) -> some View {
-        PeriodPill(title: d.rawValue.uppercased(), isSelected: currentDuration == d) {
+        ChartPill(title: d.rawValue.uppercased(), isSelected: currentDuration == d) {
             appState.setKlineRequest(duration: d.rawValue)
         }
-    }
-
-    /// 周期药丸：照顶栏 NavPill（高 32、12 号字、选中/悬停淡底、胶囊），仅字号略小以配图区
-    private struct PeriodPill: View {
-        let title: String
-        let isSelected: Bool
-        let action: () -> Void
-
-        @Environment(\.colorScheme) private var scheme
-        @State private var hovering = false
-
-        var body: some View {
-            Button(action: action) {
-                Text(title)
-                    .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
-                    .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 13)
-                    .frame(height: 32)
-                    .background(
-                        Capsule().fill(isSelected || hovering
-                            ? HUDTheme.foreground(scheme == .dark).opacity(0.06)
-                            : Color.clear)
-                    )
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .pointerCursor()
-            .help("切换 K 线周期")
-        }
+        .help("切换 K 线周期")
     }
 
     /// 错误 / 空态文案：优先订阅错误（如未配置模拟账户），其次加载中
@@ -1132,36 +1132,17 @@ struct TradeDetailTable: View {
 
     // ---- 过滤条：日期切片 + 最新在前（与历史成交弹窗同口径）----
 
+    /// 过滤条与周期档位同款药丸、无底色，直接融进页面背景（隔离于表格圆角底）
     private var filterBar: some View {
-        HStack(spacing: 6) {
-            dateRangeBar
-            Spacer(minLength: 0)
-            AppButton(newestFirst ? "最新在前" : "最新在后", variant: .secondary, size: .inline) {
-                newestFirst.toggle()
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Color.white.opacity(0.04))
-    }
-
-    private var dateRangeBar: some View {
         HStack(spacing: 2) {
             ForEach([("all", "全部日期"), ("1y", "1 年"), ("30d", "30天"), ("today", "今日")], id: \.0) { key, title in
-                Button {
+                ChartPill(title: title, isSelected: dateRange == key) {
                     dateRange = key
-                } label: {
-                    Text(title)
-                        .font(.system(size: 11, weight: dateRange == key ? .semibold : .regular))
-                        .foregroundColor(dateRange == key ? ChartPalette.infoText : ChartPalette.dimText)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(dateRange == key ? Color.white.opacity(0.10) : Color.clear)
-                        .cornerRadius(8)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .pointerCursor()
+            }
+            Spacer(minLength: 0)
+            ChartPill(title: newestFirst ? "最新在前" : "最新在后", isSelected: newestFirst) {
+                newestFirst.toggle()
             }
         }
     }

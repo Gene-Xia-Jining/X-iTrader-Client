@@ -122,11 +122,11 @@ internal sealed class TradeDetailTable : Grid
     /// <summary>过滤条（日期 + 最新在前）：由页面挂到表格上方的独立 Host，不属于表格本体</summary>
     public UIElement FilterBar => _filterBar;
 
+    // 过滤条无底色，与周期档位同款药丸直接融进页面背景；隔离于表格圆角底
     private readonly StackPanel _filterBar = new()
     {
         Orientation = Orientation.Horizontal,
-        Padding = new Thickness(10, 5, 10, 5),
-        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(10, 255, 255, 255)),
+        VerticalAlignment = VerticalAlignment.Center,
     };
 
     private readonly List<Button> _dateChips = [];
@@ -140,7 +140,7 @@ internal sealed class TradeDetailTable : Grid
                      ("all", "全部日期"), ("1y", "1 年"), ("30d", "30天"), ("today", "今日"),
                  })
         {
-            var chip = BuildSegmentChip(key, label, selected: key == _dateRange, key =>
+            var chip = BuildSegmentChip(key, label, key =>
             {
                 _dateRange = key;
                 RefreshFilterBar();
@@ -151,58 +151,68 @@ internal sealed class TradeDetailTable : Grid
         }
         _filterBar.Children.Add(dateGroup);
 
-        _orderChip = BuildSegmentChip("order", _newestFirst ? "最新在前" : "最新在后",
-            selected: _newestFirst, _ =>
-            {
-                _newestFirst = !_newestFirst;
-                RefreshFilterBar();
-                FilterChanged?.Invoke();
-            });
+        _orderChip = BuildSegmentChip("order", _newestFirst ? "最新在前" : "最新在后", _ =>
+        {
+            _newestFirst = !_newestFirst;
+            RefreshFilterBar();
+            FilterChanged?.Invoke();
+        });
         _orderChip.Margin = new Thickness(8, 0, 0, 0);
         _filterBar.Children.Add(_orderChip);
     }
 
-    private Button BuildSegmentChip(string key, string label, bool selected, Action<string> onSelect)
+    /// <summary>过滤条药丸：与周期档位（KlineChart.SetupKlinePeriodChip）同款——高 32 胶囊、选中/悬停淡底、透明底</summary>
+    private Button BuildSegmentChip(string key, string label, Action<string> onSelect)
     {
         var btn = new Button
         {
             Style = SegmentSliceStyle(),
             Tag = key,
-            Content = label,
-            FontSize = 11,
-            Padding = new Thickness(7, 3, 7, 3),
-            CornerRadius = new CornerRadius(8),
-            Background = selected
-                ? new SolidColorBrush(Windows.UI.Color.FromArgb(26, 255, 255, 255))
-                : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Foreground = new SolidColorBrush(StyleHelper.FromHex(selected ? "#FFD8DCE6" : "#FF8A919E")),
-            FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
+            Content = new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+            MinHeight = 32,
         };
         btn.Click += (_, _) => onSelect(key);
+        btn.PointerEntered += (_, _) => ApplyChipStyle(btn, ChipSelected(btn), hovering: true);
+        btn.PointerExited += (_, _) => ApplyChipStyle(btn, ChipSelected(btn), hovering: false);
+        ApplyChipStyle(btn, ChipSelected(btn), hovering: false);
         return btn;
     }
+
+    /// <summary>药丸当前是否选中：日期切片按 _dateRange，排序按 _newestFirst</summary>
+    private bool ChipSelected(Button chip) =>
+        chip.Tag is string key && (key == "order" ? _newestFirst : key == _dateRange);
 
     /// <summary>刷新过滤条切片选中态：日期切片嵌在 StackPanel 里，用字段列表逐个更新</summary>
     private void RefreshFilterBar()
     {
         foreach (var chip in _dateChips)
         {
-            ApplyChipStyle(chip, selected: chip.Tag is string key && key == _dateRange);
+            ApplyChipStyle(chip, ChipSelected(chip), hovering: false);
         }
         if (_orderChip is { } order)
         {
-            order.Content = _newestFirst ? "最新在前" : "最新在后";
-            ApplyChipStyle(order, selected: _newestFirst);
+            if (order.Content is TextBlock label)
+            {
+                label.Text = _newestFirst ? "最新在前" : "最新在后";
+            }
+            ApplyChipStyle(order, ChipSelected(order), hovering: false);
         }
     }
 
-    private static void ApplyChipStyle(Button chip, bool selected)
+    /// <summary>药丸配色：选中/悬停淡底、半粗字重，未选中透明底（照搬周期档位配色）</summary>
+    private static void ApplyChipStyle(Button chip, bool selected, bool hovering)
     {
-        chip.Background = selected
-            ? new SolidColorBrush(Windows.UI.Color.FromArgb(26, 255, 255, 255))
-            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        chip.Foreground = new SolidColorBrush(StyleHelper.FromHex(selected ? "#FFD8DCE6" : "#FF8A919E"));
-        chip.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        chip.Background = new SolidColorBrush(selected || hovering
+            ? StyleHelper.FromHex("#10DEE2E8")
+            : Microsoft.UI.Colors.Transparent);
+        chip.BorderThickness = new Thickness(0);
+        chip.CornerRadius = new CornerRadius(16);
+        chip.Padding = new Thickness(13, 0, 13, 0);
+        if (chip.Content is TextBlock label)
+        {
+            label.Foreground = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E"));
+            label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        }
     }
 
     private void BuildHeader()
