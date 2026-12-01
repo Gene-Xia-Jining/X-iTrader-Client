@@ -1069,7 +1069,8 @@ struct TradeDetailTable: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        // 过滤条与表格间距对齐「入口行 → 过滤条」的行距（同外层 VStack 的 12）
+        VStack(alignment: .leading, spacing: 12) {
             // 过滤条在表格容器之外：日期切片 + 最新在前，不属于表格本体
             filterBar
             // 表格本体：表头 + 数据行 + 统计，圆角背景只包这一块。
