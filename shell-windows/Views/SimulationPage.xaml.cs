@@ -94,9 +94,9 @@ public sealed partial class SimulationPage : Page
     // -------- 页顶入口行：拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 SimEntryItem）--------
 
     /// <summary>入口项键：与 XAML 里的 Tag、mac 壳 SimEntryItem.rawValue 一致</summary>
-    private const string EntryOrderPrefKey = "sim.entryOrder.v4";
-    // 默认顺序与当前界面一致：快速开始/品种 → 常见问题/显示交易 → 历史成交/账户信息
-    private static readonly string[] EntryKeys = ["start", "symbol", "faq", "showTrade", "trades", "account"];
+    private const string EntryOrderPrefKey = "sim.entryOrder.v5";
+    // 默认顺序与当前界面一致：快速开始/品种 → 账户信息/历史成交/显示交易 → 常见问题
+    private static readonly string[] EntryKeys = ["start", "symbol", "account", "trades", "showTrade", "faq"];
     /// <summary>当前入口顺序；也是重排 StackPanel.Children 的唯一依据</summary>
     private readonly List<string> _entryOrder;
     /// <summary>拖拽中的入口项键</summary>

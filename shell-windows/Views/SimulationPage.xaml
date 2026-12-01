@@ -97,7 +97,9 @@
                     <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12" FontWeight="SemiBold"
                                VerticalAlignment="Center" />
                 </Button>
-                <Button x:Name="FaqEntryButton" Tag="faq" Content="常见问题" Click="OnFaqDialogClick"
+                <Button x:Name="AccountEntryButton" Tag="account" Content="账户信息" Click="OnAccountDialogClick"
+                        CornerRadius="18" MinHeight="36" Padding="20,0" />
+                <Button x:Name="TradesEntryButton" Tag="trades" Content="历史成交" Click="OnTradesDialogClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0" />
                 <!-- 显示交易开关：描边胶囊（同快速开始），内部保留开关 -->
                 <Border x:Name="ShowTradeCapsule" Tag="showTrade" CornerRadius="18" MinHeight="36" Padding="20,0"
@@ -108,9 +110,7 @@
                                   VerticalAlignment="Center"
                                   Toggled="OnShowTradeToggled" />
                 </Border>
-                <Button x:Name="TradesEntryButton" Tag="trades" Content="历史成交" Click="OnTradesDialogClick"
-                        CornerRadius="18" MinHeight="36" Padding="20,0" />
-                <Button x:Name="AccountEntryButton" Tag="account" Content="账户信息" Click="OnAccountDialogClick"
+                <Button x:Name="FaqEntryButton" Tag="faq" Content="常见问题" Click="OnFaqDialogClick"
                         CornerRadius="18" MinHeight="36" Padding="20,0" />
             </StackPanel>
         </Grid>
