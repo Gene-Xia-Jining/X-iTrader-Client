@@ -383,22 +383,24 @@ internal sealed class KlineChart : Grid
                         StrokeDashArray = new DoubleCollection { 3, 3 },
                     });
                 }
-                // 浮动盈亏：与标签同一高度、靠绘图区右缘显示（口径为账户快照 float_profit）
-                if (_state.SimFloatProfit is { } floatProfit)
-                {
-                    var profitColor = floatProfit >= 0 ? UpColor : DownColor;
-                    var profitText = "浮动盈亏 " + ChartTool.DetailSigned(floatProfit);
-                    var profitWidth = LabelW(profitText);
-                    _plot.Children.Add(new TextBlock
-                    {
-                        Text = profitText,
-                        FontSize = 10,
-                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                        Foreground = new SolidColorBrush(profitColor),
-                        RenderTransform = new TranslateTransform { X = plotRight - profitWidth, Y = tagY + 3 },
-                    });
-                }
             }
+        }
+
+        // ---- 浮动盈亏：平时常显在绘图区右缘（口径为账户快照 float_profit）；
+        //      选中明细表行跳转后让位给焦点标签，不再显示 ----
+        if (_focusTimeMs is null && _state.SimFloatProfit is { } floatProfit)
+        {
+            var profitColor = floatProfit >= 0 ? UpColor : DownColor;
+            var profitText = "浮动盈亏 " + ChartTool.DetailSigned(floatProfit);
+            var profitWidth = LabelW(profitText);
+            _plot.Children.Add(new TextBlock
+            {
+                Text = profitText,
+                FontSize = 10,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(profitColor),
+                RenderTransform = new TranslateTransform { X = plotRight - profitWidth, Y = priceAreaBottom - 33 },
+            });
         }
 
         // ---- 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一用同一画笔描边，

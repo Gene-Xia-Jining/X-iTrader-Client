@@ -581,17 +581,19 @@ struct MarketChartView: View {
                     ctx.stroke(guide, with: .color(ChartPalette.infoText.opacity(0.7)),
                                style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
                 }
-                // 浮动盈亏：与标签同一高度、靠绘图区右缘显示（口径为账户快照 float_profit）
-                if let floatProfit = appState.simFloatProfit {
-                    let color = floatProfit >= 0 ? ChartPalette.up : ChartPalette.down
-                    ctx.draw(
-                        Text("浮动盈亏 " + ChartTool.formatSigned(floatProfit))
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundColor(color),
-                        at: CGPoint(x: plotRight, y: tagRect.midY),
-                        anchor: .trailing
-                    )
-                }
+            }
+
+            // 浮动盈亏：平时常显在绘图区右缘（口径为账户快照 float_profit）；
+            // 选中明细表行跳转后让位给焦点标签，不再显示
+            if focusTimeMs == nil, let floatProfit = appState.simFloatProfit {
+                let color = floatProfit >= 0 ? ChartPalette.up : ChartPalette.down
+                ctx.draw(
+                    Text("浮动盈亏 " + ChartTool.formatSigned(floatProfit))
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundColor(color),
+                    at: CGPoint(x: plotRight, y: priceAreaBottom - 26),
+                    anchor: .trailing
+                )
             }
 
             // 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一由一条闭合路径描边，
