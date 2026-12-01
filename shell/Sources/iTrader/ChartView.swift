@@ -379,12 +379,11 @@ struct MarketChartView: View {
                         .foregroundColor(ChartPalette.dimText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                // 周期在图内顶部居中；全景/重置同处顶部行、靠左；+ / − 留在左标注区价格区居中
+                // 周期在图内顶部居中；全景/重置同处顶部行、左边对齐页顶「快速开始」；+ / − 留在左标注区价格区居中
                 klinePeriodPicker
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, 2)
                 fitControls
-                    .padding(.leading, axisWidth + leftInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, 2)
                 zoomControls

@@ -102,14 +102,14 @@ internal sealed class KlineChart : Grid
         TradeMarksVisibilityChanged += onMarksChanged;
         Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
 
-        // 顶行全景/重置（与周期药丸同款），靠左；周期组仍顶部居中
+        // 顶行全景/重置（与周期药丸同款），左边与页顶「快速开始」对齐；周期组仍顶部居中
         var fitGroup = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 2,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(AxisWidth + LeftInset, 2, 0, 0),
+            Margin = new Thickness(0, 2, 0, 0),
         };
         fitGroup.Children.Add(PeriodChip("全景", FitAllBars));
         fitGroup.Children.Add(PeriodChip("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; }));
