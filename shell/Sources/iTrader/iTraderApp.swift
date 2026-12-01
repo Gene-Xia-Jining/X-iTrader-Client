@@ -154,9 +154,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func toggleWindowZoom(_ window: NSWindow) {
         let state = loadZoomState()
         if let state, state.isZoomed {
-            // 还原：回到放大前记下的普通框。
+            // 还原：回到放大前记下的普通框，并持久化还原态供下次启动沿用。
             window.setFrame(state.normalFrame, display: true, animate: true)
-            saveZoomState(nil)
+            saveZoomState(ZoomState(isZoomed: false, frame: state.normalFrame))
         } else {
             // 放大：记下当前普通框，再铺满当前屏幕可视区。
             let current = state?.normalFrame ?? window.frame
@@ -166,11 +166,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 窗口装配完成后恢复启动前的缩放态：放大态按当前屏幕重新铺满。
+    /// 窗口装配完成后恢复缩放态：首次启动（无存档）默认铺满可视区，
+    /// 之后尊重用户上次的选择（铺满 / 还原）。
     /// 由 WindowChromeAccessor 在登记窗口引用后调用。
     func restoreWindowZoom(_ window: NSWindow) {
-        guard let state = loadZoomState(), state.isZoomed else { return }
+        let state = loadZoomState()
+        guard state?.isZoomed ?? true else { return }
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+        if state == nil {
+            // 首次放大：记下当前普通框，供双击还原时回到这里。
+            saveZoomState(ZoomState(isZoomed: true, frame: window.frame))
+        }
         window.setFrame(visible, display: true, animate: false)
     }
 

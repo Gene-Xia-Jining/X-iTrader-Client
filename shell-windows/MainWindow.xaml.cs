@@ -85,6 +85,11 @@ public sealed partial class MainWindow : Window
 
         Title = "iTrader 智能交易系统";
         SetInitialSize(1020, 760);
+        // 默认启动即最大化（铺满工作区，不是全屏）；仍保留普通尺寸作为还原态基准。
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Maximize();
+        }
 
         // 整窗毛玻璃底：DesktopAcrylic 直接合成窗口后面的桌面壁纸
         // （对齐 mac 壳的 behindWindow 玻璃；骨架半透明层在 ApplyThemeToChrome）
