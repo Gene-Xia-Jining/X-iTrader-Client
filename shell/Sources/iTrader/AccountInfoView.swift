@@ -610,8 +610,11 @@ struct AccountInfoView: View {
                 metric("持仓盈亏", formatSigned(account.positionProfit), profitColor(account.positionProfit), help: positionProfitHelp)
                 metric("平仓盈亏", formatSigned(account.closeProfit), profitColor(account.closeProfit), help: closeProfitHelp)
                 metric("手续费", formatMoney(account.commission), nil, help: commissionHelp)
-                // 占位保持两行列宽一致：第二行只有 4 项，缺的这格不能把上面的列挤宽
-                Color.clear.frame(maxWidth: .infinity)
+                // 占位保持两行列宽一致：第二行只有 4 项，缺的这格不能把上面的列挤宽。
+                // 必须用 Text("") 而不是 Color.clear —— Shape 的高度是 flexible 的，
+                // 弹窗 .frame(maxHeight:) 约束下外层会把剩余高度全分给这一行，
+                // 资金卡片被撑高、权益与持仓之间出现大片空白。
+                Text("").frame(maxWidth: .infinity)
             }
         }
     }
