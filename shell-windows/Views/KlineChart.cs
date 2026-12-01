@@ -347,8 +347,8 @@ internal sealed class KlineChart : Grid
             {
                 var fx = X(idx - start);
                 var focusDate = DateTimeOffset.FromUnixTimeMilliseconds(focusMs).AddHours(8);
-                var label = focusDate.ToString("yyyy-MMdd HH:mm", CultureInfo.InvariantCulture);
-                if (_focusPrice is { } fp) label += " @" + ChartTool.FormatPrice(fp);
+                var timeLabel = focusDate.ToString("yyyy-MMdd HH:mm", CultureInfo.InvariantCulture);
+                var label = _focusPrice is { } fp ? ChartTool.FormatPrice(fp) + " @" + timeLabel : timeLabel;
                 var tagWidth = LabelW(label);
                 var tagX = Math.Min(Math.Max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth);
                 const double tagHeight = 16;

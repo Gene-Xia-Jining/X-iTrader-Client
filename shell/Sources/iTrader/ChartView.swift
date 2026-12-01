@@ -557,8 +557,8 @@ struct MarketChartView: View {
                 let fx = xGlobal(focusIdx)
                 let focusDate = Date(timeIntervalSince1970: Double(focusTime) / 1000)
                 Self.labelFormatter.dateFormat = "yyyy-MMdd HH:mm"
-                var label = Self.labelFormatter.string(from: focusDate)
-                if let price = focusPrice { label += " @" + ChartTool.formatPrice(price) }
+                let timeLabel = Self.labelFormatter.string(from: focusDate)
+                let label = focusPrice.map { ChartTool.formatPrice($0) + " @" + timeLabel } ?? timeLabel
                 let tagWidth = labelWidth(label)
                 let tagRect = CGRect(x: min(max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth),
                                      y: priceAreaBottom - 34, width: tagWidth, height: 16)
