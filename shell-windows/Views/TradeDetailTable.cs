@@ -57,7 +57,8 @@ internal sealed class TradeDetailTable : Grid
     private IReadOnlyList<TradeRecord> _lastTrades = Array.Empty<TradeRecord>();
     private string? _lastVariety;
     private string _dateRange = "all";
-    private bool _newestFirst = true;
+    // 默认最新在后（旧→新，符合阅读顺序）
+    private bool _newestFirst = false;
 
     /// <summary>过滤条件变更：页面据此重绘表格并刷新标题笔数</summary>
     public event Action? FilterChanged;

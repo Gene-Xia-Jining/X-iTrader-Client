@@ -238,9 +238,9 @@ struct SimulationView: View {
     // 明细表单击 → K 线图跳转焦点（seq 让同一行重复点击也能再次居中）
     @State private var chartJumpRequest: ChartJumpRequest?
     @State private var chartJumpSeq = 0
-    // 明细表日期范围与排序（与历史成交弹窗同口径；本会话内有效）
+    // 明细表日期范围与排序（本会话内有效）：默认最新在后（旧→新，符合阅读顺序）
     @State private var detailDateRange = "all"
-    @State private var detailNewestFirst = true
+    @State private var detailNewestFirst = false
 
     @State private var showKlineSymbolPicker = false
     /// 品种按钮悬停淡底（与入口胶囊同款 hover 反馈）

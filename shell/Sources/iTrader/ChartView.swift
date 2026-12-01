@@ -1146,6 +1146,7 @@ struct TradeDetailTable: View {
                 }
             }
             Spacer(minLength: 0)
+            // 文案即当前排序状态：默认「最新在后」不带选中态，只有切到「最新在前」才淡底
             ChartPill(title: newestFirst ? "最新在前" : "最新在后", isSelected: newestFirst) {
                 newestFirst.toggle()
             }
