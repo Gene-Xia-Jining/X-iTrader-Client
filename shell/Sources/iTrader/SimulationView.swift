@@ -28,10 +28,10 @@ enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// 默认全在左区（当前形态），用户可拖到中 / 右区。
-    static let defaultLead: [SimEntryItem] = [.start, .symbol, .showTrade, .account, .trades, .faq]
-    static let defaultCenter: [SimEntryItem] = []
-    static let defaultTrailing: [SimEntryItem] = []
+    /// 默认分区与当前界面一致：左「快速开始/品种」，中「常见问题/显示交易」，右「历史成交/账户信息」。
+    static let defaultLead: [SimEntryItem] = [.start, .symbol]
+    static let defaultCenter: [SimEntryItem] = [.faq, .showTrade]
+    static let defaultTrailing: [SimEntryItem] = [.trades, .account]
 
     static var defaultArrangement: (order: [SimEntryItem], leadEnd: Int, centerEnd: Int) {
         (defaultLead + defaultCenter + defaultTrailing,
@@ -55,8 +55,8 @@ final class SimEntryOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v3：加入可排序的「行情品种」项（v2 存档缺该项，靠 sanitized 补齐）
-    private let storageKey = "sim.entryOrder.v3"
+    /// v4：默认分区改为当前界面（左快速开始/品种、中常见问题/显示交易、右历史成交/账户信息）
+    private let storageKey = "sim.entryOrder.v4"
 
     static let shared = SimEntryOrderStore()
 
@@ -470,12 +470,19 @@ struct SimulationView: View {
                     mode: .info,
                     notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
                 )
+                // 弹窗里内容要与标题行对齐；AccountInfoView 自身不内缩，实盘页 tab 仍直接铺满
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
             case .trades:
                 AccountInfoView(
                     kind: .sim,
                     mode: .trades,
                     notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
                 )
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
             case .faq:
                 FaqDialog(items: Self.faqItems)
             }
