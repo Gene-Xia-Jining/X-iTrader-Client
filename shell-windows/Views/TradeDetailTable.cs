@@ -230,7 +230,7 @@ internal sealed class TradeDetailTable : Grid
             {
                 Text = Columns[i].Title,
                 FontSize = 12,
-                Foreground = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E")),
+                Foreground = new SolidColorBrush(StyleHelper.FromHex("#FFD8DCE6")),
                 Margin = new Thickness(0, 6, 0, 6),
             });
             Grid.SetColumn(_header.Children[^1], i);
@@ -317,7 +317,8 @@ internal sealed class TradeDetailTable : Grid
 
             var up = new SolidColorBrush(StyleHelper.FromHex("#FFE0524D"));
             var down = new SolidColorBrush(StyleHelper.FromHex("#FF4EB87A"));
-            var info = new SolidColorBrush(StyleHelper.FromHex("#FFD8DCE6"));
+            // 表行普通文本调暗，与表头（亮字）深浅互换；盈亏红绿不变
+            var info = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E"));
 
             for (var i = 0; i < Columns.Length - 1; i++)   // 末列无内容，只吃剩余
             {

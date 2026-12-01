@@ -1069,24 +1069,28 @@ struct TradeDetailTable: View {
     }
 
     var body: some View {
-        // 过滤条与表格间距对齐「入口行 → 过滤条」的行距（同外层 VStack 的 12）
-        VStack(alignment: .leading, spacing: 12) {
+        // 过滤条与表格间距：比「入口行 → 过滤条」再松一档，让表格整体下移
+        VStack(alignment: .leading, spacing: 16) {
             // 过滤条在表格容器之外：日期切片 + 最新在前，不属于表格本体
             filterBar
             // 表格本体：表头 + 数据行 + 统计，圆角背景只包这一块。
             // layoutPriority(1) 让表格吃掉过滤条之外的剩余高度（外层 maxHeight 才传得下来）
             VStack(alignment: .leading, spacing: 0) {
-                // 表头与数据行包进横向滚动（表头随横向同步移动、纵向固定），列总宽超出右栏时不裁切
-                ScrollView(.horizontal) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        headerRow
-                        ScrollView(.vertical) {
-                            LazyVStack(spacing: 0) {
-                                ForEach(rows, id: \.trade.id) { row in
-                                    dataRow(row)
+                // 表头与数据行包进横向滚动（表头随横向同步移动、纵向固定），列总宽超出右栏时不裁切。
+                // GeometryReader 给内容一个「至少铺满视口」的宽度，末列占位区才有和表行一致的行底色。
+                GeometryReader { geo in
+                    ScrollView(.horizontal) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            headerRow
+                            ScrollView(.vertical) {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(rows, id: \.trade.id) { row in
+                                        dataRow(row)
+                                    }
                                 }
                             }
                         }
+                        .frame(minWidth: geo.size.width, alignment: .leading)
                     }
                 }
                 summaryBar
@@ -1289,13 +1293,15 @@ struct TradeDetailTable: View {
             ForEach(columns, id: \.title) { column in
                 Text(column.title)
                     .font(.system(size: 12))
-                    .foregroundColor(ChartPalette.dimText)
+                    .foregroundColor(ChartPalette.infoText)
                     .frame(width: column.width, alignment: .leading)
                 if column.width == nil { Spacer(minLength: 0) }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+        // 铺满外层 minWidth 给出的视口宽，末列占位区才有与其他列一致的表头底色
+        .frame(maxWidth: .infinity)
         .background(Color.white.opacity(0.04))
     }
 
@@ -1309,6 +1315,8 @@ struct TradeDetailTable: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 34)
+        // 铺满视口宽：末列占位区与数据列共享同一行底色（配 body 内 GeometryReader 的 minWidth）
+        .frame(maxWidth: .infinity)
         .background(Color.white.opacity(row.trade.id == selectedId ? 0.08 : 0.02))
         .contentShape(Rectangle())
         .onTapGesture { handleTap(row.trade) }
@@ -1332,7 +1340,7 @@ struct TradeDetailTable: View {
         price.map { String(format: "%.0f", $0) } ?? ""
     }
 
-    private func textCell(_ text: String, color: Color = ChartPalette.infoText) -> some View {
+    private func textCell(_ text: String, color: Color = ChartPalette.dimText) -> some View {
         Text(text)
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(color)
@@ -1346,14 +1354,14 @@ struct TradeDetailTable: View {
     }
 
     private func profitCell(_ profit: Double?) -> some View {
-        let color = profit.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
+        let color = profit.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.dimText
         return Text(profit.map(ChartTool.formatProfit) ?? "")
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(color)
     }
 
     private func percentCell(_ percent: Double?) -> some View {
-        let color = percent.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
+        let color = percent.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.dimText
         return Text(percent.map { String(format: "%+.2f%%", $0) } ?? "")
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(color)

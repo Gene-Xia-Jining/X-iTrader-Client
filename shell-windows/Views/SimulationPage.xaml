@@ -124,8 +124,8 @@
             </Grid.ColumnDefinitions>
             <Border x:Name="KlineChartHost" BorderThickness="1" CornerRadius="14" />
             <!-- 右栏：过滤条（日期/最新在前）在表格之外；表格底边对齐 K 线成交量副图底边。
-                 RowSpacing 对齐入口行 → 过滤条的间距（入口行底 margin 8 + 过滤条 host 内 1 居中余量） -->
-            <Grid Grid.Column="1" Margin="0,0,0,12" RowSpacing="8">
+                 RowSpacing 比入口行 → 过滤条的间距再松一档，让表格整体下移 -->
+            <Grid Grid.Column="1" Margin="0,0,0,12" RowSpacing="12">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
