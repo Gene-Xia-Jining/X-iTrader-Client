@@ -596,7 +596,7 @@ internal sealed class KlineChart : Grid
                 var tagWidth = label.Length * 6 + 10;
                 var tagX = Math.Min(Math.Max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth);
                 const double tagHeight = 15;
-                var tagY = priceAreaBottom - tagHeight;
+                var tagY = priceAreaBottom - 27;
                 _plot.Children.Add(new Rectangle
                 {
                     Width = tagWidth,

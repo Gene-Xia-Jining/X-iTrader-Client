@@ -711,7 +711,7 @@ struct MarketChartView: View {
                 let label = Self.labelFormatter.string(from: Date(timeIntervalSince1970: Double(focusTime) / 1000))
                 let labelWidth = CGFloat(label.count) * 6 + 10
                 let tagRect = CGRect(x: min(max(plotLeft, fx - labelWidth / 2), plotRight - labelWidth),
-                                     y: priceAreaBottom - 15, width: labelWidth, height: 15)
+                                     y: priceAreaBottom - 27, width: labelWidth, height: 15)
                 ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
                          with: .color(ChartPalette.infoText.opacity(0.85)))
                 ctx.draw(
