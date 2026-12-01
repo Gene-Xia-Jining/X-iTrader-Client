@@ -268,6 +268,9 @@ struct SimulationView: View {
                         chartJumpSeq += 1
                         chartJumpRequest = ChartJumpRequest(timeMs: timeMs, seq: chartJumpSeq)
                     },
+                    onClearSelection: {
+                        chartJumpRequest = nil
+                    },
                     sourceFormatter: { appState.displaySource($0, kind: "sim") }
                 )
                 // 容器宽度不变（K 线吃剩余）；列宽按内容自适应，末列吃掉剩余空间

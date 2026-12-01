@@ -46,6 +46,9 @@ internal sealed class TradeDetailTable : Grid
     /// <summary>行双击：传整条成交记录，页面弹出成交详情</summary>
     public event Action<TradeRecord>? RowDoubleClicked;
 
+    /// <summary>点击表格空白：页面清掉 K 线图跳转焦点（定位虚线/顶部时间标签）</summary>
+    public event Action? SelectionCleared;
+
     /// <summary>来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径</summary>
     public Func<string, string>? SourceFormatter { get; set; }
 
@@ -118,7 +121,27 @@ internal sealed class TradeDetailTable : Grid
         _summaryHost.Children.Add(summaryPanel);
         Grid.SetRow(_summaryHost, 2);
         Children.Add(_summaryHost);
+
+        // 点击表行之外（表头/末列空白/统计栏/数据区行间空白）取消选中：
+        // 向上遍历命中链，遇到数据行（Tag 标记）即视为行内点击不清；否则清
+        Tapped += (_, args) =>
+        {
+            if (IsBlankTarget(args.OriginalSource)) ClearSelection();
+        };
     }
+
+    /// <summary>判断是否点在了表行之外的空白处：命中链上带 RowTag 的数据行不算</summary>
+    private bool IsBlankTarget(object? source)
+    {
+        while (source is FrameworkElement element && !ReferenceEquals(element, this))
+        {
+            if (ReferenceEquals(element.Tag, RowTag)) return false;
+            source = VisualTreeHelper.GetParent(element);
+        }
+        return true;
+    }
+
+    private static readonly object RowTag = new();
 
     /// <summary>过滤条（日期 + 最新在前）：由页面挂到表格上方的独立 Host，不属于表格本体</summary>
     public UIElement FilterBar => _filterBar;
@@ -304,6 +327,7 @@ internal sealed class TradeDetailTable : Grid
             {
                 Height = RowHeight,
                 Padding = new Thickness(12, 0, 12, 0),
+                Tag = RowTag,   // 行内点击不触发「点空白取消选中」
                 // 单击选中的行提亮一档，作为跳图的视觉反馈
                 Background = new SolidColorBrush(Windows.UI.Color.FromArgb(row.Trade.Id == _selectedId ? (byte)20 : (byte)5, 255, 255, 255)),
             };
@@ -404,6 +428,17 @@ internal sealed class TradeDetailTable : Grid
         {
             RowClicked?.Invoke(timeMs);
         }
+    }
+
+    /// <summary>点表格空白：取消待派发单击、清行高亮并通知页面清掉图表跳转焦点</summary>
+    private void ClearSelection()
+    {
+        _singleTapTimer.Stop();
+        _pendingSingleTap = null;
+        if (_selectedId is null) return;
+        _selectedId = null;
+        Render(_lastTrades, _lastVariety);
+        SelectionCleared?.Invoke();
     }
 
     private static void AddCell(Grid grid, int column, string text, Brush brush)

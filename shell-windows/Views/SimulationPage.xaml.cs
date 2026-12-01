@@ -1055,6 +1055,8 @@ public sealed partial class SimulationPage : Page
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += ms => _klineChart?.JumpTo(ms);
         _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
+        // 明细表点空白取消选中 → 清掉图表跳转焦点（虚线/时间标签）
+        _tradeDetail.SelectionCleared += () => _klineChart?.ClearJumpFocus();
         // 日期/排序过滤变更 → 重绘表格
         _tradeDetail.FilterChanged += () =>
         {

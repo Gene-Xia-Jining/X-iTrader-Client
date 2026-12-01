@@ -857,6 +857,14 @@ internal sealed class KlineChart : Grid
         Redraw();
     }
 
+    /// <summary>明细表取消选中：只清跳转焦点（虚线/顶部时间标签），视口保持当前位置</summary>
+    public void ClearJumpFocus()
+    {
+        if (_focusTimeMs is null) return;
+        _focusTimeMs = null;
+        Redraw();
+    }
+
     /// <summary>品种/周期切换：视口回跟随最新并清掉旧焦点</summary>
     public void ResetView()
     {
