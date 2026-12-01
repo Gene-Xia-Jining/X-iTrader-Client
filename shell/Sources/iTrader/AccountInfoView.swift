@@ -978,7 +978,7 @@ struct AccountInfoView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
     }
@@ -1104,7 +1104,7 @@ struct AccountInfoView: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 16)
         .padding(.vertical, 6)
     }
 
