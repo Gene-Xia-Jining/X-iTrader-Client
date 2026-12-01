@@ -1235,6 +1235,10 @@ public sealed partial class SimulationPage : Page
         RecordsPanel.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
         TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
         FaqScroll.Visibility = kind == DialogKind.Faq ? Visibility.Visible : Visibility.Collapsed;
+        // 历史成交弹窗四边留白统一 32（与底边对称、表格整体往里收），其余弹窗沿用 XAML 的 20
+        DialogCard.Padding = kind == DialogKind.Trades
+            ? new Thickness(32, 20, 32, 32)
+            : new Thickness(20);
         DialogOverlay.Visibility = Visibility.Visible;
         if (kind == DialogKind.Account)
         {
