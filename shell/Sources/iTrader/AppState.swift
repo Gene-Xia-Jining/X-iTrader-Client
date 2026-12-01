@@ -835,6 +835,9 @@ final class AppState: ObservableObject {
     /// 模拟账户的全部历史成交（行情区右侧「逐笔交易明细」与 K 线标记共用）。
     /// trade_executed / trading_records_updated 到达时界面触发重取。
     @Published var simTradeHistory: [TradeRecord] = []
+    /// 模拟账户当前浮动盈亏（TqSdk float_profit，与账户信息页同源）；未就绪为 nil。
+    /// 行情图跳转标签右侧显示用。
+    @Published var simFloatProfit: Double?
 
     func fetchSimTradeHistory() {
         Task {
@@ -844,11 +847,16 @@ final class AppState: ObservableObject {
                     params: ["kind": "sim", "date_range": "all"]
                 )
                 let accounts = resp["accounts"] as? [[String: Any]] ?? []
-                let trades = accounts.first.flatMap { $0["trades"] as? [[String: Any]] } ?? []
+                let first = accounts.first
+                let trades = first.flatMap { $0["trades"] as? [[String: Any]] } ?? []
                 simTradeHistory = trades.compactMap(TradeRecord.from)
                     .sorted { ($0.tradeTime) < ($1.tradeTime) }
+                // 同一响应里带账户快照，顺带取浮动盈亏，避免为标签再发一次 RPC
+                let account = first?["account"] as? [String: Any] ?? [:]
+                simFloatProfit = (account["float_profit"] as? NSNumber)?.doubleValue
             } catch {
                 simTradeHistory = []
+                simFloatProfit = nil
             }
         }
     }

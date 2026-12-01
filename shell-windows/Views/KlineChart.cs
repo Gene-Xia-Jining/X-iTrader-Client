@@ -383,6 +383,21 @@ internal sealed class KlineChart : Grid
                         StrokeDashArray = new DoubleCollection { 3, 3 },
                     });
                 }
+                // 浮动盈亏：与标签同一高度、靠绘图区右缘显示（口径为账户快照 float_profit）
+                if (_state.SimFloatProfit is { } floatProfit)
+                {
+                    var profitColor = floatProfit >= 0 ? UpColor : DownColor;
+                    var profitText = "浮动盈亏 " + ChartTool.DetailSigned(floatProfit);
+                    var profitWidth = LabelW(profitText);
+                    _plot.Children.Add(new TextBlock
+                    {
+                        Text = profitText,
+                        FontSize = 10,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(profitColor),
+                        RenderTransform = new TranslateTransform { X = plotRight - profitWidth, Y = tagY + 3 },
+                    });
+                }
             }
         }
 

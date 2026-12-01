@@ -1282,6 +1282,15 @@ public sealed class AppState : INotifyPropertyChanged
         private set => Set(ref _simTradeHistory, value);
     }
 
+    /// <summary>模拟账户当前浮动盈亏（TqSdk float_profit，与账户信息页同源）；未就绪为 null。
+    /// 行情图跳转标签右侧显示用。</summary>
+    private double? _simFloatProfit;
+    public double? SimFloatProfit
+    {
+        get => _simFloatProfit;
+        private set => Set(ref _simFloatProfit, value);
+    }
+
     /// <summary>切换订阅目标（品种 / 周期）；null 表示沿用当前值</summary>
     internal void SetKlineRequest(string? symbol = null, string? duration = null)
     {
@@ -1365,7 +1374,18 @@ public sealed class AppState : INotifyPropertyChanged
                     ? JsonHelpers.ObjectList(accounts[0]["trades"]).Select(TradeRecord.From).OfType<TradeRecord>().ToList()
                     : [];
                 trades.Sort((a, b) => string.CompareOrdinal(a.TradeTime, b.TradeTime));
-                Post(() => SimTradeHistory = trades);
+                // 同一响应里带账户快照，顺带取浮动盈亏，避免为标签再发一次 RPC
+                double? floatProfit = accounts.Count > 0
+                    && accounts[0]["account"] is JsonObject account
+                    && account["float_profit"] is JsonNode fp
+                    && fp.GetValueKind() == JsonValueKind.Number
+                        ? fp.GetValue<double>()
+                        : null;
+                Post(() =>
+                {
+                    SimTradeHistory = trades;
+                    SimFloatProfit = floatProfit;
+                });
             }
             catch
             {
