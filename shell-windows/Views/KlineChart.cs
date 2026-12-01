@@ -36,7 +36,7 @@ internal sealed class KlineChart : Grid
     private const double RightInset = 8;  // 蜡烛区右缘留白（右标注区内侧）
 
     private const double DefaultCandleWidth = 8;
-    // 下限 0.2：让「适应」能把全部 4000 根铺进图宽（约 0.31/根），与 mac 端一致；
+    // 下限 0.2：让「全景」能把全部 4000 根铺进图宽（约 0.31/根），与 mac 端一致；
     // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
     private const double MinCandleWidth = 0.2;
     private const double MaxCandleWidth = 16;
@@ -102,6 +102,18 @@ internal sealed class KlineChart : Grid
         TradeMarksVisibilityChanged += onMarksChanged;
         Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
 
+        // 顶行全景/重置（与周期药丸同款），靠左；周期组仍顶部居中
+        var fitGroup = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(AxisWidth + LeftInset, 2, 0, 0),
+        };
+        fitGroup.Children.Add(PeriodChip("全景", FitAllBars));
+        fitGroup.Children.Add(PeriodChip("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; }));
+
         // 周期药丸组（样式同顶栏导航药丸），在图内顶部水平居中
         var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         periodGroup.HorizontalAlignment = HorizontalAlignment.Center;
@@ -133,8 +145,6 @@ internal sealed class KlineChart : Grid
         };
         zoomPanel.Children.Add(ZoomCircleButton("+", () => SetCandleWidth(_candleWidth + 2)));
         zoomPanel.Children.Add(ZoomCircleButton("−", () => SetCandleWidth(_candleWidth - 2)));
-        zoomPanel.Children.Add(ZoomTextButton("适应", FitAllBars));
-        zoomPanel.Children.Add(ZoomTextButton("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; }));
         _zoomHost.Width = AxisWidth;
         _zoomHost.HorizontalAlignment = HorizontalAlignment.Left;
         _zoomHost.VerticalAlignment = VerticalAlignment.Top;
@@ -143,6 +153,7 @@ internal sealed class KlineChart : Grid
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
         chartArea.Children.Add(_overlayText);
+        chartArea.Children.Add(fitGroup);
         chartArea.Children.Add(periodGroup);
         chartArea.Children.Add(_zoomHost);
         // 透明画刷保证画布空白区也参与指针命中（悬停 + 拖拽平移）
@@ -171,21 +182,6 @@ internal sealed class KlineChart : Grid
             Background = new SolidColorBrush(Windows.UI.Colors.Transparent),
             BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(FromHex("#B08A919E")),
-        };
-        button.Click += (_, _) => { action(); Redraw(); };
-        return button;
-    }
-
-    private Button ZoomTextButton(string label, Action action)
-    {
-        var button = new Button
-        {
-            Content = new TextBlock { Text = label, FontSize = 12, Foreground = new SolidColorBrush(InfoColor) },
-            Padding = new Thickness(4, 0, 4, 0),
-            MinHeight = 24,
-            Background = new SolidColorBrush(Windows.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(4),
         };
         button.Click += (_, _) => { action(); Redraw(); };
         return button;
@@ -380,7 +376,7 @@ internal sealed class KlineChart : Grid
             }
         }
 
-        // ---- 蜡烛。亚像素宽度（「适应」铺满全部根时 <1/根）逐根画会整屏重叠成实心块且对象过多，
+        // ---- 蜡烛。亚像素宽度（「全景」铺满全部根时 <1/根）逐根画会整屏重叠成实心块且对象过多，
         //      改按像素列聚合：每列一根高低竖线，颜色取列内最后一根的开收色 ----
         if (_candleWidth < 1)
         {
@@ -878,6 +874,21 @@ internal sealed class KlineChart : Grid
     {
         if ((sender as FrameworkElement)?.Tag is not string code) return;
         _state.SetKlineRequest(duration: code);
+    }
+
+    /// <summary>顶部全景/重置胶囊：与周期药丸同款样式，但不参与选中态</summary>
+    private Button PeriodChip(string text, Action action)
+    {
+        var chip = new Button
+        {
+            Content = new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+            MinHeight = 32,
+        };
+        chip.Click += (_, _) => { action(); Redraw(); };
+        chip.PointerEntered += (_, _) => SetupKlinePeriodChip(chip, false, true);
+        chip.PointerExited += (_, _) => SetupKlinePeriodChip(chip, false, false);
+        SetupKlinePeriodChip(chip, false, false);
+        return chip;
     }
 
     /// <summary>刷新周期档位选中态（样式同顶栏导航药丸：高 32 胶囊、选中/悬停淡底）</summary>

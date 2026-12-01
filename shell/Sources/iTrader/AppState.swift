@@ -218,11 +218,12 @@ enum KlineBarDefaults {
 
 /// 行情区周期档位（与后端 DURATIONS 一一对应；rawValue 即工具条胶囊文案）
 enum KlineDuration: String, CaseIterable, Identifiable {
-    case day = "1d"
-    case hour = "1h"
-    case m30 = "30m"
-    case m15 = "15m"
+    // 周期按钮从左到右按「短周期 → 长周期」排列（5M 15M 30M 1H 1D）
     case m5 = "5m"
+    case m15 = "15m"
+    case m30 = "30m"
+    case hour = "1h"
+    case day = "1d"
 
     var id: String { rawValue }
 }

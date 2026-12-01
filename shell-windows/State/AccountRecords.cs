@@ -230,7 +230,8 @@ public sealed class KlineDuration
     public static readonly KlineDuration M15 = new("15m", 900);
     public static readonly KlineDuration M5 = new("5m", 300);
 
-    public static readonly IReadOnlyList<KlineDuration> All = [Day, Hour, M30, M15, M5];
+    // 周期按钮从左到右按「短周期 → 长周期」排列（5M 15M 30M 1H 1D）
+    public static readonly IReadOnlyList<KlineDuration> All = [M5, M15, M30, Hour, Day];
     public const string Default = "15m";
 
     public string Code { get; }

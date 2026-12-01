@@ -302,10 +302,10 @@ struct MarketChartView: View {
     /// 明细表单击跳转请求（见 ChartJumpRequest）
     var jumpRequest: ChartJumpRequest? = nil
 
-    // 缩放状态：蜡烛宽度（点），存档跨启动记住。适应 = 全部根铺满图宽；重置 = 回默认
+    // 缩放状态：蜡烛宽度（点），存档跨启动记住。全景 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = KlineBarDefaults.candleWidth
     private let defaultCandleWidth: CGFloat = 8
-    // 下限 0.2：让「适应」能把全部 4000 根铺进图宽（约 0.31 点/根，TqSdk 上限 8964 根时约 0.2）；
+    // 下限 0.2：让「全景」能把全部 4000 根铺进图宽（约 0.31 点/根，TqSdk 上限 8964 根时约 0.2）；
     // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
     private let minCandleWidth: CGFloat = 0.2
     private let maxCandleWidth: CGFloat = 16
@@ -379,9 +379,13 @@ struct MarketChartView: View {
                         .foregroundColor(ChartPalette.dimText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                // 周期在图内顶部居中；缩放移到左标注区、价格区（最高价/最低价之间）纵向居中
+                // 周期在图内顶部居中；全景/重置同处顶部行、靠左；+ / − 留在左标注区价格区居中
                 klinePeriodPicker
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 2)
+                fitControls
+                    .padding(.leading, axisWidth + leftInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, 2)
                 zoomControls
                     .frame(width: axisWidth, height: priceAreaHeight(for: geo.size.height))
@@ -564,7 +568,7 @@ struct MarketChartView: View {
                 }
             }
 
-            // 蜡烛。亚像素宽度（「适应」铺满全部根时 <1 点/根）逐根画会整屏重叠成实心块，
+            // 蜡烛。亚像素宽度（「全景」铺满全部根时 <1 点/根）逐根画会整屏重叠成实心块，
             // 改按像素列聚合：每列一根高低竖线，颜色取列内最后一根的开收色
             let bodyWidth = max(1, candleWidth * 0.66)
             if candleWidth < 1 {
@@ -881,19 +885,26 @@ struct MarketChartView: View {
         return nil
     }
 
-    // ---- 左标注区缩放控件（+ / − 圆钮 + 适应 / 重置，价格区纵向居中）----
+    // ---- 左标注区缩放控件（+ / − 圆钮，价格区纵向居中）----
 
     private var zoomControls: some View {
         VStack(spacing: 8) {
             circleButton("+") { setZoom(candleWidth + 2) }
             circleButton("−") { setZoom(candleWidth - 2) }
-            zoomTextButton("适应") { fitAllBars() }
-            zoomTextButton("重置") {
+        }
+        .frame(width: axisWidth)
+    }
+
+    // ---- 顶行全景/重置（与周期胶囊同款，位于周期按钮同一行靠左）----
+
+    private var fitControls: some View {
+        HStack(spacing: 2) {
+            ChartPill(title: "全景", isSelected: false) { fitAllBars() }
+            ChartPill(title: "重置", isSelected: false) {
                 setZoom(defaultCandleWidth)
                 endOffset = 0
             }
         }
-        .frame(width: axisWidth)
     }
 
     /// 缩放级别写入：收敛到合法范围后生效并存档（跨启动记住用户调的缩放）
@@ -964,17 +975,6 @@ struct MarketChartView: View {
                 .foregroundColor(ChartPalette.infoText)
                 .frame(width: 24, height: 24)
                 .background(Circle().stroke(ChartPalette.dimText.opacity(0.7), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .pointerCursor()
-    }
-
-    private func zoomTextButton(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.system(size: 12))
-                .foregroundColor(ChartPalette.infoText)
-                .padding(.horizontal, 4)
         }
         .buttonStyle(.plain)
         .pointerCursor()
