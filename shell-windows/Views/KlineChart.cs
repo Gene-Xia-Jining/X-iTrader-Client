@@ -582,7 +582,7 @@ internal sealed class KlineChart : Grid
             });
         }
 
-        // ---- 明细表跳转焦点：顶部时间标签 + 一条虚线延伸到该根最高点上方 ----
+        // ---- 明细表跳转焦点：时间标签落在 K 线区与成交量区交界处 + 一条虚线从最低点向下延伸到标签 ----
         // 成交点标记不再绘制（圆圈/盈亏/箭头都去掉，与 server 回测图一致，只留开→平连线与开仓价虚线）
         if (_focusTimeMs is { } focusMs && bars.Count > 0)
         {
@@ -595,7 +595,8 @@ internal sealed class KlineChart : Grid
                     .ToString(durationForLabel == KlineDuration.Day ? "MM-dd" : "HH:mm", CultureInfo.InvariantCulture);
                 var tagWidth = label.Length * 6 + 10;
                 var tagX = Math.Min(Math.Max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth);
-                const double tagY = 4, tagHeight = 15;
+                const double tagHeight = 15;
+                var tagY = priceAreaBottom - tagHeight;
                 _plot.Children.Add(new Rectangle
                 {
                     Width = tagWidth,
@@ -611,12 +612,12 @@ internal sealed class KlineChart : Grid
                     FontSize = 9,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     Foreground = new SolidColorBrush(FromHex(BackgroundHex)),
-                    RenderTransform = new TranslateTransform { X = tagX, Y = tagY + 2 },
+                    RenderTransform = new TranslateTransform { X = tagX + 2, Y = tagY + 2 },
                 });
-                var guideTop = tagY + tagHeight + 2;
-                var guideBottom = visible[idx - start].High is { } h
-                    ? Math.Max(guideTop + 4, PriceY(h) - 18)
-                    : guideTop + 20;
+                var guideBottom = tagY - 2;
+                var guideTop = visible[idx - start].Low is { } l
+                    ? Math.Min(guideBottom - 4, PriceY(l) + 18)
+                    : guideBottom - 20;
                 _plot.Children.Add(new Line
                 {
                     X1 = fx, Y1 = guideTop, X2 = fx, Y2 = guideBottom,

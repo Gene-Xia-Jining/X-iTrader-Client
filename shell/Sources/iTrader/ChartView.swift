@@ -701,8 +701,8 @@ struct MarketChartView: View {
                 }
             }
 
-            // 明细表跳转焦点：顶部时间标签 + 一条虚线延伸到该根最高点上方，
-            // 指示目标蜡烛但不压住 K 线本体与成交量区（与 server 回测图一致）
+            // 明细表跳转焦点：时间标签落在 K 线区与成交量区交界处 + 一条虚线从该根最低点向下延伸到标签，
+            // 指示目标蜡烛但不压住顶部周期按钮与 K 线本体
             if let focusTime = focusTimeMs,
                let focusIdx = Self.barIndex(ofTimeMs: focusTime, in: bars),
                focusIdx >= start, focusIdx < end {
@@ -711,7 +711,7 @@ struct MarketChartView: View {
                 let label = Self.labelFormatter.string(from: Date(timeIntervalSince1970: Double(focusTime) / 1000))
                 let labelWidth = CGFloat(label.count) * 6 + 10
                 let tagRect = CGRect(x: min(max(plotLeft, fx - labelWidth / 2), plotRight - labelWidth),
-                                     y: 4, width: labelWidth, height: 15)
+                                     y: priceAreaBottom - 15, width: labelWidth, height: 15)
                 ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
                          with: .color(ChartPalette.infoText.opacity(0.85)))
                 ctx.draw(
@@ -720,9 +720,9 @@ struct MarketChartView: View {
                         .foregroundColor(ChartPalette.background),
                     at: CGPoint(x: tagRect.midX, y: tagRect.midY)
                 )
-                let guideTop = tagRect.maxY + 2
-                let guideBottom = visible[focusIdx - start].high
-                    .map { max(guideTop + 4, yPrice($0) - 18) } ?? guideTop + 20
+                let guideBottom = tagRect.minY - 2
+                let guideTop = visible[focusIdx - start].low
+                    .map { min(guideBottom - 4, yPrice($0) + 18) } ?? guideBottom - 20
                 var guide = Path()
                 guide.move(to: CGPoint(x: fx, y: guideTop))
                 guide.addLine(to: CGPoint(x: fx, y: guideBottom))
