@@ -348,8 +348,8 @@ struct MarketChartView: View {
             // 直接观察整个请求用 newValue 才能拿到刚点的那一行（seq 递增保证同一行重复点击也触发）。
             .onChange(of: jumpRequest) { newRequest in
                 guard let request = newRequest else {
-                    // 明细表取消选中：清掉跳转焦点（虚线/时间标签），视口保持当前位置
-                    focusTimeMs = nil
+                    // 明细表取消选中：视口回到跟随最新并清掉跳转焦点
+                    resetView()
                     return
                 }
                 jump(to: request.timeMs)
@@ -1030,7 +1030,7 @@ struct TradeDetailTable: View {
     @Binding var newestFirst: Bool
     /// 行单击回调：传该行成交的毫秒时间（解析失败不回调），行情图跳转定位用
     var onRowClick: ((Int64) -> Void)? = nil
-    /// 点击表格空白取消选中：同步清掉图表跳转焦点（定位虚线/顶部时间标签）
+    /// 点击表格空白取消选中：同步让图表回到跟随最新并清掉跳转焦点
     var onClearSelection: (() -> Void)? = nil
     /// 来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径
     var sourceFormatter: ((String) -> String)? = nil
@@ -1182,7 +1182,7 @@ struct TradeDetailTable: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
-    /// 点击表格空白：取消待派发的单击、清掉选中高亮，并同步清掉图表跳转焦点
+    /// 点击表格空白：取消待派发的单击、清掉选中高亮，并同步让图表回到跟随最新
     private func clearSelection() {
         guard pendingSingleTap != nil || selectedId != nil else { return }
         pendingSingleTap?.cancel()

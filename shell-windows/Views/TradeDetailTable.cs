@@ -46,7 +46,7 @@ internal sealed class TradeDetailTable : Grid
     /// <summary>行双击：传整条成交记录，页面弹出成交详情</summary>
     public event Action<TradeRecord>? RowDoubleClicked;
 
-    /// <summary>点击表格空白：页面清掉 K 线图跳转焦点（定位虚线/顶部时间标签）</summary>
+    /// <summary>点击表格空白：页面把 K 线图视口恢复到跟随最新并清掉跳转焦点</summary>
     public event Action? SelectionCleared;
 
     /// <summary>来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径</summary>
@@ -430,7 +430,7 @@ internal sealed class TradeDetailTable : Grid
         }
     }
 
-    /// <summary>点表格空白：取消待派发单击、清行高亮并通知页面清掉图表跳转焦点</summary>
+    /// <summary>点表格空白：取消待派发单击、清行高亮并通知页面把图表恢复到跟随最新</summary>
     private void ClearSelection()
     {
         _singleTapTimer.Stop();
