@@ -64,8 +64,9 @@ internal sealed class KlineChart : Grid
     private double _plotHeight;
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     private int _endOffset;
-    // 明细表单击跳转的焦点时刻（画顶部时间标签 + 定位虚线）
+    // 明细表单击跳转的焦点时刻与成交价（画底部时间/价格标签 + 定位虚线）
     private long? _focusTimeMs;
+    private double? _focusPrice;
     // 指针拖拽平移状态（小幅按住仍按悬停处理）
     private bool _pointerDown;
     private bool _panning;
@@ -337,6 +338,54 @@ internal sealed class KlineChart : Grid
             });
         }
 
+        // ---- 明细表跳转焦点（加入画布底层，让蜡烛盖在上面不被遮挡）：
+        //      标签「yyyy-MMdd HH:mm @价格」落在 K 线区底部偏上，虚线从标签直抵成交价 ----
+        if (_focusTimeMs is { } focusMs && bars.Count > 0)
+        {
+            var idx = ChartTool.GlobalBarIndex(bars, focusMs);
+            if (idx >= start && idx < end)
+            {
+                var fx = X(idx - start);
+                var focusDate = DateTimeOffset.FromUnixTimeMilliseconds(focusMs).AddHours(8);
+                var label = focusDate.ToString("yyyy-MMdd HH:mm", CultureInfo.InvariantCulture);
+                if (_focusPrice is { } fp) label += " @" + ChartTool.FormatPrice(fp);
+                var tagWidth = LabelW(label);
+                var tagX = Math.Min(Math.Max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth);
+                const double tagHeight = 16;
+                var tagY = priceAreaBottom - 34;
+                _plot.Children.Add(new Rectangle
+                {
+                    Width = tagWidth,
+                    Height = tagHeight,
+                    RadiusX = 3,
+                    RadiusY = 3,
+                    Fill = new SolidColorBrush(InfoColor),
+                    RenderTransform = new TranslateTransform { X = tagX, Y = tagY },
+                });
+                _plot.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontSize = 9,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(FromHex(BackgroundHex)),
+                    RenderTransform = new TranslateTransform { X = tagX + 2, Y = tagY + 2 },
+                });
+                var guideBottom = tagY - 2;
+                var targetPrice = _focusPrice ?? visible[idx - start].Low ?? 0;
+                var guideTop = PriceY(targetPrice);
+                if (guideTop < guideBottom)
+                {
+                    _plot.Children.Add(new Line
+                    {
+                        X1 = fx, Y1 = guideTop, X2 = fx, Y2 = guideBottom,
+                        Stroke = new SolidColorBrush(FromHex("#B3D8DCE6")),
+                        StrokeThickness = 1.2,
+                        StrokeDashArray = new DoubleCollection { 3, 3 },
+                    });
+                }
+            }
+        }
+
         // ---- 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一用同一画笔描边，
         //      保证三边颜色/深浅完全一致。先加入画布，让蜡烛盖在上层保证可读 ----
         // 持仓区间横贯视口时端点在画布外（x 可为负或超右缘），而 Canvas 不裁剪子元素，
@@ -582,51 +631,6 @@ internal sealed class KlineChart : Grid
             });
         }
 
-        // ---- 明细表跳转焦点：时间标签落在 K 线区与成交量区交界处 + 一条虚线从最低点向下延伸到标签 ----
-        // 成交点标记不再绘制（圆圈/盈亏/箭头都去掉，与 server 回测图一致，只留开→平连线与开仓价虚线）
-        if (_focusTimeMs is { } focusMs && bars.Count > 0)
-        {
-            var idx = ChartTool.GlobalBarIndex(bars, focusMs);
-            if (idx >= start && idx < end)
-            {
-                var fx = X(idx - start);
-                var durationForLabel = KlineDuration.FromCode(_state.KlineDuration);
-                var label = DateTimeOffset.FromUnixTimeMilliseconds(focusMs).AddHours(8)
-                    .ToString(durationForLabel == KlineDuration.Day ? "MM-dd" : "HH:mm", CultureInfo.InvariantCulture);
-                var tagWidth = label.Length * 6 + 10;
-                var tagX = Math.Min(Math.Max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth);
-                const double tagHeight = 15;
-                var tagY = priceAreaBottom - 27;
-                _plot.Children.Add(new Rectangle
-                {
-                    Width = tagWidth,
-                    Height = tagHeight,
-                    RadiusX = 3,
-                    RadiusY = 3,
-                    Fill = new SolidColorBrush(InfoColor),
-                    RenderTransform = new TranslateTransform { X = tagX, Y = tagY },
-                });
-                _plot.Children.Add(new TextBlock
-                {
-                    Text = label,
-                    FontSize = 9,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(FromHex(BackgroundHex)),
-                    RenderTransform = new TranslateTransform { X = tagX + 2, Y = tagY + 2 },
-                });
-                var guideBottom = tagY - 2;
-                var guideTop = visible[idx - start].Low is { } l
-                    ? Math.Min(guideBottom - 4, PriceY(l) + 18)
-                    : guideBottom - 20;
-                _plot.Children.Add(new Line
-                {
-                    X1 = fx, Y1 = guideTop, X2 = fx, Y2 = guideBottom,
-                    Stroke = new SolidColorBrush(FromHex("#B3D8DCE6")),
-                    StrokeThickness = 1.2,
-                    StrokeDashArray = new DoubleCollection { 3, 3 },
-                });
-            }
-        }
 
         // ---- 成交量副图 ----
         var volTop = priceAreaBottom + 4;
@@ -842,8 +846,8 @@ internal sealed class KlineChart : Grid
     /// <summary>视口右端能左移的最大根数</summary>
     private int MaxEndOffset => Math.Max(0, _state.KlineBars.Count - VisibleCount);
 
-    /// <summary>明细表单击跳转：目标根移到视口中央并画焦点高亮</summary>
-    public void JumpTo(long timeMs)
+    /// <summary>明细表单击跳转：目标根移到视口中央并画焦点高亮（含成交价标签）</summary>
+    public void JumpTo(long timeMs, double? price)
     {
         var bars = _state.KlineBars;
         if (bars.Count == 0)
@@ -855,6 +859,7 @@ internal sealed class KlineChart : Grid
         var start = Math.Max(0, idx - visibleCount / 2);
         _endOffset = Math.Max(0, bars.Count - start - visibleCount);
         _focusTimeMs = timeMs;
+        _focusPrice = price;
         Redraw();
     }
 
@@ -863,6 +868,7 @@ internal sealed class KlineChart : Grid
     {
         _endOffset = 0;
         _focusTimeMs = null;
+        _focusPrice = null;
         _pointerDown = false;
         _panning = false;
         Redraw();

@@ -293,6 +293,7 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
 /// 两者打包成一个值传入 onChange（用 newValue 参数读取），避免闭包捕获到上一帧的旧 target。
 struct ChartJumpRequest: Equatable {
     let timeMs: Int64
+    let price: Double?
     let seq: Int
 }
 
@@ -313,8 +314,9 @@ struct MarketChartView: View {
     @AppStorage("kline.showTradeMarks") private var showTradeMarks: Bool = true
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     @State private var endOffset: Int = 0
-    // 跳转焦点时刻（画顶部时间标签 + 定位虚线）
+    // 跳转焦点时刻与成交价（画底部时间/价格标签 + 定位虚线）
     @State private var focusTimeMs: Int64?
+    @State private var focusPrice: Double?
     // 拖拽平移基线：进入平移时记录的 endOffset 与指针位置
     @State private var panBase: (offset: Int, x: CGFloat)?
     @State private var chartSize: CGSize = .zero
@@ -352,7 +354,7 @@ struct MarketChartView: View {
                     resetView()
                     return
                 }
-                jump(to: request.timeMs)
+                jump(to: request.timeMs, price: request.price)
             }
     }
 
@@ -547,6 +549,40 @@ struct MarketChartView: View {
             }
             ctx.stroke(gridPath, with: .color(ChartPalette.grid), lineWidth: 1)
 
+            // 明细表跳转焦点（画在蜡烛之前＝底层，让 K 线盖在上面不被遮挡）：
+            // 标签显示「yyyy-MMdd HH:mm @价格」，落在 K 线区底部偏上；虚线从标签直抵成交价。
+            if let focusTime = focusTimeMs,
+               let focusIdx = Self.barIndex(ofTimeMs: focusTime, in: bars),
+               focusIdx >= start, focusIdx < end {
+                let fx = xGlobal(focusIdx)
+                let focusDate = Date(timeIntervalSince1970: Double(focusTime) / 1000)
+                Self.labelFormatter.dateFormat = "yyyy-MMdd HH:mm"
+                var label = Self.labelFormatter.string(from: focusDate)
+                if let price = focusPrice { label += " @" + ChartTool.formatPrice(price) }
+                let tagWidth = labelWidth(label)
+                let tagRect = CGRect(x: min(max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth),
+                                     y: priceAreaBottom - 34, width: tagWidth, height: 16)
+                ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
+                         with: .color(ChartPalette.infoText.opacity(0.85)))
+                ctx.draw(
+                    Text(label)
+                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                        .foregroundColor(ChartPalette.background),
+                    at: CGPoint(x: tagRect.midX, y: tagRect.midY)
+                )
+                // 虚线从标签上缘直抵成交价；无成交价则回落到该根最低点
+                let guideBottom = tagRect.minY - 2
+                let targetPrice = focusPrice ?? Double(visible[focusIdx - start].low ?? 0)
+                let guideTop = yPrice(targetPrice)
+                if guideTop < guideBottom {
+                    var guide = Path()
+                    guide.move(to: CGPoint(x: fx, y: guideTop))
+                    guide.addLine(to: CGPoint(x: fx, y: guideBottom))
+                    ctx.stroke(guide, with: .color(ChartPalette.infoText.opacity(0.7)),
+                               style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+                }
+            }
+
             // 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一由一条闭合路径描边，
             // 保证三边颜色/深浅完全一致。画在蜡烛之前让 K 线盖在上层保证可读。
             // 持仓区间横贯视口时端点在画布外（x 可为负或超右缘），而 Canvas 只按画布裁剪，
@@ -699,35 +735,6 @@ struct MarketChartView: View {
                         layer.stroke(tri, with: .color(color.opacity(0.4)), lineWidth: 1)
                     }
                 }
-            }
-
-            // 明细表跳转焦点：时间标签落在 K 线区与成交量区交界处 + 一条虚线从该根最低点向下延伸到标签，
-            // 指示目标蜡烛但不压住顶部周期按钮与 K 线本体
-            if let focusTime = focusTimeMs,
-               let focusIdx = Self.barIndex(ofTimeMs: focusTime, in: bars),
-               focusIdx >= start, focusIdx < end {
-                let fx = xGlobal(focusIdx)
-                Self.labelFormatter.dateFormat = currentDuration == .day ? "MM-dd" : "HH:mm"
-                let label = Self.labelFormatter.string(from: Date(timeIntervalSince1970: Double(focusTime) / 1000))
-                let labelWidth = CGFloat(label.count) * 6 + 10
-                let tagRect = CGRect(x: min(max(plotLeft, fx - labelWidth / 2), plotRight - labelWidth),
-                                     y: priceAreaBottom - 27, width: labelWidth, height: 15)
-                ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
-                         with: .color(ChartPalette.infoText.opacity(0.85)))
-                ctx.draw(
-                    Text(label)
-                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundColor(ChartPalette.background),
-                    at: CGPoint(x: tagRect.midX, y: tagRect.midY)
-                )
-                let guideBottom = tagRect.minY - 2
-                let guideTop = visible[focusIdx - start].low
-                    .map { min(guideBottom - 4, yPrice($0) + 18) } ?? guideBottom - 20
-                var guide = Path()
-                guide.move(to: CGPoint(x: fx, y: guideTop))
-                guide.addLine(to: CGPoint(x: fx, y: guideBottom))
-                ctx.stroke(guide, with: .color(ChartPalette.infoText.opacity(0.7)),
-                           style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
             }
 
             // ---- 成交量副图 ----
@@ -935,16 +942,18 @@ struct MarketChartView: View {
     private func resetView() {
         endOffset = 0
         focusTimeMs = nil
+        focusPrice = nil
         panBase = nil
     }
 
-    /// 明细表单击跳转：目标根移到视口中央并记录焦点时刻（画顶部标签 + 定位虚线）
-    private func jump(to timeMs: Int64) {
+    /// 明细表单击跳转：目标根移到视口中央并记录焦点时刻与成交价（画底部标签 + 定位虚线）
+    private func jump(to timeMs: Int64, price: Double?) {
         let bars = appState.klineBars
         guard let idx = Self.barIndex(ofTimeMs: timeMs, in: bars) else { return }
         let start = max(0, idx - visibleCount / 2)
         endOffset = max(0, bars.count - start - visibleCount)
         focusTimeMs = timeMs
+        focusPrice = price
     }
 
     /// timeMs 所在根的全局下标：最后一个 datetime <= timeMs 的位置，越界钳制到两端（跳转就近落位用）
@@ -1028,8 +1037,8 @@ struct TradeDetailTable: View {
     /// 日期范围（all/1y/30d/today，口径同历史成交弹窗）与排序，由页面持有以便标题计数同步
     @Binding var dateRange: String
     @Binding var newestFirst: Bool
-    /// 行单击回调：传该行成交的毫秒时间（解析失败不回调），行情图跳转定位用
-    var onRowClick: ((Int64) -> Void)? = nil
+    /// 行单击回调：传该行成交的毫秒时间与成交价（时间解析失败不回调），行情图跳转定位 + 标签显示用
+    var onRowClick: ((Int64, Double?) -> Void)? = nil
     /// 点击表格空白取消选中：同步让图表回到跟随最新并清掉跳转焦点
     var onClearSelection: (() -> Void)? = nil
     /// 来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径
@@ -1175,7 +1184,7 @@ struct TradeDetailTable: View {
         let work = DispatchWorkItem {
             selectedId = trade.id
             if let timeMs = ChartTool.parseTradeTime(trade.tradeTime) {
-                onRowClick?(timeMs)
+                onRowClick?(timeMs, trade.price)
             }
         }
         pendingSingleTap = work

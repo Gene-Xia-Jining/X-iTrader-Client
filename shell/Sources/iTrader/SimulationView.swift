@@ -264,9 +264,9 @@ struct SimulationView: View {
                     varietyCode: ChartTool.variety(appState.klineSymbol),
                     dateRange: $detailDateRange,
                     newestFirst: $detailNewestFirst,
-                    onRowClick: { timeMs in
+                    onRowClick: { timeMs, price in
                         chartJumpSeq += 1
-                        chartJumpRequest = ChartJumpRequest(timeMs: timeMs, seq: chartJumpSeq)
+                        chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)
                     },
                     onClearSelection: {
                         chartJumpRequest = nil

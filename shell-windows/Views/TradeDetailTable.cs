@@ -40,8 +40,8 @@ internal sealed class TradeDetailTable : Grid
         FontWeight = FontWeights.SemiBold,
     };
 
-    /// <summary>行单击：传该行成交的毫秒时间（解析失败不触发），页面接住后让 K 线图跳转</summary>
-    public event Action<long>? RowClicked;
+    /// <summary>行单击：传该行成交的毫秒时间与成交价（时间解析失败不触发），页面接住后让 K 线图跳转并显示标签</summary>
+    public event Action<long, double?>? RowClicked;
 
     /// <summary>行双击：传整条成交记录，页面弹出成交详情</summary>
     public event Action<TradeRecord>? RowDoubleClicked;
@@ -426,7 +426,7 @@ internal sealed class TradeDetailTable : Grid
         Render(_lastTrades, _lastVariety);
         if (ChartTool.ParseTradeTime(trade.TradeTime) is { } timeMs)
         {
-            RowClicked?.Invoke(timeMs);
+            RowClicked?.Invoke(timeMs, trade.Price);
         }
     }
 
