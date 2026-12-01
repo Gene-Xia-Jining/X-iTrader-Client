@@ -482,9 +482,12 @@ internal sealed class KlineChart : Grid
             }
         }
 
+        // 右缘标注文字左缘前：指示线连到这里，与文字留一点距离（最新价/量、开仓价共用）
+        double LabelW(string t) => t.Sum(ch => ch > 127 ? 11 : 6.6);
+
         // ---- 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
         //      开仓根不在视口内时不画横线（避免看似贯穿图表）；图外段（最新根→右缘标注）中性色，
-        //      与最新价指示线同款。已平仓由历史三角形表达，不再画本单开仓价线与标注 ----
+        //      与最新价指示线同款（连到标注文字前留一点距离）。已平仓由历史三角形表达，不再画本单开仓价线与标注 ----
         double? FindOpenX()
         {
             for (var i = 0; i < visible.Count; i++)
@@ -518,7 +521,7 @@ internal sealed class KlineChart : Grid
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
-            // 图外段：最新根向右到标注，中性色实线；裁进绘图区，线止于 K 线右缘、只有价格文字留在轴区
+            // 图外段：最新根向右到标注，中性色实线；与最新价指示线同款（连到标注文字前留一点距离），不裁进绘图区
             _plot.Children.Add(new Line
             {
                 X1 = xLast,
@@ -527,7 +530,6 @@ internal sealed class KlineChart : Grid
                 Y2 = y,
                 Stroke = new SolidColorBrush(AxisColor) { Opacity = 0.5 },
                 StrokeThickness = 1,
-                Clip = new RectangleGeometry { Rect = PlotRect() },
             });
             AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, AxisColor);
             // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
@@ -718,14 +720,12 @@ internal sealed class KlineChart : Grid
             }
         }
 
-        // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），红涨绿跌 ----
+        // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），中性色 ----
         // 平移/跳转历史时最新一根在视口外，标注仍显示它的值（与顶栏 OHLC 同源），指示线从视口最后一根伸到右缘
         var lastBar = bars[^1];
         if (lastBar.Close is { } lastClose)
         {
-            var lastColor = BarColor(lastBar.Open, lastClose);
-            // 指示线：从视口最后一根中心连到标注文字左缘前 4px（中性浅灰实线，文字宽估算同 AddRightLabel）
-            double LabelW(string t) => t.Sum(ch => ch > 127 ? 11 : 6.6);
+            // 指示线：从视口最后一根中心连到标注文字左缘前（中性浅灰实线，文字宽估算同 AddRightLabel）
             var lastX = X(visible.Count - 1);
             var guideBrush = new SolidColorBrush(AxisColor) { Opacity = 0.5 };
             var vy = volBottom - volHeight * (lastBar.Volume ?? 0) / volMax;
@@ -746,10 +746,10 @@ internal sealed class KlineChart : Grid
                     StrokeThickness = 1,
                 });
             }
-            AddRightLabel(ChartTool.FormatPrice(lastClose), PriceY(lastClose), lastColor);
+            AddRightLabel(ChartTool.FormatPrice(lastClose), PriceY(lastClose), AxisColor);
             if (lastBar.Volume is { } v2 && v2 > 0)
             {
-                AddRightLabel(ChartTool.FormatVolume(v2), vy, lastColor);
+                AddRightLabel(ChartTool.FormatVolume(v2), vy, AxisColor);
             }
         }
 

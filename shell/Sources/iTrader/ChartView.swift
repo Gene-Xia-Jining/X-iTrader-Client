@@ -634,9 +634,14 @@ struct MarketChartView: View {
                 }
             }
 
+            // 右缘标注文字左缘前 1pt：指示线连到这里，与文字留一点距离（最新价/量、开仓价共用）
+            func guideEndX(_ label: String) -> CGFloat {
+                width - 4 - labelWidth(label) - 1
+            }
+
             // 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
             // 开仓根不在视口内时不画横线（避免看似贯穿图表）；图外段（最新根→右缘标注）中性色，
-            // 与最新价指示线同款。已平仓由历史三角形表达，不再画本单开仓价线与标注
+            // 与最新价指示线同款（连到标注文字前留一点距离）。已平仓由历史三角形表达，不再画本单开仓价线与标注
             if showTradeMarks, let openMark = lastOpenMark, let openPrice = lastOpenPrice,
                tradeMarks.last?.isOpen == true {
                 let color = openMark.isLong ? ChartPalette.up : ChartPalette.down
@@ -645,14 +650,12 @@ struct MarketChartView: View {
                 let xLast = xGlobal(bars.count - 1)
                 // 底边由盈亏三角形闭合路径统一描边（与斜边/竖边同色同深浅），这里不再单独画，
                 // 否则底边会被描两遍而更深。只有图外段 tail（中性色，通向价格标注）独立保留。
-                // tail 与三角形都裁进绘图区：端点在视口外时不画进左右轴区；文字标注留在轴区。
-                ctx.drawLayer { layer in
-                    layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
-                    var tail = Path()
-                    tail.move(to: CGPoint(x: xLast, y: y))
-                    tail.addLine(to: CGPoint(x: width - 4 - labelWidth(ChartTool.formatPrice(openPrice)) - 1, y: y))
-                    layer.stroke(tail, with: .color(ChartPalette.axisText.opacity(0.5)), lineWidth: 1)
-                }
+                // tail 与最新价指示线同款：连到标注文字前留一点距离，不裁进绘图区。
+                var tail = Path()
+                tail.move(to: CGPoint(x: xLast, y: y))
+                tail.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(openPrice)), y: y))
+                ctx.stroke(tail, with: .color(ChartPalette.axisText.opacity(0.5)),
+                           style: StrokeStyle(lineWidth: 1))
                 ctx.draw(
                     Text(ChartTool.formatPrice(openPrice))
                         .font(.system(size: 11).monospacedDigit())
@@ -777,14 +780,10 @@ struct MarketChartView: View {
                     }
                 }
 
-                // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），红涨绿跌 ----
+                // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），中性色 ----
                 // 平移/跳转历史时最新一根在视口外，标注仍显示它的值（取最新一根 OHLC），指示线从视口最后一根伸到右缘
                 if let last = bars.last, let c = last.close {
-                    let lastColor = last.open.map { $0 <= c ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.infoText
                     // 指示线：从视口最后一根中心连到标注文字左缘前 1pt（中性浅灰实线；跟随最新时即最新一根）
-                    func guideEndX(_ label: String) -> CGFloat {
-                        width - 4 - labelWidth(label) - 1
-                    }
                     let lastX = xIndex(visible.count - 1)
                     var priceGuide = Path()
                     priceGuide.move(to: CGPoint(x: lastX, y: yPrice(c)))
@@ -794,7 +793,7 @@ struct MarketChartView: View {
                     ctx.draw(
                         Text(ChartTool.formatPrice(c))
                             .font(.system(size: 11).monospacedDigit())
-                            .foregroundColor(lastColor),
+                            .foregroundColor(ChartPalette.axisText),
                         at: CGPoint(x: width - 4, y: yPrice(c)),
                         anchor: .trailing
                     )
@@ -808,7 +807,7 @@ struct MarketChartView: View {
                         ctx.draw(
                             Text(ChartTool.formatVolume(v))
                                 .font(.system(size: 11).monospacedDigit())
-                                .foregroundColor(lastColor),
+                                .foregroundColor(ChartPalette.axisText),
                             at: CGPoint(x: width - 4, y: y),
                             anchor: .trailing
                         )
