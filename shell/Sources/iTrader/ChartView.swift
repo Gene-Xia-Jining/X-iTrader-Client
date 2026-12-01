@@ -1078,21 +1078,12 @@ struct TradeDetailTable: View {
             // 表格本体：表头 + 数据行 + 统计，圆角背景只包这一块。
             // layoutPriority(1) 让表格吃掉过滤条之外的剩余高度（外层 maxHeight 才传得下来）
             VStack(alignment: .leading, spacing: 0) {
-                // 表头与数据行包进横向滚动（表头随横向同步移动、纵向固定），列总宽超出右栏时不裁切。
-                // GeometryReader 给内容一个「至少铺满视口」的宽度，末列占位区才有和表行一致的行底色。
-                GeometryReader { geo in
-                    ScrollView(.horizontal) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            headerRow
-                            ScrollView(.vertical) {
-                                LazyVStack(spacing: 0) {
-                                    ForEach(rows, id: \.trade.id) { row in
-                                        dataRow(row)
-                                    }
-                                }
-                            }
+                headerRow
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows, id: \.trade.id) { row in
+                            dataRow(row)
                         }
-                        .frame(minWidth: geo.size.width, alignment: .leading)
                     }
                 }
                 summaryBar

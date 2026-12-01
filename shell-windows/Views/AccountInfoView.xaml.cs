@@ -619,14 +619,14 @@ public sealed partial class AccountInfoView : UserControl
         }
         else
         {
-            body.Children.Add(new Rectangle { Height = 1, Fill = Brush(Palette.Divider), Margin = new Thickness(16, 0, 16, 0) });
+            body.Children.Add(new Rectangle { Height = 1, Fill = Brush(Palette.Divider), Margin = new Thickness(12, 0, 12, 0) });
 
             var rowsPanel = new StackPanel();
             for (var rowIndex = 0; rowIndex < rows.Count; rowIndex++)
             {
                 if (rowIndex > 0)
                 {
-                    rowsPanel.Children.Add(new Rectangle { Height = 1, Fill = Brush(Palette.Divider), Margin = new Thickness(16, 0, 16, 0) });
+                    rowsPanel.Children.Add(new Rectangle { Height = 1, Fill = Brush(Palette.Divider), Margin = new Thickness(12, 0, 12, 0) });
                 }
                 var row = rows[rowIndex];
                 var rowGrid = BuildTableRow(row, columns, header: false);
@@ -659,11 +659,11 @@ public sealed partial class AccountInfoView : UserControl
 
             if (!string.IsNullOrEmpty(summary))
             {
-                body.Children.Add(new Rectangle { Height = 1, Fill = Brush(Palette.Divider), Margin = new Thickness(16, 0, 16, 0) });
+                body.Children.Add(new Rectangle { Height = 1, Fill = Brush(Palette.Divider), Margin = new Thickness(12, 0, 12, 0) });
                 var summaryPanel = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
-                    Padding = new Thickness(16, 8, 16, 8),
+                    Padding = new Thickness(12, 8, 12, 8),
                     Spacing = 4,
                 };
                 summaryPanel.Children.Add(new TextBlock
@@ -700,7 +700,7 @@ public sealed partial class AccountInfoView : UserControl
     {
         var grid = new Grid
         {
-            Padding = new Thickness(16, header ? 7 : 6, 16, header ? 7 : 6),
+            Padding = new Thickness(12, header ? 7 : 6, 12, header ? 7 : 6),
             ColumnSpacing = 8,
         };
         for (var i = 0; i < columns.Count; i++)
