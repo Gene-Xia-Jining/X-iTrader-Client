@@ -452,7 +452,8 @@ struct SimulationView: View {
                 AppButton("关闭", variant: .secondary, size: .inline) { self.dialog = nil }
                     .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, 20)
+            // 账户信息 / 历史成交弹窗左右留白略宽于上下，与内容区同缩进
+            .padding(.horizontal, dialog == .account || dialog == .trades ? 24 : 20)
             .padding(.top, 16)
             .padding(.bottom, 12)
 
@@ -471,7 +472,7 @@ struct SimulationView: View {
                     notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
                 )
                 // 弹窗里内容要与标题行对齐；AccountInfoView 自身不内缩，实盘页 tab 仍直接铺满
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 24)
                 .padding(.top, 12)
                 .padding(.bottom, 16)
             case .trades:
@@ -480,7 +481,7 @@ struct SimulationView: View {
                     mode: .trades,
                     notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
                 )
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 24)
                 .padding(.top, 12)
                 .padding(.bottom, 16)
             case .faq:
