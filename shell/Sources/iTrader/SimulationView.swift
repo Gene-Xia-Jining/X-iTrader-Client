@@ -5,7 +5,10 @@ import SwiftUI
 private struct KlinePickerAnchorKey: PreferenceKey {
     static var defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        value = nextValue()
+        // PillStrip 的 dragLayer 会再渲染一份 content（未布局，frame 为 .zero），
+        // 若这份零值覆盖真实按钮坐标，弹层会落到窗口左上角。忽略零值副本。
+        let next = nextValue()
+        if next != .zero { value = next }
     }
 }
 
@@ -13,7 +16,8 @@ private struct KlinePickerAnchorKey: PreferenceKey {
 private struct FaqPickerAnchorKey: PreferenceKey {
     static var defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        value = nextValue()
+        let next = nextValue()
+        if next != .zero { value = next }
     }
 }
 
@@ -461,12 +465,13 @@ struct SimulationView: View {
     private func dialogContainer(for dialog: SimDialog) -> some View {
         GeometryReader { proxy in
             if dialog == .faq {
-                // 常见问题弹窗锚定到「常见问题」按钮下方：从左上角按 offset 定位，
-                // 顶边贴按钮，不需要估算卡片高度
+                // 常见问题弹窗锚定到「常见问题」按钮下方：顶边始终贴按钮，
+                // 窗口矮时收缩卡片高度，不把顶边上推到按钮上方
                 ZStack(alignment: .topLeading) {
                     dialogMask
                     dialogCard(for: dialog)
-                        .frame(maxHeight: proxy.size.height * 0.88)
+                        .frame(maxWidth: dialogWidth(.faq))
+                        .frame(maxHeight: faqCardMaxHeight(in: proxy))
                         .offset(faqDialogOffset(in: proxy))
                 }
             } else {
@@ -480,7 +485,14 @@ struct SimulationView: View {
         }
     }
 
-    /// 常见问题弹窗相对左上角的偏移：横向贴按钮左缘、越界向左收；纵向贴按钮下方、不超出底边
+    /// 常见问题卡片的最大高度：顶边贴按钮下方后不超出底边，至少保留最小可见高度
+    private func faqCardMaxHeight(in proxy: GeometryProxy) -> CGFloat {
+        let top = faqDialogTop(in: proxy)
+        let available = proxy.size.height - top - 16
+        return min(max(available, 220), 620)
+    }
+
+    /// 常见问题弹窗相对左上角的偏移：横向贴按钮左缘、越界向左收；纵向顶边贴按钮下方
     private func faqDialogOffset(in proxy: GeometryProxy) -> CGSize {
         let local = CGRect(
             x: faqPickerAnchor.minX - proxy.frame(in: .global).minX,
@@ -490,9 +502,15 @@ struct SimulationView: View {
         )
         let cardWidth = dialogWidth(.faq)
         let left = min(max(local.minX, 16), max(16, proxy.size.width - cardWidth - 16))
-        // 卡片最多占 88% 高度，顶边最多下移到 12% - 16，保证底部留白
-        let top = min(local.maxY + 8, max(16, proxy.size.height * 0.12 - 16))
-        return CGSize(width: left, height: top)
+        return CGSize(width: left, height: faqDialogTop(in: proxy))
+    }
+
+    /// 常见问题卡片顶边：贴按钮下方一点，不超出底边最小可见高度
+    private func faqDialogTop(in proxy: GeometryProxy) -> CGFloat {
+        let localY = faqPickerAnchor.minY - proxy.frame(in: .global).minY
+        let top = localY + faqPickerAnchor.height + 8
+        // 顶边最多下移到（窗口高度 - 最小可见卡片高度 - 底边距），避免窗口极矮时卡片消失
+        return min(top, max(16, proxy.size.height - 220 - 16))
     }
 
     @ViewBuilder

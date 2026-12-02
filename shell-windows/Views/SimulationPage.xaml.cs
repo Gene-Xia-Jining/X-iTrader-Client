@@ -1255,7 +1255,8 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 入口弹窗卡片定位：常见问题锚定到「常见问题」按钮下方，其余入口维持水平居中靠上。
+    /// 入口弹窗卡片定位：常见问题锚定到「常见问题」按钮下方（窗口矮时收缩卡片高度，
+    /// 不把顶边上推到按钮上方），其余入口维持水平居中靠上。
     /// </summary>
     private void PositionDialogCard(DialogKind kind)
     {
@@ -1263,13 +1264,15 @@ public sealed partial class SimulationPage : Page
         {
             DialogCard.HorizontalAlignment = HorizontalAlignment.Center;
             DialogCard.Margin = new Thickness(0, 24, 0, 24);
+            DialogCard.MaxHeight = double.PositiveInfinity;
             return;
         }
 
         const double gap = 8;
         const double margin = 16;
         const double cardWidth = 860;
-        const double maxCardHeight = 700;
+        const double minCardHeight = 220;
+        const double maxCardHeight = 620;
 
         var transform = FaqEntryButton.TransformToVisual(DialogOverlay);
         var button = transform.TransformBounds(
@@ -1278,9 +1281,12 @@ public sealed partial class SimulationPage : Page
             DialogOverlay.ActualWidth, DialogOverlay.ActualHeight);
 
         var left = Math.Clamp(button.Left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
-        var top = Math.Min(button.Bottom + gap, Math.Max(margin, hostSize.Height - maxCardHeight - margin));
+        // 顶边贴按钮下方；窗口矮时收缩卡片高度，至少保留最小可见高度
+        var top = button.Bottom + gap;
+        var maxHeight = Math.Clamp(hostSize.Height - top - margin, minCardHeight, maxCardHeight);
         DialogCard.HorizontalAlignment = HorizontalAlignment.Left;
         DialogCard.Margin = new Thickness(left, Math.Max(margin, top), 0, 0);
+        DialogCard.MaxHeight = maxHeight;
     }
 
     private void HideDialog()
