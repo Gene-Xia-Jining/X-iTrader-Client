@@ -416,7 +416,7 @@ struct SimulationView: View {
                 case .showTrade, .symbol: break
                 }
             }
-            // 上报「常见问题」按钮屏幕坐标，弹窗锚定到它下方
+            // 上报「常见问题」按钮屏幕坐标（global），与品种弹窗同款：弹层用同一坐标系换算
             .background(
                 GeometryReader { geo in
                     Color.clear.preference(
@@ -465,14 +465,24 @@ struct SimulationView: View {
     private func dialogContainer(for dialog: SimDialog) -> some View {
         GeometryReader { proxy in
             if dialog == .faq {
-                // 常见问题弹窗锚定到「常见问题」按钮下方：顶边始终贴按钮，
-                // 窗口矮时收缩卡片高度，不把顶边上推到按钮上方
-                ZStack(alignment: .topLeading) {
+                // 常见问题弹窗锚定到「常见问题」按钮下方：与品种弹层同款用 global 锚点
+                // 换算到 overlay 本地坐标，再用 .position 绝对定位
+                let cardWidth = dialogWidth(.faq)
+                let g = proxy.frame(in: .global)
+                let local = CGRect(
+                    x: faqPickerAnchor.minX - g.minX,
+                    y: faqPickerAnchor.minY - g.minY,
+                    width: faqPickerAnchor.width,
+                    height: faqPickerAnchor.height
+                )
+                let left = min(max(local.minX, 16), max(16, proxy.size.width - cardWidth - 16))
+                let cardHeight = faqCardMaxHeight(in: proxy, anchorY: local.maxY)
+                let top = min(local.maxY + 8, max(16, proxy.size.height - cardHeight - 16))
+                ZStack {
                     dialogMask
                     dialogCard(for: dialog)
-                        .frame(maxWidth: dialogWidth(.faq))
-                        .frame(maxHeight: faqCardMaxHeight(in: proxy))
-                        .offset(faqDialogOffset(in: proxy))
+                        .frame(width: cardWidth, height: cardHeight, alignment: .top)
+                        .position(x: left + cardWidth / 2, y: top + cardHeight / 2)
                 }
             } else {
                 // 其余入口弹窗维持居中
@@ -485,32 +495,11 @@ struct SimulationView: View {
         }
     }
 
-    /// 常见问题卡片的最大高度：顶边贴按钮下方后不超出底边，至少保留最小可见高度
-    private func faqCardMaxHeight(in proxy: GeometryProxy) -> CGFloat {
-        let top = faqDialogTop(in: proxy)
+    /// 常见问题卡片高度：顶边贴按钮下方后不超出底边，至少保留最小可见高度
+    private func faqCardMaxHeight(in proxy: GeometryProxy, anchorY: CGFloat) -> CGFloat {
+        let top = min(anchorY + 8, max(16, proxy.size.height - 220 - 16))
         let available = proxy.size.height - top - 16
         return min(max(available, 220), 620)
-    }
-
-    /// 常见问题弹窗相对左上角的偏移：横向贴按钮左缘、越界向左收；纵向顶边贴按钮下方
-    private func faqDialogOffset(in proxy: GeometryProxy) -> CGSize {
-        let local = CGRect(
-            x: faqPickerAnchor.minX - proxy.frame(in: .global).minX,
-            y: faqPickerAnchor.minY - proxy.frame(in: .global).minY,
-            width: faqPickerAnchor.width,
-            height: faqPickerAnchor.height
-        )
-        let cardWidth = dialogWidth(.faq)
-        let left = min(max(local.minX, 16), max(16, proxy.size.width - cardWidth - 16))
-        return CGSize(width: left, height: faqDialogTop(in: proxy))
-    }
-
-    /// 常见问题卡片顶边：贴按钮下方一点，不超出底边最小可见高度
-    private func faqDialogTop(in proxy: GeometryProxy) -> CGFloat {
-        let localY = faqPickerAnchor.minY - proxy.frame(in: .global).minY
-        let top = localY + faqPickerAnchor.height + 8
-        // 顶边最多下移到（窗口高度 - 最小可见卡片高度 - 底边距），避免窗口极矮时卡片消失
-        return min(top, max(16, proxy.size.height - 220 - 16))
     }
 
     @ViewBuilder
