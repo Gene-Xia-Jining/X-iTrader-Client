@@ -120,6 +120,12 @@ class TradingEngine:
                     if not self._running:
                         break
                     await self._handle_signal(signal)
+                # async for 正常结束 = 服务器优雅关闭 SSE。必须退避，否则
+                # while 会无间隔重连，形成 CPU/网络风暴（异常分支已有 5s）。
+                if self._running:
+                    self._server_connected = False
+                    self._publish_status()
+                    await asyncio.sleep(5)
             except Exception as e:
                 self._server_connected = False
                 self._publish_status()

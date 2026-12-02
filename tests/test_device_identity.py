@@ -106,8 +106,11 @@ class DeviceIdentityStoreTest(unittest.TestCase):
     def test_key_not_stored_in_plaintext(self):
         import sqlite3
         self.store.save("dev-1", "plain-secret")
-        with sqlite3.connect(self.db) as db:
+        db = sqlite3.connect(self.db)
+        try:
             raw = db.execute("SELECT device_key FROM device_identity").fetchone()[0]
+        finally:
+            db.close()
         self.assertNotIn("plain-secret", raw)
 
     def test_save_without_key_keeps_existing(self):

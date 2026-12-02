@@ -262,6 +262,26 @@ class TqSdkTradingExecutor(TradingExecutor):
         self._sessions[account.id] = session
         return session
 
+    def _stop_session(self, session: _AccountSession) -> None:
+        """停掉账户专属守护线程与事件循环，避免每次停启残留一个线程/loop。
+
+        必须先让 loop 中 api.close() 的任务跑完，再 call_soon_threadsafe(stop)：
+        loop.stop() 若排在同一批回调前面，会让在途调仓/关闭任务来不及执行。
+        """
+        loop = getattr(session, "loop", None)
+        thread = getattr(session, "thread", None)
+        if loop is None:
+            return
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(loop.stop)
+        except RuntimeError:
+            pass
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=self._close_timeout)
+        if not loop.is_closed() and not loop.is_running():
+            loop.close()
+
     def close_session(self, account_id: str) -> None:
         """关闭单个账户的会话（支持多账户按需停止）。"""
         session = self._sessions.get(account_id)
@@ -280,6 +300,7 @@ class TqSdkTradingExecutor(TradingExecutor):
             pass
         finally:
             self._sessions.pop(account_id, None)
+            self._stop_session(session)
 
     def _start_session(
         self, account: Account, auth: tuple[Optional[str], Optional[str]]
@@ -312,13 +333,22 @@ class TqSdkTradingExecutor(TradingExecutor):
                     _AccountSession(account.id, account_obj, api, loop, threading.current_thread())
                 )
             except Exception as e:
+                # 初始化失败时 loop 从未 run_forever，直接返回让线程退出，
+                # 由调用方 join 并 close loop，不能永久驻留
                 future.set_exception(e)
-            finally:
-                loop.run_forever()
+                return
+            loop.run_forever()
 
         thread = threading.Thread(target=run, name=f"tq-{account.id}", daemon=True)
         thread.start()
-        return future.result()
+        try:
+            session = future.result()
+        except Exception:
+            thread.join(timeout=self._close_timeout)
+            if not loop.is_closed() and not loop.is_running():
+                loop.close()
+            raise
+        return session
 
     def _submit(self, account_id: str, fn, timeout: Optional[float] = None):
         """把调用投递到该账户 TqApi 的守护线程执行并等待返回。
@@ -559,9 +589,11 @@ class TqSdkTradingExecutor(TradingExecutor):
                         timeout=self._close_timeout,
                     )
                 except Exception:
-                    # 单账户关闭失败不阻断其余账户；线程为 daemon，进程退出时随
-                    # 进程回收，这里无需重试
+                    # 单账户关闭失败不阻断其余账户
                     pass
+                finally:
+                    self._stop_session(session)
+            self._sessions.clear()
         finally:
             self._closed = True
             self._closing = False

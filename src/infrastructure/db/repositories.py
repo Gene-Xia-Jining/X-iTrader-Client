@@ -1,8 +1,9 @@
 import sqlite3
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 import aiosqlite
 
@@ -235,10 +236,14 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.init()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            yield conn
+        finally:
+            conn.close()
 
     def init(self) -> None:
         with self._connect() as conn:

@@ -15,10 +15,12 @@
 import hashlib
 import os
 import platform
+import sqlite3
 import subprocess
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from ..security.crypto import PasswordCipher, load_or_create_key
 
@@ -136,9 +138,13 @@ class DeviceIdentityStore:
         self._cipher = PasswordCipher(load_or_create_key(key_path))
         self._init_table()
 
-    def _connect(self):
-        import sqlite3
-        return sqlite3.connect(self.db_path)
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            yield conn
+        finally:
+            conn.close()
 
     def _init_table(self):
         with self._connect() as db:

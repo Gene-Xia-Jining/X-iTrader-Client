@@ -559,6 +559,8 @@ class AccountRecordsWatcher:
         # 翻面（当日成交重置）时才变化，按当日最早成交的 trade_id 做缓存键。
         self._history_cache: Optional[list[dict]] = None
         self._history_cache_key: Optional[str] = None
+        # 上次已持久化的成交快照：资金/持仓/委托变化不应触发成交全量 upsert
+        self._persisted_trades: Optional[list[dict]] = None
         self._thread = threading.Thread(
             target=self._run,
             name=f"records-watcher-{account.id}",
@@ -705,10 +707,14 @@ class AccountRecordsWatcher:
             self._snapshot = new_snapshot
 
         if self._history_repo is not None and new_snapshot.get("trades"):
-            try:
-                self._history_repo.save_trades(self.account.id, new_snapshot["trades"])
-            except Exception as e:
-                _logger.warning("历史成交自动持久化异常: %s", e)
+            # 快照变化常来自资金/持仓/委托的跳动，成交本身没变时不必全量 upsert
+            trades = new_snapshot["trades"]
+            if trades != self._persisted_trades:
+                try:
+                    self._history_repo.save_trades(self.account.id, trades)
+                    self._persisted_trades = [dict(t) for t in trades]
+                except Exception as e:
+                    _logger.warning("历史成交自动持久化异常: %s", e)
 
         if self._on_update is not None and not self._stopped:
             try:

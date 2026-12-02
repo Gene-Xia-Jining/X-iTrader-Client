@@ -190,6 +190,20 @@ def prune(runtime: Path, site_packages: Path) -> None:
     for path in [site_packages / "scipy", *site_packages.glob("scipy-*.dist-info")]:
         shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
 
+    # pydantic / pydantic_core 是幽灵依赖：项目零引用，yarl 只用 find_spec
+    # 探测存在性（不存在则 HAS_PYDANTIC=False，行为不变）。省 ~6M。
+    # 不删 annotated-types / typing-inspection，其他包仍可能引用。
+    for name in ("pydantic", "pydantic_core"):
+        for path in [site_packages / name, *site_packages.glob(f"{name}-*.dist-info")]:
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+
+    # tqsdk 自带的 Web 服务前端与示例代码，客户端只用 TqApi/TqAuth，不触 import 链（-4M）
+    for rel in ("web", "demo"):
+        shutil.rmtree(site_packages / "tqsdk" / rel, ignore_errors=True)
+
     # 测试与缓存：不影响 import，体积可观（pandas/tests 单独就 17M）
     for pattern in ("tests", "__pycache__"):
         for path in site_packages.rglob(pattern):
@@ -237,6 +251,18 @@ def copy_code(output: Path) -> None:
 
 def copy_sitecustomize(site_packages: Path) -> None:
     shutil.copy2(SPECS / "sitecustomize.py", site_packages / "sitecustomize.py")
+
+
+def clean_pycache(path: Path) -> None:
+    """清除 verify 阶段真实启动 import 重新生成的 pyc（约 21M）。
+
+    Python 运行时会按需从 .py 重建，不影响功能。放在 verify 之后，
+    避免边生成边删。
+    """
+    for cache in path.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
+    for pyc in path.rglob("*.pyc"):
+        pyc.unlink(missing_ok=True)
 
 
 def dir_size(path: Path) -> str:
@@ -302,6 +328,7 @@ def main() -> None:
 
     if not args.skip_verify:
         verify(output)
+    clean_pycache(output)
 
     log(f"完成: {output} ({dir_size(output)})")
 

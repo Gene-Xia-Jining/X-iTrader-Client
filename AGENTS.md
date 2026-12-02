@@ -77,6 +77,12 @@ TqSdk 的实际职责
 > * 客户端自动更新（`src/infrastructure/updater.py`）：GitHub 源 macOS 走 dmg（hdiutil 挂载 + ditto 提取）、Windows 走 zip；**本地源 macOS 只认 `.app` 目录（ditto 复制），不扫 dmg**（历史 dmg 会遮住刚打包的新版本）。补丁包恒为 zip，替换的是 `backend/code/src`。
 > * 打包态判定统一用 `paths.is_packaged()`（环境标记 `ITRADER_PACKAGED=1`，由 `backend_entry.py` 设置），**不要再用 `sys.frozen` / `sys._MEIPASS`**——嵌入运行时下两者都不存在。
 
+## 收尾流程
+
+> * 完成代码改动后默认自动收尾：升 `src/__init__.py` 的 `__version__`（补丁位 +1，0→99 后进位）→ `git commit` → `./build.sh`。
+> * 本地只跑 `./build.sh`；不跑 `build_dmg.sh`、不推送、不打 tag、不发 Release（这些需用户明确要求）。
+> * 纯问答 / 纯调研未改代码时不提交、不打包。
+
 ## Windows 壳（WinUI 3）
 
 > * 源码在 `shell-windows/`（C# / .NET 8 的 WinUI 3 工程 `X-iTrader.Shell.csproj`），与 mac 的 SwiftUI 壳平级，同样只做「后端进程管理 + RPC 通信 + 界面」，不含交易逻辑。

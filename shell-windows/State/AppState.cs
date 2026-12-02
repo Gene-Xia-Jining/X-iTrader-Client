@@ -290,6 +290,8 @@ public sealed class AppState : INotifyPropertyChanged
     private RpcClient? _client;
     private bool _started;
     private int _shutdown;
+    /// <summary>重连循环去重：断链/后端退出/更新后重连可能同时触发，只允许一个循环在跑</summary>
+    private int _reconnectLoopRunning;
     private readonly CancellationTokenSource _lifetime = new();
     /// <summary>定时静默更新检查循环是否已启动</summary>
     private int _periodicUpdateStarted;
@@ -585,7 +587,7 @@ public sealed class AppState : INotifyPropertyChanged
             return;
         }
         _started = true;
-        _ = Task.Run(() => ConnectLoopAsync(_lifetime.Token));
+        StartReconnectLoop();
     }
 
     /// <summary>
@@ -627,6 +629,26 @@ public sealed class AppState : INotifyPropertyChanged
         _backend?.Terminate();
         _backend?.Dispose();
         _backend = null;
+    }
+
+    /// <summary>触发一次重连；已有循环在跑时不重复启动（对齐 macOS 的 reconnectTask 去重）。</summary>
+    private void StartReconnectLoop()
+    {
+        if (Interlocked.Exchange(ref _reconnectLoopRunning, 1) == 1)
+        {
+            return;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ConnectLoopAsync(_lifetime.Token);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _reconnectLoopRunning, 0);
+            }
+        });
     }
 
     private async Task ConnectLoopAsync(CancellationToken ct)
@@ -710,7 +732,7 @@ public sealed class AppState : INotifyPropertyChanged
             return;
         }
         AppendLog("WARNING", "与后端断开，正在重连…");
-        _ = Task.Run(() => ConnectLoopAsync(_lifetime.Token));
+        StartReconnectLoop();
     }
 
     private void HandleBackendExit()
@@ -734,7 +756,7 @@ public sealed class AppState : INotifyPropertyChanged
             AppendLog("ERROR", $"后端输出：{tail}");
         }
         AppendLog("ERROR", $"完整日志：{AppPaths.BackendLogFile}");
-        _ = Task.Run(() => ConnectLoopAsync(_lifetime.Token));
+        StartReconnectLoop();
     }
 
     /// <summary>
@@ -767,7 +789,7 @@ public sealed class AppState : INotifyPropertyChanged
         {
             _waitingForUpdateBackend = false;
         }
-        _ = Task.Run(() => ConnectLoopAsync(_lifetime.Token));
+        StartReconnectLoop();
     }
 
     // -------- RPC 封装 --------
