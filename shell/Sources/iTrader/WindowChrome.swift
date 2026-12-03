@@ -3,7 +3,8 @@ import AppKit
 
 // MARK: - HUD 窗口外壳（照搬 X-iTrader-Server 的 WindowChrome.swift）
 // 系统标题栏与红绿灯全部隐藏，顶栏换成一条自绘标题行：所有按钮都是
-// 「图标 + 文字」药丸，可拖动排序；区之间空白拖窗、双击缩放。
+// 「图标 + 文字」药丸，可拖动排序；区之间空白拖窗。窗口尺寸锁死在当前屏
+// 可视区（拖边/双击均不缩放），换屏与退出全屏后自动重新铺满，见 AppDelegate。
 // 整窗底走 behindWindow 毛玻璃合成桌面壁纸，再叠四层半透明骨架色。
 // 窗口装扮（fullSizeContentView / 藏红绿灯 / 关系统拖动 / 透明背景）在
 // AppDelegate.applyWindowChrome，本文件只负责视图侧的入口、配色与手势。
@@ -148,8 +149,8 @@ struct BarPill: View {
 
 // MARK: - 标题行
 
-/// 标题行的容器：HUD 底色 + 固定行高。拖动窗口/双击缩放由 content 内的
-/// PillStrip 空白区负责（药丸归药丸、空白带归窗口）。
+/// 标题行的容器：HUD 底色 + 固定行高。拖动窗口由 content 内的
+/// PillStrip 空白区负责（药丸归药丸、空白带归窗口）；缩放已禁用。
 struct TitleBarRow<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
@@ -207,7 +208,7 @@ enum WindowChromeKind {
     case main
 }
 
-/// 标题行归属的窗口工具：拖窗会话 + 双击缩放 + 全屏 + 最小化。
+/// 标题行归属的窗口工具：拖窗会话 + 全屏 + 最小化（缩放已禁用）。
 @MainActor
 final class TitleBarActions {
     let kind: WindowChromeKind
@@ -226,11 +227,6 @@ final class TitleBarActions {
     func beginDrag() { drag.begin(owner: { ownedWindow }) }
     func moveDrag() { drag.move() }
     func endDrag() { drag.end() }
-
-    /// 双击标题行空白 = 缩放（放大到填满屏幕 / 还原），沿用系统标题栏语义。
-    func toggleZoom() {
-        if let window = ownedWindow { AppDelegate.current?.toggleWindowZoom(window) }
-    }
 
     /// 「全屏」药丸切换真正的全屏模式。
     func toggleFullScreen() {
@@ -261,7 +257,7 @@ private struct WindowChromeAccessor: NSViewRepresentable {
             guard let delegate = AppDelegate.current else { return }
             delegate.mainWindow = window
             delegate.applyWindowChrome(window)
-            delegate.restoreWindowZoom(window)
+            delegate.fitWindowToScreen(window)
         }
     }
 

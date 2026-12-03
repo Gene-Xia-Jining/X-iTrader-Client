@@ -24,6 +24,8 @@ public sealed partial class MainWindow : Window
 {
     private readonly AppState _state;
     private readonly TrayIcon _tray;
+    /// <summary>防止 Maximize 触发的 AppWindow.Changed 回调里再次 Maximize 造成递归。</summary>
+    private bool _remaximizing;
     private bool _syncingToggle;
     /// <summary>启动预检拦截弹窗是否已弹出（避免状态刷新重复打开）</summary>
     private bool _issuesDialogOpen;
@@ -85,11 +87,15 @@ public sealed partial class MainWindow : Window
 
         Title = "iTrader 智能交易系统";
         SetInitialSize(1020, 760);
-        // 默认启动即最大化（铺满工作区，不是全屏）；仍保留普通尺寸作为还原态基准。
+        // 启动即铺满当前屏工作区，并锁死尺寸：拖边、系统还原均无效，换屏后由
+        // Windows 对最大化窗口的原生适配自动重新铺满当前屏；AppWindow.Changed
+        // 兜底意外还原（非最大化态）的情况。保留可调整能力位以维持最大化语义。
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
+            presenter.IsResizable = false;
             presenter.Maximize();
         }
+        AppWindow.Changed += OnAppWindowChanged;
 
         // 整窗毛玻璃底：DesktopAcrylic 直接合成窗口后面的桌面壁纸
         // （对齐 mac 壳的 behindWindow 玻璃；骨架半透明层在 ApplyThemeToChrome）
@@ -136,14 +142,52 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    /// <summary>把窗口唤回前台（托盘左键 / 第二个实例启动时调用）。</summary>
+    /// <summary>把窗口唤回前台（托盘左键 / 第二个实例启动时调用）。
+    /// 尺寸锁死态下，从最小化唤回直接回到最大化铺满，不留可调整的还原态。</summary>
     public void Restore()
     {
-        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.Restore();
+            _remaximizing = true;
+            try
+            {
+                if (presenter.State == OverlappedPresenterState.Minimized)
+                {
+                    presenter.Restore();
+                }
+                if (presenter.State != OverlappedPresenterState.Maximized)
+                {
+                    presenter.Maximize();
+                }
+            }
+            finally
+            {
+                _remaximizing = false;
+            }
         }
         Activate();
+    }
+
+    /// <summary>窗口状态/尺寸变更回调：尺寸已锁死，仅当被意外还原（Restored 态）时重新铺满。
+    /// 最小化态不处理（否则托盘最小化会被强行取消）；Maximize 自身会触发 Changed，
+    /// 靠 <see cref="_remaximizing"/> 标志挡掉，避免递归。</summary>
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_remaximizing
+            || AppWindow.Presenter is not OverlappedPresenter presenter
+            || presenter.State != OverlappedPresenterState.Restored)
+        {
+            return;
+        }
+        _remaximizing = true;
+        try
+        {
+            presenter.Maximize();
+        }
+        finally
+        {
+            _remaximizing = false;
+        }
     }
 
     private void SetInitialSize(int width, int height) =>

@@ -67,6 +67,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self, selector: #selector(windowChromeChanged(_:)),
             name: NSWindow.didBecomeKeyNotification, object: nil
         )
+        // 换屏 / 退出全屏后窗口需重新铺满当前屏可视区：插拔外接屏、调整
+        // 屏幕排列、从全屏退出都会触发，统一回到 fitWindowToScreen。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screenParametersChanged(_:)),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil
+        )
+        // 进入全屏时放开尺寸锁（系统的全屏会改窗口尺寸，锁死会阻止），
+        // 退出全屏时 fitWindowToScreen 重新铺满并锁死。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowWillEnterFullScreen(_:)),
+            name: NSWindow.willEnterFullScreenNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowDidExitFullScreen(_:)),
+            name: NSWindow.didExitFullScreenNotification, object: nil
+        )
     }
 
     // ---- 自绘标题行的窗口装扮（照搬 server applyWindowChrome）----
@@ -107,73 +123,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         window.standardWindowButton(.zoomButton)?.isHidden = true
     }
 
-    // ---- 自绘标题行的缩放状态跨启动持久化 ----
+    // ---- 窗口铺满当前屏并锁死尺寸 ----
 
-    /// 放大时记下放大前的还原框，下次启动若仍是放大态就把窗口重新铺满可视区，
-    /// 双击再还原回这个框。NSRect 不直接 Codable，拆成四个 Double。
-    private struct ZoomState: Codable {
-        var isZoomed: Bool
-        var x: Double
-        var y: Double
-        var width: Double
-        var height: Double
-
-        init(isZoomed: Bool, frame: NSRect) {
-            self.isZoomed = isZoomed
-            self.x = Double(frame.origin.x)
-            self.y = Double(frame.origin.y)
-            self.width = Double(frame.width)
-            self.height = Double(frame.height)
-        }
-
-        var normalFrame: NSRect {
-            NSRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
-        }
-    }
-
-    private static let zoomKey = "window.zoomState.main"
-
-    private func loadZoomState() -> ZoomState? {
-        guard let data = UserDefaults.standard.data(forKey: Self.zoomKey),
-              let state = try? JSONDecoder().decode(ZoomState.self, from: data)
-        else { return nil }
-        return state
-    }
-
-    private func saveZoomState(_ state: ZoomState?) {
-        guard let state else {
-            UserDefaults.standard.removeObject(forKey: Self.zoomKey)
-            return
-        }
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        UserDefaults.standard.set(data, forKey: Self.zoomKey)
-    }
-
-    /// 自绘标题行的放大/还原。红绿灯已隐藏，系统的 performZoom 不再可用，
-    /// 自己记还原框实现同一语义；还原态不落盘，下次启动仍强制最大化。
-    func toggleWindowZoom(_ window: NSWindow) {
-        let state = loadZoomState()
-        if let state, state.isZoomed {
-            // 还原：回到放大前记下的普通框，并清除存档（下次启动重新铺满）。
-            window.setFrame(state.normalFrame, display: true, animate: true)
-            saveZoomState(nil)
-        } else {
-            // 放大：记下当前普通框，再铺满当前屏幕可视区。
-            let current = state?.normalFrame ?? window.frame
-            saveZoomState(ZoomState(isZoomed: true, frame: current))
-            let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
-            window.setFrame(visible, display: true, animate: true)
-        }
-    }
-
-    /// 窗口装配完成后一律铺满可视区：无论上次是放大还是还原，启动即最大化。
-    /// 存档只用来记住双击还原要回到的普通框，不持久化还原态。
-    /// 由 WindowChromeAccessor 在登记窗口引用后调用。
-    func restoreWindowZoom(_ window: NSWindow) {
-        let normalFrame = loadZoomState()?.normalFrame ?? window.frame
-        saveZoomState(ZoomState(isZoomed: true, frame: normalFrame))
+    /// 窗口铺满当前屏可视区并锁死尺寸：打开即最大化，拖边/双击缩放均无效，
+    /// 换屏或退出全屏后重新适配。保留 .resizable 位（全屏能力依赖它），
+    /// 靠 minSize == maxSize == 可视区尺寸把可调整范围收敛成一个点，
+    /// 用户无法通过拖边或双击改变窗口大小。
+    func fitWindowToScreen(_ window: NSWindow) {
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+        window.minSize = visible.size
+        window.maxSize = visible.size
         window.setFrame(visible, display: true, animate: false)
+    }
+
+    /// 屏幕配置变化（插拔外接屏 / 调整排列）：窗口重新铺满当前所在屏的可视区。
+    /// 窗口若落在被拔掉的屏上，screen 会回落到主屏，fitWindowToScreen 兜底。
+    /// 全屏中跳过：全屏窗口由系统按整屏管理，此时锁可视区会干扰全屏。
+    @objc private func screenParametersChanged(_ note: Notification) {
+        guard let window = mainWindow, !window.styleMask.contains(.fullScreen) else { return }
+        fitWindowToScreen(window)
+    }
+
+    /// 进入全屏：放开尺寸锁，让系统按整屏设置窗口尺寸。
+    @objc private func windowWillEnterFullScreen(_ note: Notification) {
+        guard let window = note.object as? NSWindow, window === mainWindow else { return }
+        window.minSize = NSSize(width: 0, height: 0)
+        window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    }
+
+    /// 退出全屏：回到铺满可视区（缩放已禁用，不回到旧还原框）。
+    @objc private func windowDidExitFullScreen(_ note: Notification) {
+        guard let window = note.object as? NSWindow, window === mainWindow else { return }
+        fitWindowToScreen(window)
     }
 
     // ---- 菜单栏图标 ----
@@ -435,7 +416,7 @@ struct RootView: View {
 }
 
 // MARK: - 顶栏：三区可排序药丸（窗控 / 服务器状态 / 自动交易·刷新·版本·主题）
-// 照搬 server TopBar：PillStrip 承载，区之间空白拖窗、双击缩放。
+// 照搬 server TopBar：PillStrip 承载，区之间空白拖窗（缩放已禁用）。
 
 struct TopBar: View {
     @ObservedObject var appState: AppState
@@ -458,7 +439,7 @@ struct TopBar: View {
     @State private var showAutoTradeHelp = false
 
     /// 本视图直接作为标题行的药丸内容：三区药丸可拖动排序并持久化，
-    /// 区之间空白拖动窗口、双击缩放。
+    /// 区之间空白拖动窗口（缩放已禁用）。
     var body: some View {
         PillStrip(
             lead: order.leadZone,
@@ -471,8 +452,7 @@ struct TopBar: View {
             },
             onBlankDragBegin: { actions.beginDrag() },
             onBlankDragMove: { _ in actions.moveDrag() },
-            onBlankDragEnd: { actions.endDrag() },
-            onBlankDoubleTap: { actions.toggleZoom() }
+            onBlankDragEnd: { actions.endDrag() }
         )
         .frame(maxWidth: .infinity)
     }
