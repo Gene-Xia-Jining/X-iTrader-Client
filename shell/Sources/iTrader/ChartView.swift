@@ -433,6 +433,18 @@ struct MarketChartView: View {
                 fitControls
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, 2)
+                // 浮动盈亏：顶部周期行的右端，与原绘图区右缘同款红绿配色、半透明胶囊底
+                if focusTimeMs == nil, let floatProfit = appState.simFloatProfit {
+                    Text("浮动盈亏 " + ChartTool.formatSigned(floatProfit))
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundColor(floatProfit >= 0 ? ChartPalette.up : ChartPalette.down)
+                        .padding(.horizontal, 8)
+                        .frame(height: 32)
+                        .background(Capsule().fill(ChartPalette.background.opacity(0.7)))
+                        .padding(.trailing, axisWidth)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(.top, 2)
+                }
                 zoomControls
                     .frame(width: axisWidth, height: priceAreaHeight(for: geo.size.height))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -622,19 +634,6 @@ struct MarketChartView: View {
                     ctx.stroke(guide, with: .color(ChartPalette.infoText.opacity(0.7)),
                                style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
                 }
-            }
-
-            // 浮动盈亏：平时常显在绘图区右缘（口径为账户快照 float_profit）；
-            // 选中明细表行跳转后让位给焦点标签，不再显示
-            if focusTimeMs == nil, let floatProfit = appState.simFloatProfit {
-                let color = floatProfit >= 0 ? ChartPalette.up : ChartPalette.down
-                ctx.draw(
-                    Text("浮动盈亏 " + ChartTool.formatSigned(floatProfit))
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundColor(color),
-                    at: CGPoint(x: plotRight, y: priceAreaBottom - 26),
-                    anchor: .trailing
-                )
             }
 
             // 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一由一条闭合路径描边，
@@ -918,11 +917,11 @@ struct MarketChartView: View {
                 let snapX = xIndex(idx)
                 let bar = visible[idx]
 
-                // 水平吸附：该根 open/high/low/close 中 y 最接近指针的那档价格
-                let candidates = [bar.open, bar.high, bar.low, bar.close].compactMap { $0 }
-                let snapPrice = candidates.min {
-                    abs(yPrice($0) - point.y) < abs(yPrice($1) - point.y)
-                }
+                // 水平吸附价格：默认显示该根收盘价；close 缺失时回落到该根 OHLC 中 y 最接近指针的一档
+                let snapPrice = bar.close
+                    ?? [bar.open, bar.high, bar.low]
+                        .compactMap { $0 }
+                        .min { abs(yPrice($0) - point.y) < abs(yPrice($1) - point.y) }
                 let snapY = snapPrice.map { yPrice($0) }
 
                 let crossColor = ChartPalette.axisText.opacity(0.8)
@@ -941,20 +940,19 @@ struct MarketChartView: View {
                 ctx.stroke(crossPath, with: .color(crossColor),
                            style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
-                // 日期时间标签：与浮动盈亏同一水平行（priceAreaBottom - 26），水平对齐竖线、靠边 clamp
+                // 日期时间标签：无底色，仅文字（与浮动盈亏同一水平行 priceAreaBottom - 26），
+                // 水平对齐竖线、靠边 clamp
                 Self.labelFormatter.dateFormat = "yyyy-MM-dd HH:mm"
                 let timeText = Self.labelFormatter.string(
                     from: Date(timeIntervalSince1970: Double(bar.datetime) / 1000))
-                let timeW = labelWidth(timeText) + 8
+                let timeW = labelWidth(timeText)
                 let tagX = min(max(plotLeft, snapX - timeW / 2), plotRight - timeW)
-                let tagRect = CGRect(x: tagX, y: priceAreaBottom - 26 - 7, width: timeW, height: 15)
-                ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
-                         with: .color(ChartPalette.background.opacity(0.75)))
                 ctx.draw(
                     Text(timeText)
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundColor(ChartPalette.axisText),
-                    at: CGPoint(x: tagRect.midX, y: tagRect.midY)
+                    at: CGPoint(x: tagX, y: priceAreaBottom - 26),
+                    anchor: .leading
                 )
 
                 // 价格标签：样式对齐最新价（11 号等宽、轴色、右对齐 width-4、无背景），垂直对齐水平线

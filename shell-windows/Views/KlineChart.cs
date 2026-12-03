@@ -54,6 +54,23 @@ internal sealed class KlineChart : Grid
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
+    // 顶部周期行右端的浮动盈亏胶囊（红绿配色随账户快照变化，Redraw 里更新）
+    private readonly Border _profitPill = new()
+    {
+        Height = 32,
+        Padding = new Thickness(8, 0, 8, 0),
+        CornerRadius = new CornerRadius(16),
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 2, AxisWidth, 0),
+        Visibility = Visibility.Collapsed,
+    };
+    private readonly TextBlock _profitText = new()
+    {
+        FontSize = 10,
+        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     private double _candleWidth = ReadSavedCandleWidth();
     // 成交标记叠加层显隐：以顶栏开关为准，每次重绘读存档，切换时由顶栏触发重绘
@@ -158,11 +175,14 @@ internal sealed class KlineChart : Grid
         _zoomHost.VerticalAlignment = VerticalAlignment.Top;
         _zoomHost.Children.Add(zoomPanel);
 
+        _profitPill.Child = _profitText;
+
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
         chartArea.Children.Add(_overlayText);
         chartArea.Children.Add(fitGroup);
         chartArea.Children.Add(periodGroup);
+        chartArea.Children.Add(_profitPill);
         chartArea.Children.Add(_zoomHost);
         // 透明画刷保证画布空白区也参与指针命中（悬停 + 拖拽平移）
         _plot.Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
@@ -256,6 +276,21 @@ internal sealed class KlineChart : Grid
     {
         _plot.Children.Clear();
         _overlayText.Visibility = Visibility.Collapsed;
+
+        // 浮动盈亏：顶部周期行右端，口径为账户快照 float_profit；
+        // 选中明细表行跳转后让位给焦点标签，不再显示。与行情数据无关，任何状态都刷新。
+        if (_focusTimeMs is null && _state.SimFloatProfit is { } profit)
+        {
+            var color = profit >= 0 ? UpColor : DownColor;
+            _profitText.Text = "浮动盈亏 " + ChartTool.DetailSigned(profit);
+            _profitText.Foreground = new SolidColorBrush(color);
+            _profitPill.Background = new SolidColorBrush(FromHex(BackgroundHex)) { Opacity = 0.7 };
+            _profitPill.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _profitPill.Visibility = Visibility.Collapsed;
+        }
 
         if (!string.IsNullOrEmpty(_state.KlineError))
         {
@@ -402,23 +437,6 @@ internal sealed class KlineChart : Grid
                     });
                 }
             }
-        }
-
-        // ---- 浮动盈亏：平时常显在绘图区右缘（口径为账户快照 float_profit）；
-        //      选中明细表行跳转后让位给焦点标签，不再显示 ----
-        if (_focusTimeMs is null && _state.SimFloatProfit is { } floatProfit)
-        {
-            var profitColor = floatProfit >= 0 ? UpColor : DownColor;
-            var profitText = "浮动盈亏 " + ChartTool.DetailSigned(floatProfit);
-            var profitWidth = LabelW(profitText);
-            _plot.Children.Add(new TextBlock
-            {
-                Text = profitText,
-                FontSize = 10,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(profitColor),
-                RenderTransform = new TranslateTransform { X = plotRight - profitWidth, Y = priceAreaBottom - 33 },
-            });
         }
 
         // ---- 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一用同一画笔描边，
@@ -820,18 +838,19 @@ internal sealed class KlineChart : Grid
             });
         }
 
-        // ---- 十字光标：单击切换显隐；垂直吸附最近根中心、水平吸附该根 OHLC 中最接近指针的一档；
-        //      日期时间标在浮动盈亏行、价格对齐最新价样式，二者同源同一根 K 线（信息自洽）。最后加入画布盖在最上层 ----
+        // ---- 十字光标：单击切换显隐；垂直吸附最近根中心、水平吸附该根收盘价（缺失时回落到最接近指针的 OHLC）；
+        //      日期时间无底色标在浮动盈亏行、价格对齐最新价样式，二者同源同一根 K 线（信息自洽）。最后加入画布盖在最上层 ----
         if (_crosshairOn && _crosshairPoint is { } hover)
         {
             var raw = (int)Math.Round((hover.X - plotLeft - _candleWidth / 2) / _candleWidth);
             var idx = Math.Clamp(raw, 0, end - start - 1);
             var snapX = X(idx);
             var bar = visible[idx];
-            var candidates = new[] { bar.Open, bar.High, bar.Low, bar.Close }
+            var fallback = new[] { bar.Open, bar.High, bar.Low }
                 .Where(v => v.HasValue).Select(v => v!.Value).ToList();
-            var snapPrice = candidates.Count == 0 ? (double?)null
-                : candidates.MinBy(v => Math.Abs(PriceY(v) - hover.Y));
+            var snapPrice = bar.Close ?? (fallback.Count > 0
+                ? fallback.MinBy(v => Math.Abs(PriceY(v) - hover.Y))
+                : (double?)null);
             var snapY = snapPrice.HasValue ? PriceY(snapPrice.Value) : (double?)null;
 
             var crossBrush = new SolidColorBrush(AxisColor) { Opacity = 0.8 };
@@ -854,27 +873,20 @@ internal sealed class KlineChart : Grid
                 });
             }
 
-            // 日期时间标签：与浮动盈亏同一水平行（priceAreaBottom - 33），水平对齐竖线、靠边 clamp
+            // 日期时间标签：无底色，仅文字（与浮动盈亏同一行 priceAreaBottom - 33），
+            // 水平对齐竖线、靠边 clamp
             var timeText = DateTimeOffset.FromUnixTimeMilliseconds(bar.Datetime).AddHours(8)
                 .ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-            var timeW = LabelW(timeText) + 8;
+            var timeW = LabelW(timeText);
             var tagX = Math.Min(Math.Max(plotLeft, snapX - timeW / 2), plotRight - timeW);
-            const double tagHeight = 15;
-            var tagY = priceAreaBottom - 33 - 2;
-            _plot.Children.Add(new Rectangle
-            {
-                Width = timeW, Height = tagHeight,
-                RadiusX = 3, RadiusY = 3,
-                Fill = new SolidColorBrush(FromHex(BackgroundHex)) { Opacity = 0.8 },
-                RenderTransform = new TranslateTransform { X = tagX, Y = tagY },
-            });
+            var tagY = priceAreaBottom - 33;
             _plot.Children.Add(new TextBlock
             {
                 Text = timeText,
                 FontSize = 10,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(AxisColor),
-                RenderTransform = new TranslateTransform { X = tagX + 4, Y = tagY + 1 },
+                RenderTransform = new TranslateTransform { X = tagX, Y = tagY },
             });
 
             // 价格标签：样式对齐最新价（AddRightLabel 同款：11 号、轴色、右对齐 _plotWidth-4、无背景）
