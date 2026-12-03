@@ -937,6 +937,13 @@ struct MarketChartView: View {
                     crossPath.move(to: CGPoint(x: snapX, y: sy))
                     crossPath.addLine(to: CGPoint(x: guideEndX(priceText), y: sy))
                 }
+                // 成交量水平线：从竖线起、连到成交量文字左缘前（与最新量指示线同款）
+                if volMax > 0, let v = bar.volume, v > 0 {
+                    let volumeText = ChartTool.formatVolume(v)
+                    let vy = volBottom - volHeight * CGFloat(v / volMax)
+                    crossPath.move(to: CGPoint(x: snapX, y: vy))
+                    crossPath.addLine(to: CGPoint(x: guideEndX(volumeText), y: vy))
+                }
                 ctx.stroke(crossPath, with: .color(crossColor),
                            style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
@@ -962,6 +969,18 @@ struct MarketChartView: View {
                             .font(.system(size: 11).monospacedDigit())
                             .foregroundColor(ChartPalette.axisText),
                         at: CGPoint(x: width - 4, y: sy),
+                        anchor: .trailing
+                    )
+                }
+
+                // 成交量标签：样式对齐价格标签（11 号等宽、轴色、右对齐、无背景），落在量条顶端高度
+                if volMax > 0, let v = bar.volume, v > 0 {
+                    let vy = volBottom - volHeight * CGFloat(v / volMax)
+                    ctx.draw(
+                        Text(ChartTool.formatVolume(v))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(ChartPalette.axisText),
+                        at: CGPoint(x: width - 4, y: vy),
                         anchor: .trailing
                     )
                 }

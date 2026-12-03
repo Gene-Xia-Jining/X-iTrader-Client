@@ -872,6 +872,17 @@ internal sealed class KlineChart : Grid
                     Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = dash,
                 });
             }
+            // 成交量水平线：从竖线起、连到成交量文字左缘前（与最新量指示线同款）
+            if (volMax > 0 && bar.Volume is { } volume)
+            {
+                var vy = volBottom - volHeight * volume / volMax;
+                _plot.Children.Add(new Line
+                {
+                    X1 = snapX, Y1 = vy,
+                    X2 = _plotWidth - LabelW(ChartTool.FormatVolume(volume)) - 5, Y2 = vy,
+                    Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = dash,
+                });
+            }
 
             // 日期时间标签：无底色，仅文字（与浮动盈亏同一行 priceAreaBottom - 33），
             // 水平对齐竖线、靠边 clamp
@@ -893,6 +904,13 @@ internal sealed class KlineChart : Grid
             if (snapPrice is { } price && snapY is { } py)
             {
                 AddRightLabel(ChartTool.FormatPrice(price), py, AxisColor);
+            }
+
+            // 成交量标签：样式对齐价格标签（AddRightLabel 同款），落在量条顶端高度
+            if (volMax > 0 && bar.Volume is { } vol && vol > 0)
+            {
+                var vy = volBottom - volHeight * vol / volMax;
+                AddRightLabel(ChartTool.FormatVolume(vol), vy, AxisColor);
             }
         }
     }
