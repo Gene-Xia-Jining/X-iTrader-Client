@@ -70,9 +70,16 @@ internal sealed class KlineChart : Grid
     // 指针拖拽平移状态（小幅按住仍按悬停处理）
     private bool _pointerDown;
     private bool _panning;
+    private bool _pointerCaptured;
     private Windows.Foundation.Point _pressPoint;
     private int _pressOffset;
     private int _panLastOffset = -1;
+    // 十字光标：单击切换显隐（ShellPrefs 持久化），悬停位置吸附最近根与该根 OHLC
+    private bool _crosshairOn = ReadSavedCrosshair();
+    private Windows.Foundation.Point? _crosshairPoint;
+    // 悬停重绘节流：仅吸附根或价格档变化才重绘，避免 PointerMoved 每次重建千级 Shape
+    private int _crossLastIdx = -1;
+    private double? _crossLastPrice;
 
     public KlineChart(AppState state)
     {
@@ -162,7 +169,8 @@ internal sealed class KlineChart : Grid
         _plot.PointerPressed += OnPlotPointerPressed;
         _plot.PointerMoved += OnPlotPointerMoved;
         _plot.PointerReleased += OnPlotPointerReleased;
-        _plot.PointerCaptureLost += OnPlotPointerReleased;
+        _plot.PointerCaptureLost += OnPlotPointerCaptureLost;
+        _plot.PointerExited += OnPlotPointerExited;
 
         Children.Add(chartArea);
         RefreshKlinePeriodSelection();
@@ -228,6 +236,12 @@ internal sealed class KlineChart : Grid
     internal static bool ReadSavedShowTradeMarks()
     {
         return bool.TryParse(ShellPrefs.Get("kline.showTradeMarks"), out var show) ? show : true;
+    }
+
+    /// <summary>读取十字光标显隐偏好；无存档按隐藏</summary>
+    private static bool ReadSavedCrosshair()
+    {
+        return bool.TryParse(ShellPrefs.Get("kline.crosshair"), out var on) && on;
     }
 
     /// <summary>顶栏切换「显示交易」：写存档并通知所有图表实例重绘</summary>
@@ -323,6 +337,10 @@ internal sealed class KlineChart : Grid
 
         double PriceY(double p) => 6 + (priceHigh - p) / (priceHigh - priceLow) * (priceAreaBottom - 12);
         double X(int i) => plotLeft + i * _candleWidth + _candleWidth / 2;
+        // 缓存当前值域，供悬停吸附（PriceForCrosshair）用同一口径换算价格
+        _crossPriceHigh = priceHigh;
+        _crossPriceLow = priceLow;
+        _crossPriceAreaBottom = priceAreaBottom;
 
         // ---- 价格网格与左轴两档标注（可见区 K 线本身的最高/最低价）----
         foreach (var value in new[] { candleHigh, candleLow })
@@ -801,6 +819,86 @@ internal sealed class KlineChart : Grid
                 RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 2 },
             });
         }
+
+        // ---- 十字光标：单击切换显隐；垂直吸附最近根中心、水平吸附该根 OHLC 中最接近指针的一档；
+        //      顶部标日期时间、右缘标价格，二者同源同一根 K 线（信息自洽）。最后加入画布盖在最上层 ----
+        if (_crosshairOn && _crosshairPoint is { } hover)
+        {
+            var raw = (int)Math.Round((hover.X - plotLeft - _candleWidth / 2) / _candleWidth);
+            var idx = Math.Clamp(raw, 0, end - start - 1);
+            var snapX = X(idx);
+            var bar = visible[idx];
+            var candidates = new[] { bar.Open, bar.High, bar.Low, bar.Close }
+                .Where(v => v.HasValue).Select(v => v!.Value).ToList();
+            var snapPrice = candidates.Count == 0 ? (double?)null
+                : candidates.MinBy(v => Math.Abs(PriceY(v) - hover.Y));
+            var snapY = snapPrice.HasValue ? PriceY(snapPrice.Value) : (double?)null;
+
+            var crossBrush = new SolidColorBrush(AxisColor) { Opacity = 0.8 };
+            var dash = new DoubleCollection { 3, 3 };
+            // 竖线贯穿价格区 + 成交量带，止于时间轴上缘
+            _plot.Children.Add(new Line
+            {
+                X1 = snapX, Y1 = 6, X2 = snapX, Y2 = _plotHeight - TimeAxisHeight,
+                Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = dash,
+            });
+            // 水平线只画在价格区
+            if (snapY is { } sy)
+            {
+                _plot.Children.Add(new Line
+                {
+                    X1 = plotLeft, Y1 = sy, X2 = plotRight, Y2 = sy,
+                    Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = dash,
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
+                });
+            }
+
+            // 顶部标签：日期时间（UTC+8），水平对齐竖线、靠近左右缘时 clamp
+            var timeText = DateTimeOffset.FromUnixTimeMilliseconds(bar.Datetime).AddHours(8)
+                .ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            var timeW = LabelW(timeText) + 8;
+            var tagX = Math.Min(Math.Max(plotLeft, snapX - timeW / 2), plotRight - timeW);
+            const double tagHeight = 15;
+            var tagY = 6 + 2;
+            _plot.Children.Add(new Rectangle
+            {
+                Width = timeW, Height = tagHeight,
+                RadiusX = 3, RadiusY = 3,
+                Fill = new SolidColorBrush(FromHex(BackgroundHex)) { Opacity = 0.8 },
+                RenderTransform = new TranslateTransform { X = tagX, Y = tagY },
+            });
+            _plot.Children.Add(new TextBlock
+            {
+                Text = timeText,
+                FontSize = 10,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(AxisColor),
+                RenderTransform = new TranslateTransform { X = tagX + 4, Y = tagY + 1 },
+            });
+
+            // 右缘标签：吸附价格（右对齐、垂直对齐水平线），盖在最新价标注之上
+            if (snapPrice is { } price && snapY is { } py)
+            {
+                var priceText = ChartTool.FormatPrice(price);
+                var priceW = LabelW(priceText) + 6;
+                var priceRectX = _plotWidth - 4 - priceW;
+                _plot.Children.Add(new Rectangle
+                {
+                    Width = priceW, Height = 16,
+                    RadiusX = 3, RadiusY = 3,
+                    Fill = new SolidColorBrush(FromHex(BackgroundHex)) { Opacity = 0.85 },
+                    RenderTransform = new TranslateTransform { X = priceRectX, Y = py - 8 },
+                });
+                _plot.Children.Add(new TextBlock
+                {
+                    Text = priceText,
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(AxisColor),
+                    RenderTransform = new TranslateTransform { X = priceRectX + 3, Y = py - 7 },
+                });
+            }
+        }
     }
 
     /// <summary>K 线涨跌色：收 ≥ 开红涨、否则绿跌；开盘缺失时按涨色处理</summary>
@@ -828,15 +926,18 @@ internal sealed class KlineChart : Grid
         _pressOffset = _endOffset;
         _panLastOffset = -1;
         _plot.CapturePointer(e.Pointer);
+        _pointerCaptured = true;
     }
 
     private void OnPlotPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        var position = e.GetCurrentPoint(_plot).Position;
         if (!_pointerDown)
         {
+            // 悬停：更新十字光标位置（受吸附节流，仅目标变化才重绘）
+            if (_crosshairOn) UpdateCrosshair(position);
             return;
         }
-        var position = e.GetCurrentPoint(_plot).Position;
         // 横向位移超过阈值才进入平移
         if (!_panning && Math.Abs(position.X - _pressPoint.X) <= 6)
         {
@@ -846,6 +947,8 @@ internal sealed class KlineChart : Grid
         // 拖左看历史、拖右回最新（与 mac 端、server 回测图一致）
         var target = _pressOffset - (int)((position.X - _pressPoint.X) / _candleWidth);
         _endOffset = Math.Max(0, Math.Min(MaxEndOffset, target));
+        // 拖动中光标仍跟随指针（看盘习惯）
+        if (_crosshairOn) UpdateCrosshair(position);
         if (_endOffset != _panLastOffset)
         {
             _panLastOffset = _endOffset;
@@ -855,10 +958,78 @@ internal sealed class KlineChart : Grid
 
     private void OnPlotPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (!_panning)
+        {
+            // 未越过 6px 平移阈值 → 纯单击：切换十字光标显隐
+            _crosshairOn = !_crosshairOn;
+            ShellPrefs.Set("kline.crosshair", _crosshairOn.ToString());
+            _crossLastIdx = -1;
+            _crossLastPrice = null;
+            // 开启时立即按按下位置显示光标，无需再动一下鼠标
+            if (_crosshairOn) UpdateCrosshair(_pressPoint);
+            else _crosshairPoint = null;
+        }
         _pointerDown = false;
         _panning = false;
-        _plot.ReleasePointerCapture(e.Pointer);
+        if (_pointerCaptured)
+        {
+            _plot.ReleasePointerCapture(e.Pointer);
+            _pointerCaptured = false;
+        }
+        Redraw();
     }
+
+    private void OnPlotPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerDown = false;
+        _panning = false;
+        _pointerCaptured = false;
+    }
+
+    private void OnPlotPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _crosshairPoint = null;
+        if (_crosshairOn) Redraw();
+    }
+
+    /// <summary>
+    /// 悬停位置 → 十字光标吸附结果。竖线吸附最近根中心、水平线吸附该根 OHLC 中最接近指针的一档；
+    /// 仅在吸附目标变化时才重绘，避免 PointerMoved 高频重建整个图区。
+    /// </summary>
+    private void UpdateCrosshair(Windows.Foundation.Point position)
+    {
+        var bars = _state.KlineBars;
+        if (bars.Count == 0)
+        {
+            return;
+        }
+        var visibleCount = VisibleCount;
+        var start = Math.Max(0, bars.Count - visibleCount - _endOffset);
+        var end = Math.Min(bars.Count, start + visibleCount);
+        // 指针 x 归到可见窗口内的最近一根
+        var raw = (int)Math.Round((position.X - PlotLeft - _candleWidth / 2) / _candleWidth);
+        var idx = Math.Clamp(raw, 0, end - start - 1);
+        var bar = bars[start + idx];
+        // 该根 open/high/low/close 中最接近指针 y 的价格档
+        var candidates = new[] { bar.Open, bar.High, bar.Low, bar.Close }
+            .Where(v => v.HasValue).Select(v => v!.Value).ToList();
+        double? price = candidates.Count == 0 ? null
+            : candidates.MinBy(v => Math.Abs(PriceForCrosshair(v) - position.Y));
+
+        var changed = idx != _crossLastIdx || price != _crossLastPrice;
+        _crosshairPoint = position;
+        if (!changed) return;
+        _crossLastIdx = idx;
+        _crossLastPrice = price;
+        Redraw();
+    }
+
+    /// <summary>与 Redraw 内 PriceY 同口径（价格 → y），供悬停吸附复用；参数来自 Redraw 当前值域。</summary>
+    private double _crossPriceHigh, _crossPriceLow, _crossPriceAreaBottom;
+    private double PriceForCrosshair(double p) =>
+        _crossPriceHigh > _crossPriceLow
+            ? 6 + (_crossPriceHigh - p) / (_crossPriceHigh - _crossPriceLow) * (_crossPriceAreaBottom - 12)
+            : 0;
 
     /// <summary>视口右端能左移的最大根数</summary>
     private int MaxEndOffset => Math.Max(0, _state.KlineBars.Count - VisibleCount);
@@ -888,6 +1059,7 @@ internal sealed class KlineChart : Grid
         _focusPrice = null;
         _pointerDown = false;
         _panning = false;
+        _pointerCaptured = false;
         Redraw();
     }
 

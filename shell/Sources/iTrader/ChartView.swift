@@ -255,6 +255,10 @@ struct ChartTradeLine {
 /// 双指滑动只能从 AppKit 层接。
 private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
     var onScrollX: (CGFloat) -> Void
+    // macOS 13 无 onPointerMove（14+），鼠标位置从 AppKit tracking area 取。
+    // 回调坐标已转成 SwiftUI Canvas 口径（左上原点、y 向下）。
+    var onHover: (CGPoint) -> Void
+    var onHoverEnd: () -> Void
     @ViewBuilder var content: () -> Content
 
     func makeNSView(context: Context) -> HostView {
@@ -263,12 +267,17 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
 
     func updateNSView(_ host: HostView, context: Context) {
         host.onScrollX = onScrollX
+        host.onHover = onHover
+        host.onHoverEnd = onHoverEnd
         host.updateRootView(content())
     }
 
     final class HostView: NSView {
         var onScrollX: ((CGFloat) -> Void)?
+        var onHover: ((CGPoint) -> Void)?
+        var onHoverEnd: (() -> Void)?
         private var hostingView: NSHostingView<Content>?
+        private var tracking: NSTrackingArea?
 
         func updateRootView(_ root: Content) {
             if let hostingView {
@@ -281,6 +290,27 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
                 self.hostingView = hostingView
             }
         }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways],
+                owner: self, userInfo: nil)
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        private func reportMouse(_ event: NSEvent) {
+            let p = convert(event.locationInWindow, from: nil)
+            // NSView 原点左下、SwiftUI 原点左上：翻转 y
+            onHover?(CGPoint(x: p.x, y: bounds.height - p.y))
+        }
+
+        override func mouseMoved(with event: NSEvent) { reportMouse(event) }
+        override func mouseEntered(with event: NSEvent) { reportMouse(event) }
+        override func mouseExited(with event: NSEvent) { onHoverEnd?() }
 
         override func scrollWheel(with event: NSEvent) {
             // 只取横向分量（纵向忽略）；不调 super，滚动在本层消费不外传
@@ -312,11 +342,15 @@ struct MarketChartView: View {
     private let maxCandleWidth: CGFloat = 16
     // 成交标记叠加层显隐：与顶栏「显示交易」开关共用偏好键，任一端切换即时生效
     @AppStorage("kline.showTradeMarks") private var showTradeMarks: Bool = true
+    // 十字光标显隐：单击图表切换，跨启动记住
+    @AppStorage("kline.crosshair") private var crosshairOn: Bool = false
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     @State private var endOffset: Int = 0
     // 跳转焦点时刻与成交价（画底部时间/价格标签 + 定位虚线）
     @State private var focusTimeMs: Int64?
     @State private var focusPrice: Double?
+    // 十字光标悬停位置（Canvas 坐标；nil = 指针离开），垂直吸附最近根、水平吸附该根 OHLC
+    @State private var crosshairPoint: CGPoint?
     // 拖拽平移基线：进入平移时记录的 endOffset 与指针位置
     @State private var panBase: (offset: Int, x: CGFloat)?
     @State private var chartSize: CGSize = .zero
@@ -376,7 +410,14 @@ struct MarketChartView: View {
     private var chartBody: some View {
         GeometryReader { geo in
             ZStack {
-                ScrollWheelHost(onScrollX: handleScrollX) {
+                ScrollWheelHost(
+                    onScrollX: handleScrollX,
+                    onHover: { point in
+                        // 仅在开启光标时更新；拖动平移中仍实时跟随（看盘习惯）
+                        if crosshairOn { crosshairPoint = point }
+                    },
+                    onHoverEnd: { crosshairPoint = nil }
+                ) {
                     canvas(size: geo.size)
                 }
                 if let overlay = overlayText {
@@ -867,6 +908,68 @@ struct MarketChartView: View {
                     anchor: .center
                 )
             }
+
+            // ---- 十字光标：单击切换显隐；垂直吸附最近根中心、水平吸附该根 OHLC 中最接近指针的一档；
+            //      顶部标日期时间、右缘标价格，二者同源同一根 K 线（信息自洽）----
+            if crosshairOn, let point = crosshairPoint {
+                // 垂直吸附：指针 x 归到最近一根
+                let raw = Int(round((point.x - plotLeft - candleWidth / 2) / candleWidth))
+                let idx = min(max(0, raw), visible.count - 1)
+                let snapX = xIndex(idx)
+                let bar = visible[idx]
+
+                // 水平吸附：该根 open/high/low/close 中 y 最接近指针的那档价格
+                let candidates = [bar.open, bar.high, bar.low, bar.close].compactMap { $0 }
+                let snapPrice = candidates.min {
+                    abs(yPrice($0) - point.y) < abs(yPrice($1) - point.y)
+                }
+                let snapY = snapPrice.map { yPrice($0) }
+
+                let crossColor = ChartPalette.axisText.opacity(0.8)
+                var crossPath = Path()
+                // 竖线贯穿价格区 + 成交量带，止于时间轴上缘
+                crossPath.move(to: CGPoint(x: snapX, y: priceTop))
+                crossPath.addLine(to: CGPoint(x: snapX, y: height - timeAxisHeight))
+                // 水平线只画在价格区
+                if let sy = snapY {
+                    crossPath.move(to: CGPoint(x: plotLeft, y: sy))
+                    crossPath.addLine(to: CGPoint(x: plotRight, y: sy))
+                }
+                ctx.stroke(crossPath, with: .color(crossColor),
+                           style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+
+                // 顶部标签：日期时间（UTC+8），水平对齐竖线、靠近左右缘时 clamp
+                Self.labelFormatter.dateFormat = "yyyy-MM-dd HH:mm"
+                let timeText = Self.labelFormatter.string(
+                    from: Date(timeIntervalSince1970: Double(bar.datetime) / 1000))
+                let timeW = labelWidth(timeText) + 8
+                let tagX = min(max(plotLeft, snapX - timeW / 2), plotRight - timeW)
+                let tagRect = CGRect(x: tagX, y: priceTop + 2, width: timeW, height: 15)
+                ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
+                         with: .color(ChartPalette.background.opacity(0.75)))
+                ctx.draw(
+                    Text(timeText)
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundColor(ChartPalette.axisText),
+                    at: CGPoint(x: tagRect.midX, y: tagRect.midY)
+                )
+
+                // 右缘标签：吸附价格（右对齐、垂直对齐水平线）
+                if let price = snapPrice, let sy = snapY {
+                    let priceText = ChartTool.formatPrice(price)
+                    let priceW = labelWidth(priceText) + 6
+                    let priceRect = CGRect(x: width - 4 - priceW, y: sy - 8,
+                                           width: priceW, height: 16)
+                    ctx.fill(Path(roundedRect: priceRect, cornerRadius: 3),
+                             with: .color(ChartPalette.background.opacity(0.8)))
+                    ctx.draw(
+                        Text(priceText)
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundColor(ChartPalette.axisText),
+                        at: CGPoint(x: priceRect.midX, y: priceRect.midY)
+                    )
+                }
+            }
         }
         .contentShape(Rectangle())
         .gesture(
@@ -880,7 +983,15 @@ struct MarketChartView: View {
                         panBase = (endOffset, value.location.x)
                     }
                 }
-                .onEnded { _ in panBase = nil }
+                .onEnded { value in
+                    // 未越过 6px 平移阈值 → 纯单击：切换十字光标显隐
+                    if panBase == nil {
+                        crosshairOn.toggle()
+                        // 开启时立即按点击位置显示光标，无需再动一下鼠标
+                        crosshairPoint = crosshairOn ? value.location : nil
+                    }
+                    panBase = nil
+                }
         )
     }
 
