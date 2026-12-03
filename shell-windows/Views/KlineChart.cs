@@ -143,12 +143,12 @@ internal sealed class KlineChart : Grid
             _klinePeriodButtons.Add(chip);
         }
 
-        // 缩放控件：移到左标注区、价格区（最高价/最低价之间）纵向居中
+        // 缩放控件：移到左标注区、价格区（最高价/最低价之间）纵向居中、按钮左对齐
         var zoomPanel = new StackPanel
         {
             Orientation = Orientation.Vertical,
             Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
         };
         zoomPanel.Children.Add(ZoomCircleButton("+", () => SetCandleWidth(_candleWidth + 2)));
@@ -821,7 +821,7 @@ internal sealed class KlineChart : Grid
         }
 
         // ---- 十字光标：单击切换显隐；垂直吸附最近根中心、水平吸附该根 OHLC 中最接近指针的一档；
-        //      顶部标日期时间、右缘标价格，二者同源同一根 K 线（信息自洽）。最后加入画布盖在最上层 ----
+        //      日期时间标在浮动盈亏行、价格对齐最新价样式，二者同源同一根 K 线（信息自洽）。最后加入画布盖在最上层 ----
         if (_crosshairOn && _crosshairPoint is { } hover)
         {
             var raw = (int)Math.Round((hover.X - plotLeft - _candleWidth / 2) / _candleWidth);
@@ -836,30 +836,31 @@ internal sealed class KlineChart : Grid
 
             var crossBrush = new SolidColorBrush(AxisColor) { Opacity = 0.8 };
             var dash = new DoubleCollection { 3, 3 };
-            // 竖线贯穿价格区 + 成交量带，止于时间轴上缘
+            // 竖线顶部留出周期按钮（顶部居中、高 32 + margin）与光标的距离，避免压在按钮上
+            const double crossTopY = 40;
             _plot.Children.Add(new Line
             {
-                X1 = snapX, Y1 = 6, X2 = snapX, Y2 = _plotHeight - TimeAxisHeight,
+                X1 = snapX, Y1 = crossTopY, X2 = snapX, Y2 = _plotHeight - TimeAxisHeight,
                 Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = dash,
             });
-            // 水平线只画在价格区
-            if (snapY is { } sy)
+            // 水平线从竖线起、连到价格文字左缘前（与最新价指示线同款，字到线留 5pt）
+            if (snapPrice is { } hPrice && snapY is { } hy)
             {
                 _plot.Children.Add(new Line
                 {
-                    X1 = plotLeft, Y1 = sy, X2 = plotRight, Y2 = sy,
+                    X1 = snapX, Y1 = hy,
+                    X2 = _plotWidth - LabelW(ChartTool.FormatPrice(hPrice)) - 5, Y2 = hy,
                     Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = dash,
-                    Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
 
-            // 顶部标签：日期时间（UTC+8），水平对齐竖线、靠近左右缘时 clamp
+            // 日期时间标签：与浮动盈亏同一水平行（priceAreaBottom - 33），水平对齐竖线、靠边 clamp
             var timeText = DateTimeOffset.FromUnixTimeMilliseconds(bar.Datetime).AddHours(8)
                 .ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             var timeW = LabelW(timeText) + 8;
             var tagX = Math.Min(Math.Max(plotLeft, snapX - timeW / 2), plotRight - timeW);
             const double tagHeight = 15;
-            var tagY = 6 + 2;
+            var tagY = priceAreaBottom - 33 - 2;
             _plot.Children.Add(new Rectangle
             {
                 Width = timeW, Height = tagHeight,
@@ -876,27 +877,10 @@ internal sealed class KlineChart : Grid
                 RenderTransform = new TranslateTransform { X = tagX + 4, Y = tagY + 1 },
             });
 
-            // 右缘标签：吸附价格（右对齐、垂直对齐水平线），盖在最新价标注之上
+            // 价格标签：样式对齐最新价（AddRightLabel 同款：11 号、轴色、右对齐 _plotWidth-4、无背景）
             if (snapPrice is { } price && snapY is { } py)
             {
-                var priceText = ChartTool.FormatPrice(price);
-                var priceW = LabelW(priceText) + 6;
-                var priceRectX = _plotWidth - 4 - priceW;
-                _plot.Children.Add(new Rectangle
-                {
-                    Width = priceW, Height = 16,
-                    RadiusX = 3, RadiusY = 3,
-                    Fill = new SolidColorBrush(FromHex(BackgroundHex)) { Opacity = 0.85 },
-                    RenderTransform = new TranslateTransform { X = priceRectX, Y = py - 8 },
-                });
-                _plot.Children.Add(new TextBlock
-                {
-                    Text = priceText,
-                    FontSize = 11,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(AxisColor),
-                    RenderTransform = new TranslateTransform { X = priceRectX + 3, Y = py - 7 },
-                });
+                AddRightLabel(ChartTool.FormatPrice(price), py, AxisColor);
             }
         }
     }

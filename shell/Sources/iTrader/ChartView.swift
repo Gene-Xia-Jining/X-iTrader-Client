@@ -910,7 +910,7 @@ struct MarketChartView: View {
             }
 
             // ---- 十字光标：单击切换显隐；垂直吸附最近根中心、水平吸附该根 OHLC 中最接近指针的一档；
-            //      顶部标日期时间、右缘标价格，二者同源同一根 K 线（信息自洽）----
+            //      日期时间标在浮动盈亏行、价格对齐最新价样式，二者同源同一根 K 线（信息自洽）----
             if crosshairOn, let point = crosshairPoint {
                 // 垂直吸附：指针 x 归到最近一根
                 let raw = Int(round((point.x - plotLeft - candleWidth / 2) / candleWidth))
@@ -927,24 +927,27 @@ struct MarketChartView: View {
 
                 let crossColor = ChartPalette.axisText.opacity(0.8)
                 var crossPath = Path()
+                // 竖线顶部留出周期按钮（顶部居中、高 32 + padding）与光标的距离，避免压在按钮上
+                let crossTopY: CGFloat = 40
                 // 竖线贯穿价格区 + 成交量带，止于时间轴上缘
-                crossPath.move(to: CGPoint(x: snapX, y: priceTop))
+                crossPath.move(to: CGPoint(x: snapX, y: crossTopY))
                 crossPath.addLine(to: CGPoint(x: snapX, y: height - timeAxisHeight))
-                // 水平线只画在价格区
-                if let sy = snapY {
-                    crossPath.move(to: CGPoint(x: plotLeft, y: sy))
-                    crossPath.addLine(to: CGPoint(x: plotRight, y: sy))
+                // 水平线从竖线起、连到价格文字左缘前（与最新价指示线同款，字到线留 1pt）
+                if let price = snapPrice, let sy = snapY {
+                    let priceText = ChartTool.formatPrice(price)
+                    crossPath.move(to: CGPoint(x: snapX, y: sy))
+                    crossPath.addLine(to: CGPoint(x: guideEndX(priceText), y: sy))
                 }
                 ctx.stroke(crossPath, with: .color(crossColor),
                            style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
-                // 顶部标签：日期时间（UTC+8），水平对齐竖线、靠近左右缘时 clamp
+                // 日期时间标签：与浮动盈亏同一水平行（priceAreaBottom - 26），水平对齐竖线、靠边 clamp
                 Self.labelFormatter.dateFormat = "yyyy-MM-dd HH:mm"
                 let timeText = Self.labelFormatter.string(
                     from: Date(timeIntervalSince1970: Double(bar.datetime) / 1000))
                 let timeW = labelWidth(timeText) + 8
                 let tagX = min(max(plotLeft, snapX - timeW / 2), plotRight - timeW)
-                let tagRect = CGRect(x: tagX, y: priceTop + 2, width: timeW, height: 15)
+                let tagRect = CGRect(x: tagX, y: priceAreaBottom - 26 - 7, width: timeW, height: 15)
                 ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
                          with: .color(ChartPalette.background.opacity(0.75)))
                 ctx.draw(
@@ -954,19 +957,14 @@ struct MarketChartView: View {
                     at: CGPoint(x: tagRect.midX, y: tagRect.midY)
                 )
 
-                // 右缘标签：吸附价格（右对齐、垂直对齐水平线）
+                // 价格标签：样式对齐最新价（11 号等宽、轴色、右对齐 width-4、无背景），垂直对齐水平线
                 if let price = snapPrice, let sy = snapY {
-                    let priceText = ChartTool.formatPrice(price)
-                    let priceW = labelWidth(priceText) + 6
-                    let priceRect = CGRect(x: width - 4 - priceW, y: sy - 8,
-                                           width: priceW, height: 16)
-                    ctx.fill(Path(roundedRect: priceRect, cornerRadius: 3),
-                             with: .color(ChartPalette.background.opacity(0.8)))
                     ctx.draw(
-                        Text(priceText)
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        Text(ChartTool.formatPrice(price))
+                            .font(.system(size: 11).monospacedDigit())
                             .foregroundColor(ChartPalette.axisText),
-                        at: CGPoint(x: priceRect.midX, y: priceRect.midY)
+                        at: CGPoint(x: width - 4, y: sy),
+                        anchor: .trailing
                     )
                 }
             }
@@ -1022,11 +1020,11 @@ struct MarketChartView: View {
     // ---- 左标注区缩放控件（+ / − 圆钮，价格区纵向居中）----
 
     private var zoomControls: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             circleButton("+") { setZoom(candleWidth + 2) }
             circleButton("−") { setZoom(candleWidth - 2) }
         }
-        .frame(width: axisWidth)
+        .frame(width: axisWidth, alignment: .leading)
     }
 
     // ---- 顶行全景/重置（与周期胶囊同款，位于周期按钮同一行靠左）----
