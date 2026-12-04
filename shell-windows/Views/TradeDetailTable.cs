@@ -16,6 +16,9 @@ internal sealed class TradeDetailTable : Grid
 {
     private const double RowHeight = 34;
 
+    /// <summary>无数据时数据区保留的行数：只留表头会塌成一条窄框，留 3 行放下空态提示</summary>
+    private const int EmptyRowCount = 3;
+
     /// <summary>列定义：Width 为 null 表示吃掉剩余宽度</summary>
     private sealed record ColumnSpec(string Title, double? MinWidth);
 
@@ -78,6 +81,13 @@ internal sealed class TradeDetailTable : Grid
     private string? _lastTapTradeId;
     private long _lastTapTime;
 
+    /// <summary>页面给到的可用高度（表头 + 数据区 + 统计的上限）；NaN = 尚未量到</summary>
+    private double _availableHeight = double.NaN;
+    /// <summary>本次渲染的行数，供高度封顶计算</summary>
+    private int _renderedRowCount;
+    /// <summary>防重入：ApplyHeight 会改自身 Height，表头/统计栏随之重排</summary>
+    private bool _applyingHeight;
+
     public TradeDetailTable()
     {
         _singleTapTimer.Tick += OnSingleTapTimerTick;
@@ -128,6 +138,39 @@ internal sealed class TradeDetailTable : Grid
         {
             if (IsBlankTarget(args.OriginalSource)) ClearSelection();
         };
+
+        // 表头 / 统计栏真实高度变化（字号、边距调整）后重算封顶高度，避免硬编码算偏
+        SizeChanged += (_, args) =>
+        {
+            if (args.NewSize.Height > 0) ApplyHeight();
+        };
+    }
+
+    /// <summary>页面把可用高度（过滤条之外的全部高度）传进来，表格据此封顶；内容更矮则按内容收</summary>
+    public void SetAvailableHeight(double available)
+    {
+        if (double.IsNaN(available) || available <= 0) return;
+        if (Math.Abs(available - _availableHeight) < 0.5) return;
+        _availableHeight = available;
+        ApplyHeight();
+    }
+
+    /// <summary>高度自适应：内容高度（表头 + 行 × 34 + 统计）封顶到可用高度</summary>
+    private void ApplyHeight()
+    {
+        if (_applyingHeight || double.IsNaN(_availableHeight)) return;
+        var headerHeight = _header.ActualHeight > 0 ? _header.ActualHeight : 30;
+        var summaryHeight = _summaryHost is { Visibility: Visibility.Visible } host && host.ActualHeight > 0
+            ? host.ActualHeight
+            : 0;
+        var rowCount = _renderedRowCount == 0 ? EmptyRowCount : _renderedRowCount;
+        var content = headerHeight + rowCount * RowHeight + summaryHeight;
+        var target = Math.Min(content, Math.Max(headerHeight, _availableHeight));
+
+        if (Math.Abs(target - Height) < 0.5) return;
+        _applyingHeight = true;
+        Height = target;
+        _applyingHeight = false;
     }
 
     /// <summary>判断是否点在了表行之外的空白处：命中链上带 RowTag 的数据行不算</summary>
@@ -360,7 +403,27 @@ internal sealed class TradeDetailTable : Grid
             _body.Children.Add(grid);
         }
 
+        if (rows.Count == 0)
+        {
+            // 空态：占满保留的 3 行高度居中提示，只留表头会塌成一条窄框。
+            // 用 Grid 而非直接给 TextBlock 设 Height + VerticalAlignment：_body 是
+            // StackPanel，子元素高度会被撑满，VerticalAlignment 在其中不生效
+            var empty = new Grid { Height = EmptyRowCount * RowHeight };
+            empty.Children.Add(new TextBlock
+            {
+                Text = "暂无成交记录",
+                FontSize = 12,
+                Foreground = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E")),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+            });
+            _body.Children.Add(empty);
+        }
+
+        _renderedRowCount = rows.Count;
         UpdateSummary(rows);
+        ApplyHeight();
     }
 
     /// <summary>底部统计：与历史成交弹窗同口径，基于当前过滤后的行</summary>

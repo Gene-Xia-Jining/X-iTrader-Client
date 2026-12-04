@@ -1161,6 +1161,29 @@ extension KlineDuration {
 
 // MARK: - 逐笔交易明细表（行情区右侧栏）
 
+/// 表格各段（过滤条 / 表头 / 统计栏）的实际高度，供表格整体高度封顶计算。
+/// 不硬编码高度：字号或边距调整后仍能算准，表格不会多留或少留空白。
+private struct TradeDetailSectionHeightKey: PreferenceKey {
+    static var defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// 把自身高度以 key 上报，供 TradeDetailTable 计算表格总高
+private extension View {
+    func measuringSectionHeight(_ key: String) -> some View {
+        background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: TradeDetailSectionHeightKey.self,
+                    value: [key: proxy.size.height]
+                )
+            }
+        )
+    }
+}
+
 /// 表格行：类型 / 盈亏% 在装配时算好
 struct TradeDetailRow {
     let trade: TradeRecord
@@ -1225,34 +1248,69 @@ struct TradeDetailTable: View {
     }
 
     var body: some View {
-        // 过滤条与表格间距：比「入口行 → 过滤条」再松一档，让表格整体下移
-        VStack(alignment: .leading, spacing: 16) {
-            // 过滤条在表格容器之外：日期切片 + 最新在前，不属于表格本体
-            filterBar
-            // 表格本体：表头 + 数据行 + 统计，圆角背景只包这一块。
-            // layoutPriority(1) 让表格吃掉过滤条之外的剩余高度（外层 maxHeight 才传得下来）
-            VStack(alignment: .leading, spacing: 0) {
-                headerRow
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(rows, id: \.trade.id) { row in
-                            dataRow(row)
+        GeometryReader { proxy in
+            // 过滤条与表格间距：比「入口行 → 过滤条」再松一档，让表格整体下移
+            VStack(alignment: .leading, spacing: 16) {
+                // 过滤条在表格容器之外：日期切片 + 最新在前，不属于表格本体
+                filterBar.measuringSectionHeight("filter")
+                // 表格本体：表头 + 数据行 + 统计，圆角背景只包这一块。
+                // 高度自适应内容，上限是页面给到的可用高度：行多则滚动，行少不留大片空白
+                VStack(alignment: .leading, spacing: 0) {
+                    headerRow.measuringSectionHeight("header")
+                    ScrollView(.vertical) {
+                        LazyVStack(spacing: 0) {
+                            if rows.isEmpty {
+                                emptyRow
+                            } else {
+                                ForEach(rows, id: \.trade.id) { row in
+                                    dataRow(row)
+                                }
+                            }
                         }
                     }
+                    summaryBar.measuringSectionHeight("summary")
                 }
-                summaryBar
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(height: tableHeight(available: proxy.size.height), alignment: .topLeading)
+                .background(ChartPalette.background)
+                .contentShape(Rectangle())
+                .onTapGesture { clearSelection() }
+                .clipShape(RoundedRectangle(cornerRadius: 14))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(ChartPalette.background)
-            .contentShape(Rectangle())
-            .onTapGesture { clearSelection() }
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .layoutPriority(1)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onPreferenceChange(TradeDetailSectionHeightKey.self) { sectionHeights = $0 }
         .sheet(item: $detailTrade) { trade in
             tradeDetailSheet(trade)
         }
+    }
+
+    // ---- 高度自适应：内容高度封顶到可用高度 ----
+
+    private let rowHeight: CGFloat = 34
+    /// 空数据时数据区保留的行数：只留表头会塌成一条窄框，留 3 行放下空态提示
+    private let emptyRowCount = 3
+    /// 过滤条 / 表头 / 统计栏的实际高度（量测得到，字号或边距调整后不会算偏）
+    @State private var sectionHeights: [String: CGFloat] = [:]
+
+    /// 表格总高 = 表头 + 数据区 + 统计；上限为过滤条之外的可用高度
+    private func tableHeight(available: CGFloat) -> CGFloat {
+        let filterHeight = sectionHeights["filter"] ?? 32
+        let headerHeight = sectionHeights["header"] ?? 30
+        let summaryHeight = rows.isEmpty ? 0 : (sectionHeights["summary"] ?? 33)
+        let rowCount = rows.isEmpty ? emptyRowCount : rows.count
+        let contentHeight = headerHeight + CGFloat(rowCount) * rowHeight + summaryHeight
+        let cap = max(headerHeight, available - filterHeight - 16)   // 16 = 过滤条与表格间距
+        return min(contentHeight, cap)
+    }
+
+    /// 无数据时的空态行：占满保留的 3 行高度，居中提示
+    private var emptyRow: some View {
+        Text("暂无成交记录")
+            .font(.system(size: 12))
+            .foregroundColor(ChartPalette.dimText)
+            .frame(maxWidth: .infinity)
+            .frame(height: CGFloat(emptyRowCount) * rowHeight)
     }
 
     /// 底部统计：与历史成交弹窗同口径，基于当前过滤后的行；无数据时不显示
@@ -1473,7 +1531,7 @@ struct TradeDetailTable: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 34)
+        .frame(height: rowHeight)
         // 铺满视口宽：末列占位区与数据列共享同一行底色（配 body 内 GeometryReader 的 minWidth）
         .frame(maxWidth: .infinity)
         .background(Color.white.opacity(row.trade.id == selectedId ? 0.08 : 0.02))

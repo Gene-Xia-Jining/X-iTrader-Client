@@ -1049,6 +1049,9 @@ public sealed partial class SimulationPage : Page
         TradeDetailHost.Child = _tradeDetail;
         // 过滤条（日期/最新在前）挂到表格上方的独立 Host，不属于表格本体
         TradeDetailFilterHost.Child = _tradeDetail.FilterBar;
+        // 表格高度自适应内容，上限为右栏剩余高度（窗口缩放时跟着变）
+        TradeDetailColumn.SizeChanged += (_, _) => PushTradeDetailAvailableHeight();
+        PushTradeDetailAvailableHeight();
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += (ms, price) => _klineChart?.JumpTo(ms, price);
         _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
@@ -1084,6 +1087,16 @@ public sealed partial class SimulationPage : Page
         RefreshKlineSymbolLabel();
         _klineChart.Redraw();
         _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+    }
+
+    /// <summary>把右栏「过滤条之外」的剩余高度传给明细表，表格据此封顶（内容更矮则按内容收）</summary>
+    private void PushTradeDetailAvailableHeight()
+    {
+        if (_tradeDetail is null) return;
+        // 不能用 TradeDetailHost.ActualHeight：它由表格自身高度决定，会形成循环。
+        // 右栏是 * 行恒占满，用「右栏总高 - 过滤条高 - 行间距」得到真正的可用高度。
+        var available = TradeDetailColumn.ActualHeight - TradeDetailFilterHost.ActualHeight - 12;
+        _tradeDetail.SetAvailableHeight(available);
     }
 
     // -------- 页顶入口行品种胶囊文案 --------
