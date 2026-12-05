@@ -3,7 +3,11 @@
 后端是 python-build-standalone 运行时 + site-packages 依赖 + code/ 源码的
 拼装产物（见 build.sh），不再有打包器生成的 frozen 可执行文件。壳的调用形态是：
 
-    <backend>/runtime/bin/python3.14 -E -s <backend>/code/backend_entry.py
+    <backend>/runtime/bin/python3.14 -E -s -X pycache_prefix=<数据根>/pycache <backend>/code/backend_entry.py
+
+其中 -X pycache_prefix 把字节码缓存引到包外：往签过名的包里写 .pyc 会让签名失效。
+它只能放在解释器启动参数上——-E 会忽略 PYTHONPYCACHEPREFIX 环境变量，而在这个
+文件里设 sys.pycache_prefix 已经太晚。
 
 本文件只做两件事：把 code/ 放进模块搜索路径（使 `import src` 可解析），
 然后以完整包路径导入 src.backend.__main__ 并运行。数据根 chdir、日志等

@@ -71,7 +71,7 @@ TqSdk 的实际职责
 
 > * `./build.sh` 执行 macOS `.app` 打包（SwiftUI 壳 + 嵌入式 Python 后端组装），产物位于仓库上一级：`../X-iTrader-Client.app`。
 > * 后端不再用 PyInstaller 冻结，改由 `specs/build_backend.py` 拼装：python-build-standalone 运行时（`uv python install`，缓存在 `build/py-runtime`）+ uv 装进包内 site-packages + 源码外置。产物为 `build/backend/{runtime,code}`。
-> * 壳的启动命令是 `runtime/bin/python3.X -E -s code/backend_entry.py`（Windows 为 `runtime\python.exe -E -s code\backend_entry.py`），解释器按版本号探测、不硬编码。
+> * 壳的启动命令是 `runtime/bin/python3.X -E -s -X pycache_prefix=<数据根>/pycache code/backend_entry.py`（Windows 为 `runtime\python.exe -E -s code\backend_entry.py`），解释器按版本号探测、不硬编码。macOS 带 `-X pycache_prefix` 是为了把字节码缓存引到包外：Python 默认把 `.pyc` 写回源码旁的 `__pycache__`，等于往签过名的包里加文件，装好一运行签名校验就不过。这一项只能放在解释器启动参数上（`-E` 会忽略 `PYTHONPYCACHEPREFIX` 环境变量）。Windows 没有代码签名封印，壳仍是 `-E -s`。
 > * `./build_dmg.sh` 把该 `.app` 封装成可分发的 `../X-iTrader-Client-{version}-Mac.dmg`（拖拽安装布局，需先跑 `build.sh`）。本地验证更新不需要它。
 > * CI（`.github/workflows/build.yml`）在 push main 时自动构建并发布 Release：macOS 发 `X-iTrader-Client-{version}-Mac.dmg`，Windows 发 `X-iTrader-Client-{version}-Windows.zip`，另在仅 src 变化时发全平台共用的 `x-itrader-client-{version}-src.zip` 补丁包。
 > * 客户端自动更新（`src/infrastructure/updater.py`）：GitHub 源 macOS 走 dmg（hdiutil 挂载 + ditto 提取）、Windows 走 zip；**本地源 macOS 只认 `.app` 目录（ditto 复制），不扫 dmg**（历史 dmg 会遮住刚打包的新版本）。补丁包恒为 zip，替换的是 `backend/code/src`。

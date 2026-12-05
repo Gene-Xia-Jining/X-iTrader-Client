@@ -101,6 +101,17 @@ public final class BackendProcess {
         return try await start()
     }
 
+    /// 打包态拉起后端用的解释器参数。
+    ///
+    /// -X pycache_prefix 把字节码缓存引到数据根：Python 默认把 .pyc 写回源码旁边的
+    /// __pycache__，等于往签过名的包里加文件，装好一运行签名校验就不过。必须走
+    /// -X 选项：-E 会忽略 PYTHONPYCACHEPREFIX 这类环境变量，而写在 backend_entry.py
+    /// 里又太晚（解释器启动阶段导入的标准库模块照样写进包内）
+    static func packagedArguments(entry: String, workdir: URL) -> [String] {
+        let pycache = workdir.appendingPathComponent("pycache").path
+        return ["-E", "-s", "-X", "pycache_prefix=\(pycache)", entry]
+    }
+
     public func start() async throws -> BackendInfo {
         guard process == nil else { throw BackendError.alreadyRunning }
         try? FileManager.default.removeItem(at: infoURL)
@@ -110,7 +121,7 @@ public final class BackendProcess {
         case .packaged(let python, let entry, _):
             proc.executableURL = python
             // -E -s：隔离环境变量与 user site，保证只认包内 site-packages
-            proc.arguments = ["-E", "-s", entry.path]
+            proc.arguments = Self.packagedArguments(entry: entry.path, workdir: workdir)
             proc.currentDirectoryURL = workdir
         case .python(let root):
             proc.executableURL = Self.pythonURL(repoRoot: root)
