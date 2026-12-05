@@ -287,8 +287,8 @@ struct SimulationView: View {
                     },
                     sourceFormatter: { appState.displaySource($0, kind: "sim") }
                 )
-                // 容器宽度放大以容纳新增的「策略」列（列宽合计约 624 + 内边距 24 + 滚动条 17），K 线吃剩余
-                .frame(width: 680)
+                // 容器宽度放大以容纳新增的「策略」列（列宽合计约 624 + 内边距 24 + 滚动条），K 线吃剩余
+                .frame(width: 660)
                 // 底边对齐 K 线成交量副图的底边：图区底上移 12pt（K 线底部日期轴高度），不含日期轴
                 .padding(.bottom, 12)
                 .frame(maxHeight: .infinity)
