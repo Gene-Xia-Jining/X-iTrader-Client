@@ -317,6 +317,9 @@ public sealed partial class MainWindow : Window
         }
 
         ContentFrame.Navigate(pageType, new PageContext(_state, tag, this));
+
+        // 状态栏左区显示当前页面名，切页后立即更新
+        RefreshStatusBar();
     }
 
     // -------- 顶部操作栏 --------
@@ -1101,6 +1104,9 @@ public sealed partial class MainWindow : Window
         // 版本胶囊：平时显示后端版本，检查/下载/安装中或刚出结果时显示状态文案
         RefreshVersionPill();
 
+        // 底部状态栏与顶栏同源，一并刷新（后端连接、服务器、自动交易、地址、版本）
+        RefreshStatusBar();
+
         ApplyAutoTradeHelpStyle();
 
         ShowStartBlockedIssuesIfNeeded();
@@ -1198,6 +1204,64 @@ public sealed partial class MainWindow : Window
         {
             ApplyNavItemState(tag);
         }
+
+        // 底部状态栏：底色用顶栏同档（server 的状态栏与顶栏同色）
+        StatusBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, IsDark ? 102 : 140));
+        StatusBar.BorderBrush = new SolidColorBrush(palette.Hairline);
+        RefreshStatusBar();
+    }
+
+    // -------- 底部状态栏 --------
+
+    /// <summary>
+    /// 刷新底部状态栏文案与配色（对应 mac 壳的 StatusBar）。
+    /// 左=后端连接 + 当前页面，中=服务器与自动交易，右=地址与版本。
+    /// </summary>
+    private void RefreshStatusBar()
+    {
+        var palette = ThemeTokens.For(IsDark);
+        var muted = new SolidColorBrush(palette.Dim);
+        var ink = new SolidColorBrush(palette.Ink);
+
+        // 左区：后端进程连通性（壳 ↔ 本机后端），与「服务器连通性」不是一回事
+        var backendOnline = _state.ConnState == ConnState.Connected;
+        StatusBarBackendIcon.Foreground = new SolidColorBrush(
+            backendOnline ? ThemeTokens.StatusGreen : ThemeTokens.StatusRed);
+        StatusBarBackendText.Foreground = muted;
+        StatusBarBackendText.Text = _state.ConnState switch
+        {
+            ConnState.Connected => "后端已连接",
+            ConnState.Starting => "后端启动中",
+            ConnState.Disconnected => "后端已断开",
+            ConnState.Stopped => "后端已退出",
+            _ => "—",
+        };
+        StatusBarDivider1.Fill = muted;
+        StatusBarPageIcon.Foreground = muted;
+        StatusBarPageText.Foreground = muted;
+        StatusBarPageText.Text = _navRoutes.FirstOrDefault(r => r.Tag == _currentTag).Title ?? "—";
+
+        // 中区：服务器连通性 + 自动交易
+        var online = _state.EngineStatus.ServerOnline;
+        var trading = _state.EngineStatus.TradingActive;
+        StatusBarServerIcon.Foreground = muted;
+        StatusBarServerLabel.Foreground = muted;
+        StatusBarServerValue.Foreground = new SolidColorBrush(
+            online ? ThemeTokens.StatusGreen : ThemeTokens.StatusRed);
+        StatusBarServerValue.Text = online ? "已连接" : "未连接";
+        StatusBarTradeIcon.Foreground = muted;
+        StatusBarTradeLabel.Foreground = muted;
+        StatusBarTradeValue.Foreground = ink;
+        StatusBarTradeValue.Text = trading ? "开" : "关";
+
+        // 右区：服务器地址 + 后端版本
+        StatusBarLinkIcon.Foreground = muted;
+        StatusBarServerUrl.Foreground = muted;
+        StatusBarServerUrl.Text = _state.Config.ServerUrl.Length > 0 ? _state.Config.ServerUrl : "—";
+        StatusBarDivider2.Fill = muted;
+        StatusBarVersionIcon.Foreground = muted;
+        StatusBarVersion.Foreground = muted;
+        StatusBarVersion.Text = VersionTextOf();
     }
 
     /// <summary>给不透明语义色加 HUD 骨架层浓度</summary>

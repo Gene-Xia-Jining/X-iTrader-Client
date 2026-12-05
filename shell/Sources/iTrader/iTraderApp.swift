@@ -258,6 +258,18 @@ enum AppRoute: String, CaseIterable, Identifiable {
         case .settings: return "设置"
         }
     }
+
+    /// 状态栏中当前页面的标识图标
+    var systemImage: String {
+        switch self {
+        case .dashboard: return "square.grid.2x2"
+        case .token: return "key"
+        case .log: return "doc.text"
+        case .sim: return "bolt.fill"
+        case .live: return "chart.line.uptrend.xyaxis"
+        case .settings: return "gearshape.2"
+        }
+    }
 }
 
 // MARK: - 根布局：自绘标题行（药丸顶栏含页面导航）+ 页面（HUD 毛玻璃外观）
@@ -312,6 +324,7 @@ struct RootView: View {
                 )
             }
             page
+            StatusBar(appState: appState, page: selection)
         }
         .hudWindowBase()
         .background(HUDTheme.hudBackground(scheme == .dark))

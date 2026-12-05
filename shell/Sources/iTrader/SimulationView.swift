@@ -265,34 +265,38 @@ struct SimulationView: View {
     @ObservedObject private var simEntryOrder = SimEntryOrderStore.shared
 
     var body: some View {
-        VStack(spacing: 12) {
-            entryRow
-            HStack(alignment: .top, spacing: 12) {
+        // 工具条收进左栏 K 线上方（照 server 信号页布局）：入口行只占左栏宽度，
+        // 右栏明细表顶到页面顶部，不再被横贯整页的工具行压住。
+        HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 0) {
+                entryRow
+                    .padding(.bottom, 8)
                 MarketChartView(
                     appState: appState,
                     jumpRequest: chartJumpRequest
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                TradeDetailTable(
-                    trades: appState.simTradeHistory,
-                    varietyCode: ChartTool.variety(appState.klineSymbol),
-                    dateRange: $detailDateRange,
-                    newestFirst: $detailNewestFirst,
-                    onRowClick: { timeMs, price in
-                        chartJumpSeq += 1
-                        chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)
-                    },
-                    onClearSelection: {
-                        chartJumpRequest = nil
-                    },
-                    sourceFormatter: { appState.displaySource($0, kind: "sim") }
-                )
-                // 容器宽度放大以容纳新增的「策略」列（列宽合计约 624 + 内边距 24 + 滚动条），K 线吃剩余
-                .frame(width: 660)
-                // 底边对齐 K 线成交量副图的底边：图区底上移 12pt（K 线底部日期轴高度），不含日期轴
-                .padding(.bottom, 12)
-                .frame(maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TradeDetailTable(
+                trades: appState.simTradeHistory,
+                varietyCode: ChartTool.variety(appState.klineSymbol),
+                dateRange: $detailDateRange,
+                newestFirst: $detailNewestFirst,
+                onRowClick: { timeMs, price in
+                    chartJumpSeq += 1
+                    chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)
+                },
+                onClearSelection: {
+                    chartJumpRequest = nil
+                },
+                sourceFormatter: { appState.displaySource($0, kind: "sim") }
+            )
+            // 容器宽度放大以容纳新增的「策略」列（列宽合计约 624 + 内边距 24 + 滚动条），K 线吃剩余
+            .frame(width: 660)
+            // 底边对齐 K 线成交量副图的底边：图区底上移 12pt（K 线底部日期轴高度），不含日期轴
+            .padding(.bottom, 12)
+            .frame(maxHeight: .infinity)
         }
         // 底部只留 4：K 线日期标签贴底缘（顶部/左右保持页面统一 16）
         .padding(.init(top: 16, leading: 16, bottom: 4, trailing: 16))

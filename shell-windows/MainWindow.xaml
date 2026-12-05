@@ -9,6 +9,8 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <!-- 底部状态栏（照 server 布局：连接状态 / 运行数据 / 地址与版本） -->
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- 顶部操作栏：左区版本+服务器 / 中区页面导航（原侧栏移入） /
@@ -171,5 +173,61 @@
         <Grid Grid.Row="1">
             <Frame x:Name="ContentFrame" />
         </Grid>
+
+        <!-- 底部状态栏：左=后端连接 + 当前页面，中=服务器与自动交易，右=地址与版本。
+             配色随主题由 ApplyPalette 上色，文案由 RefreshStatus 刷新 -->
+        <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="14,0">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 左区：后端连接状态 + 当前页面 -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12"
+                            HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <FontIcon x:Name="StatusBarBackendIcon" FontSize="11"
+                              Glyph="&#xE73E;" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusBarBackendText" FontSize="12" VerticalAlignment="Center" />
+                    <Rectangle x:Name="StatusBarDivider1" Width="1" Height="12" VerticalAlignment="Center" />
+                    <FontIcon x:Name="StatusBarPageIcon" FontSize="11"
+                              Glyph="&#xE80F;" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusBarPageText" FontSize="12" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- 中区：服务器连通性 + 自动交易 -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="20"
+                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <FontIcon FontSize="11" Glyph="&#xE774;" VerticalAlignment="Center"
+                                  x:Name="StatusBarServerIcon" />
+                        <TextBlock Text="服务器" FontSize="12" VerticalAlignment="Center"
+                                   x:Name="StatusBarServerLabel" />
+                        <TextBlock x:Name="StatusBarServerValue" FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <FontIcon FontSize="11" Glyph="&#xE945;" VerticalAlignment="Center"
+                                  x:Name="StatusBarTradeIcon" />
+                        <TextBlock Text="自动交易" FontSize="12" VerticalAlignment="Center"
+                                   x:Name="StatusBarTradeLabel" />
+                        <TextBlock x:Name="StatusBarTradeValue" FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- 右区：服务器地址 + 后端版本 -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12"
+                            HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <FontIcon FontSize="11" Glyph="&#xE71B;" VerticalAlignment="Center"
+                              x:Name="StatusBarLinkIcon" />
+                    <TextBlock x:Name="StatusBarServerUrl" FontSize="12" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                    <Rectangle x:Name="StatusBarDivider2" Width="1" Height="12" VerticalAlignment="Center" />
+                    <FontIcon FontSize="11" Glyph="&#xE946;" VerticalAlignment="Center"
+                              x:Name="StatusBarVersionIcon" />
+                    <TextBlock x:Name="StatusBarVersion" FontSize="12" VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>
