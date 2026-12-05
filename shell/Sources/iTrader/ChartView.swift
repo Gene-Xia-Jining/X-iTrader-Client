@@ -1227,6 +1227,7 @@ struct TradeDetailTable: View {
             return max(minWidth, CGFloat(maxUnits) * 8 + 16)
         }
         return [
+            ("策略", width("策略", min: 70)),
             ("合约", width("合约", min: 60)),
             ("类型", width("类型", min: 44)),
             ("日期", width("日期", min: 84)),
@@ -1494,6 +1495,7 @@ struct TradeDetailTable: View {
     /// 单元格文本（列宽自适应统计用，需与 dataRow 各列渲染口径一致）
     private func cellText(for title: String, row: TradeDetailRow) -> String {
         switch title {
+        case "策略": return sourceFormatter?(row.trade.source) ?? row.trade.source
         case "合约": return row.trade.symbol
         case "类型": return row.typeText
         case "日期": return ChartTool.splitTradeTime(row.trade.tradeTime).date
@@ -1542,6 +1544,7 @@ struct TradeDetailTable: View {
     @ViewBuilder
     private func cellView(_ title: String, row: TradeDetailRow) -> some View {
         switch title {
+        case "策略": textCell(sourceFormatter?(row.trade.source) ?? row.trade.source)
         case "合约": textCell(row.trade.symbol)
         case "类型": typeCell(row.typeText, isLong: row.isLong)
         case "日期": textCell(ChartTool.splitTradeTime(row.trade.tradeTime).date)

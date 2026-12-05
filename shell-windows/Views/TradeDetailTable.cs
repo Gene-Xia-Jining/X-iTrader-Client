@@ -8,7 +8,7 @@ using XTrader.Shell.State;
 namespace XTrader.Shell.Views;
 
 /// <summary>
-/// 逐笔交易明细表（行情区右侧栏）：合约/类型/日期/时间/价格/盈亏/盈亏% 七列，
+/// 逐笔交易明细表（行情区右侧栏）：策略/合约/类型/日期/时间/价格/盈亏/盈亏% 八列，
 /// 列宽按内容自适应，末尾一列吃掉剩余宽度。数据装配见
 /// <see cref="TradeDetailBuilder.Build"/>，行元素每次清空重建。
 /// </summary>
@@ -25,7 +25,7 @@ internal sealed class TradeDetailTable : Grid
     // 列宽按内容自适应（同历史成交表口径）：max(下限, 最大字符宽 × 系数 + 边距)
     private static readonly ColumnSpec[] Columns =
     [
-        new("合约", 60), new("类型", 44), new("日期", 84), new("时间", 88),
+        new("策略", 70), new("合约", 60), new("类型", 44), new("日期", 84), new("时间", 88),
         new("价格", 56), new("盈亏", 56), new("盈亏%", 56), new("", null),
     ];
 
@@ -307,7 +307,7 @@ internal sealed class TradeDetailTable : Grid
     }
 
     /// <summary>按当前显示行计算各列宽度：max(下限, 最大字符宽 × 8 + 16)；null 列吃掉剩余</summary>
-    private static double?[] ColumnWidths(IReadOnlyList<TradeDetailRow> rows)
+    private double?[] ColumnWidths(IReadOnlyList<TradeDetailRow> rows)
     {
         var widths = new double?[Columns.Length];
         for (var i = 0; i < Columns.Length; i++)
@@ -333,15 +333,16 @@ internal sealed class TradeDetailTable : Grid
     }
 
     /// <summary>单元格文本（列宽自适应统计与渲染共用同一口径）</summary>
-    private static string CellText(int column, TradeDetailRow row) => column switch
+    private string CellText(int column, TradeDetailRow row) => column switch
     {
-        0 => row.Trade.Symbol,
-        1 => row.TypeText,
-        2 => ChartTool.SplitTradeTime(row.Trade.TradeTime).date,
-        3 => ChartTool.SplitTradeTime(row.Trade.TradeTime).time,
-        4 => row.Trade.Price is { } price ? $"{price:0}" : "",
-        5 => row.Trade.RealizedProfit is { } profit ? ChartTool.FormatProfit(profit) : "",
-        6 => row.ProfitPercent is { } percent ? $"{percent:+0.00;-0.00}%" : "",
+        0 => SourceFormatter?.Invoke(row.Trade.Source) ?? row.Trade.Source,
+        1 => row.Trade.Symbol,
+        2 => row.TypeText,
+        3 => ChartTool.SplitTradeTime(row.Trade.TradeTime).date,
+        4 => ChartTool.SplitTradeTime(row.Trade.TradeTime).time,
+        5 => row.Trade.Price is { } price ? $"{price:0}" : "",
+        6 => row.Trade.RealizedProfit is { } profit ? ChartTool.FormatProfit(profit) : "",
+        7 => row.ProfitPercent is { } percent ? $"{percent:+0.00;-0.00}%" : "",
         _ => "",
     };
 
@@ -392,9 +393,9 @@ internal sealed class TradeDetailTable : Grid
             {
                 var brush = i switch
                 {
-                    1 => row.IsLong ? up : down,
-                    5 => row.Trade.RealizedProfit is { } p ? (p >= 0 ? up : down) : info,
-                    6 => row.ProfitPercent is { } q ? (q >= 0 ? up : down) : info,
+                    2 => row.IsLong ? up : down,
+                    6 => row.Trade.RealizedProfit is { } p ? (p >= 0 ? up : down) : info,
+                    7 => row.ProfitPercent is { } q ? (q >= 0 ? up : down) : info,
                     _ => info,
                 };
                 AddCell(grid, i, CellText(i, row), brush);
