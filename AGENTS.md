@@ -69,7 +69,7 @@ TqSdk 的实际职责
 
 ## 构建
 
-> * `./build.sh` 执行 macOS `.app` 打包（SwiftUI 壳 + 嵌入式 Python 后端组装），产物位于仓库上一级：`../X-iTrader-Client.app`。
+> * `./build.sh` 执行 macOS `.app` 打包（SwiftUI 壳 + 嵌入式 Python 后端组装），产物位于仓库上一级：`../X-iTrader-Client.app`。打包在同级隐藏目录 `.X-iTrader-Client.staging` 里完成，签名校验通过后才移到发布位置——发布位置就是更新源，而更新流程不校验签名，打包中途出现的半成品会被原样装走（与服务端同一处理）。
 > * 后端不再用 PyInstaller 冻结，改由 `specs/build_backend.py` 拼装：python-build-standalone 运行时（`uv python install`，缓存在 `build/py-runtime`）+ uv 装进包内 site-packages + 源码外置。产物为 `build/backend/{runtime,code}`。
 > * 壳的启动命令是 `runtime/bin/python3.X -E -s -X pycache_prefix=<数据根>/pycache code/backend_entry.py`（Windows 为 `runtime\python.exe -E -s code\backend_entry.py`），解释器按版本号探测、不硬编码。macOS 带 `-X pycache_prefix` 是为了把字节码缓存引到包外：Python 默认把 `.pyc` 写回源码旁的 `__pycache__`，等于往签过名的包里加文件，装好一运行签名校验就不过。这一项只能放在解释器启动参数上（`-E` 会忽略 `PYTHONPYCACHEPREFIX` 环境变量）。Windows 没有代码签名封印，壳仍是 `-E -s`。
 > * `./build_dmg.sh` 把该 `.app` 封装成可分发的 `../X-iTrader-Client-{version}-Mac.dmg`（拖拽安装布局，需先跑 `build.sh`）。本地验证更新不需要它。

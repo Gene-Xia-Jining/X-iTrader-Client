@@ -42,13 +42,21 @@ fi
 VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/__init__.py)"
 # 最终 .app 落到仓库上一级（X-iTrader/，与 X-iTrader-Server 等并列）便于分发；
 # 拼装中间产物 build/backend 留在仓库内（已被 .gitignore 忽略）。
+# 发布位置就是自动更新源：包先在隐藏的暂存目录里组装、签名、校验，通过后才移
+# 过去。逐个签名要两分钟，这期间包有图标、能启动、版本号也是新的，只是封印
+# 还没收尾——此时点更新就会把它装走，装好后签名校验不过（与服务端 build.sh
+# 同一处理）
 OUT_DIR="$(cd .. && pwd)"
-APP="$OUT_DIR/X-iTrader-Client.app"
+FINAL_APP="$OUT_DIR/X-iTrader-Client.app"
+STAGE_DIR="$OUT_DIR/.X-iTrader-Client.staging"
+APP="$STAGE_DIR/X-iTrader-Client.app"
 CONTENTS="$APP/Contents"
+# 中途失败时不把半成品留在暂存目录里占空间
+trap 'rm -rf "$STAGE_DIR"' EXIT
 
 echo "==> 组装 $APP ($VERSION)"
-rm -rf "$APP"
-mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
+rm -rf "$STAGE_DIR"
+mkdir -p "$STAGE_DIR" "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$BIN_PATH" "$CONTENTS/MacOS/X-iTrader-Client"
 cp -R build/backend "$CONTENTS/Resources/backend"
 # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
@@ -100,5 +108,22 @@ codesign --force --sign "$SIGN_IDENTITY" "$APP"
 # 拖到运行期才被 Gatekeeper 拦下（本地验证与 CI 发版走同一份脚本）
 codesign --verify --strict "$APP"
 echo "==> 签名校验通过"
+
+echo "==> 发布到更新源"
+# 旧包先挪进暂存目录（同卷改名，瞬间完成），新包再移入：两步之间发布位置
+# 不存在，此刻的更新检查只会报找不到更新包，不会复制到残缺的包
+if [ -e "$FINAL_APP" ]; then
+    mv "$FINAL_APP" "$STAGE_DIR/old"
+fi
+if ! mv "$APP" "$FINAL_APP"; then
+    # 挪不进去就把旧包放回去，发布位置不留空
+    if [ -e "$STAGE_DIR/old" ]; then
+        mv "$STAGE_DIR/old" "$FINAL_APP"
+    fi
+    echo "错误: 无法把新包移到 $FINAL_APP" >&2
+    exit 1
+fi
+rm -rf "$STAGE_DIR"
+APP="$FINAL_APP"
 
 echo "完成: $APP"
