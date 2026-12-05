@@ -812,15 +812,15 @@ struct AccountInfoView: View {
         let maxNoCount = rows.enumerated().map { displayTradeNo($0.element, fallbackIndex: $0.offset + 1).count }.max() ?? 2
         let noColWidth: CGFloat = max(42, CGFloat(maxNoCount) * 8.0 + 16)
 
-        // 动态计算品种列和来源列的自适应宽度，留足文本边距，避免出现截断省略号
+        // 动态计算品种列和策略列的自适应宽度，留足文本边距，避免出现截断省略号
         let maxVarietyCount = rows.map { displayVariety($0.symbol).count }.max() ?? 2
         let varietyWidth: CGFloat = max(80, CGFloat(maxVarietyCount) * 8.5 + 16)
 
         let maxSourceCount = rows.map { displaySource($0.source).count }.max() ?? 2
         let sourceWidth: CGFloat = max(70, CGFloat(maxSourceCount) * 8.5 + 16)
 
-        let headers = ["编号", "日期", "时间", "品种", "来源", "开平", "买卖", "成交价", "手数", "平仓盈亏", "手续费"]
-        let widths: [CGFloat?] = [noColWidth, 80, 92, varietyWidth, sourceWidth, 40, 36, 68, 40, 76, 68]
+        let headers = ["编号", "日期", "时间", "策略", "品种", "开平", "买卖", "成交价", "手数", "平仓盈亏", "手续费"]
+        let widths: [CGFloat?] = [noColWidth, 80, 92, sourceWidth, varietyWidth, 40, 36, 68, 40, 76, 68]
         let alignments: [Alignment] = [.center, .leading, .leading, .leading, .leading, .center, .center, .trailing, .trailing, .trailing, .trailing]
 
         return recordTable(
@@ -853,8 +853,8 @@ struct AccountInfoView: View {
                 let timeInfo = parseTradeTime(row.tradeTime)
                 let dateStr = timeInfo.date
                 let clockStr = timeInfo.clock
-                let variety = displayVariety(row.symbol)
                 let sourceDisplay = displaySource(row.source)
+                let variety = displayVariety(row.symbol)
                 let tradeNo = displayTradeNo(row, fallbackIndex: index + 1)
 
                 Button {
@@ -865,8 +865,8 @@ struct AccountInfoView: View {
                             .text(tradeNo),
                             .text(dateStr),
                             .text(clockStr),
-                            .text(variety),
                             .text(sourceDisplay),
+                            .text(variety),
                             .text(row.offsetText),
                             .colored(row.directionText, sideColor(row.directionText)),
                             .text(formatPrice(row.price)),
