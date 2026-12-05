@@ -119,8 +119,8 @@
         <Grid Grid.Row="1" Margin="24,0,24,4" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <!-- 628 = 明细表 8 列总宽 604 + 左右内边距，恰好放下全部列不横向滚动 -->
-                <ColumnDefinition Width="628" />
+                <!-- 680 = 明细表 8 列（含策略）自适应总宽 624 + 内边距 24 + 垂直滚动条 17 + 少量余量，避免内容溢出挤压右边距 -->
+                <ColumnDefinition Width="680" />
             </Grid.ColumnDefinitions>
             <Border x:Name="KlineChartHost" BorderThickness="1" CornerRadius="14" />
             <!-- 右栏：过滤条（日期/最新在前）在表格之外；表格底边对齐 K 线成交量副图底边。
