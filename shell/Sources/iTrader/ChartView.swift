@@ -335,7 +335,7 @@ struct MarketChartView: View {
 
     // 缩放状态：蜡烛宽度（点），存档跨启动记住。全景 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = KlineBarDefaults.candleWidth
-    private let defaultCandleWidth: CGFloat = 8
+    private let defaultCandleWidth: CGFloat = KlineBarDefaults.defaultCandleWidth
     // 下限 0.2：让「全景」能把全部 4000 根铺进图宽（约 0.31 点/根，TqSdk 上限 8964 根时约 0.2）；
     // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
     private let minCandleWidth: CGFloat = 0.2

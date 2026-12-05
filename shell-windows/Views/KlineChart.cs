@@ -35,7 +35,7 @@ internal sealed class KlineChart : Grid
     private const double LeftInset = 8;   // 蜡烛区左缘留白（左标注区内侧）
     private const double RightInset = 8;  // 蜡烛区右缘留白（右标注区内侧）
 
-    private const double DefaultCandleWidth = 8;
+    private const double DefaultCandleWidth = 4.343;
     // 下限 0.2：让「全景」能把全部 4000 根铺进图宽（约 0.31/根），与 mac 端一致；
     // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
     private const double MinCandleWidth = 0.2;
