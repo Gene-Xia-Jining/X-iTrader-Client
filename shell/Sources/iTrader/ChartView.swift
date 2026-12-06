@@ -4,7 +4,8 @@ import SwiftUI
 //
 // 图表无底色（透出页面毛玻璃背景）、红涨绿跌、成交量副图、
 // 左侧价格/成交量两档标注、右缘最新价/量、左上周期 / 右上缩放。
-// 客户端只画 K 线原始数据与自己的成交记录，不做任何策略指标计算。
+// 客户端只画 K 线原始数据、一条纯展示的 ATR 自适应基准线与自己的成交记录，
+// 不做任何策略指标计算（基准线只用于看盘，不参与下单决策）。
 
 /// 行情图固定配色（独立于客户端深浅色主题）；background 仅剩明细表底与跳转标签文字在用
 enum ChartPalette {
@@ -15,6 +16,7 @@ enum ChartPalette {
     static let grid = Color.white.opacity(0.07)                            // 网格线
     static let up = Color(red: 0.878, green: 0.322, blue: 0.302)           // 红涨（开多/盈利）
     static let down = Color(red: 0.306, green: 0.722, blue: 0.478)         // 绿跌（开空/亏损）
+    static let baseline = Color(red: 0.965, green: 0.714, blue: 0.271)     // 琥珀：ATR 自适应基准线
 }
 
 /// 行情图区通用药丸：周期档位与明细表过滤条共用（高 32、12 号字、选中/悬停淡底、胶囊）
@@ -352,6 +354,21 @@ struct ChartJumpRequest: Equatable {
     let seq: Int
 }
 
+/// 基准线缓存：key 用「根数 + 首尾时间 + 最新收盘」。悬停、十字光标移动只是重绘，
+/// 命中缓存直接返回；新的一根或末根价格跳动时才重跑递推。
+private final class BaselineMemo {
+    private var key: String = ""
+    private var series: [Double?] = []
+
+    func values(for bars: [KlineBar]) -> [Double?] {
+        let stamp = "\(bars.count)|\(bars.first?.datetime ?? 0)|\(bars.last?.datetime ?? 0)|\(bars.last?.close ?? 0)"
+        if stamp == key { return series }
+        key = stamp
+        series = KlineBaseline.atrAdaptive(bars: bars)
+        return series
+    }
+}
+
 struct MarketChartView: View {
     @ObservedObject var appState: AppState
 
@@ -369,6 +386,10 @@ struct MarketChartView: View {
     @AppStorage("kline.showTradeMarks") private var showTradeMarks: Bool = true
     // 十字光标显隐：单击图表切换，跨启动记住
     @AppStorage("kline.crosshair") private var crosshairOn: Bool = false
+    // ATR 自适应基准线显隐：图内左上「基准」药丸切换，跨启动记住
+    @AppStorage("kline.showBaseline") private var showBaseline: Bool = true
+    // 基准线按根缓存：Canvas 每帧重绘（十字光标跟随），只有行情这根变样时才重算
+    @State private var baselineMemo = BaselineMemo()
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     @State private var endOffset: Int = 0
     // 跳转焦点时刻与成交价（画底部时间/价格标签 + 定位虚线）
@@ -598,6 +619,8 @@ struct MarketChartView: View {
 
             let bars = appState.klineBars
             guard !bars.isEmpty, priceAreaBottom > 40 else { return }
+            // 基准线（纯展示）：按全部根递推一次，绘制时只取可见区间；关掉开关就整段不画
+            let baseline = showBaseline ? baselineMemo.values(for: bars) : []
 
             let visibleCount = max(1, Int(plotWidth / candleWidth))
             let start = max(0, bars.count - visibleCount - endOffset)
@@ -679,6 +702,35 @@ struct MarketChartView: View {
                 )
             }
             ctx.stroke(gridPath, with: .color(ChartPalette.grid), lineWidth: 1)
+
+            // ATR 自适应基准线：画在蜡烛之下（不压 K 线），左缘多带一根，平移时线从边上连续进画。
+            // 只裁进价格区，基准值偶尔跑出可见价域时被裁掉而不撑大纵轴、也不影响高低刻度标注。
+            if !baseline.isEmpty {
+                ctx.drawLayer { layer in
+                    layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                    var line = Path()
+                    var started = false
+                    for idx in max(0, start - 1)..<end {
+                        guard let value = baseline[idx] else {
+                            // 预热期没有值：断线，不在缺口上拉直线
+                            started = false
+                            continue
+                        }
+                        let point = CGPoint(x: xGlobal(idx), y: yPrice(value))
+                        if started {
+                            line.addLine(to: point)
+                        } else {
+                            line.move(to: point)
+                            started = true
+                        }
+                    }
+                    layer.stroke(
+                        line,
+                        with: .color(ChartPalette.baseline.opacity(0.92)),
+                        style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
+                    )
+                }
+            }
 
             // 明细表跳转焦点（画在蜡烛之前＝底层，让 K 线盖在上面不被遮挡）：
             // 标签显示「yyyy-MMdd HH:mm @价格」，落在 K 线区底部偏上；虚线从标签直抵成交价。
@@ -964,6 +1016,29 @@ struct MarketChartView: View {
                 }
             }
 
+            // 基准线右缘标注：与最新价 / 开仓价至少隔 13pt 才画，两行数字不叠字；
+            // 视口内没有基准值（预热期还没出线）时整段不画。指示线同最新价款式，只换成基准色
+            if !baseline.isEmpty, let tag = visibleBaseline(baseline, start: start, end: end) {
+                let y = yPrice(tag.value)
+                let latestY = end == bars.count ? bars.last?.close.map { yPrice($0) } : nil
+                let openY = (showTradeMarks ? lastOpenPrice : nil).map { yPrice($0) }
+                let crowded = [latestY, openY].compactMap { $0 }.contains { abs($0 - y) < 13 }
+                if !crowded {
+                    let text = ChartTool.formatPrice(tag.value)
+                    var guide = Path()
+                    guide.move(to: CGPoint(x: xIndex(tag.index - start), y: y))
+                    guide.addLine(to: CGPoint(x: guideEndX(text), y: y))
+                    ctx.stroke(guide, with: .color(ChartPalette.baseline.opacity(0.55)), lineWidth: 1)
+                    ctx.draw(
+                        Text(text)
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(ChartPalette.baseline),
+                        at: CGPoint(x: width - 4, y: y),
+                        anchor: .trailing
+                    )
+                }
+            }
+
             // ---- 底部时间轴：日期变化处标 MM-DD，标签间距过近时跳过 ----
             var lastLabelX = -CGFloat.greatestFiniteMagnitude
             var previousDay = -1
@@ -1122,6 +1197,17 @@ struct MarketChartView: View {
         return nil
     }
 
+    /// 视口内最后一个基准值（右缘标注用）：从右往左找，预热期没出线就返回 nil
+    private func visibleBaseline(_ series: [Double?], start: Int, end: Int) -> (index: Int, value: Double)? {
+        guard !series.isEmpty, start < end else { return nil }
+        var index = min(end, series.count) - 1
+        while index >= start {
+            if let value = series[index] { return (index, value) }
+            index -= 1
+        }
+        return nil
+    }
+
     // ---- 左标注区缩放控件（+ / − 圆钮，价格区纵向居中）----
 
     private var zoomControls: some View {
@@ -1132,7 +1218,7 @@ struct MarketChartView: View {
         .frame(width: axisWidth, alignment: .leading)
     }
 
-    // ---- 顶行全景/重置（与周期胶囊同款，位于周期按钮同一行靠左）----
+    // ---- 顶行全景/重置/基准（与周期胶囊同款，位于周期按钮同一行靠左）----
 
     private var fitControls: some View {
         HStack(spacing: 2) {
@@ -1141,6 +1227,9 @@ struct MarketChartView: View {
                 setZoom(defaultCandleWidth)
                 endOffset = 0
             }
+            // 基准线开关：选中态即「显示」，与顶栏「显示交易」互不影响
+            ChartPill(title: "基准", isSelected: showBaseline) { showBaseline.toggle() }
+                .help("ATR 自适应 EMA 基准线：波动大时贴住价格、波动小时更平，仅作看盘基准")
         }
     }
 
