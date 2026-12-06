@@ -1,0 +1,84 @@
+import Foundation
+
+/// 顶栏药丸排列的纯数据工具（不依赖 SwiftUI，便于单测）。
+public enum TopBarLayout {
+    /// 存档快照：一份全局序 + 两个区分界。
+    public struct Snapshot<Item> {
+        public var order: [Item]
+        public var leadEnd: Int
+        public var centerEnd: Int
+
+        public init(order: [Item], leadEnd: Int, centerEnd: Int) {
+            self.order = order
+            self.leadEnd = leadEnd
+            self.centerEnd = centerEnd
+        }
+    }
+
+    /// 把 `controls` 按给定顺序填回它们在 `order` 中原本占据的槽位。
+    ///
+    /// 用途：顶栏存档换键时（例如窗控改成红绿灯配色顺序），旧存档里的
+    /// 整体排列（用户拖过的位置）应当保留，只有这几项之间的相对顺序需要
+    /// 按新语义重排。槽位数量与 `controls` 不一致（存档缺项或用户把某项
+    /// 拖到了区外）时原样返回，交给调用方的补齐逻辑处理。
+    public static func realign<Item: Equatable>(_ order: [Item], controls: [Item]) -> [Item] {
+        let slots = order.indices.filter { controls.contains(order[$0]) }
+        guard slots.count == controls.count else { return order }
+        var next = order
+        for (slot, control) in zip(slots, controls) {
+            next[slot] = control
+        }
+        return next
+    }
+
+    /// 判断某排列是否与给定默认排列完全一致（序 + 两个分界）。
+    public static func isDefault<Item: Equatable>(
+        _ snapshot: Snapshot<Item>, default def: Snapshot<Item>
+    ) -> Bool {
+        snapshot.order == def.order
+            && snapshot.leadEnd == def.leadEnd
+            && snapshot.centerEnd == def.centerEnd
+    }
+
+    /// 存档恢复决策（纯函数，便于覆盖各种历史存档组合）。
+    ///
+    /// - Parameters:
+    ///   - current: 新键下已解出的存档；无则传 nil。
+    ///   - legacy: 旧键存档（项集须完整）；无则传 nil。
+    ///   - alreadyAdopted: 是否已经做过一次旧档补回。
+    ///   - defaultArrangement: 当前版本的默认排列。
+    ///   - controls: 需要按新语义归位的项（窗控三枚）。
+    /// - Returns: 应当采用的快照，以及是否需要立即落盘。
+    ///
+    /// 只在两种情况下用旧档覆盖：新键缺失（直接从旧版本升级上来），或新键恰好
+    /// 是默认排列但旧档不是（0.8.13 把用户排列冲成默认那批）。补回只做一次，
+    /// 否则用户之后再拖回默认，每次启动都会被旧档覆盖。
+    public static func resolve<Item: Equatable>(
+        current: Snapshot<Item>?,
+        legacy: Snapshot<Item>?,
+        alreadyAdopted: Bool,
+        defaultArrangement def: Snapshot<Item>,
+        controls: [Item]
+    ) -> (snapshot: Snapshot<Item>, needsSave: Bool) {
+        var restored = current
+        var needsSave = false
+
+        if !alreadyAdopted, let legacy {
+            let repaired = Snapshot(
+                order: realign(legacy.order, controls: controls),
+                leadEnd: legacy.leadEnd,
+                centerEnd: legacy.centerEnd
+            )
+            let currentIsDefault = current.map { isDefault($0, default: def) } ?? true
+            if current == nil || (currentIsDefault && !isDefault(repaired, default: def)) {
+                restored = repaired
+                needsSave = true
+            }
+        }
+
+        guard let restored else {
+            return (def, true) // 无任何存档：用默认并落盘，不拖动也留下存档
+        }
+        return (restored, needsSave)
+    }
+}

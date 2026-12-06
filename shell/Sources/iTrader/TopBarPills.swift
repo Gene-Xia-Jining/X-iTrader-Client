@@ -1,4 +1,5 @@
 import SwiftUI
+import iTraderCore
 
 // MARK: - 顶栏药丸三区排列（照搬 X-iTrader-Server 的 TopBarOrder.swift + PillStrip）
 
@@ -59,32 +60,59 @@ final class TopBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v3：窗控改为红绿灯顺序（退出·最小化·全屏），旧存档里的
-    /// 「最小化·全屏·退出」会让红黄绿错位，按新默认覆盖一次。
-    /// v2：导航药丸进驻中区、服务器胶囊并入右区，默认排列整体变了，
-    /// 旧 v1 存档按新默认覆盖（拖动排序偏好随排列重构作废一次）。
+    /// v3：窗控按系统红绿灯改为「退出·最小化·全屏」。
+    /// v2：导航药丸进驻中区、服务器胶囊并入右区。
     private let storageKey = "window.topBarPillOrder.v3"
+    /// 优先还原的旧存档键（新→旧）。升级只升存档键、不动用户排列：
+    /// 读不到新键时按顺序回退到旧键，再用 `TopBarLayout.realign` 把窗控
+    /// 三项按新语义填回原来的槽位——用户拖过的整体排列因此保留下来。
+    /// 历史教训：0.8.13 升 v3 时直接丢弃旧存档，拖动排列被重置回默认。
+    private let legacyKeys = ["window.topBarPillOrder.v2", "window.topBarPillOrder.v1"]
+    /// 一次性补回标记：0.8.13 已经把 v3 写成默认值的那批用户，靠 v2 补回一次。
+    /// 有标记后不再补，否则用户主动拖回默认排列后每次启动都会被旧档覆盖。
+    private let adoptedKey = "window.topBarPillOrder.v3.didAdoptLegacy"
 
     static let shared = TopBarOrderStore()
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let restored: (order: [TopBarPill], leadEnd: Int, centerEnd: Int)
-        var migrated = false
-        if let data = defaults.data(forKey: storageKey),
-           let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
-            restored = (snapshot.order, snapshot.lead, snapshot.center)
-        } else {
-            restored = TopBarPill.defaultArrangement
-            migrated = true
-        }
-        let clean = TopBarPill.sanitized(restored.order)
-        let lead = min(max(restored.leadEnd, 0), clean.count)
-        let center = min(max(restored.centerEnd, lead), clean.count)
+
+        let current: TopBarLayout.Snapshot<TopBarPill>? = defaults.data(forKey: storageKey)
+            .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+            .map { TopBarLayout.Snapshot(order: $0.order, leadEnd: $0.lead, centerEnd: $0.center) }
+        let legacy = Self.legacySnapshot(from: defaults, keys: legacyKeys)
+            .map { TopBarLayout.Snapshot(order: $0.order, leadEnd: $0.leadEnd, centerEnd: $0.centerEnd) }
+        let def = TopBarPill.defaultArrangement
+        let resolved = TopBarLayout.resolve(
+            current: current,
+            // 只认项集完整的旧档：更早的存档缺导航药丸，补齐会落进右区
+            legacy: legacy.flatMap { Set($0.order) == Set(TopBarPill.allCases) ? $0 : nil },
+            alreadyAdopted: defaults.bool(forKey: adoptedKey),
+            defaultArrangement: TopBarLayout.Snapshot(
+                order: def.order, leadEnd: def.leadEnd, centerEnd: def.centerEnd
+            ),
+            controls: TopBarPill.defaultLead
+        )
+        defaults.set(true, forKey: adoptedKey)
+
+        let clean = TopBarPill.sanitized(resolved.snapshot.order)
+        let lead = min(max(resolved.snapshot.leadEnd, 0), clean.count)
         order = clean
         leadEnd = lead
-        centerEnd = center
-        if migrated { save() } // 默认顺序立即落盘，不拖动也留下存档
+        centerEnd = min(max(resolved.snapshot.centerEnd, lead), clean.count)
+        if resolved.needsSave { save() }
+    }
+
+    private static func legacySnapshot(
+        from defaults: UserDefaults, keys: [String]
+    ) -> (order: [TopBarPill], leadEnd: Int, centerEnd: Int)? {
+        for key in keys {
+            guard let data = defaults.data(forKey: key),
+                  let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data)
+            else { continue }
+            return (snapshot.order, snapshot.lead, snapshot.center)
+        }
+        return nil
     }
 
     var leadZone: [TopBarPill] { Array(order.prefix(leadEnd)) }

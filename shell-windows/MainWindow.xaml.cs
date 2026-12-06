@@ -9,6 +9,7 @@ using XTrader.Shell.State;
 using XTrader.Shell.Theme;
 using XTrader.Shell.Tray;
 using XTrader.Shell.Views;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 
 namespace XTrader.Shell;
@@ -52,6 +53,212 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<string> _hoveredTags = [];
     /// <summary>鼠标悬停中的顶栏按钮：主题切换后重刷配色时仍要保留悬停态</summary>
     private readonly HashSet<Button> _hoveredTopBarButtons = [];
+
+    // -------- 顶栏三区排序（拖动重排，顺序存 ShellPrefs）--------
+
+    /// <summary>顶栏排序存档键。与 mac 壳同义但独立存档：两端默认排列不同。</summary>
+    private const string TopBarOrderKey = "window.topBarOrder.v1";
+
+    /// <summary>顶栏可排序项，默认三区：左=版本/服务器，中=页面导航，右=动作按钮。
+    /// 键即控件 Tag（导航项用路由标签），顺序即默认序。</summary>
+    private static readonly string[] TopBarKeys =
+        ["version", "server", "dashboard", "sim", "live", "log", "autoTrade", "theme", "refresh", "quit"];
+
+    /// <summary>默认分界：左区 2 项（版本、服务器）</summary>
+    private const int TopBarDefaultLeadEnd = 2;
+    /// <summary>默认分界：中区到导航末尾</summary>
+    private const int TopBarDefaultCenterEnd = 6;
+
+    private List<string> _topBarOrder = [];
+    private int _topBarLeadEnd = TopBarDefaultLeadEnd;
+    private int _topBarCenterEnd = TopBarDefaultCenterEnd;
+    /// <summary>正在拖动的顶栏项键（null 表示没有拖动）</summary>
+    private string? _draggingTopBarKey;
+
+    // -------- 顶栏三区排序：实现 --------
+    // 三区控件的父容器不同（LeadPanel / NavCenter / TrailingPanel），拖动跨区
+    // 就是换父容器 + 按全局序重排。WinUI 拖拽用 DragStarting/DragOver/Drop 事件；
+    // 落位规则与 mac 壳 PillStrip 的 onMove 一致：插到指针下那项之前，映射回全局序。
+
+    /// <summary>顶栏排序初始化：读存档 → 挂拖拽 → 首次排布。</summary>
+    private void SetupTopBarOrder()
+    {
+        var restored = TopBarOrderModel.Decode(ShellPrefs.Get(TopBarOrderKey), TopBarKeys);
+        if (restored is { } snapshot)
+        {
+            _topBarOrder = snapshot.Order;
+            _topBarLeadEnd = snapshot.LeadEnd;
+            _topBarCenterEnd = snapshot.CenterEnd;
+        }
+        else
+        {
+            _topBarOrder = TopBarOrderModel.Sanitize(TopBarKeys, TopBarKeys);
+            _topBarLeadEnd = TopBarDefaultLeadEnd;
+            _topBarCenterEnd = TopBarDefaultCenterEnd;
+            SaveTopBarOrder(); // 默认序立即落盘，不拖动也留下存档
+        }
+        // 防御：控件存在但存档没记的项（例如以后把隐藏的 token 导航加回来）
+        // 追加到尾部，否则 ApplyTopBarOrder 清空容器后它就再也不显示了
+        var appended = false;
+        foreach (var key in TopBarCellByKey().Keys)
+        {
+            if (!_topBarOrder.Contains(key))
+            {
+                _topBarOrder.Add(key);
+                appended = true;
+            }
+        }
+        if (appended)
+        {
+            SaveTopBarOrder();
+        }
+        AttachTopBarDrag();
+        ApplyTopBarOrder();
+    }
+
+    /// <summary>所有顶栏可排序控件（按控件 Tag 索引）</summary>
+    private Dictionary<string, FrameworkElement> TopBarCellByKey()
+    {
+        var cells = new Dictionary<string, FrameworkElement>
+        {
+            ["version"] = VersionButton,
+            ["server"] = ServerPill,
+            ["autoTrade"] = AutoTradePill,
+            ["theme"] = ThemeButton,
+            ["refresh"] = RefreshButton,
+            ["quit"] = QuitButton,
+        };
+        // 导航项在 BuildNav 里生成，Tag 即路由标签
+        foreach (var item in _navItems)
+        {
+            if (item.Tag is string key)
+            {
+                cells[key] = item;
+            }
+        }
+        return cells;
+    }
+
+    private StackPanel ZonePanel(TopBarZone zone) => zone switch
+    {
+        TopBarZone.Lead => LeadPanel,
+        TopBarZone.Center => NavCenter,
+        _ => TrailingPanel,
+    };
+
+    private TopBarZone ZoneOf(string key)
+    {
+        var index = _topBarOrder.IndexOf(key);
+        if (index < 0 || index >= _topBarCenterEnd) return TopBarZone.Trailing;
+        return index < _topBarLeadEnd ? TopBarZone.Lead : TopBarZone.Center;
+    }
+
+    private List<string> ZoneKeys(TopBarZone zone)
+    {
+        var ordered = _topBarOrder.Where(k => ZoneOf(k) == zone).ToList();
+        return ordered;
+    }
+
+    /// <summary>按全局序把每个控件放进它所属区的容器（控件本身不重建，事件绑定不受影响）。</summary>
+    private void ApplyTopBarOrder()
+    {
+        var cells = TopBarCellByKey();
+        // 必须先把三个区全部清空再统一添加：跨区移动时控件仍挂在旧容器上，
+        // 直接 Add 到新容器会抛「Element is already the child of another element」
+        var groups = new[] { TopBarZone.Lead, TopBarZone.Center, TopBarZone.Trailing }
+            .Select(zone => (Panel: ZonePanel(zone), Keys: ZoneKeys(zone)))
+            .ToList();
+        foreach (var (panel, _) in groups)
+        {
+            panel.Children.Clear();
+        }
+        foreach (var (panel, keys) in groups)
+        {
+            foreach (var key in keys)
+            {
+                if (cells.TryGetValue(key, out var cell))
+                {
+                    panel.Children.Add(cell);
+                }
+            }
+        }
+    }
+
+    private void SaveTopBarOrder() =>
+        ShellPrefs.Set(TopBarOrderKey, TopBarOrderModel.Encode(_topBarOrder, _topBarLeadEnd, _topBarCenterEnd));
+
+    /// <summary>给所有顶栏可排序控件挂上拖动事件。启动时调用一次，控件集合此后不再变化。</summary>
+    private void AttachTopBarDrag()
+    {
+        foreach (var cell in TopBarCellByKey().Values)
+        {
+            // 导航项的 Tag 已用于路由，排序键同为该 Tag，不额外区分
+            cell.CanDrag = true;
+            cell.AllowDrop = true;
+
+            cell.DragStarting += (_, args) =>
+            {
+                _draggingTopBarKey = cell.Tag as string;
+                args.Data.RequestedOperation = DataPackageOperation.Move;
+                args.Data.SetText(_draggingTopBarKey ?? "");
+                cell.Opacity = 0.5;
+            };
+            cell.DragOver += (_, args) =>
+            {
+                if (_draggingTopBarKey is not null && _draggingTopBarKey != (cell.Tag as string))
+                {
+                    args.AcceptedOperation = DataPackageOperation.Move;
+                }
+                args.Handled = true;
+            };
+            cell.Drop += (_, args) =>
+            {
+                args.Handled = true;
+                var source = _draggingTopBarKey;
+                _draggingTopBarKey = null;
+                ResetTopBarDragVisuals();
+                var target = cell.Tag as string;
+                if (source is null || target is null || source == target) return;
+                DropOnTopBarKey(source, target);
+            };
+            cell.DropCompleted += (_, _) =>
+            {
+                // 拖拽取消（Esc）不会走 Drop，这里兜底清掉状态与不透明度
+                _draggingTopBarKey = null;
+                ResetTopBarDragVisuals();
+            };
+        }
+    }
+
+    /// <summary>把 <paramref name="source"/> 插到 <paramref name="target"/> 之前。</summary>
+    private void DropOnTopBarKey(string source, string target)
+    {
+        var zone = ZoneOf(target);
+        // 落位索引按「摘掉被拖项之后的目标区」计（与 mac 壳 PillStrip.onMove 同语义）：
+        // 直接拿含被拖项的可见序算，向后拖时会偏一位、落回原位。
+        var anchors = ZoneKeys(zone).Where(k => k != source).ToList();
+        var index = anchors.IndexOf(target);
+        if (index < 0) return;
+        var (order, lead, center) =
+            TopBarOrderModel.Move(_topBarOrder, _topBarLeadEnd, _topBarCenterEnd, source, zone, index, anchors);
+        if (order.SequenceEqual(_topBarOrder) && lead == _topBarLeadEnd && center == _topBarCenterEnd)
+        {
+            return;
+        }
+        _topBarOrder = order;
+        _topBarLeadEnd = lead;
+        _topBarCenterEnd = center;
+        SaveTopBarOrder();
+        ApplyTopBarOrder();
+    }
+
+    private void ResetTopBarDragVisuals()
+    {
+        foreach (var cell in TopBarCellByKey().Values)
+        {
+            cell.Opacity = 1.0;
+        }
+    }
 
     /// <summary>路由标签与标题（顺序与 mac 壳的 AppRoute 一致）。
     /// 代理配置改由托盘右键菜单「偏好设置…」弹出的弹窗承载，不再单列页面。</summary>
@@ -126,6 +333,7 @@ public sealed partial class MainWindow : Window
             ? savedTheme is "1" or "true"
             : Application.Current.RequestedTheme == ApplicationTheme.Dark;
         BuildNav();
+        SetupTopBarOrder();
         ApplyThemeToChrome();
 
         _state.PropertyChanged += (_, e) =>

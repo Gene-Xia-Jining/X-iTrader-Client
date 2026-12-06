@@ -23,12 +23,15 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" Spacing="10"
+                <!-- 左区：版本胶囊 + 服务器胶囊。三区都支持拖动重排，
+                     控件的 Tag 即排序存档键（见 MainWindow 的顶栏排序） -->
+                <StackPanel x:Name="LeadPanel" Orientation="Horizontal" Spacing="10"
                             HorizontalAlignment="Left" VerticalAlignment="Center">
                     <!-- 版本胶囊：平时显示版本号；点击检查更新，发现新版本先确认。
                          下载中胶囊本身随进度从左向右填充，此时点击即取消下载。
                          所以 Padding 放在内层 StackPanel、填充置于最底层 -->
                     <Button x:Name="VersionButton"
+                            Tag="version"
                             VerticalAlignment="Center"
                             MinHeight="36"
                             MinWidth="0"
@@ -79,6 +82,7 @@
                     </Button>
                     <!-- 服务器状态胶囊：整颗可点，弹出服务器信息（地址 / 连通性 / 探测方式） -->
                     <Button x:Name="ServerPill"
+                            Tag="server"
                             VerticalAlignment="Center"
                             MinHeight="36"
                             MinWidth="0"
@@ -102,10 +106,12 @@
                 <StackPanel x:Name="NavCenter" Grid.Column="1"
                             Orientation="Horizontal" Spacing="10"
                             HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+                <StackPanel x:Name="TrailingPanel" Grid.Column="2"
+                            Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
                     <!-- 自动交易胶囊：胶囊底色本身随启动进度从左向右填充，
                          所以 Padding 放在内层 StackPanel、进度条置于最底层 -->
                     <Border x:Name="AutoTradePill"
+                            Tag="autoTrade"
                             VerticalAlignment="Center"
                             MinHeight="36"
                             BorderThickness="1"
@@ -155,7 +161,9 @@
                     </Border>
                     <!-- 三枚普通按钮统一为「彩色图标 + 文字」：图标固定色（同 mac 壳），
                          文字与图标色随主题在 ApplyThemeToChrome / RefreshStatusBar 里设 -->
-                    <Button x:Name="ThemeButton" Click="OnThemeToggleClick"
+                    <Button x:Name="ThemeButton"
+                            Tag="theme"
+                            Click="OnThemeToggleClick"
                             Style="{StaticResource TopBarButtonStyle}"
                             PointerEntered="OnTopBarButtonPointerEntered"
                             PointerExited="OnTopBarButtonPointerExited">
@@ -166,7 +174,9 @@
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="RefreshButton" Click="OnRefreshClick"
+                    <Button x:Name="RefreshButton"
+                            Tag="refresh"
+                            Click="OnRefreshClick"
                             Style="{StaticResource TopBarButtonStyle}"
                             PointerEntered="OnTopBarButtonPointerEntered"
                             PointerExited="OnTopBarButtonPointerExited">
@@ -177,7 +187,9 @@
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="QuitButton" Click="OnQuitClick"
+                    <Button x:Name="QuitButton"
+                            Tag="quit"
+                            Click="OnQuitClick"
                             Style="{StaticResource TopBarButtonStyle}"
                             PointerEntered="OnTopBarButtonPointerEntered"
                             PointerExited="OnTopBarButtonPointerExited">
