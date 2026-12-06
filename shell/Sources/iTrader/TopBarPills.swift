@@ -30,7 +30,9 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
 
     /// 默认三区：窗控贴左、页面导航居中、服务器与动作贴右。
     /// 服务器状态胶囊并入右区：导航进驻中区后顶部宽度不够再放它。
-    static let defaultLead: [TopBarPill] = [.minimize, .zoom, .quit]
+    /// 窗控顺序照系统红绿灯：退出(红) · 最小化(黄) · 全屏(绿)，
+    /// 色值见 HUDTheme.trafficRed/Yellow/Green。
+    static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom]
     static let defaultCenter: [TopBarPill] = [.navDashboard, .navSim, .navLive, .navLog]
     static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .refresh, .version, .theme]
     static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
@@ -57,9 +59,11 @@ final class TopBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
+    /// v3：窗控改为红绿灯顺序（退出·最小化·全屏），旧存档里的
+    /// 「最小化·全屏·退出」会让红黄绿错位，按新默认覆盖一次。
     /// v2：导航药丸进驻中区、服务器胶囊并入右区，默认排列整体变了，
     /// 旧 v1 存档按新默认覆盖（拖动排序偏好随排列重构作废一次）。
-    private let storageKey = "window.topBarPillOrder.v2"
+    private let storageKey = "window.topBarPillOrder.v3"
 
     static let shared = TopBarOrderStore()
 

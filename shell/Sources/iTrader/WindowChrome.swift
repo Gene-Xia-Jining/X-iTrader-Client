@@ -50,6 +50,13 @@ enum HUDTheme {
              : Color(red: 0.13, green: 0.55, blue: 0.33)
     }
 
+    // ---- 系统红绿灯三色 ----
+    // 左区窗控按「退出·最小化·全屏」排列，色值照 macOS 标题栏按钮：
+    // 固定色不随明暗变化，深浅色下都是同一组灯色。
+    static let trafficRed = Color(red: 1.00, green: 0.373, blue: 0.341)
+    static let trafficYellow = Color(red: 0.996, green: 0.737, blue: 0.180)
+    static let trafficGreen = Color(red: 0.157, green: 0.784, blue: 0.251)
+
     /// HUD 骨架层浓度：越往上越稀，透出壁纸。
     static func titleBarOpacity(_ dark: Bool) -> Double { dark ? 0.40 : 0.55 }
     static func topBarOpacity(_ dark: Bool) -> Double { dark ? 0.62 : 0.52 }
@@ -130,8 +137,11 @@ struct BarPill: View {
     private var dark: Bool { scheme == .dark }
 
     private var iconColor: Color {
+        // tint 优先于 destructive：窗控三枚药丸用红绿灯色显式指定，
+        // 「退出」不再走 destructive 的深红（与系统灯色差一档）
+        if let tint { return tint }
         if destructive { return HUDTheme.destructive(dark) }
-        return tint ?? HUDTheme.mutedForeground(dark)
+        return HUDTheme.mutedForeground(dark)
     }
 
     @ViewBuilder

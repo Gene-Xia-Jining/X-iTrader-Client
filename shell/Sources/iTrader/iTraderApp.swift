@@ -551,11 +551,14 @@ struct TopBar: View {
     private func pillView(for item: TopBarPill) -> some View {
         switch item {
         case .minimize:
-            BarPill(title: "最小化", systemImage: "minus.circle") { actions.minimize() }
+            BarPill(title: "最小化", systemImage: "circle.fill",
+                    tint: HUDTheme.trafficYellow) { actions.minimize() }
         case .zoom:
-            BarPill(title: "全屏", systemImage: "rectangle.expand.diagonal") { actions.toggleFullScreen() }
+            BarPill(title: "全屏", systemImage: "circle.fill",
+                    tint: HUDTheme.trafficGreen) { actions.toggleFullScreen() }
         case .quit:
-            BarPill(title: "退出", systemImage: "power", destructive: true) { onQuit() }
+            BarPill(title: "退出", systemImage: "circle.fill",
+                    tint: HUDTheme.trafficRed) { onQuit() }
         case .navDashboard, .navSim, .navLive, .navLog:
             if let route = item.route {
                 NavPill(title: route.title, isSelected: selection == route) {
