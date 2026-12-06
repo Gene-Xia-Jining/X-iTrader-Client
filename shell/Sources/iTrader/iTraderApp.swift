@@ -23,6 +23,33 @@ struct iTraderApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1020, height: 760)
         .windowResizability(.contentMinSize)
+        // 系统主菜单只留应用菜单（含「偏好设置…」）、窗口、帮助：
+        // 文件 / 显示两菜单里的分组全部清空后，SwiftUI 基本不再生成这两个顶层
+        // 菜单（AppKit 层 removeItem 会被 SwiftUI 随后的菜单重装冲掉，所以清
+        // 分组必须走声明式）；个别情况下仍会残留，由 AppDelegate 补一遍隐藏。
+        // 编辑菜单同理隐藏：TextField 的 ⌘C/⌘V/⌘Z 依赖它的 keyEquivalent 派发，
+        // 删掉输入框就失去文本编辑快捷键，而隐藏的菜单项仍响应快捷键。
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .saveItem) {}
+            CommandGroup(replacing: .printItem) {}
+            CommandGroup(replacing: .importExport) {}
+            CommandGroup(replacing: .sidebar) {}
+            CommandGroup(replacing: .toolbar) {}
+            CommandGroup(replacing: .appSettings) {
+                PreferencesCommand()
+            }
+        }
+    }
+}
+
+/// 「偏好设置…」(⌘,)：菜单动作在视图树外，通过通知让 RootView 弹出面板。
+private struct PreferencesCommand: View {
+    var body: some View {
+        Button("偏好设置…") {
+            NotificationCenter.default.post(name: .openPreferences, object: nil)
+        }
+        .keyboardShortcut(",", modifiers: .command)
     }
 }
 
@@ -51,6 +78,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
+        scheduleMainMenuCustomization()
         NSAppleEventManager.shared().setEventHandler(
             self,
             andSelector: #selector(handleGetURLEvent(_:withReply:)),
@@ -83,6 +111,44 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self, selector: #selector(windowDidExitFullScreen(_:)),
             name: NSWindow.didExitFullScreenNotification, object: nil
         )
+    }
+
+    // ---- 系统主菜单：只留应用菜单 / 窗口 / 帮助 ----
+    // 文件、显示两个顶层菜单在 SwiftUI 声明式层清空分组（见 iTraderApp.body 的
+    // .commands），这里再用 AppKit 兜底整菜单隐藏：应用自己带的自定义命令
+    // （窗口装扮、全屏相关）会让「显示」偶尔仍被生成，单靠替换分组不保险。
+    //
+    // 「编辑」不能删：TextField 的 ⌘C/⌘V/⌘Z/⌘A 依赖该菜单项的 keyEquivalent
+    // 派发，删掉后输入框就失去文本编辑快捷键。实测（performKeyEquivalent）
+    // 隐藏的菜单项仍然响应快捷键，所以 isHidden 既不显示也不影响编辑。
+    // 菜单在窗口装配后可能被重装，每次激活与菜单开始跟踪前补一遍（幂等）。
+
+    private static let hiddenMenuTitles = ["File", "View", "Edit", "文件", "显示", "编辑"]
+
+    private func scheduleMainMenuCustomization() {
+        DispatchQueue.main.async { [weak self] in
+            self?.hideUnusedMenus()
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(reapplyMainMenu),
+            name: NSApplication.didBecomeActiveNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(reapplyMainMenu),
+            name: NSMenu.didBeginTrackingNotification, object: nil
+        )
+    }
+
+    @objc private func reapplyMainMenu() {
+        hideUnusedMenus()
+    }
+
+    private func hideUnusedMenus() {
+        guard let mainMenu = NSApp.mainMenu else { return }
+        // 菜单标题随系统语言本地化，中英文两种都匹配
+        for item in mainMenu.items where Self.hiddenMenuTitles.contains(item.title) {
+            item.isHidden = true
+        }
     }
 
     // ---- 自绘标题行的窗口装扮（照搬 server applyWindowChrome）----
@@ -236,11 +302,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
 // MARK: - 路由（侧栏顺序以此声明顺序为准）
 
+/// AppDelegate 菜单项通知 SwiftUI 层弹出偏好设置（菜单回调不在视图树里）
+extension Notification.Name {
+    static let openPreferences = Notification.Name("iTrader.openPreferences")
+}
+
 enum AppRoute: String, CaseIterable, Identifiable {
     // 声明顺序即侧栏顺序
-    // 服务器地址已并入顶栏服务器弹窗，「设置」页只保留代理配置；
+    // 服务器地址已并入顶栏服务器弹窗，代理配置改由「偏好设置」弹窗承载（应用菜单 ⌘,）；
     // 交易记录已分别并入模拟 / 实盘交易页的「账户信息」tab，不再单列页面
-    case dashboard, token, sim, live, log, settings
+    case dashboard, token, sim, live, log
 
     var id: String { rawValue }
 
@@ -255,7 +326,6 @@ enum AppRoute: String, CaseIterable, Identifiable {
         case .log: return "系统日志"
         case .sim: return "模拟交易"
         case .live: return "实盘交易"
-        case .settings: return "设置"
         }
     }
 
@@ -267,7 +337,6 @@ enum AppRoute: String, CaseIterable, Identifiable {
         case .log: return "doc.text"
         case .sim: return "bolt.fill"
         case .live: return "chart.line.uptrend.xyaxis"
-        case .settings: return "gearshape.2"
         }
     }
 }
@@ -298,6 +367,8 @@ struct RootView: View {
     @AppStorage(Self.themePrefKey) private var dark: Bool = RootView.systemIsDark
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
+    /// 偏好设置弹窗（应用菜单「偏好设置…」/ ⌘,）
+    @State private var showPreferences = false
     /// 「发现新版本」确认框；非空即弹出
     @State private var updatePrompt: UpdatePrompt?
     /// 本次点击触发的检查是否还在等结果：只有用户主动点出来的新版本才弹确认框，
@@ -339,6 +410,12 @@ struct RootView: View {
             ServerInfoSheet(appState: appState) {
                 showServerInfo = false
             }
+        }
+        .sheet(isPresented: $showPreferences) {
+            PreferencesSheet(appState: appState) { showPreferences = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openPreferences)) { _ in
+            showPreferences = true
         }
         .alert(item: $updatePrompt) { prompt in
             Alert(
@@ -410,7 +487,6 @@ struct RootView: View {
         case .log: TradingLogView()
         case .sim: SimulationView()
         case .live: AccountView()
-        case .settings: SettingsView()
         }
     }
 
@@ -480,7 +556,7 @@ struct TopBar: View {
             BarPill(title: "全屏", systemImage: "rectangle.expand.diagonal") { actions.toggleFullScreen() }
         case .quit:
             BarPill(title: "退出", systemImage: "power", destructive: true) { onQuit() }
-        case .navDashboard, .navSim, .navLive, .navLog, .navSettings:
+        case .navDashboard, .navSim, .navLive, .navLog:
             if let route = item.route {
                 NavPill(title: route.title, isSelected: selection == route) {
                     onNavigate(route)

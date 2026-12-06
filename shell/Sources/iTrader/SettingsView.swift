@@ -1,10 +1,15 @@
 import SwiftUI
 
-/// 设置页：代理服务器配置（像素级对应 Qt SettingsPage）。
-/// 服务器地址与测试连接已合并到顶栏服务器弹窗（点击服务器状态胶囊）；
-/// 软件更新已合并到顶栏版本胶囊（点击即检查更新）。
-struct SettingsView: View {
-    @EnvironmentObject var appState: AppState
+/// 偏好设置弹窗：代理服务器配置（原「设置」页内容，由应用菜单「偏好设置…」(⌘,) 弹出）。
+/// 服务器地址与测试连接在顶栏服务器弹窗（点击服务器状态胶囊）；
+/// 软件更新在顶栏版本胶囊（点击即检查更新）。
+///
+/// 页面形态改为弹窗后不再用 PageContainer（那是整个页面的滚动容器），
+/// 改为与服务器信息弹窗一致的固定宽度面板：标题行 + 发丝线 + 表单。
+struct PreferencesSheet: View {
+    @ObservedObject var appState: AppState
+    let onClose: () -> Void
+
     @Environment(\.colorScheme) private var scheme
 
     /// 代理模式（对应 Qt 直连/系统代理/自定义三选一）
@@ -20,13 +25,29 @@ struct SettingsView: View {
     @State private var savedProxy = ""
 
     var body: some View {
-        PageContainer {
-            AppCard {
-                formGrid
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text("偏好设置")
+                    .font(.system(size: 16))
+                    .foregroundColor(AppTheme.ink(scheme))
+                Spacer(minLength: 12)
+                // 关闭按钮放标题行右侧，与服务器信息弹窗一致，底部不留按钮行
+                AppButton("关闭", variant: .secondary, size: .inline) { onClose() }
+                    .keyboardShortcut(.cancelAction)
+                    .help("关闭")
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+
+            HairlineDivider()
+
+            formGrid
+                .padding(.horizontal, 20)
+                .padding(.vertical, 18)
         }
+        .frame(width: 520)
+        .background(AppTheme.canvas(scheme))
         .onAppear(perform: fillFromConfig)
         .onChange(of: appState.config) { _ in fillFromConfig() }
     }

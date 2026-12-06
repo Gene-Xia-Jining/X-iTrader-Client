@@ -53,7 +53,8 @@ public sealed partial class MainWindow : Window
     /// <summary>鼠标悬停中的顶栏按钮：主题切换后重刷配色时仍要保留悬停态</summary>
     private readonly HashSet<Button> _hoveredTopBarButtons = [];
 
-    /// <summary>路由标签与标题（顺序与 mac 壳的 AppRoute 一致）</summary>
+    /// <summary>路由标签与标题（顺序与 mac 壳的 AppRoute 一致）。
+    /// 代理配置改由托盘右键菜单「偏好设置…」弹出的弹窗承载，不再单列页面。</summary>
     private static readonly (string Tag, string Title)[] _routes =
     [
         ("dashboard", "仪表盘"),
@@ -61,7 +62,6 @@ public sealed partial class MainWindow : Window
         ("sim", "模拟交易"),
         ("live", "实盘交易"),
         ("log", "系统日志"),
-        ("settings", "设置"),
     ];
 
     /// <summary>
@@ -125,11 +125,12 @@ public sealed partial class MainWindow : Window
         // 初始页面：恢复上次打开的页面（存档无效或为隐藏路由时回退仪表盘）
         NavigateTo(LastRouteTag());
 
-        // 系统托盘：左键唤窗，右键菜单
+        // 系统托盘：左键唤窗，右键菜单（含「偏好设置…」）
         _tray = new TrayIcon(
             onShow: Restore,
             onQuitBackend: () => _state.QuitBackend(),
-            onQuit: ExitApp);
+            onQuit: ExitApp,
+            onPreferences: ShowPreferences);
         _tray.Add();
 
         Closed += (_, _) =>
@@ -278,7 +279,7 @@ public sealed partial class MainWindow : Window
                 : Microsoft.UI.Colors.Transparent);
     }
 
-    /// <summary>供页面内按钮切换导航（如仪表盘的「配置设置」）。</summary>
+    /// <summary>供页面内按钮切换导航（保留的公开入口，当前无调用方）。</summary>
     public void NavigateToTag(string tag) => NavigateTo(tag);
 
     /// <summary>持久化键：上次打开的页面，重启后恢复（与 mac 壳同键名）</summary>
@@ -297,7 +298,6 @@ public sealed partial class MainWindow : Window
             "log" => typeof(TradingLogPage),
             "sim" => typeof(SimulationPage),
             "live" => typeof(LiveAccountPage),
-            "settings" => typeof(SettingsPage),
             _ => typeof(DashboardPage),
         };
 
@@ -833,6 +833,34 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "好",
         };
         await dialog.ShowAsync();
+    }
+
+    /// <summary>偏好设置弹窗是否已打开：同一时间只能开一个 ContentDialog，
+    /// 托盘菜单重复触发时直接复用已开的那份。</summary>
+    private PreferencesDialog? _preferencesDialog;
+
+    /// <summary>
+    /// 托盘右键「偏好设置…」：弹出代理配置弹窗（原「设置」页内容）。
+    /// 先把窗口唤回前台，再弹窗——托盘菜单点完窗口可能还在最小化。
+    /// </summary>
+    private async void ShowPreferences()
+    {
+        if (_preferencesDialog is not null || RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+        Restore();
+        var sheet = new PreferencesDialog(_state, IsDark, RootGrid.XamlRoot);
+        _preferencesDialog = sheet;
+        try
+        {
+            await sheet.Dialog.ShowAsync();
+        }
+        finally
+        {
+            sheet.Dispose();
+            _preferencesDialog = null;
+        }
     }
 
     /// <summary>

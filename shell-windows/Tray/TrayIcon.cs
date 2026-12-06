@@ -35,18 +35,21 @@ internal sealed class TrayIcon : IDisposable
     private const int CmdShow = 1;
     private const int CmdQuitBackend = 2;
     private const int CmdQuit = 3;
+    private const int CmdPreferences = 4;
 
     private readonly MessageWindow _window;
     private readonly Action _onShow;
     private readonly Action _onQuitBackend;
     private readonly Action _onQuit;
+    private readonly Action _onPreferences;
     private bool _added;
 
-    internal TrayIcon(Action onShow, Action onQuitBackend, Action onQuit)
+    internal TrayIcon(Action onShow, Action onQuitBackend, Action onQuit, Action onPreferences)
     {
         _onShow = onShow;
         _onQuitBackend = onQuitBackend;
         _onQuit = onQuit;
+        _onPreferences = onPreferences;
         _window = new MessageWindow(WindowTitle, OnMessage);
     }
 
@@ -89,6 +92,7 @@ internal sealed class TrayIcon : IDisposable
                 switch ((int)wParam)
                 {
                     case CmdShow: _onShow(); break;
+                    case CmdPreferences: _onPreferences(); break;
                     case CmdQuitBackend: _onQuitBackend(); break;
                     case CmdQuit: _onQuit(); break;
                 }
@@ -100,6 +104,9 @@ internal sealed class TrayIcon : IDisposable
     {
         var menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, CmdShow, "显示窗口");
+        AppendMenuW(menu, MF_SEPARATOR, 0, null);
+        // 偏好设置：与 mac 壳应用菜单里的「偏好设置…」同名同位（原「设置」页内容）
+        AppendMenuW(menu, MF_STRING, CmdPreferences, "偏好设置…");
         AppendMenuW(menu, MF_SEPARATOR, 0, null);
         AppendMenuW(menu, MF_STRING, CmdQuitBackend, "退出后端");
         AppendMenuW(menu, MF_STRING, CmdQuit, "退出");
@@ -114,6 +121,7 @@ internal sealed class TrayIcon : IDisposable
         switch (cmd)
         {
             case CmdShow: _onShow(); break;
+            case CmdPreferences: _onPreferences(); break;
             case CmdQuitBackend: _onQuitBackend(); break;
             case CmdQuit: _onQuit(); break;
         }
