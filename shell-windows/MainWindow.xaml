@@ -153,18 +153,41 @@
                             </StackPanel>
                         </Grid>
                     </Border>
-                    <Button x:Name="ThemeButton" Click="OnThemeToggleClick" Content="深色"
+                    <!-- 三枚普通按钮统一为「彩色图标 + 文字」：图标固定色（同 mac 壳），
+                         文字与图标色随主题在 ApplyThemeToChrome / RefreshStatusBar 里设 -->
+                    <Button x:Name="ThemeButton" Click="OnThemeToggleClick"
                             Style="{StaticResource TopBarButtonStyle}"
                             PointerEntered="OnTopBarButtonPointerEntered"
-                            PointerExited="OnTopBarButtonPointerExited" />
-                    <Button x:Name="RefreshButton" Click="OnRefreshClick" Content="刷新"
+                            PointerExited="OnTopBarButtonPointerExited">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon x:Name="ThemeIcon" Glyph="&#xE706;" FontSize="12"
+                                      VerticalAlignment="Center" />
+                            <TextBlock x:Name="ThemeButtonText" Text="深色" FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="RefreshButton" Click="OnRefreshClick"
                             Style="{StaticResource TopBarButtonStyle}"
                             PointerEntered="OnTopBarButtonPointerEntered"
-                            PointerExited="OnTopBarButtonPointerExited" />
-                    <Button x:Name="QuitButton" Click="OnQuitClick" Content="退出"
+                            PointerExited="OnTopBarButtonPointerExited">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon x:Name="RefreshIcon" Glyph="&#xE72C;" FontSize="12"
+                                      VerticalAlignment="Center" />
+                            <TextBlock x:Name="RefreshButtonText" Text="刷新" FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="QuitButton" Click="OnQuitClick"
                             Style="{StaticResource TopBarButtonStyle}"
                             PointerEntered="OnTopBarButtonPointerEntered"
-                            PointerExited="OnTopBarButtonPointerExited" />
+                            PointerExited="OnTopBarButtonPointerExited">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon x:Name="QuitIcon" Glyph="&#xE7E8;" FontSize="12"
+                                      VerticalAlignment="Center" />
+                            <TextBlock x:Name="QuitButtonText" Text="退出" FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>

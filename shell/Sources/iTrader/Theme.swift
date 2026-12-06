@@ -79,6 +79,15 @@ enum AppTheme {
     static let statusGreen = Color(hex: 0x2ECC71)
     static let statusRed = Color(hex: 0xE74C3C)
 
+    // 顶栏彩色图标：每枚药丸一个辨识色，深浅色底都够亮，不随主题切换。
+    // 与 HUDTheme.traffic* 同为系统级固定色，避免图标在暗底上糊成一片灰。
+    static let iconDashboard = Color(hex: 0x5B8DEF)  // 蓝
+    static let iconSim = Color(hex: 0x2ECC71)        // 绿
+    static let iconLive = Color(hex: 0xF0913C)       // 橙
+    static let iconLog = Color(hex: 0xA78BFA)        // 紫
+    static let iconRefresh = Color(hex: 0x38BDF8)    // 天蓝
+    static let iconTheme = Color(hex: 0xF5C044)      // 金
+
     // 字号（照搬 server：正文 12、标题 16、head 14、small 11、等宽 12）
     static let titleFont = Font.system(size: 16, weight: .semibold)
     static let headFont = Font.system(size: 14, weight: .semibold)

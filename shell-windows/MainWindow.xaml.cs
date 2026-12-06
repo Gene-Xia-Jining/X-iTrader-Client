@@ -71,6 +71,26 @@ public sealed partial class MainWindow : Window
     private static readonly (string Tag, string Title)[] _navRoutes =
         _routes.Where(r => r.Tag != "token").ToArray();
 
+    /// <summary>导航项彩色图标字形（Segoe MDL2），语义对齐 mac 壳 AppRoute.systemImage。</summary>
+    private static string NavGlyph(string tag) => tag switch
+    {
+        "dashboard" => "\uE71D", // AllApps（mac: square.grid.2x2）
+        "sim" => "\uE768",       // Play（mac: bolt.fill）
+        "live" => "\uEB11",      // StockUp（mac: chart.line.uptrend.xyaxis）
+        "log" => "\uE8A5",       // Document（mac: doc.text）
+        _ => "\uE8A5",
+    };
+
+    /// <summary>导航项彩色图标配色，与 mac 壳 AppRoute.pillTint 同一组取值。</summary>
+    private static Windows.UI.Color NavIconColor(string tag) => tag switch
+    {
+        "dashboard" => ThemeTokens.IconDashboard,
+        "sim" => ThemeTokens.IconSim,
+        "live" => ThemeTokens.IconLive,
+        "log" => ThemeTokens.IconLog,
+        _ => ThemeTokens.IconLog,
+    };
+
     /// <summary>主题偏好存储键：持久化到 ShellPrefs，重启后保持</summary>
     private const string ThemePrefKey = "theme_is_dark";
 
@@ -215,11 +235,25 @@ public sealed partial class MainWindow : Window
                 FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            // 彩色图标：字形与 mac 壳 AppRoute.systemImage 对应的页面语义一致
+            var icon = new FontIcon
+            {
+                Glyph = NavGlyph(tag),
+                FontSize = 12,
+                Foreground = new SolidColorBrush(NavIconColor(tag)),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
 
             var item = new Button
             {
                 Tag = tag,
-                Content = label,
+                // 图标+文字一行，间距同 mac 壳 NavPill 的 6
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    Children = { icon, label },
+                },
             };
             if (Application.Current.Resources.TryGetValue("SidebarNavItemStyle", out var style))
             {
@@ -1122,7 +1156,7 @@ public sealed partial class MainWindow : Window
         ApplyAutoTradeProgress(_state.StartChecking ? _state.StartProgressPct : -1);
 
         RefreshButton.IsEnabled = !(_state.SymbolsFetching || _state.StrategiesFetching);
-        RefreshButton.Content = _state.SymbolsFetching || _state.StrategiesFetching ? "刷新中…" : "刷新";
+        RefreshButtonText.Text = _state.SymbolsFetching || _state.StrategiesFetching ? "刷新中…" : "刷新";
 
         var online = engine.ServerOnline;
         ServerStatusText.Text = $"服务器：{(online ? "已连接" : "未连接")}";
@@ -1222,7 +1256,14 @@ public sealed partial class MainWindow : Window
             ApplyTopBarButtonState(button);
         }
         QuitButton.Foreground = new SolidColorBrush(palette.Danger);
-        ThemeButton.Content = IsDark ? "浅色" : "深色";
+        // 退出图标与文字同色（Danger 随主题）；主题/刷新图标是固定彩色，文字随主题 Dim
+        QuitIcon.Foreground = QuitButton.Foreground;
+        QuitButtonText.Foreground = QuitButton.Foreground;
+        ThemeIcon.Foreground = new SolidColorBrush(ThemeTokens.IconTheme);
+        RefreshIcon.Foreground = new SolidColorBrush(ThemeTokens.IconRefresh);
+        ThemeButtonText.Foreground = new SolidColorBrush(palette.Dim);
+        RefreshButtonText.Foreground = new SolidColorBrush(palette.Dim);
+        ThemeButtonText.Text = IsDark ? "浅色" : "深色";
 
         // 版本胶囊与角标（文字/圆点配色随主题）
         RefreshVersionPill();

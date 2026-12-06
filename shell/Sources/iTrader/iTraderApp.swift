@@ -339,6 +339,17 @@ enum AppRoute: String, CaseIterable, Identifiable {
         case .live: return "chart.line.uptrend.xyaxis"
         }
     }
+
+    /// 顶栏导航药丸的彩色图标色（与状态栏图标同一枚 SF Symbol，只换配色）
+    var pillTint: Color {
+        switch self {
+        case .dashboard: return AppTheme.iconDashboard
+        case .token: return AppTheme.iconLog
+        case .log: return AppTheme.iconLog
+        case .sim: return AppTheme.iconSim
+        case .live: return AppTheme.iconLive
+        }
+    }
 }
 
 // MARK: - 根布局：自绘标题行（药丸顶栏含页面导航）+ 页面（HUD 毛玻璃外观）
@@ -561,7 +572,10 @@ struct TopBar: View {
                     tint: HUDTheme.trafficRed) { onQuit() }
         case .navDashboard, .navSim, .navLive, .navLog:
             if let route = item.route {
-                NavPill(title: route.title, isSelected: selection == route) {
+                NavPill(title: route.title,
+                        systemImage: route.systemImage,
+                        tint: route.pillTint,
+                        isSelected: selection == route) {
                     onNavigate(route)
                 }
             }
@@ -570,7 +584,8 @@ struct TopBar: View {
         case .autoTrade:
             autoTradePill
         case .refresh:
-            BarPill(title: "刷新", systemImage: "arrow.clockwise") {
+            BarPill(title: "刷新", systemImage: "arrow.clockwise",
+                    tint: AppTheme.iconRefresh) {
                 appState.fetchSymbols(force: true)
                 appState.fetchStrategies()
             }
@@ -580,7 +595,8 @@ struct TopBar: View {
             versionPill
         case .theme:
             BarPill(title: dark ? "浅色" : "深色",
-                    systemImage: dark ? "sun.max" : "moon.fill") { dark.toggle() }
+                    systemImage: dark ? "sun.max" : "moon.fill",
+                    tint: AppTheme.iconTheme) { dark.toggle() }
         }
     }
 
@@ -801,6 +817,9 @@ struct TopBar: View {
 /// 与顶栏其他药丸同一视觉语言。
 private struct NavPill: View {
     let title: String
+    /// 彩色图标（与顶栏其他药丸同款 12 号 SF Symbol，只给图标上色）
+    let systemImage: String
+    let tint: Color
     let isSelected: Bool
     let action: () -> Void
 
@@ -809,15 +828,20 @@ private struct NavPill: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
-                .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 13)
-                .frame(height: 32)
-                .background(background)
-                .contentShape(Capsule())
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(tint)
+                Text(title)
+                    .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
+                    .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 32)
+            .background(background)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
