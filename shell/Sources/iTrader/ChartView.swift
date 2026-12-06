@@ -259,6 +259,11 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
     // 回调坐标已转成 SwiftUI Canvas 口径（左上原点、y 向下）。
     var onHover: (CGPoint) -> Void
     var onHoverEnd: () -> Void
+    // 方向键移动十字光标：负 = 左一根，正 = 右一根
+    var onArrowKey: (Int) -> Void
+    // 点击图表时递增；更新时让宿主取 first responder，方向键才能到达 keyDown。
+    // 点击落在内嵌 NSHostingView 上被 SwiftUI 手势消费，宿主收不到 mouseDown，只能由此驱动。
+    var focusRequest: Int
     @ViewBuilder var content: () -> Content
 
     func makeNSView(context: Context) -> HostView {
@@ -269,15 +274,35 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
         host.onScrollX = onScrollX
         host.onHover = onHover
         host.onHoverEnd = onHoverEnd
+        host.onArrowKey = onArrowKey
         host.updateRootView(content())
+        if host.lastFocusRequest != focusRequest {
+            host.lastFocusRequest = focusRequest
+            DispatchQueue.main.async {
+                if let window = host.window { window.makeFirstResponder(host) }
+            }
+        }
     }
 
     final class HostView: NSView {
         var onScrollX: ((CGFloat) -> Void)?
         var onHover: ((CGPoint) -> Void)?
         var onHoverEnd: (() -> Void)?
+        var onArrowKey: ((Int) -> Void)?
+        var lastFocusRequest = -1
         private var hostingView: NSHostingView<Content>?
         private var tracking: NSTrackingArea?
+
+        // 让宿主能成为 first responder 接收方向键
+        override var acceptsFirstResponder: Bool { true }
+
+        override func keyDown(with event: NSEvent) {
+            switch event.specialKey {
+            case .leftArrow: onArrowKey?(-1)
+            case .rightArrow: onArrowKey?(1)
+            default: super.keyDown(with: event)
+            }
+        }
 
         func updateRootView(_ root: Content) {
             if let hostingView {
@@ -351,6 +376,12 @@ struct MarketChartView: View {
     @State private var focusPrice: Double?
     // 十字光标悬停位置（Canvas 坐标；nil = 指针离开），垂直吸附最近根、水平吸附该根 OHLC
     @State private var crosshairPoint: CGPoint?
+    // 键盘移动光标后鼠标可能不在图内：此时悬停结束不清坐标，避免光标随指针移出丢失
+    @State private var crosshairKeyboardActive: Bool = false
+    // 上次悬停/键盘定位到的可见根下标：鼠标移出清坐标后，方向键从此处继续而非跳到最右
+    @State private var crosshairAnchorIndex: Int?
+    // 点击图表时递增，驱动 HostView 取 first responder 以接收方向键
+    @State private var chartFocusRequest: Int = 0
     // 拖拽平移基线：进入平移时记录的 endOffset 与指针位置
     @State private var panBase: (offset: Int, x: CGFloat)?
     @State private var chartSize: CGSize = .zero
@@ -413,10 +444,23 @@ struct MarketChartView: View {
                 ScrollWheelHost(
                     onScrollX: handleScrollX,
                     onHover: { point in
+                        // 鼠标重新移入即由鼠标接管光标，退出键盘保留模式
+                        crosshairKeyboardActive = false
                         // 仅在开启光标时更新；拖动平移中仍实时跟随（看盘习惯）
-                        if crosshairOn { crosshairPoint = point }
+                        if crosshairOn {
+                            crosshairPoint = point
+                            // 记录悬停到的根，供鼠标移出后方向键继续定位
+                            let visible = max(1, Int((plotRightX - plotLeftX) / candleWidth))
+                            let raw = Int(round((point.x - plotLeftX - candleWidth / 2) / candleWidth))
+                            crosshairAnchorIndex = min(max(0, raw), visible - 1)
+                        }
                     },
-                    onHoverEnd: { crosshairPoint = nil }
+                    onHoverEnd: {
+                        // 键盘操控期间鼠标可能不在图内，保留光标位置不随移出清空
+                        if !crosshairKeyboardActive { crosshairPoint = nil }
+                    },
+                    onArrowKey: moveCrosshair,
+                    focusRequest: chartFocusRequest
                 ) {
                     canvas(size: geo.size)
                 }
@@ -480,6 +524,41 @@ struct MarketChartView: View {
             return appState.klineLoading ? "正在连接天勤获取行情…" : "暂无行情数据"
         }
         return nil
+    }
+
+    // ---- 键盘左右移动十字光标 ----
+
+    /// 方向键按根步进光标；光标关闭时不响应，鼠标不在图内则从视口右端最后一根起步。
+    /// 目标根滑出可见窗口时同步平移视口，保证光标始终落在一根真实 K 线上。
+    private func moveCrosshair(_ step: Int) {
+        guard crosshairOn, !appState.klineBars.isEmpty else { return }
+        crosshairKeyboardActive = true
+        let plotLeft = plotLeftX
+        let plotRight = plotRightX
+        let visible = max(1, Int((plotRight - plotLeft) / candleWidth))
+
+        // 当前光标所在的可见根下标（从坐标现算，与 canvas 吸附口径一致）；
+        // 鼠标已移出（坐标为 nil）时用上次锚点，避免方向键跳到最右
+        let currentIdx: Int
+        if let point = crosshairPoint {
+            currentIdx = Int(round((point.x - plotLeft - candleWidth / 2) / candleWidth))
+        } else {
+            currentIdx = crosshairAnchorIndex ?? (visible - 1)
+        }
+
+        var target = currentIdx + step
+        // 目标越出可见窗口：同步平移视口，让光标继续指向真实根
+        if target < 0 {
+            endOffset = min(maxEndOffset, endOffset - target)
+            target = 0
+        } else if target >= visible {
+            endOffset = max(0, endOffset - (target - visible + 1))
+            target = visible - 1
+        }
+
+        crosshairAnchorIndex = target
+        let y = crosshairPoint?.y ?? (chartSize.height * 0.5)
+        crosshairPoint = CGPoint(x: plotLeft + CGFloat(target) * candleWidth + candleWidth / 2, y: y)
     }
 
     // ---- 触控板双指滑动平移 ----
@@ -903,7 +982,7 @@ struct MarketChartView: View {
                     Text(Self.labelFormatter.string(from: date))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundColor(ChartPalette.axisText),
-                    at: CGPoint(x: x, y: height - timeAxisHeight / 2),
+                    at: CGPoint(x: x, y: height - timeAxisHeight / 2 - 3),
                     anchor: .center
                 )
             }
@@ -999,11 +1078,14 @@ struct MarketChartView: View {
                     }
                 }
                 .onEnded { value in
+                    // 按下图表即让图表获得键盘焦点，方向键才能移动光标
+                    chartFocusRequest &+= 1
                     // 未越过 6px 平移阈值 → 纯单击：切换十字光标显隐
                     if panBase == nil {
                         crosshairOn.toggle()
                         // 开启时立即按点击位置显示光标，无需再动一下鼠标
                         crosshairPoint = crosshairOn ? value.location : nil
+                        if !crosshairOn { crosshairAnchorIndex = nil }
                     }
                     panBase = nil
                 }
@@ -1083,6 +1165,10 @@ struct MarketChartView: View {
         focusTimeMs = nil
         focusPrice = nil
         panBase = nil
+        // 品种/周期切换后视口已换，清掉光标避免错位（鼠标重新移入再接管）
+        crosshairKeyboardActive = false
+        crosshairPoint = nil
+        crosshairAnchorIndex = nil
     }
 
     /// 明细表单击跳转：目标根移到视口中央并记录焦点时刻与成交价（画底部标签 + 定位虚线）

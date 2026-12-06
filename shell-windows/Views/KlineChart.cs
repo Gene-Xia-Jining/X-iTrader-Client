@@ -94,6 +94,10 @@ internal sealed class KlineChart : Grid
     // 十字光标：单击切换显隐（ShellPrefs 持久化），悬停位置吸附最近根与该根 OHLC
     private bool _crosshairOn = ReadSavedCrosshair();
     private Windows.Foundation.Point? _crosshairPoint;
+    // 键盘移动光标时鼠标可能已离开画布：此时 PointerExited 不清坐标，避免光标随焦点丢失
+    private bool _crosshairKeyboardActive;
+    // 上次悬停/键盘定位到的可见根下标：鼠标移出清坐标后，方向键从此处继续而非跳到最右
+    private int? _crosshairAnchorIdx;
     // 悬停重绘节流：仅吸附根或价格档变化才重绘，避免 PointerMoved 每次重建千级 Shape
     private int _crossLastIdx = -1;
     private double? _crossLastPrice;
@@ -103,6 +107,9 @@ internal sealed class KlineChart : Grid
         _state = state;
         // 透明底：透出页面背景；同时保证画布空白区参与指针命中（悬停 + 拖拽平移）
         Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
+        // 键盘左右移动十字光标：本控件需可聚焦；点击画布时取得焦点
+        IsTabStop = true;
+        KeyDown += OnChartKeyDown;
 
         // ---- 图区：Canvas + 错误/空态覆盖 + 左上周期 / 右上缩放 ----
         _plot.SizeChanged += (_, e) =>
@@ -834,7 +841,7 @@ internal sealed class KlineChart : Grid
                 Text = date.ToString("MM-dd", CultureInfo.InvariantCulture),
                 FontSize = 11,
                 Foreground = new SolidColorBrush(AxisColor),
-                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 2 },
+                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 5 },
             });
         }
 
@@ -934,6 +941,9 @@ internal sealed class KlineChart : Grid
 
     private void OnPlotPointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        // 点击画布取得焦点，方向键才能驱动十字光标；任何鼠标交互都回到「鼠标控制」态
+        Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+        _crosshairKeyboardActive = false;
         _pointerDown = true;
         _panning = false;
         _pressPoint = e.GetCurrentPoint(_plot).Position;
@@ -943,11 +953,58 @@ internal sealed class KlineChart : Grid
         _pointerCaptured = true;
     }
 
+    /// <summary>左右方向键按根步进十字光标；越界时同步平移视口，保证始终指向真实根。</summary>
+    private void OnChartKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (!_crosshairOn || _state.KlineBars.Count == 0)
+        {
+            return;
+        }
+        var step = e.Key switch
+        {
+            Windows.System.VirtualKey.Left => -1,
+            Windows.System.VirtualKey.Right => 1,
+            _ => 0,
+        };
+        if (step == 0)
+        {
+            return;
+        }
+        e.Handled = true;
+        _crosshairKeyboardActive = true;
+
+        var visibleCount = VisibleCount;
+        var currentIdx = _crosshairPoint is { } p
+            ? (int)Math.Round((p.X - PlotLeft - _candleWidth / 2) / _candleWidth)
+            : _crosshairAnchorIdx ?? (visibleCount - 1);
+        var target = currentIdx + step;
+        if (target < 0)
+        {
+            _endOffset = Math.Min(MaxEndOffset, _endOffset - target);
+            target = 0;
+        }
+        else if (target >= visibleCount)
+        {
+            _endOffset = Math.Max(0, _endOffset - (target - visibleCount + 1));
+            target = visibleCount - 1;
+        }
+        _crosshairAnchorIdx = target;
+        // 位置由键盘直接指定，重置悬停节流让下次鼠标移入必定重绘一次
+        _crossLastIdx = -1;
+        _crossLastPrice = null;
+        var y = _crosshairPoint?.Y ?? _plotHeight / 2;
+        var x = PlotLeft + target * _candleWidth + _candleWidth / 2;
+        _crosshairPoint = new Windows.Foundation.Point(x, y);
+        Redraw();
+    }
+
     private void OnPlotPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var position = e.GetCurrentPoint(_plot).Position;
         if (!_pointerDown)
         {
+            // 鼠标重新移入即由鼠标接管光标，退出键盘保留模式
+            _crosshairKeyboardActive = false;
             // 悬停：更新十字光标位置（受吸附节流，仅目标变化才重绘）
             if (_crosshairOn) UpdateCrosshair(position);
             return;
@@ -981,7 +1038,11 @@ internal sealed class KlineChart : Grid
             _crossLastPrice = null;
             // 开启时立即按按下位置显示光标，无需再动一下鼠标
             if (_crosshairOn) UpdateCrosshair(_pressPoint);
-            else _crosshairPoint = null;
+            else
+            {
+                _crosshairPoint = null;
+                _crosshairAnchorIdx = null;
+            }
         }
         _pointerDown = false;
         _panning = false;
@@ -1002,6 +1063,11 @@ internal sealed class KlineChart : Grid
 
     private void OnPlotPointerExited(object sender, PointerRoutedEventArgs e)
     {
+        // 键盘操控期间鼠标可能不在图上，保留光标位置不随移出清空
+        if (_crosshairKeyboardActive)
+        {
+            return;
+        }
         _crosshairPoint = null;
         if (_crosshairOn) Redraw();
     }
@@ -1032,6 +1098,7 @@ internal sealed class KlineChart : Grid
 
         var changed = idx != _crossLastIdx || price != _crossLastPrice;
         _crosshairPoint = position;
+        _crosshairAnchorIdx = idx;
         if (!changed) return;
         _crossLastIdx = idx;
         _crossLastPrice = price;
@@ -1074,6 +1141,12 @@ internal sealed class KlineChart : Grid
         _pointerDown = false;
         _panning = false;
         _pointerCaptured = false;
+        // 品种/周期切换后视口已换，清掉光标避免错位（鼠标重新移入再接管）
+        _crosshairKeyboardActive = false;
+        _crosshairPoint = null;
+        _crosshairAnchorIdx = null;
+        _crossLastIdx = -1;
+        _crossLastPrice = null;
         Redraw();
     }
 
