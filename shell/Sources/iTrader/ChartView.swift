@@ -477,15 +477,14 @@ struct MarketChartView: View {
                 fitControls
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, 2)
-                // 浮动盈亏：顶部周期行的右端，与原绘图区右缘同款红绿配色、半透明胶囊底
+                // 浮动盈亏：顶部周期行的右端，只留红绿文字（无底色，与刻度标签同款）
                 if focusTimeMs == nil, let floatProfit = appState.simFloatProfit {
                     Text("浮动盈亏 " + ChartTool.formatSigned(floatProfit))
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundColor(floatProfit >= 0 ? ChartPalette.up : ChartPalette.down)
-                        .padding(.horizontal, 8)
                         .frame(height: 32)
-                        .background(Capsule().fill(ChartPalette.background.opacity(0.7)))
-                        .padding(.trailing, axisWidth)
+                        // +8：原胶囊左右有 8pt 内边距，去掉底色后文字位置保持不变
+                        .padding(.trailing, axisWidth + 8)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .padding(.top, 2)
                 }

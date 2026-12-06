@@ -1215,50 +1215,26 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// 刷新底部状态栏文案与配色（对应 mac 壳的 StatusBar）。
-    /// 左=后端连接 + 当前页面，中=服务器与自动交易，右=地址与版本。
+    /// 左=服务器连通性 + 地址，右=后端版本。
     /// </summary>
     private void RefreshStatusBar()
     {
         var palette = ThemeTokens.For(IsDark);
         var muted = new SolidColorBrush(palette.Dim);
-        var ink = new SolidColorBrush(palette.Ink);
 
-        // 左区：后端进程连通性（壳 ↔ 本机后端），与「服务器连通性」不是一回事
-        var backendOnline = _state.ConnState == ConnState.Connected;
-        StatusBarBackendIcon.Foreground = new SolidColorBrush(
-            backendOnline ? ThemeTokens.StatusGreen : ThemeTokens.StatusRed);
-        StatusBarBackendText.Foreground = muted;
-        StatusBarBackendText.Text = _state.ConnState switch
-        {
-            ConnState.Connected => "后端已连接",
-            ConnState.Starting => "后端启动中",
-            ConnState.Disconnected => "后端已断开",
-            ConnState.Stopped => "后端已退出",
-            _ => "—",
-        };
-        StatusBarDivider1.Fill = muted;
-        StatusBarPageIcon.Foreground = muted;
-        StatusBarPageText.Foreground = muted;
-        StatusBarPageText.Text = _navRoutes.FirstOrDefault(r => r.Tag == _currentTag).Title ?? "—";
-
-        // 中区：服务器连通性 + 自动交易
+        // 左区：服务器连通性（后端 ↔ 交易服务器）+ 紧随其后的地址
         var online = _state.EngineStatus.ServerOnline;
-        var trading = _state.EngineStatus.TradingActive;
-        StatusBarServerIcon.Foreground = muted;
+        var statusColor = new SolidColorBrush(online ? ThemeTokens.StatusGreen : ThemeTokens.StatusRed);
+        StatusBarServerIcon.Foreground = statusColor;
         StatusBarServerLabel.Foreground = muted;
-        StatusBarServerValue.Foreground = new SolidColorBrush(
-            online ? ThemeTokens.StatusGreen : ThemeTokens.StatusRed);
+        StatusBarServerValue.Foreground = statusColor;
         StatusBarServerValue.Text = online ? "已连接" : "未连接";
-        StatusBarTradeIcon.Foreground = muted;
-        StatusBarTradeLabel.Foreground = muted;
-        StatusBarTradeValue.Foreground = ink;
-        StatusBarTradeValue.Text = trading ? "开" : "关";
-
-        // 右区：服务器地址 + 后端版本
-        StatusBarLinkIcon.Foreground = muted;
+        StatusBarDivider1.Fill = muted;
+        StatusBarLinkIcon.Foreground = new SolidColorBrush(ThemeTokens.Link);
         StatusBarServerUrl.Foreground = muted;
         StatusBarServerUrl.Text = _state.Config.ServerUrl.Length > 0 ? _state.Config.ServerUrl : "—";
-        StatusBarDivider2.Fill = muted;
+
+        // 右区：后端版本
         StatusBarVersionIcon.Foreground = muted;
         StatusBarVersion.Foreground = muted;
         StatusBarVersion.Text = VersionTextOf();

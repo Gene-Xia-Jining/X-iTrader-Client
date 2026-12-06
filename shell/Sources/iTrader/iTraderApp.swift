@@ -324,7 +324,7 @@ struct RootView: View {
                 )
             }
             page
-            StatusBar(appState: appState, page: selection)
+            StatusBar(appState: appState)
         }
         .hudWindowBase()
         .background(HUDTheme.hudBackground(scheme == .dark))

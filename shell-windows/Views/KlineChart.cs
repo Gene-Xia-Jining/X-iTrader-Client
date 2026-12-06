@@ -54,7 +54,7 @@ internal sealed class KlineChart : Grid
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
-    // 顶部周期行右端的浮动盈亏胶囊（红绿配色随账户快照变化，Redraw 里更新）
+    // 顶部周期行右端的浮动盈亏标签（红绿配色随账户快照变化，Redraw 里更新；无底色）
     private readonly Border _profitPill = new()
     {
         Height = 32,
@@ -291,7 +291,8 @@ internal sealed class KlineChart : Grid
             var color = profit >= 0 ? UpColor : DownColor;
             _profitText.Text = "浮动盈亏 " + ChartTool.DetailSigned(profit);
             _profitText.Foreground = new SolidColorBrush(color);
-            _profitPill.Background = new SolidColorBrush(FromHex(BackgroundHex)) { Opacity = 0.7 };
+            // 去掉胶囊底色：保留 Border 只为沿用原内边距与右缘偏移
+            _profitPill.Background = null;
             _profitPill.Visibility = Visibility.Visible;
         }
         else

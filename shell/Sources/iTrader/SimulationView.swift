@@ -40,10 +40,10 @@ enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// 默认分区与当前界面一致：左「快速开始/品种」，中「账户信息/历史成交/显示交易」，右「常见问题」。
-    static let defaultLead: [SimEntryItem] = [.start, .symbol]
+    /// 默认分区：左「快速开始/常见问题」，中「账户信息/历史成交/显示交易」，右「行情品种」。
+    static let defaultLead: [SimEntryItem] = [.start, .faq]
     static let defaultCenter: [SimEntryItem] = [.account, .trades, .showTrade]
-    static let defaultTrailing: [SimEntryItem] = [.faq]
+    static let defaultTrailing: [SimEntryItem] = [.symbol]
 
     static var defaultArrangement: (order: [SimEntryItem], leadEnd: Int, centerEnd: Int) {
         (defaultLead + defaultCenter + defaultTrailing,
@@ -67,7 +67,8 @@ final class SimEntryOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v5：默认分区改为当前界面（左快速开始/品种、中账户信息/历史成交/显示交易、右常见问题）
+    /// v5：默认分区（左快速开始/常见问题、中账户信息/历史成交/显示交易、右行情品种）。
+    /// 只改默认值不升键：已有存档（用户拖过的排列）保持原样，新装用户按这里的默认分区。
     private let storageKey = "sim.entryOrder.v5"
 
     static let shared = SimEntryOrderStore()
