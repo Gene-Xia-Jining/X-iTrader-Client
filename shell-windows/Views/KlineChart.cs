@@ -892,12 +892,28 @@ internal sealed class KlineChart : Grid
                 });
             }
 
-            // 日期时间标签：无底色，仅文字（与浮动盈亏同一行 priceAreaBottom - 33），
-            // 水平对齐竖线、靠边 clamp
+            // 日期时间 + 开高低收标签：无底色，仅文字（与浮动盈亏同一行 priceAreaBottom - 33），
+            // 水平对齐竖线、靠边 clamp；OHLC 与日期同源同一根 K 线，缺失档位不占位
             var timeText = DateTimeOffset.FromUnixTimeMilliseconds(bar.Datetime).AddHours(8)
                 .ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            var ohlcParts = new List<string>();
+            foreach (var (label, value) in new[]
+                     {
+                         ("开", bar.Open), ("高", bar.High), ("低", bar.Low), ("收", bar.Close),
+                     })
+            {
+                if (value is { } v)
+                {
+                    ohlcParts.Add(label + " " + ChartTool.FormatPrice(v));
+                }
+            }
+            if (ohlcParts.Count > 0)
+            {
+                timeText += "  " + string.Join("  ", ohlcParts);
+            }
             var timeW = LabelW(timeText);
-            var tagX = Math.Min(Math.Max(plotLeft, snapX - timeW / 2), plotRight - timeW);
+            // 最右钳位再兜一次左界：窄窗口下文字比绘图区宽时，不能让标签越过左轴
+            var tagX = Math.Min(Math.Max(plotLeft, snapX - timeW / 2), Math.Max(plotLeft, plotRight - timeW));
             var tagY = priceAreaBottom - 33;
             _plot.Children.Add(new TextBlock
             {

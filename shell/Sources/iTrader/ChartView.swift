@@ -1025,13 +1025,19 @@ struct MarketChartView: View {
                 ctx.stroke(crossPath, with: .color(crossColor),
                            style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
-                // 日期时间标签：无底色，仅文字（与浮动盈亏同一水平行 priceAreaBottom - 26），
-                // 水平对齐竖线、靠边 clamp
+                // 日期时间 + 开高低收标签：无底色，仅文字（与浮动盈亏同一水平行 priceAreaBottom - 26），
+                // 水平对齐竖线、靠边 clamp；OHLC 与日期同源同一根 K 线，缺失档位不占位
                 Self.labelFormatter.dateFormat = "yyyy-MM-dd HH:mm"
-                let timeText = Self.labelFormatter.string(
+                var timeText = Self.labelFormatter.string(
                     from: Date(timeIntervalSince1970: Double(bar.datetime) / 1000))
+                var ohlcParts: [String] = []
+                for (label, value) in [("开", bar.open), ("高", bar.high), ("低", bar.low), ("收", bar.close)] {
+                    if let v = value { ohlcParts.append(label + " " + ChartTool.formatPrice(v)) }
+                }
+                if !ohlcParts.isEmpty { timeText += "  " + ohlcParts.joined(separator: "  ") }
                 let timeW = labelWidth(timeText)
-                let tagX = min(max(plotLeft, snapX - timeW / 2), plotRight - timeW)
+                // 最右钳位再兜一次左界：窄窗口下文字比绘图区宽时，不能让标签越过左轴
+                let tagX = min(max(plotLeft, snapX - timeW / 2), max(plotLeft, plotRight - timeW))
                 ctx.draw(
                     Text(timeText)
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
