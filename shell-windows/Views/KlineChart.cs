@@ -911,19 +911,21 @@ internal sealed class KlineChart : Grid
             {
                 timeText += "  " + string.Join("  ", ohlcParts);
             }
-            var timeW = LabelW(timeText);
-            // 最右钳位再兜一次左界：窄窗口下文字比绘图区宽时，不能让标签越过左轴
-            var tagX = Math.Min(Math.Max(plotLeft, snapX - timeW / 2), Math.Max(plotLeft, plotRight - timeW));
-            var tagY = priceAreaBottom - 33;
-            _plot.Children.Add(new TextBlock
+            // 宽度按真实排版测量后居中到竖线：LabelW 是 11 号轴标注的估算口径，
+            // 用在 10 号信息行上偏宽，会把文字推离竖线
+            var infoBlock = new TextBlock
             {
                 Text = timeText,
                 FontSize = 10,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(AxisColor),
-                RenderTransform = new TranslateTransform { X = tagX, Y = tagY },
-            });
-
+            };
+            _plot.Children.Add(infoBlock);
+            infoBlock.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var timeW = infoBlock.DesiredSize.Width > 0 ? infoBlock.DesiredSize.Width : LabelW(timeText);
+            // 最右钳位再兜一次左界：窄窗口下文字比绘图区宽时，不能让标签越过左轴
+            var tagX = Math.Min(Math.Max(plotLeft, snapX - timeW / 2), Math.Max(plotLeft, plotRight - timeW));
+            infoBlock.RenderTransform = new TranslateTransform { X = tagX, Y = priceAreaBottom - 33 };
             // 价格标签：样式对齐最新价（AddRightLabel 同款：11 号、轴色、右对齐 _plotWidth-4、无背景）
             if (snapPrice is { } price && snapY is { } py)
             {

@@ -1035,16 +1035,17 @@ struct MarketChartView: View {
                     if let v = value { ohlcParts.append(label + " " + ChartTool.formatPrice(v)) }
                 }
                 if !ohlcParts.isEmpty { timeText += "  " + ohlcParts.joined(separator: "  ") }
-                let timeW = labelWidth(timeText)
+                // 宽度按真实排版测量后居中到竖线：labelWidth 是 11 号轴标注的估算口径，
+                // 用在 10 号信息行上偏宽两成多，会把文字推离竖线
+                let infoText = Text(timeText)
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundColor(ChartPalette.axisText)
+                let timeW = ctx.resolve(infoText)
+                    .measure(in: CGSize(width: CGFloat.greatestFiniteMagnitude,
+                                        height: CGFloat.greatestFiniteMagnitude)).width
                 // 最右钳位再兜一次左界：窄窗口下文字比绘图区宽时，不能让标签越过左轴
                 let tagX = min(max(plotLeft, snapX - timeW / 2), max(plotLeft, plotRight - timeW))
-                ctx.draw(
-                    Text(timeText)
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundColor(ChartPalette.axisText),
-                    at: CGPoint(x: tagX, y: priceAreaBottom - 26),
-                    anchor: .leading
-                )
+                ctx.draw(infoText, at: CGPoint(x: tagX, y: priceAreaBottom - 26), anchor: .leading)
 
                 // 价格标签：样式对齐最新价（11 号等宽、轴色、右对齐 width-4、无背景），垂直对齐水平线
                 if let price = snapPrice, let sy = snapY {
