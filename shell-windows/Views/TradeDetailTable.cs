@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using XTrader.Shell.State;
+using XTrader.Shell.Theme;
 
 namespace XTrader.Shell.Views;
 
@@ -32,10 +33,10 @@ internal sealed class TradeDetailTable : Grid
     private readonly Grid _header = new();
     private readonly StackPanel _body = new();
     private StackPanel? _summaryHost;
+    private readonly Rectangle _summarySeparator = new() { Height = 1, Margin = new Thickness(12, 0, 12, 0) };
     private readonly TextBlock _summaryText = new()
     {
         FontSize = 12,
-        Foreground = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E")),
     };
     private readonly TextBlock _summaryProfit = new()
     {
@@ -60,6 +61,7 @@ internal sealed class TradeDetailTable : Grid
     public bool NewestFirst => _newestFirst;
 
     private string? _selectedId;
+    private bool _dark;
     private IReadOnlyList<TradeRecord> _lastTrades = Array.Empty<TradeRecord>();
     private string? _lastVariety;
     private string _dateRange = "all";
@@ -88,10 +90,12 @@ internal sealed class TradeDetailTable : Grid
     /// <summary>防重入：ApplyHeight 会改自身 Height，表头/统计栏随之重排</summary>
     private bool _applyingHeight;
 
-    public TradeDetailTable()
+    public TradeDetailTable(bool dark)
     {
+        _dark = dark;
         _singleTapTimer.Tick += OnSingleTapTimerTick;
-        Background = new SolidColorBrush(StyleHelper.FromHex("#FF2A2E39"));
+        Background = new SolidColorBrush(ChartPalette.Background(_dark));
+        _summaryText.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
 
         // 三行：表头 / 数据区 / 底部统计。过滤条在表格之外，由页面放到表格 Host 上方
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -122,12 +126,8 @@ internal sealed class TradeDetailTable : Grid
         summaryPanel.Children.Add(_summaryProfit);
         // 顶部分隔线（对齐历史成交统计栏）
         _summaryHost = new StackPanel();
-        _summaryHost.Children.Add(new Rectangle
-        {
-            Height = 1,
-            Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(15, 255, 255, 255)),
-            Margin = new Thickness(12, 0, 12, 0),
-        });
+        _summarySeparator.Fill = new SolidColorBrush(ChartPalette.Separator(_dark));
+        _summaryHost.Children.Add(_summarySeparator);
         _summaryHost.Children.Add(summaryPanel);
         Grid.SetRow(_summaryHost, 2);
         Children.Add(_summaryHost);
@@ -267,17 +267,17 @@ internal sealed class TradeDetailTable : Grid
     }
 
     /// <summary>药丸配色：选中/悬停淡底、半粗字重，未选中透明底（照搬周期档位配色）</summary>
-    private static void ApplyChipStyle(Button chip, bool selected, bool hovering)
+    private void ApplyChipStyle(Button chip, bool selected, bool hovering)
     {
         chip.Background = new SolidColorBrush(selected || hovering
-            ? StyleHelper.FromHex("#10DEE2E8")
+            ? ChartPalette.ChipFill(_dark)
             : Microsoft.UI.Colors.Transparent);
         chip.BorderThickness = new Thickness(0);
         chip.CornerRadius = new CornerRadius(16);
         chip.Padding = new Thickness(13, 0, 13, 0);
         if (chip.Content is TextBlock label)
         {
-            label.Foreground = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E"));
+            label.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
             label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
         }
     }
@@ -297,13 +297,13 @@ internal sealed class TradeDetailTable : Grid
             {
                 Text = Columns[i].Title,
                 FontSize = 12,
-                Foreground = new SolidColorBrush(StyleHelper.FromHex("#FFD8DCE6")),
+                Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
                 Margin = new Thickness(0, 6, 0, 6),
             });
             Grid.SetColumn(_header.Children[^1], i);
         }
         _header.Padding = new Thickness(12, 0, 12, 0);
-        _header.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(10, 255, 255, 255));
+        _header.Background = new SolidColorBrush(ChartPalette.HeaderFill(_dark));
     }
 
     /// <summary>按当前显示行计算各列宽度：max(下限, 最大字符宽 × 8 + 16)；null 列吃掉剩余</summary>
@@ -373,7 +373,7 @@ internal sealed class TradeDetailTable : Grid
                 Padding = new Thickness(12, 0, 12, 0),
                 Tag = RowTag,   // 行内点击不触发「点空白取消选中」
                 // 单击选中的行提亮一档，作为跳图的视觉反馈
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(row.Trade.Id == _selectedId ? (byte)20 : (byte)5, 255, 255, 255)),
+                Background = new SolidColorBrush(ChartPalette.RowFill(_dark, row.Trade.Id == _selectedId)),
             };
             grid.Tapped += (_, _) => SelectRow(row.Trade);
             for (var i = 0; i < Columns.Length; i++)
@@ -384,10 +384,10 @@ internal sealed class TradeDetailTable : Grid
                 });
             }
 
-            var up = new SolidColorBrush(StyleHelper.FromHex("#FFE0524D"));
-            var down = new SolidColorBrush(StyleHelper.FromHex("#FF4EB87A"));
+            var up = new SolidColorBrush(ChartPalette.Up);
+            var down = new SolidColorBrush(ChartPalette.Down);
             // 表行普通文本调暗，与表头（亮字）深浅互换；盈亏红绿不变
-            var info = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E"));
+            var info = new SolidColorBrush(ChartPalette.DimText(_dark));
 
             for (var i = 0; i < Columns.Length - 1; i++)   // 末列无内容，只吃剩余
             {
@@ -414,7 +414,7 @@ internal sealed class TradeDetailTable : Grid
             {
                 Text = "暂无成交记录",
                 FontSize = 12,
-                Foreground = new SolidColorBrush(StyleHelper.FromHex("#FF8A919E")),
+                Foreground = new SolidColorBrush(ChartPalette.DimText(_dark)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
@@ -445,7 +445,7 @@ internal sealed class TradeDetailTable : Grid
         {
             _summaryProfit.Text = $" · 平仓盈亏合计: {FormatSigned(totalRealized)}";
             _summaryProfit.Foreground = new SolidColorBrush(totalRealized >= 0
-                ? StyleHelper.FromHex("#FFE0524D") : StyleHelper.FromHex("#FF4EB87A"));
+                ? ChartPalette.Up : ChartPalette.Down);
         }
         else
         {
@@ -507,6 +507,25 @@ internal sealed class TradeDetailTable : Grid
         _selectedId = null;
         Render(_lastTrades, _lastVariety);
         SelectionCleared?.Invoke();
+    }
+
+    /// <summary>主题切换：更新表底/表头/统计/过滤条配色，再重渲染数据行。</summary>
+    public void Refresh(bool dark)
+    {
+        _dark = dark;
+        Background = new SolidColorBrush(ChartPalette.Background(_dark));
+        _summaryText.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
+        _summarySeparator.Fill = new SolidColorBrush(ChartPalette.Separator(_dark));
+        _header.Background = new SolidColorBrush(ChartPalette.HeaderFill(_dark));
+        foreach (var child in _header.Children)
+        {
+            if (child is TextBlock label)
+            {
+                label.Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark));
+            }
+        }
+        RefreshFilterBar();
+        Render(_lastTrades, _lastVariety);
     }
 
     private static void AddCell(Grid grid, int column, string text, Brush brush)

@@ -1039,10 +1039,10 @@ public sealed partial class SimulationPage : Page
         {
             return;
         }
-        _klineChart = new KlineChart(State);
+        _klineChart = new KlineChart(State, Host.IsDark);
         KlineChartHost.Child = _klineChart;
 
-        _tradeDetail = new TradeDetailTable
+        _tradeDetail = new TradeDetailTable(Host.IsDark)
         {
             SourceFormatter = source => State.DisplaySource(source, "sim"),
         };
@@ -1526,6 +1526,9 @@ public sealed partial class SimulationPage : Page
         {
             _tradesView.Refresh(State, Host.IsDark);
         }
+        // 行情区（K 线 + 右侧明细表）：配色随主题切换，Refresh 内部已重绘/重渲染
+        _klineChart?.Refresh(Host.IsDark);
+        _tradeDetail?.Refresh(Host.IsDark);
     }
 
     private void OnStateChanged()

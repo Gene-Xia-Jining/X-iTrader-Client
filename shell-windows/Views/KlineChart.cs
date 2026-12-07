@@ -8,6 +8,7 @@ using Windows.Foundation;
 using Windows.UI;
 using XTrader.Shell.Core;
 using XTrader.Shell.State;
+using XTrader.Shell.Theme;
 
 namespace XTrader.Shell.Views;
 
@@ -18,17 +19,12 @@ namespace XTrader.Shell.Views;
 /// 客户端只画 K 线原始数据与本账户成交标记（开仓价虚线 / 开平交易连线），
 /// 不做任何策略指标计算。数据与订阅状态来自 <see cref="AppState"/>，数据到达后调
 /// <see cref="Redraw"/>；绘制元素每次清空重建（约千级 Shape，事件节流 ~1 秒一次，可承受）。
+/// 底色与文字随深浅主题走（<see cref="ChartPalette"/>），K 线红涨绿跌为固定色。
 /// </summary>
 internal sealed class KlineChart : Grid
 {
-    // 深底色仅剩明细表跳转标签文字在用（K 线图已改透明底）
-    private const string BackgroundHex = "#FF2A2E39";
-    private static readonly Color InfoColor = FromHex("#FFD8DCE6");
-    private static readonly Color DimColor = FromHex("#FF8A919E");
-    private static readonly Color AxisColor = FromHex("#FF9AA1AC");
-    private static readonly Color UpColor = FromHex("#FFE0524D");
-    private static readonly Color DownColor = FromHex("#FF4EB87A");
-
+    private readonly AppState _state;
+    private bool _dark;
     // 比例：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
     private const double AxisWidth = 58;
     private const double TimeAxisHeight = 12; // 底部时间轴（日期贴底缘，图形整体下移）
@@ -46,10 +42,10 @@ internal sealed class KlineChart : Grid
     // 缩放控件宿主：高度锁定为价格区（最高/最低价之间），内部纵向居中
     private readonly Grid _zoomHost = new();
     private readonly List<Button> _klinePeriodButtons = new();
+    private readonly List<Button> _zoomButtons = new();
     private readonly TextBlock _overlayText = new()
     {
         FontSize = 12,
-        Foreground = new SolidColorBrush(DimColor),
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
@@ -102,9 +98,11 @@ internal sealed class KlineChart : Grid
     private int _crossLastIdx = -1;
     private double? _crossLastPrice;
 
-    public KlineChart(AppState state)
+    public KlineChart(AppState state, bool dark)
     {
         _state = state;
+        _dark = dark;
+        _overlayText.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
         // 透明底：透出页面背景；同时保证画布空白区参与指针命中（悬停 + 拖拽平移）
         Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
         // 键盘左右移动十字光标：本控件需可聚焦；点击画布时取得焦点
@@ -175,8 +173,9 @@ internal sealed class KlineChart : Grid
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        zoomPanel.Children.Add(ZoomCircleButton("+", () => SetCandleWidth(_candleWidth + 2)));
-        zoomPanel.Children.Add(ZoomCircleButton("−", () => SetCandleWidth(_candleWidth - 2)));
+        _zoomButtons.Add(ZoomCircleButton("+", () => SetCandleWidth(_candleWidth + 2)));
+        _zoomButtons.Add(ZoomCircleButton("−", () => SetCandleWidth(_candleWidth - 2)));
+        foreach (var zoom in _zoomButtons) zoomPanel.Children.Add(zoom);
         _zoomHost.Width = AxisWidth;
         _zoomHost.HorizontalAlignment = HorizontalAlignment.Left;
         _zoomHost.VerticalAlignment = VerticalAlignment.Top;
@@ -203,13 +202,11 @@ internal sealed class KlineChart : Grid
         RefreshKlinePeriodSelection();
     }
 
-    private static Windows.UI.Color FromHex(string hex) => StyleHelper.FromHex(hex);
-
     private Button ZoomCircleButton(string label, Action action)
     {
         var button = new Button
         {
-            Content = new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(InfoColor) },
+            Content = new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)) },
             Width = 24,
             Height = 24,
             MinWidth = 24,
@@ -217,7 +214,7 @@ internal sealed class KlineChart : Grid
             CornerRadius = new CornerRadius(12),
             Background = new SolidColorBrush(Windows.UI.Colors.Transparent),
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(FromHex("#B08A919E")),
+            BorderBrush = new SolidColorBrush(ChartPalette.DimBorder(_dark)),
         };
         button.Click += (_, _) => { action(); Redraw(); };
         return button;
@@ -288,7 +285,7 @@ internal sealed class KlineChart : Grid
         // 选中明细表行跳转后让位给焦点标签，不再显示。与行情数据无关，任何状态都刷新。
         if (_focusTimeMs is null && _state.SimFloatProfit is { } profit)
         {
-            var color = profit >= 0 ? UpColor : DownColor;
+            var color = profit >= 0 ? ChartPalette.Up : ChartPalette.Down;
             _profitText.Text = "浮动盈亏 " + ChartTool.DetailSigned(profit);
             _profitText.Foreground = new SolidColorBrush(color);
             // 去掉胶囊底色：保留 Border 只为沿用原内边距与右缘偏移
@@ -389,12 +386,12 @@ internal sealed class KlineChart : Grid
         foreach (var value in new[] { candleHigh, candleLow })
         {
             var y = PriceY(value);
-            _plot.Children.Add(new Line { X1 = AxisWidth, Y1 = y, X2 = plotRight + RightInset, Y2 = y, Stroke = new SolidColorBrush(FromHex("#12FFFFFF")), StrokeThickness = 1 });
+            _plot.Children.Add(new Line { X1 = AxisWidth, Y1 = y, X2 = plotRight + RightInset, Y2 = y, Stroke = new SolidColorBrush(ChartPalette.Grid(_dark)), StrokeThickness = 1 });
             _plot.Children.Add(new TextBlock
             {
                 Text = ChartTool.FormatPrice(value),
                 FontSize = 11,
-                Foreground = new SolidColorBrush(AxisColor),
+                Foreground = new SolidColorBrush(ChartPalette.AxisText(_dark)),
                 RenderTransform = new TranslateTransform { X = 4, Y = y - 7 },
             });
         }
@@ -420,7 +417,7 @@ internal sealed class KlineChart : Grid
                     Height = tagHeight,
                     RadiusX = 3,
                     RadiusY = 3,
-                    Fill = new SolidColorBrush(InfoColor),
+                    Fill = new SolidColorBrush(ChartPalette.InfoText(_dark)),
                     RenderTransform = new TranslateTransform { X = tagX, Y = tagY },
                 });
                 _plot.Children.Add(new TextBlock
@@ -428,7 +425,7 @@ internal sealed class KlineChart : Grid
                     Text = label,
                     FontSize = 9,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(FromHex(BackgroundHex)),
+                    Foreground = new SolidColorBrush(ChartPalette.Background(_dark)),
                     RenderTransform = new TranslateTransform { X = tagX + 2, Y = tagY + 2 },
                 });
                 var guideBottom = tagY - 2;
@@ -439,7 +436,7 @@ internal sealed class KlineChart : Grid
                     _plot.Children.Add(new Line
                     {
                         X1 = fx, Y1 = guideTop, X2 = fx, Y2 = guideBottom,
-                        Stroke = new SolidColorBrush(FromHex("#B3D8DCE6")),
+                        Stroke = new SolidColorBrush(ChartPalette.FocusBorder(_dark)),
                         StrokeThickness = 1.2,
                         StrokeDashArray = new DoubleCollection { 3, 3 },
                     });
@@ -457,7 +454,7 @@ internal sealed class KlineChart : Grid
         {
             foreach (var line in lines)
             {
-                var edgeBrush = new SolidColorBrush(line.IsLong ? UpColor : DownColor) { Opacity = 0.4 };
+                var edgeBrush = new SolidColorBrush(line.IsLong ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.4 };
                 var xO = XGlobal(line.OpenIdx);
                 var xC = XGlobal(line.CloseIdx);
                 var yO = PriceY(line.OpenPrice);
@@ -492,7 +489,7 @@ internal sealed class KlineChart : Grid
         {
             var col = -1;
             double colX = 0, colHigh = 0, colLow = 0;
-            var colColor = UpColor;
+            var colColor = ChartPalette.Up;
             foreach (var (bar, i) in visible.Select((b, i) => (b, i)))
             {
                 if (bar.Open is not { } open || bar.Close is not { } close)
@@ -515,7 +512,7 @@ internal sealed class KlineChart : Grid
                     colLow = double.MaxValue;
                 }
                 colX = x;
-                colColor = close >= open ? UpColor : DownColor;
+                colColor = close >= open ? ChartPalette.Up : ChartPalette.Down;
                 if (bar.High is { } high)
                 {
                     colHigh = Math.Max(colHigh, high);
@@ -543,7 +540,7 @@ internal sealed class KlineChart : Grid
                     continue;
                 }
                 var x = X(i);
-                var color = new SolidColorBrush(close >= open ? UpColor : DownColor);
+                var color = new SolidColorBrush(close >= open ? ChartPalette.Up : ChartPalette.Down);
                 if (bar.High is { } high && bar.Low is { } low)
                 {
                     _plot.Children.Add(new Line { X1 = x, Y1 = PriceY(high), X2 = x, Y2 = PriceY(low), Stroke = color, StrokeThickness = 1 });
@@ -569,7 +566,7 @@ internal sealed class KlineChart : Grid
             foreach (var line in lines)
             {
                 var profit = line.IsLong ? line.ClosePrice - line.OpenPrice : line.OpenPrice - line.ClosePrice;
-                var fillBrush = new SolidColorBrush(profit >= 0 ? UpColor : DownColor) { Opacity = 0.12 };
+                var fillBrush = new SolidColorBrush(profit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.12 };
                 var xO = XGlobal(line.OpenIdx);
                 var xC = XGlobal(line.CloseIdx);
                 var yO = PriceY(line.OpenPrice);
@@ -609,7 +606,7 @@ internal sealed class KlineChart : Grid
         }
         if (_showTradeMarks && lastOpen is not null && marks.Count > 0 && marks[^1].IsOpen)
         {
-            var openColor = lastOpen.IsLong ? UpColor : DownColor;
+            var openColor = lastOpen.IsLong ? ChartPalette.Up : ChartPalette.Down;
             var y = PriceY(lastOpen.Price);
             // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出画布被裁剪，拖回跟随最新正好接上）
             var xLast = XGlobal(bars.Count - 1);
@@ -638,10 +635,10 @@ internal sealed class KlineChart : Grid
                     Y1 = y,
                     X2 = _plotWidth - LabelW(ChartTool.FormatPrice(lastOpen.Price)) - 5,
                     Y2 = y,
-                    Stroke = new SolidColorBrush(AxisColor) { Opacity = 0.5 },
+                    Stroke = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 },
                     StrokeThickness = 1,
                 });
-                AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, AxisColor);
+                AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, ChartPalette.AxisText(_dark));
             }
             // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
             // 在右外（视口平移到开仓之前的历史）则不画——三角形会覆盖开仓之前的时间段
@@ -655,7 +652,7 @@ internal sealed class KlineChart : Grid
                 var yLast = PriceY(lastClose);
                 // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
                 var profit = lastOpen.IsLong ? lastClose - lastOpen.Price : lastOpen.Price - lastClose;
-                var fillBrush = new SolidColorBrush(profit >= 0 ? UpColor : DownColor) { Opacity = 0.05 };
+                var fillBrush = new SolidColorBrush(profit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.05 };
                 var edgeBrush = new SolidColorBrush(openColor) { Opacity = 0.4 };
                 _plot.Children.Add(new Polygon
                 {
@@ -687,7 +684,7 @@ internal sealed class KlineChart : Grid
             {
                 Text = ChartTool.FormatPrice(lastOpen.Price),
                 FontSize = 10,
-                Foreground = new SolidColorBrush(lastOpen.IsLong ? UpColor : DownColor),
+                Foreground = new SolidColorBrush(lastOpen.IsLong ? ChartPalette.Up : ChartPalette.Down),
                 RenderTransform = new TranslateTransform { X = plotRight - 56, Y = y - 18 },
             });
         }
@@ -709,7 +706,7 @@ internal sealed class KlineChart : Grid
                 var grid = new Line
                 {
                     X1 = AxisWidth, Y1 = y, X2 = plotRight + RightInset, Y2 = y,
-                    Stroke = new SolidColorBrush(FromHex("#12FFFFFF")),
+                    Stroke = new SolidColorBrush(ChartPalette.Grid(_dark)),
                     StrokeThickness = 1,
                     StrokeDashArray = new DoubleCollection { 2, 3 },
                 };
@@ -718,7 +715,7 @@ internal sealed class KlineChart : Grid
                 {
                     Text = ChartTool.FormatVolume(volMax * fraction),
                     FontSize = 11,
-                    Foreground = new SolidColorBrush(AxisColor),
+                    Foreground = new SolidColorBrush(ChartPalette.AxisText(_dark)),
                     RenderTransform = new TranslateTransform { X = 4, Y = y - 7 },
                 });
             }
@@ -727,7 +724,7 @@ internal sealed class KlineChart : Grid
                 // 亚像素列聚合：每列取最大成交量画 1 像素竖线，与蜡烛同色规则
                 var col = -1;
                 double colX = 0, colVol = 0;
-                var colColor = UpColor;
+                var colColor = ChartPalette.Up;
                 foreach (var (bar, i) in visible.Select((b, i) => (b, i)))
                 {
                     if (bar.Volume is not { } v || v <= 0 || bar.Open is not { } open || bar.Close is not { } close)
@@ -746,7 +743,7 @@ internal sealed class KlineChart : Grid
                     }
                     colX = x;
                     colVol = Math.Max(colVol, v);
-                    colColor = close >= open ? UpColor : DownColor;
+                    colColor = close >= open ? ChartPalette.Up : ChartPalette.Down;
                 }
                 if (col >= 0)
                 {
@@ -775,7 +772,7 @@ internal sealed class KlineChart : Grid
                     }
                     var x = X(i);
                     var h = volHeight * v / volMax;
-                    var color = new SolidColorBrush(close >= open ? UpColor : DownColor);
+                    var color = new SolidColorBrush(close >= open ? ChartPalette.Up : ChartPalette.Down);
                     _plot.Children.Add(new Rectangle
                     {
                         Width = bodyWidth,
@@ -794,7 +791,7 @@ internal sealed class KlineChart : Grid
         {
             // 指示线：从视口最后一根中心连到标注文字左缘前（中性浅灰实线，文字宽估算同 AddRightLabel）
             var lastX = X(visible.Count - 1);
-            var guideBrush = new SolidColorBrush(AxisColor) { Opacity = 0.5 };
+            var guideBrush = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 };
             var vy = volBottom - volHeight * (lastBar.Volume ?? 0) / volMax;
             _plot.Children.Add(new Line
             {
@@ -813,10 +810,10 @@ internal sealed class KlineChart : Grid
                     StrokeThickness = 1,
                 });
             }
-            AddRightLabel(ChartTool.FormatPrice(lastClose), PriceY(lastClose), AxisColor);
+            AddRightLabel(ChartTool.FormatPrice(lastClose), PriceY(lastClose), ChartPalette.AxisText(_dark));
             if (lastBar.Volume is { } v2 && v2 > 0)
             {
-                AddRightLabel(ChartTool.FormatVolume(v2), vy, AxisColor);
+                AddRightLabel(ChartTool.FormatVolume(v2), vy, ChartPalette.AxisText(_dark));
             }
         }
 
@@ -841,7 +838,7 @@ internal sealed class KlineChart : Grid
             {
                 Text = date.ToString("MM-dd", CultureInfo.InvariantCulture),
                 FontSize = 11,
-                Foreground = new SolidColorBrush(AxisColor),
+                Foreground = new SolidColorBrush(ChartPalette.AxisText(_dark)),
                 RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 5 },
             });
         }
@@ -861,7 +858,7 @@ internal sealed class KlineChart : Grid
                 : (double?)null);
             var snapY = snapPrice.HasValue ? PriceY(snapPrice.Value) : (double?)null;
 
-            var crossBrush = new SolidColorBrush(AxisColor) { Opacity = 0.8 };
+            var crossBrush = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.8 };
             var dash = new DoubleCollection { 3, 3 };
             // 竖线顶部留出周期按钮（顶部居中、高 32 + margin）与光标的距离，避免压在按钮上
             const double crossTopY = 40;
@@ -918,7 +915,7 @@ internal sealed class KlineChart : Grid
                 Text = timeText,
                 FontSize = 10,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(AxisColor),
+                Foreground = new SolidColorBrush(ChartPalette.AxisText(_dark)),
             };
             _plot.Children.Add(infoBlock);
             infoBlock.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -929,21 +926,21 @@ internal sealed class KlineChart : Grid
             // 价格标签：样式对齐最新价（AddRightLabel 同款：11 号、轴色、右对齐 _plotWidth-4、无背景）
             if (snapPrice is { } price && snapY is { } py)
             {
-                AddRightLabel(ChartTool.FormatPrice(price), py, AxisColor);
+                AddRightLabel(ChartTool.FormatPrice(price), py, ChartPalette.AxisText(_dark));
             }
 
             // 成交量标签：样式对齐价格标签（AddRightLabel 同款），落在量条顶端高度
             if (volMax > 0 && bar.Volume is { } vol && vol > 0)
             {
                 var vy = volBottom - volHeight * vol / volMax;
-                AddRightLabel(ChartTool.FormatVolume(vol), vy, AxisColor);
+                AddRightLabel(ChartTool.FormatVolume(vol), vy, ChartPalette.AxisText(_dark));
             }
         }
     }
 
     /// <summary>K 线涨跌色：收 ≥ 开红涨、否则绿跌；开盘缺失时按涨色处理</summary>
     private static Color BarColor(double? open, double close)
-        => open is { } o && o > close ? DownColor : UpColor;
+        => open is { } o && o > close ? ChartPalette.Down : ChartPalette.Up;
 
     /// <summary>右缘最新值标注：文字右对齐到右标注区内侧（宽度按字符估算：中文全宽、西文约半宽）</summary>
     private void AddRightLabel(string text, double y, Color color)
@@ -1206,12 +1203,12 @@ internal sealed class KlineChart : Grid
     private void SetupKlinePeriodChip(Button chip, bool selected, bool hovering)
     {
         chip.Background = new SolidColorBrush(selected || hovering
-            ? FromHex("#10DEE2E8")
+            ? ChartPalette.ChipFill(_dark)
             : Windows.UI.Colors.Transparent);
         chip.BorderThickness = new Thickness(0);
         chip.CornerRadius = new CornerRadius(16);
         chip.Padding = new Thickness(13, 0, 13, 0);
-        chip.Foreground = new SolidColorBrush(DimColor);
+        chip.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
         if (chip.Content is TextBlock label)
         {
             label.FontWeight = selected
@@ -1225,29 +1222,38 @@ internal sealed class KlineChart : Grid
     {
         RefreshKlinePeriodSelection();
     }
+
+    /// <summary>主题切换：更新构造时创建、Redraw 不重建的控件配色，再整体重绘 K 线。</summary>
+    public void Refresh(bool dark)
+    {
+        _dark = dark;
+        _overlayText.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
+        foreach (var zoom in _zoomButtons)
+        {
+            if (zoom.Content is TextBlock label)
+            {
+                label.Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark));
+            }
+            zoom.BorderBrush = new SolidColorBrush(ChartPalette.DimBorder(_dark));
+        }
+        RefreshKlinePeriodSelection();
+        Redraw();
+    }
 }
 
 /// <summary>K 线图内部的小样式助手</summary>
 internal static class StyleHelper
 {
     /// <summary>信息行胶囊（品种 / 周期）：透明底细描边，对齐 mac 壳的信息行胶囊</summary>
-    public static void SetupCapsuleChip(Button button)
+    public static void SetupCapsuleChip(Button button, bool dark)
     {
-        button.Background = new SolidColorBrush(FromHex("#14D8DCE6"));
+        button.Background = new SolidColorBrush(WithAlpha(ChartPalette.InfoText(dark), 0x14));
         button.BorderThickness = new Thickness(0);
         button.CornerRadius = new CornerRadius(6);
         button.Padding = new Thickness(10, 3, 10, 3);
         button.MinHeight = 24;
-        button.Foreground = new SolidColorBrush(FromHex("#FFD8DCE6"));
+        button.Foreground = new SolidColorBrush(ChartPalette.InfoText(dark));
     }
 
-    public static Color FromHex(string hex)
-    {
-        var argb = Convert.ToUInt32(hex.TrimStart('#'), 16);
-        return Windows.UI.Color.FromArgb(
-            (byte)((argb >> 24) & 0xFF),
-            (byte)((argb >> 16) & 0xFF),
-            (byte)((argb >> 8) & 0xFF),
-            (byte)(argb & 0xFF));
-    }
+    private static Color WithAlpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
 }
