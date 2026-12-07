@@ -69,8 +69,10 @@ internal static class ChartPalette
         ? Color.FromArgb(0x10, 0xDE, 0xE2, 0xE8)
         : WithAlpha(ThemeTokens.For(dark).Primary, 0x06);
 
-    /// <summary>缩放按钮描边：次要文字半透明</summary>
-    internal static Color DimBorder(bool dark) => WithAlpha(DimText(dark), 0xB0);
+    /// <summary>缩放圆钮实心底：前景色淡底（对应 mac ChartPalette.zoomButtonFill），悬停提亮一档</summary>
+    internal static Color ZoomButtonFill(bool dark, bool hovering) => WithAlpha(
+        ThemeTokens.For(dark).Primary,
+        hovering ? (byte)0x28 : (byte)0x14);
 
     private static Color WithAlpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
 }

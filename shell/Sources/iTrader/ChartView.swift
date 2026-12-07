@@ -28,6 +28,10 @@ enum ChartPalette {
         s == .dark ? Color(red: 0.604, green: 0.631, blue: 0.678)
                    : Color(red: 0.38, green: 0.36, blue: 0.32)
     }
+    /// 缩放圆钮实心底：取前景色淡底替代原空心细描边，悬停提亮一档
+    static func zoomButtonFill(_ s: ColorScheme, hovering: Bool) -> Color {
+        HUDTheme.foreground(s == .dark).opacity(hovering ? 0.16 : 0.08)
+    }
     /// 网格线 / 时间轴刻度
     static func grid(_ s: ColorScheme) -> Color {
         s == .dark ? Color.white.opacity(0.07) : AppTheme.border(s)
@@ -1240,14 +1244,35 @@ struct MarketChartView: View {
         return nil
     }
 
-    // ---- 左标注区缩放控件（+ / − 圆钮，价格区纵向居中）----
+    // ---- 左标注区缩放控件（+ / − 实心圆钮，价格区纵向居中）----
 
     private var zoomControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            circleButton("+") { setZoom(candleWidth + 2) }
-            circleButton("−") { setZoom(candleWidth - 2) }
+            ZoomCircleButton(label: "+", action: { setZoom(candleWidth + 2) })
+            ZoomCircleButton(label: "−", action: { setZoom(candleWidth - 2) })
         }
         .frame(width: axisWidth, alignment: .leading)
+    }
+
+    /// 缩放圆钮：实心淡底圆替代原空心细描边，悬停提亮一档；符号与价格标注同款信息色
+    private struct ZoomCircleButton: View {
+        let label: String
+        let action: () -> Void
+        @Environment(\.colorScheme) private var scheme
+        @State private var hovering = false
+
+        var body: some View {
+            Button(action: action) {
+                Text(label)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(ChartPalette.infoText(scheme))
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(ChartPalette.zoomButtonFill(scheme, hovering: hovering)))
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .pointerCursor()
+        }
     }
 
     // ---- 顶行全景/重置/基准（与周期胶囊同款，位于周期按钮同一行靠左）----
@@ -1330,18 +1355,6 @@ struct MarketChartView: View {
               ms < last.datetime + Int64(durationSeconds) * 1000
         else { return nil }
         return barIndex(ofTimeMs: ms, in: bars)
-    }
-
-    private func circleButton(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(ChartPalette.infoText(scheme))
-                .frame(width: 24, height: 24)
-                .background(Circle().stroke(ChartPalette.dimText(scheme).opacity(0.7), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .pointerCursor()
     }
 
     // ---- 数据切片 ----

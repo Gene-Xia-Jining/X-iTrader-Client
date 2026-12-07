@@ -212,10 +212,12 @@ internal sealed class KlineChart : Grid
             MinWidth = 24,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(12),
-            Background = new SolidColorBrush(Windows.UI.Colors.Transparent),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(ChartPalette.DimBorder(_dark)),
+            Background = new SolidColorBrush(ChartPalette.ZoomButtonFill(_dark, false)),
+            BorderThickness = new Thickness(0),
         };
+        // 默认模板的 PointerOver 会盖掉主题底色，这里自己管悬停提亮
+        button.PointerEntered += (_, _) => button.Background = new SolidColorBrush(ChartPalette.ZoomButtonFill(_dark, true));
+        button.PointerExited += (_, _) => button.Background = new SolidColorBrush(ChartPalette.ZoomButtonFill(_dark, false));
         button.Click += (_, _) => { action(); Redraw(); };
         return button;
     }
@@ -1234,7 +1236,7 @@ internal sealed class KlineChart : Grid
             {
                 label.Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark));
             }
-            zoom.BorderBrush = new SolidColorBrush(ChartPalette.DimBorder(_dark));
+            zoom.Background = new SolidColorBrush(ChartPalette.ZoomButtonFill(_dark, false));
         }
         RefreshKlinePeriodSelection();
         Redraw();
