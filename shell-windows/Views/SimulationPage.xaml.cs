@@ -1057,6 +1057,17 @@ public sealed partial class SimulationPage : Page
         _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
         // 明细表点空白取消选中 → 图表视口回到跟随最新并清掉跳转焦点
         _tradeDetail.SelectionCleared += () => _klineChart?.ResetView();
+        // 页面级：点表格外空白（两栏间隙、K 线区四周）→ 取消明细表选中（照 server 信号页）。
+        // K 线有 CapturePointer + PointerPressed/Released（等效 server 的 DragGesture），
+        // 明细表行/表内空白各自处理；按命中链排除这两块，只有真正的页面空白才清。
+        MarketAreaGrid.Tapped += (_, args) =>
+        {
+            if (IsInside(args.OriginalSource, _tradeDetail) || IsInside(args.OriginalSource, _klineChart))
+            {
+                return;
+            }
+            _tradeDetail?.ClearSelection();
+        };
         // 日期/排序过滤变更 → 重绘表格
         _tradeDetail.FilterChanged += () =>
         {
@@ -1087,6 +1098,18 @@ public sealed partial class SimulationPage : Page
         RefreshKlineSymbolLabel();
         _klineChart.Redraw();
         _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+    }
+
+    /// <summary>命中链上是否落在指定控件内（含控件自身），用于页面级点击排除 K 线/明细表</summary>
+    private static bool IsInside(object? source, DependencyObject? target)
+    {
+        if (target is null) return false;
+        while (source is DependencyObject element)
+        {
+            if (ReferenceEquals(element, target)) return true;
+            source = VisualTreeHelper.GetParent(element);
+        }
+        return false;
     }
 
     /// <summary>把右栏「过滤条之外」的剩余高度传给明细表，表格据此封顶（内容更矮则按内容收）</summary>

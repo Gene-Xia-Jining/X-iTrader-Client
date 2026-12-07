@@ -251,6 +251,8 @@ struct SimulationView: View {
     // 明细表单击 → K 线图跳转焦点（seq 让同一行重复点击也能再次居中）
     @State private var chartJumpRequest: ChartJumpRequest?
     @State private var chartJumpSeq = 0
+    /// 页面级点击表格外空白 → 递增该 token 让明细表清除选中（照 server 的页面级 clearSelection）
+    @State private var clearSelectionToken = 0
     // 明细表日期范围与排序（本会话内有效）：默认最新在后（旧→新，符合阅读顺序）
     @State private var detailDateRange = "all"
     @State private var detailNewestFirst = false
@@ -291,6 +293,7 @@ struct SimulationView: View {
                 onClearSelection: {
                     chartJumpRequest = nil
                 },
+                clearSelectionToken: $clearSelectionToken,
                 sourceFormatter: { appState.displaySource($0, kind: "sim") }
             )
             // 容器宽度放大以容纳新增的「策略」列（列宽合计约 624 + 内边距 24 + 滚动条），K 线吃剩余
@@ -301,6 +304,10 @@ struct SimulationView: View {
         }
         // 底部只留 4：K 线日期标签贴底缘（顶部/左右保持页面统一 16）
         .padding(.init(top: 16, leading: 16, bottom: 4, trailing: 16))
+        // 点表格外的页面空白取消选中（照 server 信号页）：K 线拖拽/单击、明细表行与表格空白
+        // 都在更内层先消费，这里只接收页面级空白（含两栏间隙与页边留白）的点击。
+        .contentShape(Rectangle())
+        .onTapGesture { clearSelectionToken += 1 }
         .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
         .onPreferenceChange(FaqPickerAnchorKey.self) { faqPickerAnchor = $0 }
         .onAppear {

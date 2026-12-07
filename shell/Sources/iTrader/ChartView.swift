@@ -1384,6 +1384,8 @@ struct TradeDetailTable: View {
     var onRowClick: ((Int64, Double?) -> Void)? = nil
     /// 点击表格空白取消选中：同步让图表回到跟随最新并清掉跳转焦点
     var onClearSelection: (() -> Void)? = nil
+    /// 页面级点击表格外空白时递增，由外层驱动本表清除选中（对齐 server 的页面级 clearSelection）
+    @Binding var clearSelectionToken: Int
     /// 来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径
     var sourceFormatter: ((String) -> String)? = nil
 
@@ -1462,6 +1464,7 @@ struct TradeDetailTable: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .onPreferenceChange(TradeDetailSectionHeightKey.self) { sectionHeights = $0 }
+        .onChange(of: clearSelectionToken) { _ in clearSelection() }
         .sheet(item: $detailTrade) { trade in
             tradeDetailSheet(trade)
         }

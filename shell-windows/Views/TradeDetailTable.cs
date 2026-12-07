@@ -494,12 +494,16 @@ internal sealed class TradeDetailTable : Grid
         }
     }
 
-    /// <summary>点表格空白：取消待派发单击、清行高亮并通知页面把图表恢复到跟随最新</summary>
-    private void ClearSelection()
+    /// <summary>
+    /// 点表格空白 / 页面级表格外空白：取消待派发单击、清行高亮并通知页面把图表恢复到跟随最新。
+    /// 对齐 server 的 clearSelection：待派发单击与选中行任一有效都要清，避免只残留单击时误判为无效点击。
+    /// </summary>
+    public void ClearSelection()
     {
+        bool hadPending = _pendingSingleTap is not null;
         _singleTapTimer.Stop();
         _pendingSingleTap = null;
-        if (_selectedId is null) return;
+        if (!hadPending && _selectedId is null) return;
         _selectedId = null;
         Render(_lastTrades, _lastVariety);
         SelectionCleared?.Invoke();

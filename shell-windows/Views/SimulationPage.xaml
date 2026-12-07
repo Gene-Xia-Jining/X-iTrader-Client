@@ -76,7 +76,7 @@
           右栏明细表顶到页面顶部，不再被横贯整页的工具行压住。
           弹窗 overlay 与本 Grid 是同级兄弟，叠在页面之上。
         -->
-        <Grid Margin="24,16,24,4" ColumnSpacing="12">
+        <Grid x:Name="MarketAreaGrid" Margin="24,16,24,4" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <!-- 660 = 明细表 8 列（含策略）自适应总宽 624 + 内边距 24 + 少量滚动条余量，避免内容溢出挤压右边距 -->
