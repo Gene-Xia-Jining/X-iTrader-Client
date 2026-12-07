@@ -160,7 +160,7 @@
                         </Grid>
                     </Border>
                     <!-- 三枚普通按钮统一为「彩色图标 + 文字」：图标固定色（同 mac 壳），
-                         文字与图标色随主题在 ApplyThemeToChrome / RefreshStatusBar 里设 -->
+                         主题按钮的图标/文字显示当前所处主题，随主题在 ApplyThemeToChrome 里设 -->
                     <Button x:Name="ThemeButton"
                             Tag="theme"
                             Click="OnThemeToggleClick"
@@ -170,7 +170,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon x:Name="ThemeIcon" Glyph="&#xE706;" FontSize="12"
                                       VerticalAlignment="Center" />
-                            <TextBlock x:Name="ThemeButtonText" Text="深色" FontSize="12"
+                            <TextBlock x:Name="ThemeButtonText" Text="浅色" FontSize="12"
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>

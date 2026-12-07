@@ -623,8 +623,8 @@ struct TopBar: View {
         case .version:
             versionPill
         case .theme:
-            BarPill(title: dark ? "浅色" : "深色",
-                    systemImage: dark ? "sun.max" : "moon.fill",
+            BarPill(title: dark ? "深色" : "浅色",
+                    systemImage: dark ? "moon.fill" : "sun.max",
                     tint: AppTheme.iconTheme) { dark.toggle() }
         }
     }

@@ -1537,11 +1537,13 @@ public sealed partial class MainWindow : Window
         // 退出图标与文字同色（Danger 随主题）；主题/刷新图标是固定彩色，文字随主题 Dim
         QuitIcon.Foreground = QuitButton.Foreground;
         QuitButtonText.Foreground = QuitButton.Foreground;
+        // 主题按钮显示当前所处主题：深色=月亮(QuietHours)、浅色=太阳(Brightness)，点击切到另一主题
+        ThemeIcon.Glyph = IsDark ? "\uE708" : "\uE706";
         ThemeIcon.Foreground = new SolidColorBrush(ThemeTokens.IconTheme);
         RefreshIcon.Foreground = new SolidColorBrush(ThemeTokens.IconRefresh);
         ThemeButtonText.Foreground = new SolidColorBrush(palette.Dim);
         RefreshButtonText.Foreground = new SolidColorBrush(palette.Dim);
-        ThemeButtonText.Text = IsDark ? "浅色" : "深色";
+        ThemeButtonText.Text = IsDark ? "深色" : "浅色";
 
         // 版本胶囊与角标（文字/圆点配色随主题）
         RefreshVersionPill();
