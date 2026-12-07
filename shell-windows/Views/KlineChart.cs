@@ -204,13 +204,43 @@ internal sealed class KlineChart : Grid
 
     private Button ZoomCircleButton(string label, Action action)
     {
+        // 符号用几何线条而非 +/− 字形：字体行框上下不对称会让符号视觉偏下，Grid 居中的线条才是几何居中
+        var glyph = new Grid
+        {
+            Width = 10,
+            Height = 10,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        glyph.Children.Add(new Rectangle
+        {
+            Width = 10,
+            Height = 1.5,
+            Fill = new SolidColorBrush(ChartPalette.InfoText(_dark)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (label == "+")
+        {
+            glyph.Children.Add(new Rectangle
+            {
+                Width = 1.5,
+                Height = 10,
+                Fill = new SolidColorBrush(ChartPalette.InfoText(_dark)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
         var button = new Button
         {
-            Content = new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)) },
+            Content = glyph,
             Width = 24,
             Height = 24,
             MinWidth = 24,
             Padding = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(12),
             Background = new SolidColorBrush(ChartPalette.ZoomButtonFill(_dark, false)),
             BorderThickness = new Thickness(0),
@@ -1232,9 +1262,16 @@ internal sealed class KlineChart : Grid
         _overlayText.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
         foreach (var zoom in _zoomButtons)
         {
-            if (zoom.Content is TextBlock label)
+            // 符号是几何线条：主题切换要逐条改 Fill，不能只改 Button 底色
+            if (zoom.Content is Grid glyph)
             {
-                label.Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark));
+                foreach (var child in glyph.Children)
+                {
+                    if (child is Rectangle bar)
+                    {
+                        bar.Fill = new SolidColorBrush(ChartPalette.InfoText(_dark));
+                    }
+                }
             }
             zoom.Background = new SolidColorBrush(ChartPalette.ZoomButtonFill(_dark, false));
         }

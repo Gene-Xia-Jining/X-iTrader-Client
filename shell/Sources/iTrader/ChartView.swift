@@ -1248,26 +1248,35 @@ struct MarketChartView: View {
 
     private var zoomControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ZoomCircleButton(label: "+", action: { setZoom(candleWidth + 2) })
-            ZoomCircleButton(label: "−", action: { setZoom(candleWidth - 2) })
+            ZoomCircleButton(isPlus: true, action: { setZoom(candleWidth + 2) })
+            ZoomCircleButton(isPlus: false, action: { setZoom(candleWidth - 2) })
         }
         .frame(width: axisWidth, alignment: .leading)
     }
 
-    /// 缩放圆钮：实心淡底圆替代原空心细描边，悬停提亮一档；符号与价格标注同款信息色
+    /// 缩放圆钮：实心淡底圆 + 几何线条符号，悬停提亮一档。
+    /// 符号不用 +/− 字形——字体行框上下不对称会让符号视觉偏下，线条在 ZStack 里几何居中。
     private struct ZoomCircleButton: View {
-        let label: String
+        let isPlus: Bool
         let action: () -> Void
         @Environment(\.colorScheme) private var scheme
         @State private var hovering = false
 
         var body: some View {
             Button(action: action) {
-                Text(label)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(ChartPalette.infoText(scheme))
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(ChartPalette.zoomButtonFill(scheme, hovering: hovering)))
+                ZStack {
+                    Circle().fill(ChartPalette.zoomButtonFill(scheme, hovering: hovering))
+                    Rectangle()
+                        .fill(ChartPalette.infoText(scheme))
+                        .frame(width: 10, height: 1.5)
+                    if isPlus {
+                        Rectangle()
+                            .fill(ChartPalette.infoText(scheme))
+                            .frame(width: 1.5, height: 10)
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
