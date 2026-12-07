@@ -307,6 +307,18 @@ extension Notification.Name {
     static let openPreferences = Notification.Name("iTrader.openPreferences")
 }
 
+/// 顶栏弹窗类型：仪表盘 / 系统日志不再切页，改为 sheet 承载原页面。
+enum TopBarSheet: Identifiable {
+    case dashboard, log
+
+    var id: String {
+        switch self {
+        case .dashboard: return "dashboard"
+        case .log: return "log"
+        }
+    }
+}
+
 enum AppRoute: String, CaseIterable, Identifiable {
     // 声明顺序即侧栏顺序
     // 服务器地址已并入顶栏服务器弹窗，代理配置改由「偏好设置」弹窗承载（应用菜单 ⌘,）；
@@ -357,16 +369,19 @@ enum AppRoute: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     @EnvironmentObject var appState: AppState
-    @State private var selection: AppRoute = .dashboard
+    /// 主页面只在模拟 / 实盘之间切换；仪表盘与系统日志改为顶栏弹窗
+    @State private var selection: AppRoute = .sim
+    /// 顶栏弹窗：仪表盘 / 系统日志
+    @State private var topBarSheet: TopBarSheet?
     private static let themePrefKey = "theme_is_dark"
-    /// 上次打开的页面：重启后恢复，不再每次都落回仪表盘
+    /// 上次打开的页面：重启后恢复，不再每次都落回模拟页
     private static let lastRouteKey = "ui_last_route"
 
     init() {
-        // 恢复上次页面；存档缺失、无效或为隐藏路由（token）时保持默认仪表盘
+        // 只恢复仍是主页面的路由；存档缺失或已改为弹窗的 dashboard/log 一律回退模拟页
         if let saved = UserDefaults.standard.string(forKey: Self.lastRouteKey),
            let route = AppRoute(rawValue: saved),
-           AppRoute.visibleCases.contains(route) {
+           route == .sim || route == .live {
             _selection = State(initialValue: route)
         }
     }
@@ -425,6 +440,10 @@ struct RootView: View {
         .sheet(isPresented: $showPreferences) {
             PreferencesSheet(appState: appState) { showPreferences = false }
         }
+        .sheet(item: $topBarSheet) { sheet in
+            TopBarSheetView(sheet: sheet, onClose: { topBarSheet = nil })
+                .environmentObject(appState)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openPreferences)) { _ in
             showPreferences = true
         }
@@ -480,8 +499,18 @@ struct RootView: View {
         NSApp.terminate(nil)
     }
 
-    /// 切到模拟/实盘页时自动拉取品种（对应 Qt _switch_page 的 on_fetch_symbols）
+    /// 模拟 / 实盘是主页面，切换时同步拉取品种；仪表盘与日志改为弹窗，不改主页面
     private func switchRoute(_ route: AppRoute) {
+        switch route {
+        case .dashboard:
+            topBarSheet = .dashboard
+            return
+        case .log:
+            topBarSheet = .log
+            return
+        case .token, .sim, .live:
+            break
+        }
         selection = route
         UserDefaults.standard.set(route.rawValue, forKey: Self.lastRouteKey)
         if route == .sim || route == .live {
@@ -493,11 +522,11 @@ struct RootView: View {
     @ViewBuilder
     private var page: some View {
         switch selection {
-        case .dashboard: DashboardView()
-        case .token: TokenManageView()
-        case .log: TradingLogView()
         case .sim: SimulationView()
         case .live: AccountView()
+        case .dashboard, .token, .log:
+            // 这些路由不再作为主页面；switchRoute 已改为弹窗或不可达
+            SimulationView()
         }
     }
 
@@ -854,6 +883,52 @@ private struct NavPill: View {
         if isSelected || hovering {
             Capsule().fill(HUDTheme.foreground(scheme == .dark).opacity(0.06))
         }
+    }
+}
+
+// MARK: - 顶栏弹窗：仪表盘 / 系统日志
+
+/// 顶栏「仪表盘」「系统日志」弹出的 sheet：沿用原页面本体，加标题栏与关闭按钮。
+/// 照搬 server 的 ExchangesSheet 形态，内容仍从 AppState 取实时数据，弹窗开着时持续刷新。
+private struct TopBarSheetView: View {
+    let sheet: TopBarSheet
+    let onClose: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var title: String {
+        switch sheet {
+        case .dashboard: return "仪表盘"
+        case .log: return "系统日志"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 16))
+                    .foregroundColor(AppTheme.ink(scheme))
+                Spacer()
+                AppButton("关闭", variant: .secondary, size: .inline) { onClose() }
+                    .keyboardShortcut(.cancelAction)
+                    .help("关闭")
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            HairlineDivider()
+
+            Group {
+                switch sheet {
+                case .dashboard: DashboardView()
+                case .log: TradingLogView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 920, height: 620)
+        .background(AppTheme.canvas(scheme))
     }
 }
 

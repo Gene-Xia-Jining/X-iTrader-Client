@@ -469,7 +469,18 @@ public sealed partial class MainWindow : Window
             }
             item.PointerEntered += (_, _) => SetNavHover(tag, true);
             item.PointerExited += (_, _) => SetNavHover(tag, false);
-            item.Click += (_, _) => NavigateTo(tag);
+            item.Click += (_, _) =>
+            {
+                // 仪表盘 / 系统日志改为弹窗，主页面区只在模拟 / 实盘之间切换
+                if (tag is "dashboard" or "log")
+                {
+                    ShowTopBarDialog(tag);
+                }
+                else
+                {
+                    NavigateTo(tag);
+                }
+            };
 
             _navItems.Add(item);
             _navLabels.Add(label);
@@ -527,9 +538,12 @@ public sealed partial class MainWindow : Window
     /// <summary>持久化键：上次打开的页面，重启后恢复（与 mac 壳同键名）</summary>
     private const string LastRouteKey = "ui_last_route";
 
-    /// <summary>读上次打开的页面；存档缺失、无效或为隐藏路由时回退仪表盘</summary>
-    private static string LastRouteTag() =>
-        Array.Find(_navRoutes, r => r.Tag == ShellPrefs.Get(LastRouteKey)).Tag ?? "dashboard";
+    /// <summary>读上次打开的主页面；仪表盘/系统日志已改为弹窗，存档命中也回退模拟页</summary>
+    private static string LastRouteTag()
+    {
+        var saved = ShellPrefs.Get(LastRouteKey);
+        return saved is "sim" or "live" ? saved : "sim";
+    }
 
     private void NavigateTo(string tag)
     {
@@ -562,6 +576,62 @@ public sealed partial class MainWindow : Window
 
         // 状态栏左区显示当前页面名，切页后立即更新
         RefreshStatusBar();
+    }
+
+    // -------- 仪表盘 / 系统日志弹窗 --------
+
+    /// <summary>
+    /// 顶栏「仪表盘」「系统日志」入口：页面本体放进覆盖整窗的弹窗里，
+    /// 原 Page 仍走 OnNavigatedTo 订阅状态/主题，因此弹窗开着时数据实时刷新。
+    /// 点标题栏关闭或遮罩空白处即关闭；不与主导航的选中态互相干扰。
+    /// </summary>
+    private void ShowTopBarDialog(string tag)
+    {
+        var (title, pageType) = tag switch
+        {
+            "dashboard" => ("仪表盘", typeof(DashboardPage)),
+            "log" => ("系统日志", typeof(TradingLogPage)),
+            _ => ("", (Type?)null),
+        };
+        if (pageType is null) return;
+
+        // 关闭时先把旧 Page 卸掉，确保它从 AppState 退订，避免隐藏后仍在后台刷新
+        TopBarDialogFrame.Navigate(typeof(Page));
+        TopBarDialogTitle.Text = title;
+        TopBarDialogOverlay.Visibility = Visibility.Visible;
+        TopBarDialogFrame.Navigate(pageType, new PageContext(_state, tag, this));
+        ApplyTopBarDialogTheme();
+    }
+
+    private void CloseTopBarDialog()
+    {
+        TopBarDialogFrame.Navigate(typeof(Page));
+        TopBarDialogOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnTopBarDialogCloseClick(object sender, RoutedEventArgs e) => CloseTopBarDialog();
+
+    /// <summary>点卡片外的遮罩即关闭；卡片内的指针事件不会冒泡到遮罩本体。</summary>
+    private void OnTopBarDialogOverlayPointerPressed(object sender,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, TopBarDialogOverlay))
+        {
+            CloseTopBarDialog();
+        }
+    }
+
+    /// <summary>弹窗容器配色：卡片底用画布色、描边用发丝线，关闭按钮沿用顶栏按钮态。</summary>
+    private void ApplyTopBarDialogTheme()
+    {
+        var palette = ThemeTokens.For(IsDark);
+        TopBarDialogCard.Background = new SolidColorBrush(palette.Canvas);
+        TopBarDialogCard.BorderBrush = new SolidColorBrush(palette.Hairline);
+        TopBarDialogTitle.Foreground = new SolidColorBrush(palette.Ink);
+        TopBarDialogDivider.Fill = new SolidColorBrush(palette.Hairline);
+        TopBarDialogCloseButton.Foreground = new SolidColorBrush(palette.Dim);
+        TopBarDialogCloseButton.BorderBrush = new SolidColorBrush(palette.Hairline);
+        TopBarDialogCloseButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
     // -------- 顶部操作栏 --------
@@ -1485,6 +1555,11 @@ public sealed partial class MainWindow : Window
         // 底部状态栏：底色用顶栏同档（server 的状态栏与顶栏同色）
         StatusBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, IsDark ? 102 : 140));
         StatusBar.BorderBrush = new SolidColorBrush(palette.Hairline);
+        // 弹窗开着时跟着换主题（页面内部由 ThemedPage 自己刷新）
+        if (TopBarDialogOverlay.Visibility == Visibility.Visible)
+        {
+            ApplyTopBarDialogTheme();
+        }
         RefreshStatusBar();
     }
 
