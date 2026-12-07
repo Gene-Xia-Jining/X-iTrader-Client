@@ -7,16 +7,47 @@ import SwiftUI
 // 客户端只画 K 线原始数据、一条纯展示的 ATR 自适应基准线与自己的成交记录，
 // 不做任何策略指标计算（基准线只用于看盘，不参与下单决策）。
 
-/// 行情图固定配色（独立于客户端深浅色主题）；background 仅剩明细表底与跳转标签文字在用
+/// 行情图配色：底色与文字随深浅主题走（主图画布透明透出页面底，明细表自带底色），
+/// K 线红涨绿跌与琥珀基准线沿用国内看盘固定色，不随主题切换。
 enum ChartPalette {
-    static let background = Color(red: 0.165, green: 0.180, blue: 0.222)   // 深灰蓝底
-    static let infoText = Color(red: 0.847, green: 0.862, blue: 0.898)     // 信息行主文字
-    static let dimText = Color(red: 0.541, green: 0.569, blue: 0.620)      // 次要文字
-    static let axisText = Color(red: 0.604, green: 0.631, blue: 0.678)     // 轴标注
-    static let grid = Color.white.opacity(0.07)                            // 网格线
-    static let up = Color(red: 0.878, green: 0.322, blue: 0.302)           // 红涨（开多/盈利）
-    static let down = Color(red: 0.306, green: 0.722, blue: 0.478)         // 绿跌（开空/亏损）
-    static let baseline = Color(red: 0.965, green: 0.714, blue: 0.271)     // 琥珀：ATR 自适应基准线
+    /// 明细表底 / 跳转标签文字底色（深色档沿用原深灰蓝）
+    static func background(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.165, green: 0.180, blue: 0.222)
+                   : AppTheme.card(s)
+    }
+    /// 表头、信息行主文字（深色档沿用原值，浅底换深字）
+    static func infoText(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.847, green: 0.862, blue: 0.898) : AppTheme.ink(s)
+    }
+    /// 次要文字（盈亏空值、统计栏、详情标签；深色档沿用原值）
+    static func dimText(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.541, green: 0.569, blue: 0.620) : AppTheme.dim(s)
+    }
+    /// 轴标注（深浅两套都保证在各自底色上可读）
+    static func axisText(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.604, green: 0.631, blue: 0.678)
+                   : Color(red: 0.38, green: 0.36, blue: 0.32)
+    }
+    /// 网格线 / 时间轴刻度
+    static func grid(_ s: ColorScheme) -> Color {
+        s == .dark ? Color.white.opacity(0.07) : AppTheme.border(s)
+    }
+    /// 表头底 / 数据行底：深底叠白透明，浅底叠主色透明（换取同样的层次差）
+    static func headerFill(_ s: ColorScheme) -> Color {
+        s == .dark ? Color.white.opacity(0.04) : AppTheme.primary(s).opacity(0.06)
+    }
+    static func rowFill(_ s: ColorScheme, selected: Bool) -> Color {
+        s == .dark ? Color.white.opacity(selected ? 0.08 : 0.02)
+                   : AppTheme.primary(s).opacity(selected ? 0.10 : 0.02)
+    }
+    static func separator(_ s: ColorScheme) -> Color {
+        s == .dark ? Color.white.opacity(0.06) : AppTheme.divider(s)
+    }
+
+    // 固定色：红涨绿跌（开多/盈利为红）、琥珀基准线
+    static let up = Color(red: 0.878, green: 0.322, blue: 0.302)
+    static let down = Color(red: 0.306, green: 0.722, blue: 0.478)
+    static let baseline = Color(red: 0.965, green: 0.714, blue: 0.271)
 }
 
 /// 行情图区通用药丸：周期档位与明细表过滤条共用（高 32、12 号字、选中/悬停淡底、胶囊）
@@ -371,6 +402,7 @@ private final class BaselineMemo {
 
 struct MarketChartView: View {
     @ObservedObject var appState: AppState
+    @Environment(\.colorScheme) private var scheme
 
     /// 明细表单击跳转请求（见 ChartJumpRequest）
     var jumpRequest: ChartJumpRequest? = nil
@@ -488,7 +520,7 @@ struct MarketChartView: View {
                 if let overlay = overlayText {
                     Text(overlay)
                         .font(AppTheme.dimFont)
-                        .foregroundColor(ChartPalette.dimText)
+                        .foregroundColor(ChartPalette.dimText(scheme))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 // 周期在图内顶部居中；全景/重置同处顶部行、左边对齐页顶「快速开始」；+ / − 留在左标注区价格区居中
@@ -696,12 +728,12 @@ struct MarketChartView: View {
                 ctx.draw(
                     Text(ChartTool.formatPrice(Double(value)))
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundColor(ChartPalette.axisText),
+                        .foregroundColor(ChartPalette.axisText(scheme)),
                     at: CGPoint(x: 4, y: y),
                     anchor: .leading
                 )
             }
-            ctx.stroke(gridPath, with: .color(ChartPalette.grid), lineWidth: 1)
+            ctx.stroke(gridPath, with: .color(ChartPalette.grid(scheme)), lineWidth: 1)
 
             // ATR 自适应基准线：画在蜡烛之下（不压 K 线），左缘多带一根，平移时线从边上连续进画。
             // 只裁进价格区，基准值偶尔跑出可见价域时被裁掉而不撑大纵轴、也不影响高低刻度标注。
@@ -746,11 +778,11 @@ struct MarketChartView: View {
                 let tagRect = CGRect(x: min(max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth),
                                      y: priceAreaBottom - 34, width: tagWidth, height: 16)
                 ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
-                         with: .color(ChartPalette.infoText.opacity(0.85)))
+                         with: .color(ChartPalette.infoText(scheme).opacity(0.85)))
                 ctx.draw(
                     Text(label)
                         .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundColor(ChartPalette.background),
+                        .foregroundColor(ChartPalette.background(scheme)),
                     at: CGPoint(x: tagRect.midX, y: tagRect.midY)
                 )
                 // 虚线从标签上缘直抵成交价；无成交价则回落到该根最低点
@@ -761,7 +793,7 @@ struct MarketChartView: View {
                     var guide = Path()
                     guide.move(to: CGPoint(x: fx, y: guideTop))
                     guide.addLine(to: CGPoint(x: fx, y: guideBottom))
-                    ctx.stroke(guide, with: .color(ChartPalette.infoText.opacity(0.7)),
+                    ctx.stroke(guide, with: .color(ChartPalette.infoText(scheme).opacity(0.7)),
                                style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
                 }
             }
@@ -883,12 +915,12 @@ struct MarketChartView: View {
                     var tail = Path()
                     tail.move(to: CGPoint(x: xIndex(visible.count - 1), y: y))
                     tail.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(openPrice)), y: y))
-                    ctx.stroke(tail, with: .color(ChartPalette.axisText.opacity(0.5)),
+                    ctx.stroke(tail, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
                                style: StrokeStyle(lineWidth: 1))
                     ctx.draw(
                         Text(ChartTool.formatPrice(openPrice))
                             .font(.system(size: 11).monospacedDigit())
-                            .foregroundColor(ChartPalette.axisText),
+                            .foregroundColor(ChartPalette.axisText(scheme)),
                         at: CGPoint(x: width - 4, y: y),
                         anchor: .trailing
                     )
@@ -933,11 +965,11 @@ struct MarketChartView: View {
                     var fractionPath = Path()
                     fractionPath.move(to: CGPoint(x: axisWidth, y: y))
                     fractionPath.addLine(to: CGPoint(x: plotRight + rightInset, y: y))
-                    ctx.stroke(fractionPath, with: .color(ChartPalette.grid), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                    ctx.stroke(fractionPath, with: .color(ChartPalette.grid(scheme)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
                     ctx.draw(
                         Text(ChartTool.formatVolume(volMax * fraction))
                             .font(.system(size: 11).monospacedDigit())
-                            .foregroundColor(ChartPalette.axisText),
+                            .foregroundColor(ChartPalette.axisText(scheme)),
                         at: CGPoint(x: 4, y: y),
                         anchor: .leading
                     )
@@ -989,12 +1021,12 @@ struct MarketChartView: View {
                     var priceGuide = Path()
                     priceGuide.move(to: CGPoint(x: lastX, y: yPrice(c)))
                     priceGuide.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(c)), y: yPrice(c)))
-                    ctx.stroke(priceGuide, with: .color(ChartPalette.axisText.opacity(0.5)),
+                    ctx.stroke(priceGuide, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
                                style: StrokeStyle(lineWidth: 1))
                     ctx.draw(
                         Text(ChartTool.formatPrice(c))
                             .font(.system(size: 11).monospacedDigit())
-                            .foregroundColor(ChartPalette.axisText),
+                            .foregroundColor(ChartPalette.axisText(scheme)),
                         at: CGPoint(x: width - 4, y: yPrice(c)),
                         anchor: .trailing
                     )
@@ -1003,12 +1035,12 @@ struct MarketChartView: View {
                         var volGuide = Path()
                         volGuide.move(to: CGPoint(x: lastX, y: y))
                         volGuide.addLine(to: CGPoint(x: guideEndX(ChartTool.formatVolume(v)), y: y))
-                        ctx.stroke(volGuide, with: .color(ChartPalette.axisText.opacity(0.5)),
+                        ctx.stroke(volGuide, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
                                    style: StrokeStyle(lineWidth: 1))
                         ctx.draw(
                             Text(ChartTool.formatVolume(v))
                                 .font(.system(size: 11).monospacedDigit())
-                                .foregroundColor(ChartPalette.axisText),
+                                .foregroundColor(ChartPalette.axisText(scheme)),
                             at: CGPoint(x: width - 4, y: y),
                             anchor: .trailing
                         )
@@ -1055,7 +1087,7 @@ struct MarketChartView: View {
                 ctx.draw(
                     Text(Self.labelFormatter.string(from: date))
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundColor(ChartPalette.axisText),
+                        .foregroundColor(ChartPalette.axisText(scheme)),
                     at: CGPoint(x: x, y: height - timeAxisHeight / 2 - 3),
                     anchor: .center
                 )
@@ -1077,7 +1109,7 @@ struct MarketChartView: View {
                         .min { abs(yPrice($0) - point.y) < abs(yPrice($1) - point.y) }
                 let snapY = snapPrice.map { yPrice($0) }
 
-                let crossColor = ChartPalette.axisText.opacity(0.8)
+                let crossColor = ChartPalette.axisText(scheme).opacity(0.8)
                 var crossPath = Path()
                 // 竖线顶部留出周期按钮（顶部居中、高 32 + padding）与光标的距离，避免压在按钮上
                 let crossTopY: CGFloat = 40
@@ -1114,7 +1146,7 @@ struct MarketChartView: View {
                 // 用在 10 号信息行上偏宽两成多，会把文字推离竖线
                 let infoText = Text(timeText)
                     .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .foregroundColor(ChartPalette.axisText)
+                    .foregroundColor(ChartPalette.axisText(scheme))
                 let timeW = ctx.resolve(infoText)
                     .measure(in: CGSize(width: CGFloat.greatestFiniteMagnitude,
                                         height: CGFloat.greatestFiniteMagnitude)).width
@@ -1127,7 +1159,7 @@ struct MarketChartView: View {
                     ctx.draw(
                         Text(ChartTool.formatPrice(price))
                             .font(.system(size: 11).monospacedDigit())
-                            .foregroundColor(ChartPalette.axisText),
+                            .foregroundColor(ChartPalette.axisText(scheme)),
                         at: CGPoint(x: width - 4, y: sy),
                         anchor: .trailing
                     )
@@ -1139,7 +1171,7 @@ struct MarketChartView: View {
                     ctx.draw(
                         Text(ChartTool.formatVolume(v))
                             .font(.system(size: 11).monospacedDigit())
-                            .foregroundColor(ChartPalette.axisText),
+                            .foregroundColor(ChartPalette.axisText(scheme)),
                         at: CGPoint(x: width - 4, y: vy),
                         anchor: .trailing
                     )
@@ -1304,9 +1336,9 @@ struct MarketChartView: View {
         Button(action: action) {
             Text(label)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(ChartPalette.infoText)
+                .foregroundColor(ChartPalette.infoText(scheme))
                 .frame(width: 24, height: 24)
-                .background(Circle().stroke(ChartPalette.dimText.opacity(0.7), lineWidth: 1))
+                .background(Circle().stroke(ChartPalette.dimText(scheme).opacity(0.7), lineWidth: 1))
         }
         .buttonStyle(.plain)
         .pointerCursor()
@@ -1397,6 +1429,7 @@ struct TradeDetailTable: View {
     @State private var pendingSingleTap: DispatchWorkItem?
     @State private var lastTapTradeId: String?
     @State private var lastTapTime: TimeInterval = 0
+    @Environment(\.colorScheme) private var scheme
 
     // 列宽：按当前数据内容自适应（同历史成交表口径），最后一列 nil = 吃掉剩余宽度。
     // 宽度下限保证表头完整显示；中文按双字符宽估算，避免截断。
@@ -1456,7 +1489,7 @@ struct TradeDetailTable: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .frame(height: tableHeight(available: proxy.size.height), alignment: .topLeading)
-                .background(ChartPalette.background)
+                .background(ChartPalette.background(scheme))
                 .contentShape(Rectangle())
                 .onTapGesture { clearSelection() }
                 .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -1493,7 +1526,7 @@ struct TradeDetailTable: View {
     private var emptyRow: some View {
         Text("暂无成交记录")
             .font(.system(size: 12))
-            .foregroundColor(ChartPalette.dimText)
+            .foregroundColor(ChartPalette.dimText(scheme))
             .frame(maxWidth: .infinity)
             .frame(height: CGFloat(emptyRowCount) * rowHeight)
     }
@@ -1509,11 +1542,11 @@ struct TradeDetailTable: View {
             let closeProfits = displayTrades.compactMap { $0.realizedProfit }
             let totalRealized = closeProfits.reduce(0, +)
             VStack(spacing: 0) {
-                Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
+                Rectangle().fill(ChartPalette.separator(scheme)).frame(height: 1)
                 HStack(spacing: 2) {
                     Text("共 \(displayTrades.count) 笔成交 · 累计 \(totalVol) 手（开仓 \(openVol) 手 / 平仓 \(closeVol) 手）")
                         .font(.system(size: 12))
-                        .foregroundColor(ChartPalette.dimText)
+                        .foregroundColor(ChartPalette.dimText(scheme))
                     if !closeProfits.isEmpty {
                         Text(" · 平仓盈亏合计: \(ChartTool.formatSigned(totalRealized))")
                             .font(.system(size: 12, weight: .semibold))
@@ -1589,11 +1622,11 @@ struct TradeDetailTable: View {
             HStack {
                 Text("成交明细")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(ChartPalette.infoText)
+                    .foregroundColor(ChartPalette.infoText(scheme))
                 Spacer()
                 Button("关闭") { detailTrade = nil }
                     .buttonStyle(.plain)
-                    .foregroundColor(ChartPalette.infoText)
+                    .foregroundColor(ChartPalette.infoText(scheme))
             }
             VStack(spacing: 10) {
                 detailRow("合约代码", trade.symbol, highlighted: true)
@@ -1614,7 +1647,7 @@ struct TradeDetailTable: View {
                 if !trade.orderId.isEmpty { detailRow("委托编号", trade.orderId) }
             }
             .padding(14)
-            .background(ChartPalette.background.opacity(0.6))
+            .background(ChartPalette.background(scheme).opacity(0.6))
             .cornerRadius(12)
         }
         .padding(20)
@@ -1625,12 +1658,12 @@ struct TradeDetailTable: View {
         HStack {
             Text(label)
                 .font(.system(size: 12))
-                .foregroundColor(ChartPalette.dimText)
+                .foregroundColor(ChartPalette.dimText(scheme))
                 .frame(width: 72, alignment: .leading)
             Spacer()
             Text(value)
                 .font(.system(size: 12, weight: highlighted ? .semibold : .regular))
-                .foregroundColor(highlighted ? ChartPalette.infoText : ChartPalette.infoText)
+                .foregroundColor(highlighted ? ChartPalette.infoText(scheme) : ChartPalette.infoText(scheme))
                 .lineLimit(1)
         }
     }
@@ -1696,7 +1729,7 @@ struct TradeDetailTable: View {
             ForEach(columns, id: \.title) { column in
                 Text(column.title)
                     .font(.system(size: 12))
-                    .foregroundColor(ChartPalette.infoText)
+                    .foregroundColor(ChartPalette.infoText(scheme))
                     .frame(width: column.width, alignment: .leading)
                 if column.width == nil { Spacer(minLength: 0) }
             }
@@ -1705,7 +1738,7 @@ struct TradeDetailTable: View {
         .padding(.vertical, 6)
         // 铺满外层 minWidth 给出的视口宽，末列占位区才有与其他列一致的表头底色
         .frame(maxWidth: .infinity)
-        .background(Color.white.opacity(0.04))
+        .background(ChartPalette.headerFill(scheme))
     }
 
     private func dataRow(_ row: TradeDetailRow) -> some View {
@@ -1720,7 +1753,7 @@ struct TradeDetailTable: View {
         .frame(height: rowHeight)
         // 铺满视口宽：末列占位区与数据列共享同一行底色（配 body 内 GeometryReader 的 minWidth）
         .frame(maxWidth: .infinity)
-        .background(Color.white.opacity(row.trade.id == selectedId ? 0.08 : 0.02))
+        .background(ChartPalette.rowFill(scheme, selected: row.trade.id == selectedId))
         .contentShape(Rectangle())
         .onTapGesture { handleTap(row.trade) }
     }
@@ -1744,10 +1777,10 @@ struct TradeDetailTable: View {
         price.map { String(format: "%.0f", $0) } ?? ""
     }
 
-    private func textCell(_ text: String, color: Color = ChartPalette.dimText) -> some View {
+    private func textCell(_ text: String, color: Color? = nil) -> some View {
         Text(text)
             .font(.system(size: 12).monospacedDigit())
-            .foregroundColor(color)
+            .foregroundColor(color ?? ChartPalette.dimText(scheme))
             .lineLimit(1)
     }
 
@@ -1758,14 +1791,14 @@ struct TradeDetailTable: View {
     }
 
     private func profitCell(_ profit: Double?) -> some View {
-        let color = profit.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.dimText
+        let color = profit.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.dimText(scheme)
         return Text(profit.map(ChartTool.formatProfit) ?? "")
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(color)
     }
 
     private func percentCell(_ percent: Double?) -> some View {
-        let color = percent.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.dimText
+        let color = percent.map { $0 >= 0 ? ChartPalette.up : ChartPalette.down } ?? ChartPalette.dimText(scheme)
         return Text(percent.map { String(format: "%+.2f%%", $0) } ?? "")
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(color)
