@@ -657,8 +657,9 @@ internal sealed class KlineChart : Grid
                 });
             }
             // 图外段：与最新价指示线完全同款——从视口最后一根起笔，连到标注文字前留一点距离；
-            // 最新一根不在视口（平移/跳转历史）时，标注与这段线都不画（水平线/三角形保留）
-            if (end == bars.Count)
+            // 最新一根不在视口（平移/跳转历史）时，标注与这段线都不画（水平线/三角形保留）；
+            // 十字光标开启时隐藏静态标注，避免与光标读数叠在一处
+            if (end == bars.Count && !_crosshairOn)
             {
                 var lastVisibleX = X(visible.Count - 1);
                 _plot.Children.Add(new Line
@@ -712,13 +713,16 @@ internal sealed class KlineChart : Grid
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
-            _plot.Children.Add(new TextBlock
+            if (!_crosshairOn)
             {
-                Text = ChartTool.FormatPrice(lastOpen.Price),
-                FontSize = 10,
-                Foreground = new SolidColorBrush(lastOpen.IsLong ? ChartPalette.Up : ChartPalette.Down),
-                RenderTransform = new TranslateTransform { X = plotRight - 56, Y = y - 18 },
-            });
+                _plot.Children.Add(new TextBlock
+                {
+                    Text = ChartTool.FormatPrice(lastOpen.Price),
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(lastOpen.IsLong ? ChartPalette.Up : ChartPalette.Down),
+                    RenderTransform = new TranslateTransform { X = plotRight - 56, Y = y - 18 },
+                });
+            }
         }
 
 
@@ -817,9 +821,10 @@ internal sealed class KlineChart : Grid
         }
 
         // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），中性色 ----
-        // 最新一根不在视口（平移/跳转历史）时不显示标注与指示线，避免标注指向视口外的数据
+        // 最新一根不在视口（平移/跳转历史）时不显示标注与指示线，避免标注指向视口外的数据；
+        // 十字光标开启时隐藏静态标注，避免与光标读数叠在一处
         var lastBar = bars[^1];
-        if (end == bars.Count && lastBar.Close is { } lastClose)
+        if (!_crosshairOn && end == bars.Count && lastBar.Close is { } lastClose)
         {
             // 指示线：从视口最后一根中心连到标注文字左缘前（中性浅灰实线，文字宽估算同 AddRightLabel）
             var lastX = X(visible.Count - 1);

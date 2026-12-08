@@ -864,7 +864,7 @@ struct MarketChartView: View {
                 // 否则底边会被描两遍而更深。只有图外段 tail（中性色，通向价格标注）独立保留。
                 // tail 与最新价指示线完全同款：从视口最后一根起笔，连到标注文字前留一点距离；
                 // 最新一根不在视口（平移/跳转历史）时，标注与 tail 都不画（水平线/三角形保留）。
-                if end == bars.count {
+                if end == bars.count && !crosshairOn {
                     var tail = Path()
                     tail.move(to: CGPoint(x: xIndex(visible.count - 1), y: y))
                     tail.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(openPrice)), y: y))
@@ -967,8 +967,9 @@ struct MarketChartView: View {
                 }
 
                 // ---- 右缘最新值：最新一根的收盘价（对应价格高度）与成交量（量条顶端高度），中性色 ----
-                // 最新一根不在视口（平移/跳转历史）时不显示标注与指示线，避免标注指向视口外的数据
-                if end == bars.count, let last = bars.last, let c = last.close {
+                // 最新一根不在视口（平移/跳转历史）时不显示标注与指示线，避免标注指向视口外的数据；
+                // 十字光标开启时隐藏静态标注，避免与光标读数叠在一处
+                if !crosshairOn, end == bars.count, let last = bars.last, let c = last.close {
                     // 指示线：从视口最后一根中心连到标注文字左缘前 1pt（中性浅灰实线；跟随最新时即最新一根）
                     let lastX = xIndex(visible.count - 1)
                     var priceGuide = Path()
