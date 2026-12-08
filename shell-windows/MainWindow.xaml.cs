@@ -60,14 +60,14 @@ public sealed partial class MainWindow : Window
     private const string TopBarOrderKey = "window.topBarOrder.v1";
 
     /// <summary>顶栏可排序项，默认三区：左=版本/服务器，中=页面导航，右=动作按钮。
-    /// 键即控件 Tag（导航项用路由标签），顺序即默认序。</summary>
+    /// 键即控件 Tag（导航项用路由标签），顺序即默认序。仪表盘已移除。</summary>
     private static readonly string[] TopBarKeys =
-        ["version", "server", "dashboard", "sim", "live", "log", "autoTrade", "theme", "refresh", "quit"];
+        ["version", "server", "sim", "live", "log", "autoTrade", "theme", "refresh", "quit"];
 
     /// <summary>默认分界：左区 2 项（版本、服务器）</summary>
     private const int TopBarDefaultLeadEnd = 2;
     /// <summary>默认分界：中区到导航末尾</summary>
-    private const int TopBarDefaultCenterEnd = 6;
+    private const int TopBarDefaultCenterEnd = 5;
 
     private List<string> _topBarOrder = [];
     private int _topBarLeadEnd = TopBarDefaultLeadEnd;
@@ -264,7 +264,6 @@ public sealed partial class MainWindow : Window
     /// 代理配置改由托盘右键菜单「偏好设置…」弹出的弹窗承载，不再单列页面。</summary>
     private static readonly (string Tag, string Title)[] _routes =
     [
-        ("dashboard", "仪表盘"),
         ("token", "Token 管理"),
         ("sim", "模拟交易"),
         ("live", "实盘交易"),
@@ -273,7 +272,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// 侧边栏实际展示的路由。Token 管理暂时隐藏（Token 已在模拟页就地申请、查看），
-    /// 页面与路由分发保留，后续需要时把 "token" 从排除项去掉即可。
+    /// 仪表盘已移除；页面与路由分发保留，后续需要时把 "token" 从排除项去掉即可。
     /// </summary>
     private static readonly (string Tag, string Title)[] _navRoutes =
         _routes.Where(r => r.Tag != "token").ToArray();
@@ -281,7 +280,6 @@ public sealed partial class MainWindow : Window
     /// <summary>导航项彩色图标字形（Segoe MDL2），语义对齐 mac 壳 AppRoute.systemImage。</summary>
     private static string NavGlyph(string tag) => tag switch
     {
-        "dashboard" => "\uE71D", // AllApps（mac: square.grid.2x2）
         "sim" => "\uE768",       // Play（mac: bolt.fill）
         "live" => "\uEB11",      // StockUp（mac: chart.line.uptrend.xyaxis）
         "log" => "\uE8A5",       // Document（mac: doc.text）
@@ -291,7 +289,6 @@ public sealed partial class MainWindow : Window
     /// <summary>导航项彩色图标配色，与 mac 壳 AppRoute.pillTint 同一组取值。</summary>
     private static Windows.UI.Color NavIconColor(string tag) => tag switch
     {
-        "dashboard" => ThemeTokens.IconDashboard,
         "sim" => ThemeTokens.IconSim,
         "live" => ThemeTokens.IconLive,
         "log" => ThemeTokens.IconLog,
@@ -350,7 +347,7 @@ public sealed partial class MainWindow : Window
         // （此时后端已由 updater 重启，旧壳的连接早已断开）
         _state.ExitRequested += ExitShellSilently;
 
-        // 初始页面：恢复上次打开的页面（存档无效或为隐藏路由时回退仪表盘）
+        // 初始页面：恢复上次打开的页面（存档无效或为隐藏路由时回退模拟页）
         NavigateTo(LastRouteTag());
 
         // 系统托盘：左键唤窗，右键菜单（含「偏好设置…」）
@@ -471,8 +468,8 @@ public sealed partial class MainWindow : Window
             item.PointerExited += (_, _) => SetNavHover(tag, false);
             item.Click += (_, _) =>
             {
-                // 仪表盘 / 系统日志改为弹窗，主页面区只在模拟 / 实盘之间切换
-                if (tag is "dashboard" or "log")
+                // 系统日志改为弹窗，主页面区只在模拟 / 实盘之间切换
+                if (tag is "log")
                 {
                     ShowTopBarDialog(tag);
                 }
@@ -538,7 +535,7 @@ public sealed partial class MainWindow : Window
     /// <summary>持久化键：上次打开的页面，重启后恢复（与 mac 壳同键名）</summary>
     private const string LastRouteKey = "ui_last_route";
 
-    /// <summary>读上次打开的主页面；仪表盘/系统日志已改为弹窗，存档命中也回退模拟页</summary>
+    /// <summary>读上次打开的主页面；系统日志已改为弹窗，存档命中也回退模拟页</summary>
     private static string LastRouteTag()
     {
         var saved = ShellPrefs.Get(LastRouteKey);
@@ -549,12 +546,11 @@ public sealed partial class MainWindow : Window
     {
         var pageType = tag switch
         {
-            "dashboard" => typeof(DashboardPage),
             "token" => typeof(TokenManagePage),
             "log" => typeof(TradingLogPage),
             "sim" => typeof(SimulationPage),
             "live" => typeof(LiveAccountPage),
-            _ => typeof(DashboardPage),
+            _ => typeof(SimulationPage),
         };
 
         // sim/live 进入时预取品种与策略（与 mac 壳一致）
@@ -578,10 +574,10 @@ public sealed partial class MainWindow : Window
         RefreshStatusBar();
     }
 
-    // -------- 仪表盘 / 系统日志弹窗 --------
+    // -------- 系统日志弹窗 --------
 
     /// <summary>
-    /// 顶栏「仪表盘」「系统日志」入口：页面本体放进覆盖整窗的弹窗里，
+    /// 顶栏「系统日志」入口：页面本体放进覆盖整窗的弹窗里，
     /// 原 Page 仍走 OnNavigatedTo 订阅状态/主题，因此弹窗开着时数据实时刷新。
     /// 点标题栏关闭或遮罩空白处即关闭；不与主导航的选中态互相干扰。
     /// </summary>
@@ -589,7 +585,6 @@ public sealed partial class MainWindow : Window
     {
         var (title, pageType) = tag switch
         {
-            "dashboard" => ("仪表盘", typeof(DashboardPage)),
             "log" => ("系统日志", typeof(TradingLogPage)),
             _ => ("", (Type?)null),
         };

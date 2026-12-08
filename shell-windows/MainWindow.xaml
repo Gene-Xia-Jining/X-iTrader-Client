@@ -248,7 +248,7 @@
             </Grid>
         </Border>
 
-        <!-- 仪表盘 / 系统日志弹窗：覆盖整窗，点遮罩空白处关闭。
+        <!-- 系统日志弹窗：覆盖整窗，点遮罩空白处关闭。
              原页面本体放进 PopupFrame，仍走 OnNavigatedTo 订阅状态与主题。 -->
         <Grid x:Name="TopBarDialogOverlay" Grid.RowSpan="3" Visibility="Collapsed"
               Background="#33000000"

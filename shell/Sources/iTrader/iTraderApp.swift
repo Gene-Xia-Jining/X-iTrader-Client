@@ -307,29 +307,25 @@ extension Notification.Name {
     static let openPreferences = Notification.Name("iTrader.openPreferences")
 }
 
-/// 顶栏弹窗类型：仪表盘 / 系统日志不再切页，改为 sheet 承载原页面。
+/// 顶栏弹窗类型：系统日志不再切页，改为 sheet 承载原页面。
 enum TopBarSheet: Identifiable {
-    case dashboard, log
+    case log
 
-    var id: String {
-        switch self {
-        case .dashboard: return "dashboard"
-        case .log: return "log"
-        }
-    }
+    var id: String { "log" }
 }
 
 enum AppRoute: String, CaseIterable, Identifiable {
     // 声明顺序即侧栏顺序
     // 服务器地址已并入顶栏服务器弹窗，代理配置改由「偏好设置」弹窗承载（应用菜单 ⌘,）；
-    // 交易记录已分别并入模拟 / 实盘交易页的「账户信息」tab，不再单列页面
+    // 交易记录已分别并入模拟 / 实盘交易页的「账户信息」tab，不再单列页面；
+    // 仪表盘已移除（账户汇总并入模拟 / 实盘页的「账户信息」），case 保留仅为兼容旧存档。
     case dashboard, token, sim, live, log
 
     var id: String { rawValue }
 
     /// 侧边栏实际展示的路由。Token 管理暂时隐藏（Token 已在模拟页就地申请、查看），
-    /// 页面与路由分发保留，后续需要时把 `.token` 加回即可。
-    static var visibleCases: [AppRoute] { allCases.filter { $0 != .token } }
+    /// 仪表盘已移除；页面与路由分发保留，后续需要时可加回。
+    static var visibleCases: [AppRoute] { allCases.filter { $0 != .token && $0 != .dashboard } }
 
     var title: String {
         switch self {
@@ -365,20 +361,20 @@ enum AppRoute: String, CaseIterable, Identifiable {
 }
 
 // MARK: - 根布局：自绘标题行（药丸顶栏含页面导航）+ 页面（HUD 毛玻璃外观）
-// 原侧栏已并入顶栏中区：导航五枚药丸居中，页面占满标题行以下全部宽度。
+// 原侧栏已并入顶栏中区：导航三枚药丸居中，页面占满标题行以下全部宽度。
 
 struct RootView: View {
     @EnvironmentObject var appState: AppState
-    /// 主页面只在模拟 / 实盘之间切换；仪表盘与系统日志改为顶栏弹窗
+    /// 主页面只在模拟 / 实盘之间切换；系统日志改为顶栏弹窗
     @State private var selection: AppRoute = .sim
-    /// 顶栏弹窗：仪表盘 / 系统日志
+    /// 顶栏弹窗：系统日志
     @State private var topBarSheet: TopBarSheet?
     private static let themePrefKey = "theme_is_dark"
     /// 上次打开的页面：重启后恢复，不再每次都落回模拟页
     private static let lastRouteKey = "ui_last_route"
 
     init() {
-        // 只恢复仍是主页面的路由；存档缺失或已改为弹窗的 dashboard/log 一律回退模拟页
+        // 只恢复仍是主页面的路由；存档缺失或已移除/改为弹窗的 dashboard/log 一律回退模拟页
         if let saved = UserDefaults.standard.string(forKey: Self.lastRouteKey),
            let route = AppRoute(rawValue: saved),
            route == .sim || route == .live {
@@ -499,11 +495,11 @@ struct RootView: View {
         NSApp.terminate(nil)
     }
 
-    /// 模拟 / 实盘是主页面，切换时同步拉取品种；仪表盘与日志改为弹窗，不改主页面
+    /// 模拟 / 实盘是主页面，切换时同步拉取品种；日志改为弹窗，不改主页面
     private func switchRoute(_ route: AppRoute) {
         switch route {
         case .dashboard:
-            topBarSheet = .dashboard
+            // 仪表盘已移除，点击不到；保留分支仅为 switch 全覆盖
             return
         case .log:
             topBarSheet = .log
@@ -599,7 +595,10 @@ struct TopBar: View {
         case .quit:
             BarPill(title: "退出", systemImage: "circle.fill",
                     tint: HUDTheme.trafficRed) { onQuit() }
-        case .navDashboard, .navSim, .navLive, .navLog:
+        case .navDashboard:
+            // 历史存档项：仪表盘已移除，不再显示药丸（case 保留只为兼容旧存档解码）
+            EmptyView()
+        case .navSim, .navLive, .navLog:
             if let route = item.route {
                 NavPill(title: route.title,
                         systemImage: route.systemImage,
@@ -886,9 +885,9 @@ private struct NavPill: View {
     }
 }
 
-// MARK: - 顶栏弹窗：仪表盘 / 系统日志
+// MARK: - 顶栏弹窗：系统日志
 
-/// 顶栏「仪表盘」「系统日志」弹出的 sheet：沿用原页面本体，加标题栏与关闭按钮。
+/// 顶栏「系统日志」弹出的 sheet：沿用原页面本体，加标题栏与关闭按钮。
 /// 照搬 server 的 ExchangesSheet 形态，内容仍从 AppState 取实时数据，弹窗开着时持续刷新。
 private struct TopBarSheetView: View {
     let sheet: TopBarSheet
@@ -898,7 +897,6 @@ private struct TopBarSheetView: View {
 
     private var title: String {
         switch sheet {
-        case .dashboard: return "仪表盘"
         case .log: return "系统日志"
         }
     }
@@ -921,7 +919,6 @@ private struct TopBarSheetView: View {
 
             Group {
                 switch sheet {
-                case .dashboard: DashboardView()
                 case .log: TradingLogView()
                 }
             }

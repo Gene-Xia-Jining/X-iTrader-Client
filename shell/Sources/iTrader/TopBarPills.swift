@@ -9,7 +9,7 @@ enum ToolbarZone: CaseIterable, Hashable {
 }
 
 /// 标题行可排序的药丸项。字符串 rawValue 直接落 JSON，新增项由 sanitized 补齐。
-/// 客户端项：窗控三枚 + 页面导航四枚（居中，互斥选中）+ 服务器状态 + 自动交易 / 刷新 / 版本 / 主题。
+/// 客户端项：窗控三枚 + 页面导航三枚（居中，互斥选中）+ 服务器状态 + 自动交易 / 刷新 / 版本 / 主题。
 enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     case minimize, zoom, quit
     case navDashboard, navSim, navLive, navLog
@@ -19,9 +19,11 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     var id: String { rawValue }
 
     /// 导航药丸与侧栏路由一一对应；点击即切换页面（见 RootView）。
+    /// navDashboard 是历史存档项：仪表盘已移除，该药丸不再显示（见 pillView），
+    /// 但 case 保留以兼容旧存档解码。
     var route: AppRoute? {
         switch self {
-        case .navDashboard: return .dashboard
+        case .navDashboard: return nil
         case .navSim: return .sim
         case .navLive: return .live
         case .navLog: return .log
@@ -33,8 +35,9 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     /// 服务器状态胶囊并入右区：导航进驻中区后顶部宽度不够再放它。
     /// 窗控顺序照系统红绿灯：退出(红) · 最小化(黄) · 全屏(绿)，
     /// 色值见 HUDTheme.trafficRed/Yellow/Green。
+    /// 仪表盘药丸（navDashboard）已移除，默认中区不再含它。
     static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom]
-    static let defaultCenter: [TopBarPill] = [.navDashboard, .navSim, .navLive, .navLog]
+    static let defaultCenter: [TopBarPill] = [.navSim, .navLive, .navLog]
     static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .refresh, .version, .theme]
     static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
 
