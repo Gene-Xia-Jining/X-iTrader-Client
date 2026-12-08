@@ -682,8 +682,9 @@ public sealed class AppState : INotifyPropertyChanged
                     }
                 });
                 await RefreshAllAsync(ct);
-                // 冷启动预热品种/策略：缓存命中时后端直接返回，UI 无需等切页或点刷新。
-                FetchSymbols();
+                // 冷启动预热品种/策略：品种强制绕过当日缓存，取服务器当天的最新列表
+                // （新上架/下架品种无需等跨天）；拉取失败时后端会回退旧缓存，不会白屏。
+                FetchSymbols(force: true);
                 FetchStrategies();
                 // 连接成功即启动定时更新检查（首次立即静默探测，之后每小时一次）
                 Post(StartPeriodicUpdateCheck);
@@ -1128,7 +1129,7 @@ public sealed class AppState : INotifyPropertyChanged
         _ = Task.Run(() => RunActionAsync("config.save", parameters));
     }
 
-    /// <summary>force=true 时绕过本地每日缓存，立即向服务器拉取（顶栏「刷新」用）。</summary>
+    /// <summary>force=true 时绕过本地每日缓存，立即向服务器拉取（冷启动预热用）。</summary>
     internal void FetchSymbols(bool force = false)
     {
         if (SymbolsFetching)

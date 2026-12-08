@@ -455,9 +455,10 @@ final class AppState: ObservableObject {
                     updateInstalling = false
                 }
                 await refreshAll()
-                // 冷启动预热品种/策略：缓存命中时后端直接返回，UI 无需等切页或点刷新。
+                // 冷启动预热品种/策略：品种强制绕过当日缓存，取服务器当天的最新列表
+                // （新上架/下架品种无需等跨天）；拉取失败时后端会回退旧缓存，不会白屏。
                 // 恢复上次页面若正好是模拟/实盘，此时列表已就绪，不会只剩兜底品种。
-                fetchSymbols()
+                fetchSymbols(force: true)
                 fetchStrategies()
                 startPeriodicUpdateCheck()
                 return
@@ -727,7 +728,7 @@ final class AppState: ObservableObject {
         Task { await runAction(method: "config.save", params: params) }
     }
 
-    /// force=true 时绕过本地每日缓存，立即向服务器拉取（顶栏「刷新」用）
+    /// force=true 时绕过本地每日缓存，立即向服务器拉取（冷启动预热用）
     func fetchSymbols(force: Bool = false) {
         guard !symbolsFetching else { return }
         symbolsFetching = true

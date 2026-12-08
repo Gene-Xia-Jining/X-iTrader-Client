@@ -62,7 +62,7 @@ public sealed partial class MainWindow : Window
     /// <summary>顶栏可排序项，默认三区：左=版本/服务器，中=页面导航，右=动作按钮。
     /// 键即控件 Tag（导航项用路由标签），顺序即默认序。仪表盘已移除。</summary>
     private static readonly string[] TopBarKeys =
-        ["version", "server", "sim", "live", "log", "autoTrade", "theme", "refresh", "quit"];
+        ["version", "server", "sim", "live", "log", "autoTrade", "theme", "quit"];
 
     /// <summary>默认分界：左区 2 项（版本、服务器）</summary>
     private const int TopBarDefaultLeadEnd = 2;
@@ -125,7 +125,6 @@ public sealed partial class MainWindow : Window
             ["server"] = ServerPill,
             ["autoTrade"] = AutoTradePill,
             ["theme"] = ThemeButton,
-            ["refresh"] = RefreshButton,
             ["quit"] = QuitButton,
         };
         // 导航项在 BuildNav 里生成，Tag 即路由标签
@@ -711,13 +710,6 @@ public sealed partial class MainWindow : Window
         ShellPrefs.Set(ThemePrefKey, IsDark ? "1" : "0");
         ApplyThemeToChrome();
         ThemeChanged?.Invoke();
-    }
-
-    private void OnRefreshClick(object sender, RoutedEventArgs e)
-    {
-        // 与 mac 壳一致：刷新即绕过本地缓存重新拉取品种/策略，当前页保持不变
-        _state.FetchSymbols(force: true);
-        _state.FetchStrategies();
     }
 
     /// <summary>服务器胶囊悬停：边框提亮一档，暗示整颗可点（同 mac 壳的胶囊悬停）</summary>
@@ -1428,9 +1420,6 @@ public sealed partial class MainWindow : Window
         // 进度直接填在胶囊里（整颗从左向右）；pct<0（如停止操作）不填充，只显示文案
         ApplyAutoTradeProgress(_state.StartChecking ? _state.StartProgressPct : -1);
 
-        RefreshButton.IsEnabled = !(_state.SymbolsFetching || _state.StrategiesFetching);
-        RefreshButtonText.Text = _state.SymbolsFetching || _state.StrategiesFetching ? "刷新中…" : "刷新";
-
         var online = engine.ServerOnline;
         ServerStatusText.Text = $"服务器：{(online ? "已连接" : "未连接")}";
         ServerStatusText.Foreground = new SolidColorBrush(
@@ -1524,20 +1513,18 @@ public sealed partial class MainWindow : Window
         // 版本胶囊的下载填充：与自动交易进度同为实色（半透明在 XAML 里固定为 0.55）
         VersionProgressFill.Fill = new SolidColorBrush(palette.Primary);
         // 顶栏普通按钮：默认态透明底 + 发丝描边，悬停中的保持悬停配色（换主题不丢态）
-        foreach (var button in new[] { ThemeButton, RefreshButton, QuitButton })
+        foreach (var button in new[] { ThemeButton, QuitButton })
         {
             ApplyTopBarButtonState(button);
         }
         QuitButton.Foreground = new SolidColorBrush(palette.Danger);
-        // 退出图标与文字同色（Danger 随主题）；主题/刷新图标是固定彩色，文字随主题 Dim
+        // 退出图标与文字同色（Danger 随主题）；主题图标是固定彩色，文字随主题 Dim
         QuitIcon.Foreground = QuitButton.Foreground;
         QuitButtonText.Foreground = QuitButton.Foreground;
         // 主题按钮显示当前所处主题：深色=月亮(QuietHours)、浅色=太阳(Brightness)，点击切到另一主题
         ThemeIcon.Glyph = IsDark ? "\uE708" : "\uE706";
         ThemeIcon.Foreground = new SolidColorBrush(ThemeTokens.IconTheme);
-        RefreshIcon.Foreground = new SolidColorBrush(ThemeTokens.IconRefresh);
         ThemeButtonText.Foreground = new SolidColorBrush(palette.Dim);
-        RefreshButtonText.Foreground = new SolidColorBrush(palette.Dim);
         ThemeButtonText.Text = IsDark ? "深色" : "浅色";
 
         // 版本胶囊与角标（文字/圆点配色随主题）

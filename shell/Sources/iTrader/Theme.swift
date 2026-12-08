@@ -85,7 +85,6 @@ enum AppTheme {
     static let iconSim = Color(hex: 0x2ECC71)        // 绿
     static let iconLive = Color(hex: 0xF0913C)       // 橙
     static let iconLog = Color(hex: 0xA78BFA)        // 紫
-    static let iconRefresh = Color(hex: 0x38BDF8)    // 天蓝
     static let iconTheme = Color(hex: 0xF5C044)      // 金
 
     // 字号（照搬 server：正文 12、标题 16、head 14、small 11、等宽 12）

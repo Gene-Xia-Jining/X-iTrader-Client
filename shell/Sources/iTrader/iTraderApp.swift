@@ -612,13 +612,8 @@ struct TopBar: View {
         case .autoTrade:
             autoTradePill
         case .refresh:
-            BarPill(title: "刷新", systemImage: "arrow.clockwise",
-                    tint: AppTheme.iconRefresh) {
-                appState.fetchSymbols(force: true)
-                appState.fetchStrategies()
-            }
-            .disabled(appState.symbolsFetching || appState.strategiesFetching)
-            .opacity(appState.symbolsFetching || appState.strategiesFetching ? 0.5 : 1)
+            // 历史存档项：刷新已移除（冷启动强制拉品种），不再显示药丸（case 保留只为兼容旧存档解码）
+            EmptyView()
         case .version:
             versionPill
         case .theme:

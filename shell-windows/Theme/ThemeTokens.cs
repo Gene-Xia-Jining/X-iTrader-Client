@@ -110,7 +110,6 @@ internal static class ThemeTokens
     internal static Color IconSim { get; } = Hex(0x2ECC71);
     internal static Color IconLive { get; } = Hex(0xF0913C);
     internal static Color IconLog { get; } = Hex(0xA78BFA);
-    internal static Color IconRefresh { get; } = Hex(0x38BDF8);
     internal static Color IconTheme { get; } = Hex(0xF5C044);
 
     internal static Palette For(bool dark) => dark ? Dark : Light;
