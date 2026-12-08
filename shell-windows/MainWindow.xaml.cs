@@ -501,7 +501,7 @@ public sealed partial class MainWindow : Window
     /// 按当前路由与悬停状态刷新导航项配色。
     ///
     /// 外观对齐 mac 壳的 NavPill：选中与悬停同一套淡底（SidebarHover 底 + Dim 描边），
-    /// 选中以半粗字重区分；未选中为透明底。
+    /// 未选中为透明底；字重统一常规，选中只靠底色区分。
     /// </summary>
     private void ApplyNavItemState(string tag)
     {
@@ -515,9 +515,7 @@ public sealed partial class MainWindow : Window
         var selected = tag == _currentTag;
         var hovering = _hoveredTags.Contains(tag);
         _navLabels[index].Foreground = new SolidColorBrush(palette.Dim);
-        _navLabels[index].FontWeight = selected
-            ? Microsoft.UI.Text.FontWeights.SemiBold
-            : Microsoft.UI.Text.FontWeights.Normal;
+        _navLabels[index].FontWeight = Microsoft.UI.Text.FontWeights.Normal;
         _navItems[index].Background = new SolidColorBrush(
             selected || hovering
                 ? palette.SidebarHover

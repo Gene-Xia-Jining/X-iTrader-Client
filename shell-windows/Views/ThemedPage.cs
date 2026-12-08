@@ -86,7 +86,7 @@ public sealed class ThemedPage
     public SolidColorBrush Brush(Windows.UI.Color color) => new(color);
 
     /// <summary>
-    /// 页内分段 tab 的选中态：实心主题蓝 + 白字半粗，未选中透明底 + 发丝描边。
+    /// 页内分段 tab 的选中态：实心主题蓝 + 常规字重白字，未选中透明底 + 发丝描边。
     /// 模拟交易页与实盘交易页的「快速开始 / 账户信息」切换共用。
     /// </summary>
     public void StyleCapsuleTab(Button tab, bool isOn, bool isHovering = false)
@@ -99,7 +99,7 @@ public sealed class ThemedPage
             : (isHovering ? Palette.Dim : Palette.Hairline));
         tab.BorderThickness = new Thickness(1);
         tab.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink);
-        tab.FontWeight = isOn ? FontWeights.SemiBold : FontWeights.Normal;
+        tab.FontWeight = FontWeights.Normal;
     }
 
     /// <summary>
@@ -115,7 +115,7 @@ public sealed class ThemedPage
             ? Palette.Primary
             : (isHovering ? Palette.Dim : Palette.Hairline));
         tab.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink);
-        tab.FontWeight = isOn ? FontWeights.SemiBold : FontWeights.Normal;
+        tab.FontWeight = FontWeights.Normal;
         helpIcon.Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Primary);
         helpRing.BorderBrush = new SolidColorBrush(
             isOn ? Windows.UI.Color.FromArgb(115, 255, 255, 255) : Palette.Hairline);

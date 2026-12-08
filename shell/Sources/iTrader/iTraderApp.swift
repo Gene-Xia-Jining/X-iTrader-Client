@@ -836,7 +836,7 @@ struct TopBar: View {
 }
 
 // MARK: - 顶栏导航药丸（原侧栏按钮移入顶栏中区：胶囊形态，互斥选中）
-/// 选中与悬停同一套淡底，选中以半粗字重区分；未选中为透明底，
+/// 选中与悬停同一套淡底，未选中为透明底；字重统一常规，选中只靠底色区分，
 /// 与顶栏其他药丸同一视觉语言。
 private struct NavPill: View {
     let title: String
@@ -856,7 +856,7 @@ private struct NavPill: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(tint)
                 Text(title)
-                    .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
+                    .font(AppTheme.bodyFont)
                     .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)

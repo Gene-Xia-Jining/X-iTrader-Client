@@ -118,7 +118,7 @@ struct BarPill: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(iconColor)
                 Text(title)
-                    .font(.system(size: 12, weight: isActive ? .medium : .regular))
+                    .font(.system(size: 12))
                     .foregroundColor(HUDTheme.foreground(dark))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)

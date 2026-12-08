@@ -394,7 +394,7 @@ struct SimulationView: View {
             // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
             Button { showKlineSymbolPicker = true } label: {
                 Text(klineShortSymbolLabel)
-                    .font(AppTheme.dimFont.weight(.semibold))
+                    .font(AppTheme.dimFont)
                     .padding(.horizontal, 14)
                     .frame(height: 32)
                     .foregroundColor(AppTheme.primary(scheme))
@@ -874,7 +874,7 @@ struct SimulationView: View {
             HStack(spacing: 6) {
                 Button(action: action) {
                     Text(title)
-                        .font(AppTheme.dimFont.weight(.semibold))
+                        .font(AppTheme.dimFont)
                         .foregroundColor(titleColor ?? AppTheme.primary(scheme))
                 }
                 .buttonStyle(.plain)
@@ -905,7 +905,7 @@ struct SimulationView: View {
         var body: some View {
             HStack(spacing: 8) {
                 Text("显示交易")
-                    .font(AppTheme.dimFont.weight(.semibold))
+                    .font(AppTheme.dimFont)
                     .foregroundColor(AppTheme.primary(scheme))
                 Toggle("", isOn: $isOn)
                     .labelsHidden()

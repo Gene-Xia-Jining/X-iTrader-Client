@@ -314,7 +314,7 @@ private struct CapsuleTabItem<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(title)
-                .font(AppTheme.bodyFont.weight(isOn ? .semibold : .regular))
+                .font(AppTheme.bodyFont)
                 .foregroundColor(isOn ? AppTheme.primaryForeground(scheme) : AppTheme.ink(scheme))
 
             if hasTrailing {
