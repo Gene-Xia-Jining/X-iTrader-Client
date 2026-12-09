@@ -204,7 +204,7 @@ class KlineWatcher:
                     continue
 
                 auth_obj = get_shared_auth(self._auth[0], self._auth[1])
-                api = TqApi(auth=auth_obj, _debug=False)
+                api = TqApi(auth=auth_obj, debug=False)
                 klines = api.get_kline_serial(
                     symbol, DURATIONS.get(duration, DURATIONS[DEFAULT_DURATION]),
                     data_length=KLINE_COUNT,

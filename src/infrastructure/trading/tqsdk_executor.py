@@ -17,7 +17,7 @@ def test_tq_auth_connection(account: str, password: str) -> None:
     """
     from tqsdk import TqApi, TqAuth
 
-    api = TqApi(auth=TqAuth(account, password), _debug=False)
+    api = TqApi(auth=TqAuth(account, password), debug=False)
     api.close()
 
 
@@ -186,7 +186,7 @@ def test_account_session(account: Account, auth: tuple[Optional[str], Optional[s
         account_obj = TqKq()
 
     try:
-        api = TqApi(account_obj, auth=auth_obj, _debug=False)
+        api = TqApi(account_obj, auth=auth_obj, debug=False)
     except TqTimeoutError as exc:
         # tqsdk 走到这里时已解析出网关地址（auth 与名称服务都通过了），
         # 补一次探测把「网关挂了」与「确实只是数据慢」区分开
@@ -328,7 +328,7 @@ class TqSdkTradingExecutor(TradingExecutor):
                 api = TqApi(
                     account_obj,
                     auth=TqAuth(auth[0], auth[1]) if auth[0] and auth[1] else None,
-                    _debug=False,
+                    debug=False,
                 )
                 future.set_result(
                     _AccountSession(account.id, account_obj, api, loop, threading.current_thread())
