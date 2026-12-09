@@ -585,12 +585,13 @@ final class AppState: ObservableObject {
             let bars = (data["bars"] as? [[String: Any]] ?? []).compactMap(KlineBar.from)
             if data["full"] as? Bool == true {
                 klineBars = bars
-            } else {
-                var merged: [Int64: KlineBar] = [:]
-                for bar in klineBars { merged[bar.datetime] = bar }
-                for bar in bars { merged[bar.datetime] = bar }
+            } else if !bars.isEmpty {
+                // 增量只带尾部几根且按时间递增：直接替换末尾，不再每轮全量去重排序
+                let start = bars[0].datetime
+                var idx = klineBars.count
+                while idx > 0 && klineBars[idx - 1].datetime >= start { idx -= 1 }
                 // 滚动窗口上限与后端 KLINE_COUNT（4000）一致：保证跳转能回看成交历史区间
-                klineBars = merged.values.sorted { $0.datetime < $1.datetime }.suffix(4000).map { $0 }
+                klineBars = Array((klineBars.prefix(idx) + bars).suffix(4000))
             }
             klineError = ""
         case "trading_records_updated":
@@ -605,6 +606,17 @@ final class AppState: ObservableObject {
                 }
                 cachedRecords[kind] = current
                 recordsRevision += 1
+                // 行情区逐笔明细只随「成交」变化刷新。常驻监听每个资金 tick 都推完整
+                // 快照，但绝大多数 tick 的 trades 不变——直接复用推送里的 trades，
+                // 避免每次都发一次 trading.records RPC（后端查 SQLite 全历史 + 深拷贝）
+                if kind == "sim" {
+                    let incomingIds = newRecord.trades.map(\.id)
+                    if incomingIds != simTradeHistory.map(\.id) {
+                        simTradeHistory = newRecord.trades.sorted { $0.tradeTime < $1.tradeTime }
+                    }
+                    let profit = newRecord.account.floatProfit
+                    if simFloatProfit != profit { simFloatProfit = profit }
+                }
             }
         case "update_progress":
             updateProgress = data["pct"] as? Int ?? -1

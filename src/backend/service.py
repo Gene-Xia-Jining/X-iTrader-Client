@@ -269,6 +269,10 @@ class BackendService:
         self._update_kind = "full"
         # RPC 广播函数由 rpc 层注入：fn(event_name, data_dict)
         self._broadcast_fn = None
+        # 各账户最近一次已广播的记录快照：完全相同的快照不重复广播（去重）
+        self._last_broadcast_records: dict[str, dict] = {}
+        # Token 轮询错误去重：只在错误首次/变化时记日志，避免每 5 秒刷一条
+        self._last_token_error = ""
         # 本次启动各阶段在总进度里的区间，_begin_start_progress 填充
         self._start_progress_bounds: dict[str, tuple[float, float]] = {}
         # 最近一次启动进度的阶段与文案：空档期爬行推高百分比时要沿用它们
@@ -374,7 +378,14 @@ class BackendService:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                self._log(f"Token 轮询异常: {e}", LogLevel.WARNING)
+                msg = str(e)
+                if msg != self._last_token_error:
+                    self._log(f"Token 轮询异常: {msg}", LogLevel.WARNING)
+                    self._last_token_error = msg
+            else:
+                if self._last_token_error:
+                    self._log("Token 轮询已恢复", LogLevel.INFO)
+                    self._last_token_error = ""
             try:
                 await asyncio.wait_for(self._token_check_now.wait(), timeout=5)
             except asyncio.TimeoutError:
@@ -1559,6 +1570,10 @@ class BackendService:
 
     def _on_records_updated(self, account_id: str, kind: str, record: dict) -> None:
         """常驻 Watcher 监听到快期柜台推送并生成新快照时，向客户端广播更新。"""
+        key = f"{kind}:{account_id}"
+        if self._last_broadcast_records.get(key) == record:
+            return
+        self._last_broadcast_records[key] = record
         self._broadcast("trading_records_updated", {
             "kind": kind,
             "account_id": account_id,

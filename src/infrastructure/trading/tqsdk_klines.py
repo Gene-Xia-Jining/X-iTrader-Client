@@ -204,7 +204,7 @@ class KlineWatcher:
                     continue
 
                 auth_obj = get_shared_auth(self._auth[0], self._auth[1])
-                api = TqApi(auth=auth_obj)
+                api = TqApi(auth=auth_obj, _debug=False)
                 klines = api.get_kline_serial(
                     symbol, DURATIONS.get(duration, DURATIONS[DEFAULT_DURATION]),
                     data_length=KLINE_COUNT,
@@ -277,16 +277,16 @@ class KlineWatcher:
                     "error": "",
                 }
             else:
-                # 增量广播只带尾部两根，内存快照按 datetime 去重合并
+                # 增量广播只带尾部两根（按时间递增），直接替换快照末尾，
+                # 无需每轮重建 4000 根的 dict 再全量排序
                 snapshot = self._snapshot
-                if snapshot is not None and snapshot["symbol"] == symbol:
-                    merged = {
-                        b["datetime"]: b for b in snapshot["bars"]
-                    }
-                    for b in bars:
-                        merged[b["datetime"]] = b
-                    ordered = sorted(merged.values(), key=lambda b: b["datetime"])
-                    snapshot["bars"] = ordered[-KLINE_COUNT:]
+                if snapshot is not None and snapshot["symbol"] == symbol and bars:
+                    existing = snapshot["bars"]
+                    start = bars[0]["datetime"]
+                    idx = len(existing)
+                    while idx > 0 and existing[idx - 1]["datetime"] >= start:
+                        idx -= 1
+                    snapshot["bars"] = (existing[:idx] + bars)[-KLINE_COUNT:]
                     snapshot["error"] = ""
 
         if self._on_update is not None and not self._stopped:

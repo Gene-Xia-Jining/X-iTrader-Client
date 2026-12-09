@@ -925,15 +925,14 @@ public sealed class AppState : INotifyPropertyChanged
                     {
                         KlineBars = bars;
                     }
-                    else
+                    else if (bars.Count > 0)
                     {
-                        // 增量只带尾部两根：按 datetime 去重合并；窗口上限与后端 KLINE_COUNT（4000）一致
-                        var merged = KlineBars.ToDictionary(b => b.Datetime);
-                        foreach (var bar in bars)
-                        {
-                            merged[bar.Datetime] = bar;
-                        }
-                        KlineBars = merged.Values.OrderBy(b => b.Datetime).TakeLast(4000).ToList();
+                        // 增量只带尾部几根且按时间递增：直接替换末尾，不再每轮 ToDictionary + 全量排序。
+                        // 窗口上限与后端 KLINE_COUNT（4000）一致
+                        var start = bars[0].Datetime;
+                        var idx = KlineBars.Count;
+                        while (idx > 0 && KlineBars[idx - 1].Datetime >= start) { idx--; }
+                        KlineBars = KlineBars.Take(idx).Concat(bars).TakeLast(4000).ToList();
                     }
                     KlineError = "";
                     KlinesUpdated?.Invoke();

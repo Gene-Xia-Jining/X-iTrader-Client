@@ -499,7 +499,7 @@ def fetch_account_records(
     else:
         account_obj = TqKq()
 
-    api = TqApi(account_obj, auth=auth_obj)
+    api = TqApi(account_obj, auth=auth_obj, _debug=False)
     try:
         deadline = time.time() + timeout
         acc = api.get_account()
@@ -638,7 +638,7 @@ class AccountRecordsWatcher:
                 else:
                     account_obj = TqKq()
 
-                api = TqApi(account_obj, auth=auth_obj)
+                api = TqApi(account_obj, auth=auth_obj, _debug=False)
                 acc = api.get_account()
 
                 # 等待首次数据截面同步就绪
