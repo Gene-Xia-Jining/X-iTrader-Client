@@ -573,7 +573,7 @@ final class AppState: ObservableObject {
             }
         case "trade_executed":
             appendLog(level: "SUCCESS", message: "交易已执行: \(data["symbol"] ?? "?") 仓位 \(data["target_position"] ?? "?")")
-            recordsRevision += 1
+            simTradesRevision += 1
         case "trade_failed":
             appendLog(level: "ERROR", message: "交易失败: \(data["symbol"] ?? "?") \(data["error"] ?? "")")
         case "klines":
@@ -605,14 +605,25 @@ final class AppState: ObservableObject {
                     current.append(newRecord)
                 }
                 cachedRecords[kind] = current
+                // recordsRevision 供账户信息页跟随资金/持仓变化实时刷新
                 recordsRevision += 1
-                // 行情区逐笔明细只随「成交」变化刷新。常驻监听每个资金 tick 都推完整
-                // 快照，但绝大多数 tick 的 trades 不变——直接复用推送里的 trades，
-                // 避免每次都发一次 trading.records RPC（后端查 SQLite 全历史 + 深拷贝）
+                // 行情区逐笔明细只随「成交」变化刷新：推送快照每个资金 tick 都会到，
+                // 但绝大多数 tick 的成交 id 集合不变——此时不递增 simTradesRevision，
+                // 壳就不会为此发 trading.records RPC（后端要查 SQLite 全历史 + 深拷贝）
                 if kind == "sim" {
-                    let incomingIds = newRecord.trades.map(\.id)
-                    if incomingIds != simTradeHistory.map(\.id) {
-                        simTradeHistory = newRecord.trades.sorted { $0.tradeTime < $1.tradeTime }
+                    let incomingIds = Set(newRecord.trades.map(\.id))
+                    if incomingIds != _lastPushedTradeIds {
+                        _lastPushedTradeIds = incomingIds
+                        simTradesRevision += 1
+                    }
+                    // 推送快照的 trades 可能只含当日（历史缓存未就绪时），直接覆盖会丢
+                    // 全历史明细，故按 id 增量合并，保留已加载的成交
+                    var byId: [String: TradeRecord] = [:]
+                    for t in simTradeHistory { byId[t.id] = t }
+                    for t in newRecord.trades { byId[t.id] = t }
+                    let merged = byId.values.sorted { $0.tradeTime < $1.tradeTime }
+                    if merged.map(\.id) != simTradeHistory.map(\.id) {
+                        simTradeHistory = merged
                     }
                     let profit = newRecord.account.floatProfit
                     if simFloatProfit != profit { simFloatProfit = profit }
@@ -851,6 +862,12 @@ final class AppState: ObservableObject {
     /// 模拟账户当前浮动盈亏（TqSdk float_profit，与账户信息页同源）；未就绪为 nil。
     /// 行情图跳转标签右侧显示用。
     @Published var simFloatProfit: Double?
+    /// 最近一次推送快照里的成交 id 集合：只在成交变化时递增 simTradesRevision，
+    /// 避免每个资金 tick 都触发一次全历史 RPC
+    private var _lastPushedTradeIds: Set<String> = []
+    /// 成交集合变化计数：仅模拟账户成交真正变化时递增（区别于 recordsRevision
+    /// 每个资金 tick 都递增，供账户信息页实时刷新）
+    @Published var simTradesRevision = 0
 
     func fetchSimTradeHistory() {
         Task {
@@ -862,13 +879,14 @@ final class AppState: ObservableObject {
                 let accounts = resp["accounts"] as? [[String: Any]] ?? []
                 let first = accounts.first
                 let trades = first.flatMap { $0["trades"] as? [[String: Any]] } ?? []
-                simTradeHistory = trades.compactMap(TradeRecord.from)
+                let parsed = trades.compactMap(TradeRecord.from)
                     .sorted { ($0.tradeTime) < ($1.tradeTime) }
+                simTradeHistory = parsed
                 // 同一响应里带账户快照，顺带取浮动盈亏，避免为标签再发一次 RPC
                 let account = first?["account"] as? [String: Any] ?? [:]
                 simFloatProfit = (account["float_profit"] as? NSNumber)?.doubleValue
             } catch {
-                simTradeHistory = []
+                // 失败不清空已加载明细：RPC 偶发失败不该把界面数据抹掉
                 simFloatProfit = nil
             }
         }

@@ -442,8 +442,11 @@ struct MarketChartView: View {
             .onChange(of: appState.connState) { state in
                 if state == .connected && appState.klineBars.isEmpty { appState.subscribeKlines() }
             }
-            // 逐笔明细与浮动盈亏由 AppState 在 trading_records_updated 时就地更新
-            // （推送快照已带 trades），不再每个资金 tick 都发一次 trading.records RPC
+            // 成交集合变化时补拉全历史；AppState 只在推送快照的成交 id 变化时
+            // 递增 simTradesRevision，资金 tick 不触发，故不会每个 tick 都查全历史
+            .onChange(of: appState.simTradesRevision) { _ in
+                appState.fetchSimTradeHistory()
+            }
             // 成交集合或品种变化时重算标记（含时间字符串解析，避免每次 body 重建）
             .onChange(of: marksKey) { _ in refreshMarks() }
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧焦点
