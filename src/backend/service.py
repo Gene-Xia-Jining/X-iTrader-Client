@@ -269,8 +269,6 @@ class BackendService:
         self._update_kind = "full"
         # RPC 广播函数由 rpc 层注入：fn(event_name, data_dict)
         self._broadcast_fn = None
-        # 各账户最近一次已广播的记录快照：完全相同的快照不重复广播（去重）
-        self._last_broadcast_records: dict[str, dict] = {}
         # Token 轮询错误去重：只在错误首次/变化时记日志，避免每 5 秒刷一条
         self._last_token_error = ""
         # 本次启动各阶段在总进度里的区间，_begin_start_progress 填充
@@ -1570,10 +1568,6 @@ class BackendService:
 
     def _on_records_updated(self, account_id: str, kind: str, record: dict) -> None:
         """常驻 Watcher 监听到快期柜台推送并生成新快照时，向客户端广播更新。"""
-        key = f"{kind}:{account_id}"
-        if self._last_broadcast_records.get(key) == record:
-            return
-        self._last_broadcast_records[key] = record
         self._broadcast("trading_records_updated", {
             "kind": kind,
             "account_id": account_id,

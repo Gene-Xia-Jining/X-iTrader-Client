@@ -436,19 +436,14 @@ struct MarketChartView: View {
             .onAppear {
                 appState.subscribeKlines()
                 if appState.simTradeHistory.isEmpty { appState.fetchSimTradeHistory() }
-                refreshMarks()
             }
             // 连接就绪 / 成交变动时的补拉
             .onChange(of: appState.connState) { state in
                 if state == .connected && appState.klineBars.isEmpty { appState.subscribeKlines() }
             }
-            // 成交集合变化时补拉全历史；AppState 只在推送快照的成交 id 变化时
-            // 递增 simTradesRevision，资金 tick 不触发，故不会每个 tick 都查全历史
-            .onChange(of: appState.simTradesRevision) { _ in
+            .onChange(of: appState.recordsRevision) { _ in
                 appState.fetchSimTradeHistory()
             }
-            // 成交集合或品种变化时重算标记（含时间字符串解析，避免每次 body 重建）
-            .onChange(of: marksKey) { _ in refreshMarks() }
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧焦点
             .onChange(of: appState.klineSymbol) { _ in resetView() }
             .onChange(of: appState.klineDuration) { _ in resetView() }
@@ -1286,16 +1281,9 @@ struct MarketChartView: View {
 
     // ---- 数据切片 ----
 
-    /// 当前品种相关的成交标记（模拟账户全部历史成交，按品种码过滤）。
-    /// 缓存：marks(from:) 每条成交要解析两次时间字符串，视图每次求值都重建代价高；
-    /// 只在成交集合或品种变化时重算（由 marksKey 驱动）。
-    @State private var cachedMarks: [ChartTradeMark] = []
-    private var marksKey: String {
-        appState.simTradeHistory.map(\.id).joined(separator: "|") + "#" + (varietyCode ?? "")
-    }
-    private var tradeMarks: [ChartTradeMark] { cachedMarks }
-    private func refreshMarks() {
-        cachedMarks = ChartTradeMark.marks(from: appState.simTradeHistory, varietyCode: varietyCode)
+    /// 当前品种相关的成交标记（模拟账户全部历史成交，按品种码过滤）
+    private var tradeMarks: [ChartTradeMark] {
+        ChartTradeMark.marks(from: appState.simTradeHistory, varietyCode: varietyCode)
     }
 
     /// 最近一笔开仓标记（本单开仓价线）
@@ -1380,8 +1368,8 @@ struct TradeDetailTable: View {
 
     // 列宽：按当前数据内容自适应（同历史成交表口径），最后一列 nil = 吃掉剩余宽度。
     // 宽度下限保证表头完整显示；中文按双字符宽估算，避免截断。
-    /// 列宽按传入的显示行算一次即可；由 body 统一计算避免每行重复触发 O(N²)
-    private func columns(for displayRows: [TradeDetailRow]) -> [(title: String, width: CGFloat?)] {
+    private var columns: [(title: String, width: CGFloat?)] {
+        let displayRows = rows   // 复用已过滤的显示行，避免统计到被过滤掉的数据
         func width(_ title: String, min minWidth: CGFloat) -> CGFloat {
             var maxUnits = textUnits(title)
             for row in displayRows {
@@ -1412,11 +1400,7 @@ struct TradeDetailTable: View {
     }
 
     var body: some View {
-        // 显示行与列宽每次 body 求值只算一次：rows 的 FIFO 装配与 columns 的 8×N 统计
-        // 都是 O(N)，此前被 body 内多次访问和逐行 columns 放大成 O(N²)
-        let displayRows = rows
-        let displayColumns = columns(for: displayRows)
-        return GeometryReader { proxy in
+        GeometryReader { proxy in
             // 过滤条与表格间距：比「入口行 → 过滤条」再松一档，让表格整体下移
             VStack(alignment: .leading, spacing: 16) {
                 // 过滤条在表格容器之外：日期切片 + 最新在前，不属于表格本体
@@ -1424,22 +1408,22 @@ struct TradeDetailTable: View {
                 // 表格本体：表头 + 数据行 + 统计，圆角背景只包这一块。
                 // 高度自适应内容，上限是页面给到的可用高度：行多则滚动，行少不留大片空白
                 VStack(alignment: .leading, spacing: 0) {
-                    headerRow(displayColumns).measuringSectionHeight("header")
+                    headerRow.measuringSectionHeight("header")
                     ScrollView(.vertical) {
                         LazyVStack(spacing: 0) {
-                            if displayRows.isEmpty {
+                            if rows.isEmpty {
                                 emptyRow
                             } else {
-                                ForEach(displayRows, id: \.trade.id) { row in
-                                    dataRow(row, columns: displayColumns)
+                                ForEach(rows, id: \.trade.id) { row in
+                                    dataRow(row)
                                 }
                             }
                         }
                     }
-                    summaryBar(displayRows).measuringSectionHeight("summary")
+                    summaryBar.measuringSectionHeight("summary")
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .frame(height: tableHeight(available: proxy.size.height, rows: displayRows), alignment: .topLeading)
+                .frame(height: tableHeight(available: proxy.size.height), alignment: .topLeading)
                 .background(ChartPalette.background(scheme))
                 .contentShape(Rectangle())
                 .onTapGesture { clearSelection() }
@@ -1463,11 +1447,11 @@ struct TradeDetailTable: View {
     @State private var sectionHeights: [String: CGFloat] = [:]
 
     /// 表格总高 = 表头 + 数据区 + 统计；上限为过滤条之外的可用高度
-    private func tableHeight(available: CGFloat, rows displayRows: [TradeDetailRow]) -> CGFloat {
+    private func tableHeight(available: CGFloat) -> CGFloat {
         let filterHeight = sectionHeights["filter"] ?? 32
         let headerHeight = sectionHeights["header"] ?? 30
-        let summaryHeight = displayRows.isEmpty ? 0 : (sectionHeights["summary"] ?? 33)
-        let rowCount = displayRows.isEmpty ? emptyRowCount : displayRows.count
+        let summaryHeight = rows.isEmpty ? 0 : (sectionHeights["summary"] ?? 33)
+        let rowCount = rows.isEmpty ? emptyRowCount : rows.count
         let contentHeight = headerHeight + CGFloat(rowCount) * rowHeight + summaryHeight
         let cap = max(headerHeight, available - filterHeight - 16)   // 16 = 过滤条与表格间距
         return min(contentHeight, cap)
@@ -1484,8 +1468,8 @@ struct TradeDetailTable: View {
 
     /// 底部统计：与历史成交弹窗同口径，基于当前过滤后的行；无数据时不显示
     @ViewBuilder
-    private func summaryBar(_ displayRows: [TradeDetailRow]) -> some View {
-        let displayTrades = displayRows.map { $0.trade }
+    private var summaryBar: some View {
+        let displayTrades = rows.map { $0.trade }
         if !displayTrades.isEmpty {
             let totalVol = displayTrades.reduce(0) { $0 + $1.volume }
             let openVol = displayTrades.filter { $0.offsetText == "开仓" }.reduce(0) { $0 + $1.volume }
@@ -1675,9 +1659,9 @@ struct TradeDetailTable: View {
         }
     }
 
-    private func headerRow(_ displayColumns: [(title: String, width: CGFloat?)]) -> some View {
+    private var headerRow: some View {
         HStack(spacing: 0) {
-            ForEach(displayColumns, id: \.title) { column in
+            ForEach(columns, id: \.title) { column in
                 Text(column.title)
                     .font(.system(size: 12))
                     .foregroundColor(ChartPalette.infoText(scheme))
@@ -1692,9 +1676,9 @@ struct TradeDetailTable: View {
         .background(ChartPalette.headerFill(scheme))
     }
 
-    private func dataRow(_ row: TradeDetailRow, columns displayColumns: [(title: String, width: CGFloat?)]) -> some View {
+    private func dataRow(_ row: TradeDetailRow) -> some View {
         HStack(spacing: 0) {
-            ForEach(displayColumns, id: \.title) { column in
+            ForEach(columns, id: \.title) { column in
                 cellView(column.title, row: row)
                     .frame(width: column.width, alignment: .leading)
                 if column.width == nil { Spacer(minLength: 0) }
