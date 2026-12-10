@@ -47,6 +47,8 @@ public sealed partial class MainWindow : Window
     /// <summary>导航项（与 <see cref="_navRoutes"/> 同序），索引即路由</summary>
     private readonly List<Button> _navItems = [];
     private readonly List<TextBlock> _navLabels = [];
+    /// <summary>导航项图标：切主题时要重刷彩色（浅色档是更深的一组取值）</summary>
+    private readonly List<FontIcon> _navIcons = [];
     /// <summary>当前路由标签（导航项着色据此判定选中态）</summary>
     private string _currentTag = "";
     /// <summary>鼠标悬停中的导航项标签：主题切换后重刷配色时仍要保留悬停态</summary>
@@ -285,13 +287,13 @@ public sealed partial class MainWindow : Window
         _ => "\uE8A5",
     };
 
-    /// <summary>导航项彩色图标配色，与 mac 壳 AppRoute.pillTint 同一组取值。</summary>
-    private static Windows.UI.Color NavIconColor(string tag) => tag switch
+    /// <summary>导航项彩色图标配色，与 mac 壳 AppRoute.pillTint 同一组取值（按主题取色）。</summary>
+    private Windows.UI.Color NavIconColor(string tag) => tag switch
     {
-        "sim" => ThemeTokens.IconSim,
-        "live" => ThemeTokens.IconLive,
-        "log" => ThemeTokens.IconLog,
-        _ => ThemeTokens.IconLog,
+        "sim" => ThemeTokens.IconSim(IsDark),
+        "live" => ThemeTokens.IconLive(IsDark),
+        "log" => ThemeTokens.IconLog(IsDark),
+        _ => ThemeTokens.IconLog(IsDark),
     };
 
     /// <summary>主题偏好存储键：持久化到 ShellPrefs，重启后保持</summary>
@@ -480,6 +482,7 @@ public sealed partial class MainWindow : Window
 
             _navItems.Add(item);
             _navLabels.Add(label);
+            _navIcons.Add(icon);
             NavCenter.Children.Add(item);
         }
     }
@@ -524,6 +527,8 @@ public sealed partial class MainWindow : Window
             selected || hovering
                 ? palette.Dim
                 : Microsoft.UI.Colors.Transparent);
+        // 图标色分深浅两档：切主题时随导航项一起重刷
+        _navIcons[index].Foreground = new SolidColorBrush(NavIconColor(tag));
     }
 
     /// <summary>供页面内按钮切换导航（保留的公开入口，当前无调用方）。</summary>
@@ -1521,7 +1526,7 @@ public sealed partial class MainWindow : Window
         QuitButtonText.Foreground = QuitButton.Foreground;
         // 主题按钮显示当前所处主题：深色=月亮(QuietHours)、浅色=太阳(Brightness)，点击切到另一主题
         ThemeIcon.Glyph = IsDark ? "\uE708" : "\uE706";
-        ThemeIcon.Foreground = new SolidColorBrush(ThemeTokens.IconTheme);
+        ThemeIcon.Foreground = new SolidColorBrush(ThemeTokens.IconTheme(IsDark));
         ThemeButtonText.Foreground = new SolidColorBrush(palette.Dim);
         ThemeButtonText.Text = IsDark ? "深色" : "浅色";
 

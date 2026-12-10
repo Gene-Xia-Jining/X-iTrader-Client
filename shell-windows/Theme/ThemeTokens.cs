@@ -104,13 +104,14 @@ internal static class ThemeTokens
     internal static Color StatusRed { get; } = Hex(0xE74C3C);
     internal static Color Link { get; } = Hex(0x007AFF);
 
-    /// <summary>顶栏彩色图标：与 mac 壳 AppTheme.icon* 同一组取值，
-    /// 每枚按钮一个辨识色；固定色，深浅主题下都不换（避免暗底上糊成灰）。</summary>
-    internal static Color IconDashboard { get; } = Hex(0x5B8DEF);
-    internal static Color IconSim { get; } = Hex(0x2ECC71);
-    internal static Color IconLive { get; } = Hex(0xF0913C);
-    internal static Color IconLog { get; } = Hex(0xA78BFA);
-    internal static Color IconTheme { get; } = Hex(0xF5C044);
+    /// <summary>顶栏彩色图标：与 mac 壳 AppTheme.icon* 同一组取值，每枚按钮一个辨识色。
+    /// 深色档用高亮值（暗底上够亮）；浅色档换同色相、更低明度的值——原高亮色压在
+    /// 暖米色顶栏（≈#D5D0C6）上对比度仅 1.1~1.8:1，浅色模式下几乎看不见。</summary>
+    internal static Color IconDashboard(bool dark) => dark ? Hex(0x5B8DEF) : Hex(0x2A6BC4);
+    internal static Color IconSim(bool dark) => dark ? Hex(0x2ECC71) : Hex(0x1E7A46);
+    internal static Color IconLive(bool dark) => dark ? Hex(0xF0913C) : Hex(0xB0540F);
+    internal static Color IconLog(bool dark) => dark ? Hex(0xA78BFA) : Hex(0x7350C8);
+    internal static Color IconTheme(bool dark) => dark ? Hex(0xF5C044) : Hex(0x9A6805);
 
     internal static Palette For(bool dark) => dark ? Dark : Light;
 }

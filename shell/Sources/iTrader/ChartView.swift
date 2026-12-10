@@ -22,18 +22,22 @@ enum ChartPalette {
     static func dimText(_ s: ColorScheme) -> Color {
         s == .dark ? Color(red: 0.541, green: 0.569, blue: 0.620) : AppTheme.dim(s)
     }
-    /// 轴标注（深浅两套都保证在各自底色上可读）
+    /// 轴标注（深浅两套都保证在各自底色上可读）。
+    /// 浅色档比旧值（#615A52）再深一档：暖米色底上旧值偏灰发虚，11 号刻度读不清
     static func axisText(_ s: ColorScheme) -> Color {
         s == .dark ? Color(red: 0.604, green: 0.631, blue: 0.678)
-                   : Color(red: 0.38, green: 0.36, blue: 0.32)
+                   : Color(red: 0.29, green: 0.267, blue: 0.227)
     }
     /// 缩放圆钮实心底：取前景色淡底替代原空心细描边，悬停提亮一档
     static func zoomButtonFill(_ s: ColorScheme, hovering: Bool) -> Color {
         HUDTheme.foreground(s == .dark).opacity(hovering ? 0.16 : 0.08)
     }
-    /// 网格线 / 时间轴刻度
+    /// 网格线 / 时间轴刻度。
+    /// 浅色档不直接用 AppTheme.border（#D8D0BE，与毛玻璃米底几乎同亮度、对比仅 1.35:1，
+    /// 网格等于看不见），改用主色 0.30 透明度叠出暖灰（对照实测底色约 1.8:1）：
+    /// 能分辨又不抢 K 线——网格是辅助线，不追 3:1 的图形可读下限
     static func grid(_ s: ColorScheme) -> Color {
-        s == .dark ? Color.white.opacity(0.07) : AppTheme.border(s)
+        s == .dark ? Color.white.opacity(0.07) : AppTheme.primary(s).opacity(0.30)
     }
     /// 表头底 / 数据行底：深底叠白透明，浅底叠主色透明（换取同样的层次差）
     static func headerFill(_ s: ColorScheme) -> Color {

@@ -36,15 +36,16 @@ internal static class ChartPalette
         ? Hex(0x8A919E)
         : ThemeTokens.For(dark).Dim;
 
-    /// <summary>轴标注</summary>
+    /// <summary>轴标注（浅色档比旧值 0x615A52 再深一档：暖米底上旧值偏灰发虚）</summary>
     internal static Color AxisText(bool dark) => dark
         ? Hex(0x9AA1AC)
-        : Color.FromArgb(0xFF, 0x61, 0x5A, 0x52);
+        : Color.FromArgb(0xFF, 0x4A, 0x44, 0x3A);
 
-    /// <summary>网格线</summary>
+    /// <summary>网格线（浅色档不用 Hairline——与毛玻璃米底几乎同亮度、对比仅 1.35:1，
+    /// 网格等于看不见；改用主色 0.30 透明度叠出暖灰，约 1.8:1，与 mac 壳 ChartPalette.grid 同口径）</summary>
     internal static Color Grid(bool dark) => dark
         ? Color.FromArgb(0x12, 255, 255, 255)
-        : ThemeTokens.For(dark).Hairline;
+        : WithAlpha(ThemeTokens.For(dark).Primary, 0x4D);
 
     /// <summary>表头底</summary>
     internal static Color HeaderFill(bool dark) => dark

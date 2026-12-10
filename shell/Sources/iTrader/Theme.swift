@@ -79,13 +79,25 @@ enum AppTheme {
     static let statusGreen = Color(hex: 0x2ECC71)
     static let statusRed = Color(hex: 0xE74C3C)
 
-    // 顶栏彩色图标：每枚药丸一个辨识色，深浅色底都够亮，不随主题切换。
-    // 与 HUDTheme.traffic* 同为系统级固定色，避免图标在暗底上糊成一片灰。
-    static let iconDashboard = Color(hex: 0x5B8DEF)  // 蓝
-    static let iconSim = Color(hex: 0x2ECC71)        // 绿
-    static let iconLive = Color(hex: 0xF0913C)       // 橙
-    static let iconLog = Color(hex: 0xA78BFA)        // 紫
-    static let iconTheme = Color(hex: 0xF5C044)      // 金
+    // 顶栏彩色图标：每枚药丸一个辨识色。深色档保持原高亮值（暗底上够亮）；
+    // 浅色档换成同色相、明度更低的取值——原色（如 #F5C044 金、#2ECC71 绿）压在
+    // 暖米色顶栏（实测 ≈#D5D0C6）上对比度只有 1.1~1.8:1，几乎糊成一片。
+    // 浅色档目标对比度 ≥3:1（图形元素可读下限）。
+    static func iconDashboard(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0x5B8DEF) : Color(hex: 0x2A6BC4)   // 蓝
+    }
+    static func iconSim(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0x2ECC71) : Color(hex: 0x1E7A46)   // 绿
+    }
+    static func iconLive(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0xF0913C) : Color(hex: 0xB0540F)   // 橙
+    }
+    static func iconLog(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0xA78BFA) : Color(hex: 0x7350C8)   // 紫
+    }
+    static func iconTheme(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0xF5C044) : Color(hex: 0x9A6805)   // 金（浅色转琥珀）
+    }
 
     // 字号（照搬 server：正文 12、标题 16、head 14、small 11、等宽 12）
     static let titleFont = Font.system(size: 16, weight: .semibold)

@@ -353,14 +353,15 @@ enum AppRoute: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 顶栏导航药丸的彩色图标色（与状态栏图标同一枚 SF Symbol，只换配色）
-    var pillTint: Color {
+    /// 顶栏导航药丸的彩色图标色（与状态栏图标同一枚 SF Symbol，只换配色）。
+    /// 配色分深浅两档：浅色顶栏是暖米色，原高亮色在上面会被洗淡，需按主题取色
+    func pillTint(_ s: ColorScheme) -> Color {
         switch self {
-        case .dashboard: return AppTheme.iconDashboard
-        case .token: return AppTheme.iconLog
-        case .log: return AppTheme.iconLog
-        case .sim: return AppTheme.iconSim
-        case .live: return AppTheme.iconLive
+        case .dashboard: return AppTheme.iconDashboard(s)
+        case .token: return AppTheme.iconLog(s)
+        case .log: return AppTheme.iconLog(s)
+        case .sim: return AppTheme.iconSim(s)
+        case .live: return AppTheme.iconLive(s)
         }
     }
 }
@@ -607,7 +608,7 @@ struct TopBar: View {
             if let route = item.route {
                 NavPill(title: route.title,
                         systemImage: route.systemImage,
-                        tint: route.pillTint,
+                        tint: route.pillTint(scheme),
                         isSelected: selection == route) {
                     onNavigate(route)
                 }
@@ -624,7 +625,7 @@ struct TopBar: View {
         case .theme:
             BarPill(title: dark ? "深色" : "浅色",
                     systemImage: dark ? "moon.fill" : "sun.max",
-                    tint: AppTheme.iconTheme) { dark.toggle() }
+                    tint: AppTheme.iconTheme(scheme)) { dark.toggle() }
         }
     }
 
