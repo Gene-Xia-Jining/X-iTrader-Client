@@ -5,26 +5,19 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <StackPanel Spacing="16">
-        <!-- 历史成交收起按钮行：表格与过滤器收进下方展开面板，页面只留一枚按钮 -->
-        <Grid x:Name="TradesRevealRow" Visibility="Collapsed">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Button x:Name="RevealButton" Content="成交记录" Click="OnRevealClick"
-                        Style="{StaticResource PageButtonStyle}"
-                        PointerEntered="OnRevealButtonPointerEntered"
-                        PointerExited="OnRevealButtonPointerExited" />
-                <TextBlock x:Name="RevealHint" Text="悬停查看成交明细与筛选"
-                           VerticalAlignment="Center" />
-            </StackPanel>
-        </Grid>
-
-        <!-- 账户信息模式顶部：提示文案 + 刷新 -->
-        <Grid x:Name="InfoHeaderGrid">
+        <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
+            <!-- 账户信息模式下显示提示文案，历史成交模式下显示水平顺序排列的过滤器分组 -->
             <TextBlock x:Name="Hint" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0" />
+            <StackPanel x:Name="FiltersPanel" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,16,0" Visibility="Collapsed" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="OrderButton" Content="最新在前" Click="OnToggleOrderClick" Visibility="Collapsed"
+                        Style="{StaticResource PageButtonStyle}"
+                        PointerEntered="OnToolbarButtonPointerEntered"
+                        PointerExited="OnToolbarButtonPointerExited" />
                 <Button x:Name="RefreshButton" Content="刷新" Click="OnRefreshClick"
                         Style="{StaticResource PageButtonStyle}"
                         PointerEntered="OnToolbarButtonPointerEntered"
@@ -32,38 +25,10 @@
             </StackPanel>
         </Grid>
 
-        <!-- 历史成交展开面板：悬停按钮时显示，承载过滤器、排序、刷新与成交表格。
-             参与布局（非覆盖式浮层）：宿主页高度自适应时能正确撑高。 -->
-        <Border x:Name="RevealPanel" Visibility="Collapsed"
-                BorderThickness="1" CornerRadius="14" Padding="16"
-                PointerEntered="OnRevealPanelPointerEntered"
-                PointerExited="OnRevealPanelPointerExited">
-            <StackPanel Spacing="16">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <!-- 历史成交模式下显示水平顺序排列的过滤器分组 -->
-                    <StackPanel x:Name="FiltersPanel" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,16,0" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button x:Name="OrderButton" Content="最新在前" Click="OnToggleOrderClick" Visibility="Collapsed"
-                                Style="{StaticResource PageButtonStyle}"
-                                PointerEntered="OnToolbarButtonPointerEntered"
-                                PointerExited="OnToolbarButtonPointerExited" />
-                        <Button x:Name="RefreshButtonTrades" Content="刷新" Click="OnRefreshClick"
-                                Style="{StaticResource PageButtonStyle}"
-                                PointerEntered="OnToolbarButtonPointerEntered"
-                                PointerExited="OnToolbarButtonPointerExited" />
-                    </StackPanel>
-                </Grid>
-
-                <Border x:Name="ErrorCard" BorderThickness="1" CornerRadius="18" Padding="20" Visibility="Collapsed">
-                    <TextBlock x:Name="ErrorText" TextWrapping="Wrap" />
-                </Border>
-
-                <StackPanel x:Name="AccountPanel" Spacing="16" />
-            </StackPanel>
+        <Border x:Name="ErrorCard" BorderThickness="1" CornerRadius="18" Padding="20" Visibility="Collapsed">
+            <TextBlock x:Name="ErrorText" TextWrapping="Wrap" />
         </Border>
+
+        <StackPanel x:Name="AccountPanel" Spacing="16" />
     </StackPanel>
 </UserControl>

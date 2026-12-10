@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -53,12 +52,6 @@ public sealed partial class AccountInfoView : UserControl
     /// <summary>当前悬停的工具栏按钮：重建着色时保持悬停态不丢</summary>
     private readonly HashSet<Button> _hoveredToolbarButtons = [];
 
-    /// <summary>历史成交展开面板是否显示（悬停触发，延迟收回）</summary>
-    private bool _revealShown;
-    private bool _hoveringRevealButton;
-    private bool _hoveringRevealPanel;
-    private DispatcherTimer? _revealHideTimer;
-
     private string DateRangeKey => $"trades.dateRange.{_kind}";
     private string VarietyKey => $"trades.filterVariety.{_kind}";
     private string StrategyKey => $"trades.filterStrategy.{_kind}";
@@ -103,12 +96,6 @@ public sealed partial class AccountInfoView : UserControl
     /// <summary>按当前主题重新着色并刷新提示文案（卡片按渲染签名决定是否重建）。</summary>
     public void Refresh(AppState state, bool dark)
     {
-        // 展开面板的延迟收回定时器：首次进入时创建并订阅一次
-        if (_revealHideTimer is null)
-        {
-            _revealHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
-            _revealHideTimer.Tick += OnRevealHideTimerTick;
-        }
         if (_state != state)
         {
             if (_state != null)
@@ -142,24 +129,14 @@ public sealed partial class AccountInfoView : UserControl
         ErrorCard.BorderBrush = Brush(palette.Hairline);
         ErrorText.Foreground = Brush(palette.Danger);
         RefreshButton.Foreground = Brush(palette.Primary);
-        RefreshButtonTrades.Foreground = Brush(palette.Primary);
         OrderButton.Foreground = Brush(palette.Primary);
-        RevealHint.Foreground = Brush(palette.Dim);
         // 悬停底/描边由 ApplyToolbarButtonState 统一处理，深浅色切换后重算一次
         ApplyToolbarButtonState(RefreshButton);
-        ApplyToolbarButtonState(RefreshButtonTrades);
         ApplyToolbarButtonState(OrderButton);
-        ApplyToolbarButtonState(RevealButton);
         OrderButton.Content = _newestFirst ? "最新在前" : "最新在后";
         OrderButton.Visibility = _mode == AccountInfoMode.Trades ? Visibility.Visible : Visibility.Collapsed;
-
-        // 历史成交：表格与过滤器收进展开面板，页面只留一枚按钮；账户信息：顶部提示 + 刷新
-        var isTrades = _mode == AccountInfoMode.Trades;
-        TradesRevealRow.Visibility = isTrades ? Visibility.Visible : Visibility.Collapsed;
-        InfoHeaderGrid.Visibility = isTrades ? Visibility.Collapsed : Visibility.Visible;
-        RevealPanel.Background = Brush(palette.Card);
-        RevealPanel.BorderBrush = Brush(palette.Hairline);
-        // 展开面板的显示由悬停状态控制，不在 Refresh 里直接改可见性
+        FiltersPanel.Visibility = _mode == AccountInfoMode.Trades ? Visibility.Visible : Visibility.Collapsed;
+        Hint.Visibility = _mode == AccountInfoMode.Trades ? Visibility.Collapsed : Visibility.Visible;
         Hint.Text = HintText();
         // 签名里已含深浅色，配色变化时卡片会自动重建
         RenderRecords();
@@ -200,60 +177,6 @@ public sealed partial class AccountInfoView : UserControl
         {
             _hoveredToolbarButtons.Remove(button);
             ApplyToolbarButtonState(button);
-        }
-    }
-
-    // ---- 历史成交展开面板：悬停按钮展开，按钮与面板都离开后延迟收回 ----
-
-    private void OnRevealButtonPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        _hoveringRevealButton = true;
-        ShowReveal();
-    }
-
-    private void OnRevealButtonPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        _hoveringRevealButton = false;
-        ScheduleHideReveal();
-    }
-
-    private void OnRevealPanelPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        _hoveringRevealPanel = true;
-        ShowReveal();
-    }
-
-    private void OnRevealPanelPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        _hoveringRevealPanel = false;
-        ScheduleHideReveal();
-    }
-
-    /// <summary>点击按钮也展开（与悬停一致，触屏/无悬停场景的兜底入口）。</summary>
-    private void OnRevealClick(object sender, RoutedEventArgs e) => ShowReveal();
-
-    private void ShowReveal()
-    {
-        _revealHideTimer?.Stop();
-        _revealShown = true;
-        RevealPanel.Visibility = Visibility.Visible;
-    }
-
-    /// <summary>延迟收回：鼠标短暂跨过按钮与面板之间的间隙时取消，避免闪退。</summary>
-    private void ScheduleHideReveal()
-    {
-        _revealHideTimer?.Stop();
-        _revealHideTimer?.Start();
-    }
-
-    private void OnRevealHideTimerTick(object sender, object e)
-    {
-        _revealHideTimer?.Stop();
-        // 按钮与面板都不再悬停才收回
-        if (!_hoveringRevealButton && !_hoveringRevealPanel)
-        {
-            _revealShown = false;
-            RevealPanel.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -303,7 +226,6 @@ public sealed partial class AccountInfoView : UserControl
         _errorText = "";
         Hint.Text = HintText();
         RefreshButton.IsEnabled = false;
-        RefreshButtonTrades.IsEnabled = false;
         try
         {
             var dateRange = _mode == AccountInfoMode.Trades ? _selectedDateRange : "today";
@@ -344,7 +266,6 @@ public sealed partial class AccountInfoView : UserControl
                 _loading = false;
                 _hasLoaded = true;
                 RefreshButton.IsEnabled = true;
-                RefreshButtonTrades.IsEnabled = true;
                 Hint.Text = HintText();
                 RenderRecords();
             }
@@ -400,9 +321,16 @@ public sealed partial class AccountInfoView : UserControl
 
         if (_mode == AccountInfoMode.Trades)
         {
-            // 过滤器分组渲染在展开面板的 FiltersPanel 内（面板可见性由悬停状态控制）
+            FiltersPanel.Visibility = Visibility.Visible;
+            Hint.Visibility = Visibility.Collapsed;
             List<TradeRecord> allTrades = _records.SelectMany(r => r.Trades).ToList();
             RenderTradeFilters(allTrades);
+        }
+        else
+        {
+            FiltersPanel.Visibility = Visibility.Collapsed;
+            Hint.Visibility = Visibility.Visible;
+            Hint.Text = HintText();
         }
 
         AccountPanel.Children.Clear();
@@ -448,7 +376,7 @@ public sealed partial class AccountInfoView : UserControl
     /// <summary>渲染一个账户：账户信息模式下资金、持仓、当日委托各成一张卡片。</summary>
     private List<UIElement> BuildAccountCards(AccountRecords record)
     {
-        // 历史成交：表格自带底色与描边，铺在展开面板内（面板由悬停按钮控制显隐）
+        // 历史成交不再套一层卡片外框：表格自带底色与描边，直接铺在页面上
         if (_mode == AccountInfoMode.Trades)
         {
             return [BuildTradeTable(FilterTrades(record.Trades), record.Label)];

@@ -237,14 +237,6 @@ struct AccountInfoView: View {
     @State private var filterStrategy: String = ""
     /// 历史成交排序：默认最新在前，按钮切到最新在后
     @State private var newestFirst = true
-    /// 历史成交收起按钮的悬停态：与浮层悬停态共同决定浮层是否展开
-    @State private var hoveringRevealButton = false
-    /// 历史成交浮层的悬停态：鼠标在浮层内时保持展开，离开按钮与浮层才收回
-    @State private var hoveringRevealPanel = false
-    /// 浮层是否展开（延迟收回时用独立标记，避免依赖 hover 瞬时值）
-    @State private var revealPanelShown = false
-    /// 收回延迟任务：鼠标短暂跨过间隙时取消，防止闪退
-    @State private var revealHideTask: Task<Void, Never>? = nil
 
     /// 历史成交偏好持久化键（按账户类别区分，如 sim / live）
     private var dateRangeKey: String { "trades.dateRange.\(kind.rawValue)" }
@@ -288,8 +280,7 @@ struct AccountInfoView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if mode == .trades {
-                // 历史成交：表格与过滤器收起为一枚按钮，悬停弹出浮层显示
-                tradesRevealer
+                tradesToolBar
             } else {
                 HStack(spacing: 12) {
                     Text(loading ? "正在读取账户数据…" : hintText)
@@ -300,23 +291,21 @@ struct AccountInfoView: View {
                 }
             }
 
-            if mode != .trades, !errorText.isEmpty {
+            if !errorText.isEmpty {
                 errorCard(errorText)
             }
 
-            if mode != .trades {
-                ForEach(records) { record in
-                    accountCards(record)
-                }
+            ForEach(records) { record in
+                accountCards(record)
+            }
 
-                if records.isEmpty && errorText.isEmpty && !loading && hasLoaded {
-                    AppCard {
-                        Text("暂无数据")
-                            .font(AppTheme.dimFont)
-                            .foregroundColor(AppTheme.dim(scheme))
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 28)
-                    }
+            if records.isEmpty && errorText.isEmpty && !loading && hasLoaded {
+                AppCard {
+                    Text("暂无数据")
+                        .font(AppTheme.dimFont)
+                        .foregroundColor(AppTheme.dim(scheme))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 28)
                 }
             }
         }
@@ -336,91 +325,6 @@ struct AccountInfoView: View {
             if selectedDateRange == .today, let cached = appState.cachedRecords[kind.rawValue], !cached.isEmpty {
                 records = cached
                 hasLoaded = true
-            }
-        }
-    }
-
-    /// 历史成交收起入口：表格与过滤器全部收进悬停展开面板，页面只留一枚按钮。
-    /// 鼠标移入按钮即展开；移入面板保持展开，两者都离开后延迟收回。
-    /// 面板参与布局（不设 overlay）：模拟页的历史成交是高度自适应的弹窗，
-    /// 覆盖式浮层不占高度会把弹窗压成一条并溢出卡片。
-    private var tradesRevealer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                AppButton("成交记录", variant: .secondary) { showReveal() }
-                    .onHover { inside in
-                        hoveringRevealButton = inside
-                        if inside { showReveal() } else { scheduleHideReveal() }
-                    }
-                Text("悬停查看成交明细与筛选")
-                    .font(AppTheme.dimFont)
-                    .foregroundColor(AppTheme.dim(scheme))
-                Spacer(minLength: 0)
-            }
-            if revealPanelShown {
-                ScrollView(.vertical, showsIndicators: true) {
-                    tradesContent
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(maxHeight: 520)
-                .padding(16)
-                .background(AppTheme.card(scheme))
-                .cornerRadius(14)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(AppTheme.hairline(scheme), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.15), radius: 18, y: 6)
-                .onHover { inside in
-                    hoveringRevealPanel = inside
-                    if inside { showReveal() } else { scheduleHideReveal() }
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-    }
-
-    /// 历史成交内容本体：过滤器工具条 + 各账户成交表格（浮层内展示，原样复用既有实现）
-    private var tradesContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            tradesToolBar
-            if !errorText.isEmpty {
-                errorCard(errorText)
-            }
-            ForEach(records) { record in
-                if !record.error.isEmpty {
-                    errorCard("读取失败: \(record.error)")
-                } else {
-                    tradeTable(filterTrades(record.trades), accountLabel: record.label)
-                }
-            }
-            if records.isEmpty && errorText.isEmpty && !loading && hasLoaded {
-                AppCard {
-                    Text("暂无数据")
-                        .font(AppTheme.dimFont)
-                        .foregroundColor(AppTheme.dim(scheme))
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 28)
-                }
-            }
-        }
-    }
-
-    // ---- 浮层展开/收回（带延迟，避免跨间隙时抖动）----
-
-    private func showReveal() {
-        revealHideTask?.cancel()
-        revealPanelShown = true
-    }
-
-    private func scheduleHideReveal() {
-        revealHideTask?.cancel()
-        revealHideTask = Task {
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            guard !Task.isCancelled else { return }
-            // 按钮与浮层都不再悬停才收回，鼠标在两者间移动不会闪退
-            if !hoveringRevealButton && !hoveringRevealPanel {
-                revealPanelShown = false
             }
         }
     }
@@ -629,7 +533,10 @@ struct AccountInfoView: View {
 
     @ViewBuilder
     private func accountCards(_ record: AccountRecords) -> some View {
-        if !record.error.isEmpty {
+        if mode == .trades {
+            // 历史成交不再套一层卡片外框：表格自带底色与描边，直接铺在页面上
+            tradeTable(filterTrades(record.trades), accountLabel: record.label)
+        } else if !record.error.isEmpty {
             AppCard {
                 VStack(alignment: .leading, spacing: 14) {
                     if records.count > 1 {
