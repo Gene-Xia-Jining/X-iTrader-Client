@@ -23,7 +23,7 @@ struct iTraderApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1020, height: 760)
         .windowResizability(.contentMinSize)
-        // 系统主菜单只留应用菜单（含「偏好设置…」）、窗口、帮助：
+        // 系统主菜单只留应用菜单（含「偏好设置…」）：
         // 文件 / 显示两菜单里的分组全部清空后，SwiftUI 基本不再生成这两个顶层
         // 菜单（AppKit 层 removeItem 会被 SwiftUI 随后的菜单重装冲掉，所以清
         // 分组必须走声明式）；个别情况下仍会残留，由 AppDelegate 补一遍隐藏。
@@ -113,17 +113,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    // ---- 系统主菜单：只留应用菜单 / 窗口 / 帮助 ----
+    // ---- 系统主菜单：只留应用菜单 ----
     // 文件、显示两个顶层菜单在 SwiftUI 声明式层清空分组（见 iTraderApp.body 的
     // .commands），这里再用 AppKit 兜底整菜单隐藏：应用自己带的自定义命令
     // （窗口装扮、全屏相关）会让「显示」偶尔仍被生成，单靠替换分组不保险。
+    // 「窗口」「帮助」没有任何本项目功能（最小化 / 全屏走顶栏药丸），一并隐藏，
+    // 菜单栏只剩应用菜单。
     //
     // 「编辑」不能删：TextField 的 ⌘C/⌘V/⌘Z/⌘A 依赖该菜单项的 keyEquivalent
     // 派发，删掉后输入框就失去文本编辑快捷键。实测（performKeyEquivalent）
     // 隐藏的菜单项仍然响应快捷键，所以 isHidden 既不显示也不影响编辑。
     // 菜单在窗口装配后可能被重装，每次激活与菜单开始跟踪前补一遍（幂等）。
 
-    private static let hiddenMenuTitles = ["File", "View", "Edit", "文件", "显示", "编辑"]
+    private static let hiddenMenuTitles = [
+        "File", "View", "Edit", "Window", "Help",
+        "文件", "显示", "编辑", "窗口", "帮助",
+    ]
 
     private func scheduleMainMenuCustomization() {
         DispatchQueue.main.async { [weak self] in
