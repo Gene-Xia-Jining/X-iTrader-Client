@@ -1416,7 +1416,15 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            AutoTradeToggle.ClearValue(Control.ForegroundProperty);
+            // 关态（未开启）文字用红色，与开启态形成开/关辨识；开启态走默认前景色
+            if (engine.TradingActive)
+            {
+                AutoTradeToggle.ClearValue(Control.ForegroundProperty);
+            }
+            else
+            {
+                AutoTradeToggle.Foreground = new SolidColorBrush(ThemeTokens.StatusRed);
+            }
         }
 
         // 后端已按各阶段权重折算成整次启动的百分比，从 0 起连续推进。

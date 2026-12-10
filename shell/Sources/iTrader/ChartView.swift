@@ -910,7 +910,8 @@ struct MarketChartView: View {
             }
 
             // ---- 成交量副图 ----
-            let volTop = priceAreaBottom + 4
+            // 顶部留 2pt 与价格区分隔（原 4pt，上移一点让量带更贴近主图）
+            let volTop = priceAreaBottom + 2
             let volBottom = height - timeAxisHeight - 4
             let volHeight = max(8, volBottom - volTop)
             // 最新一根的量纳入基准（右缘量标注用）；平移/跳转历史时它在视口外、标注不画，也不撑量轴

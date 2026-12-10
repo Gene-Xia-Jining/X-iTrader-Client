@@ -667,7 +667,9 @@ struct TopBar: View {
             title: startButtonTitle,
             systemImage: active ? "bolt.fill" : "bolt",
             tint: active ? AppTheme.success(scheme)
-                : (checking ? AppTheme.warning(scheme) : nil),
+                : (checking ? AppTheme.warning(scheme) : AppTheme.danger(scheme)),
+            // 关态（未开启且不在检查中）图标与文字同色为红，与开启态的绿色形成开/关辨识
+            textTint: (!active && !checking) ? AppTheme.danger(scheme) : nil,
             isActive: active || progressDone
         ) {
             guard !disabled else { return }

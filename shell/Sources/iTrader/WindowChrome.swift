@@ -104,6 +104,8 @@ struct BarPill: View {
     let title: String
     let systemImage: String
     var tint: Color? = nil
+    /// 文本着色：默认 nil 走常规前景色；需要图标与文字同色（如自动交易关态红）时显式传入
+    var textTint: Color? = nil
     var isActive = false
     var destructive = false
     let action: () -> Void
@@ -119,7 +121,7 @@ struct BarPill: View {
                     .foregroundColor(iconColor)
                 Text(title)
                     .font(.system(size: 12))
-                    .foregroundColor(HUDTheme.foreground(dark))
+                    .foregroundColor(textTint ?? HUDTheme.foreground(dark))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
