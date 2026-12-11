@@ -1363,6 +1363,13 @@ public sealed partial class SimulationPage : Page
                 panel.Children.Add(child);
             }
         }
+        // 「成交明细」固定紧跟品种按钮之后：它不参与拖拽排序，但重排后要复位到品种之后
+        if (byKey.TryGetValue("detail", out var detail) && byKey.TryGetValue("symbol", out var symbol))
+        {
+            panel.Children.Remove(detail);
+            var symbolIndex = panel.Children.IndexOf(symbol);
+            panel.Children.Insert(Math.Clamp(symbolIndex + 1, 0, panel.Children.Count), detail);
+        }
     }
 
     /// <summary>给每个入口控件挂可拖 / 可落，并落位时交换顺序持久化</summary>
@@ -1370,6 +1377,11 @@ public sealed partial class SimulationPage : Page
     {
         foreach (var control in EntryRowPanel.Children.OfType<FrameworkElement>())
         {
+            // 「成交明细」不参与拖拽排序：它固定紧跟品种按钮之后
+            if ((control.Tag as string) == "detail")
+            {
+                continue;
+            }
             control.CanDrag = true;
             control.AllowDrop = true;
 

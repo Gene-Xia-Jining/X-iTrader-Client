@@ -358,20 +358,28 @@ struct SimulationView: View {
 
     // ---- 内置显示器 / 外接显示器两种行情布局 ----
 
-    /// 内置显示器（无外接）布局：K 线图占满，明细表收起为右上角按钮、hover 浮层覆盖。
+    /// 内置显示器（无外接）布局：K 线图占满，明细表收起为入口行「成交明细」按钮、hover 浮层覆盖。
     private var builtInLayout: some View {
         VStack(spacing: 0) {
             entryRow
                 .padding(.bottom, 8)
-            ZStack(alignment: .topTrailing) {
-                MarketChartView(appState: appState, jumpRequest: chartJumpRequest)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                detailRevealer
+            MarketChartView(appState: appState, jumpRequest: chartJumpRequest)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 明细表浮层：覆盖在 K 线图右上，悬停「成交明细」按钮时展开（按钮在入口行品种之后）
+        .overlay(alignment: .topTrailing) {
+            if detailRevealed {
+                tradeDetailPanel
+                    .onHover { inside in
+                        hoveringDetailPanel = inside
+                        if inside { showDetail() } else { scheduleHideDetail() }
+                    }
                     .padding(.top, 8)
                     .padding(.trailing, 8)
+                    .transition(.opacity)
                     .zIndex(10)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -408,25 +416,6 @@ struct SimulationView: View {
             // 底边对齐 K 线成交量副图的底边：图区底上移 12pt（K 线底部日期轴高度），不含日期轴
             .padding(.bottom, 12)
             .frame(maxHeight: .infinity)
-        }
-    }
-
-    /// 明细表收起入口：右上角一枚按钮，悬停弹出明细表浮层（覆盖在 K 线图上方）。
-    private var detailRevealer: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            AppButton("成交明细", variant: .secondary) { showDetail() }
-                .onHover { inside in
-                    hoveringDetailButton = inside
-                    if inside { showDetail() } else { scheduleHideDetail() }
-                }
-            if detailRevealed {
-                tradeDetailPanel
-                    .onHover { inside in
-                        hoveringDetailPanel = inside
-                        if inside { showDetail() } else { scheduleHideDetail() }
-                    }
-                    .transition(.opacity)
-            }
         }
     }
 
@@ -506,33 +495,59 @@ struct SimulationView: View {
             ShowTradeCapsule(scheme: scheme, isOn: $showTradeMarks)
                 .help("控制 K 线上的成交连线、三角形与本单开仓价线")
         } else if item == .symbol {
-            // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
-            Button { showKlineSymbolPicker = true } label: {
-                Text(klineShortSymbolLabel)
-                    .font(AppTheme.dimFont)
-                    .padding(.horizontal, 14)
-                    .frame(height: 32)
-                    .foregroundColor(AppTheme.primary(scheme))
-                    .background(
-                        Capsule().fill(symbolHover ? AppTheme.sidebarHover(scheme) : Color.clear)
-                    )
-                    .overlay(
-                        Capsule().stroke(symbolHover ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .pointerCursor()
-            .onHover { symbolHover = $0 }
-            .help("选择行情品种")
-            // 上报按钮屏幕坐标（global），弹层用同一坐标系锚定到它下方
-            .background(
-                GeometryReader { geo in
-                    Color.clear.preference(
-                        key: KlinePickerAnchorKey.self,
-                        value: geo.frame(in: .global)
-                    )
+            // 行情品种 + 内置显示器时的「成交明细」按钮（紧随品种之后，同款描边胶囊）
+            HStack(spacing: 6) {
+                // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
+                Button { showKlineSymbolPicker = true } label: {
+                    Text(klineShortSymbolLabel)
+                        .font(AppTheme.dimFont)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .foregroundColor(AppTheme.primary(scheme))
+                        .background(
+                            Capsule().fill(symbolHover ? AppTheme.sidebarHover(scheme) : Color.clear)
+                        )
+                        .overlay(
+                            Capsule().stroke(symbolHover ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
+                        )
                 }
-            )
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .onHover { symbolHover = $0 }
+                .help("选择行情品种")
+                // 上报品种按钮屏幕坐标（global），品种弹层用同一坐标系锚定到它下方
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: KlinePickerAnchorKey.self,
+                            value: geo.frame(in: .global)
+                        )
+                    }
+                )
+                // 内置显示器时「成交明细」按钮：同款描边胶囊，悬停展开明细表浮层
+                if builtInOnly {
+                    Button { showDetail() } label: {
+                        Text("成交明细")
+                            .font(AppTheme.dimFont)
+                            .padding(.horizontal, 14)
+                            .frame(height: 32)
+                            .foregroundColor(AppTheme.primary(scheme))
+                            .background(
+                                Capsule().fill(hoveringDetailButton ? AppTheme.sidebarHover(scheme) : Color.clear)
+                            )
+                            .overlay(
+                                Capsule().stroke(hoveringDetailButton ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    .onHover { inside in
+                        hoveringDetailButton = inside
+                        if inside { showDetail() } else { scheduleHideDetail() }
+                    }
+                    .help("悬停查看成交明细与筛选")
+                }
+            }
         } else {
             entryCapsule(item.title, height: 32) {
                 switch item {

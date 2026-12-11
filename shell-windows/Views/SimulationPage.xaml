@@ -105,6 +105,11 @@
                         <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12"
                                    VerticalAlignment="Center" />
                     </Button>
+                    <!-- 明细表收起按钮（仅内置显示器时显示）：紧随品种之后，同款样式，悬停展开明细表浮层 -->
+                    <Button x:Name="TradeDetailRevealButton" Tag="detail" Content="成交明细"
+                            Style="{StaticResource SymbolEntryButtonStyle}"
+                            CornerRadius="18" MinHeight="36" Padding="20,0"
+                            Visibility="Collapsed" />
                     <Button x:Name="AccountEntryButton" Tag="account" Content="账户信息" Click="OnAccountDialogClick"
                             CornerRadius="18" MinHeight="36" Padding="20,0" />
                     <Button x:Name="TradesEntryButton" Tag="trades" Content="历史成交" Click="OnTradesDialogClick"
@@ -122,14 +127,9 @@
                             CornerRadius="18" MinHeight="36" Padding="20,0" />
                 </StackPanel>
 
-                <!-- 实时行情 K 线图（内含右上角明细表收起按钮，仅内置显示器时显示） -->
+                <!-- 实时行情 K 线图 -->
                 <Grid x:Name="KlineAreaGrid" Grid.Row="1">
                     <Border x:Name="KlineChartHost" BorderThickness="1" CornerRadius="14" />
-                    <!-- 明细表收起按钮：仅内置显示器（无外接）时可见，悬停弹出明细表浮层 -->
-                    <Button x:Name="TradeDetailRevealButton" Content="成交明细"
-                            HorizontalAlignment="Right" VerticalAlignment="Top"
-                            Margin="0,8,8,0" Visibility="Collapsed"
-                            CornerRadius="18" MinHeight="32" Padding="14,0" FontSize="12" />
                 </Grid>
             </Grid>
 
