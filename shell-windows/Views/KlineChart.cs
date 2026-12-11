@@ -591,7 +591,8 @@ internal sealed class KlineChart : Grid
 
         // ---- 历史交易三角形填充：三边已在蜡烛前的「三边统一描边」块画过（同色同深浅），
         //      这里只补填充，不再描边，否则边线会被画两遍而更深。
-        //      填充按该笔盈亏着色（盈红亏绿）。面积远小于持仓三角形，填充透明度需更高才能看清。
+        //      填充按该笔盈亏着色（盈红亏绿）。透明度与持仓中的本单三角形一致（0.12），
+        //      同一张图里同类三角形深浅统一。
         //      同三边裁进绘图区：区间包含视口时两端点在画布外，不裁会整幅越界出 K 线范围 ----
         if (_showTradeMarks)
         {
@@ -683,9 +684,10 @@ internal sealed class KlineChart : Grid
             if (bars[^1].Close is { } lastClose && startX is { } sx)
             {
                 var yLast = PriceY(lastClose);
-                // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
+                // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），
+                // 透明度与历史三角形一致（0.12），避免同一张图里两个同色三角形深浅不一
                 var profit = lastOpen.IsLong ? lastClose - lastOpen.Price : lastOpen.Price - lastClose;
-                var fillBrush = new SolidColorBrush(profit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.05 };
+                var fillBrush = new SolidColorBrush(profit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.12 };
                 var edgeBrush = new SolidColorBrush(openColor) { Opacity = 0.4 };
                 _plot.Children.Add(new Polygon
                 {

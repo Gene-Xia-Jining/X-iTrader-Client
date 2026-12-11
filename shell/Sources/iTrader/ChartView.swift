@@ -829,7 +829,8 @@ struct MarketChartView: View {
 
             // 历史交易三角形填充：三边已在蜡烛前的「三边闭合路径」统一描边（同色同深浅），
             // 这里只补填充，不再重复描边，否则斜边会被画两遍而比另两边更深。
-            // 填充按该笔盈亏着色（盈红亏绿），面积远小于持仓三角形，透明度需更高才能看清。
+            // 填充按该笔盈亏着色（盈红亏绿）。透明度与持仓中的本单三角形一致（0.12），
+            // 同一张图里同类三角形深浅统一
             // 同三边裁进绘图区：区间包含视口时两端点在画布外，不裁会整幅越界出 K 线范围
             if showTradeMarks {
                 ctx.drawLayer { layer in
@@ -900,9 +901,10 @@ struct MarketChartView: View {
                         tri.addLine(to: CGPoint(x: xLast, y: yPrice(c)))
                         tri.addLine(to: CGPoint(x: xLast, y: y))
                         tri.closeSubpath()
-                        // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），高度透明
+                        // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），
+                        // 透明度与历史三角形一致（0.12），避免同一张图里两个红三角形深浅不一
                         let profit = openMark.isLong ? c - openPrice : openPrice - c
-                        let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.05)
+                        let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.12)
                         layer.fill(tri, with: .color(fill))
                         layer.stroke(tri, with: .color(color.opacity(0.4)), lineWidth: 1)
                     }
