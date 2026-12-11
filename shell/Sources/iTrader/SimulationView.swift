@@ -359,7 +359,7 @@ struct SimulationView: View {
     // ---- 内置显示器 / 外接显示器两种行情布局 ----
 
     /// 内置显示器（无外接）布局：K 线图占满，明细表收起为入口行「成交明细」按钮、hover 浮层覆盖。
-    /// 浮层从按钮处展开到页面底部：用 GeometryReader 取整页高度，浮层 .frame(height:) 撑满。
+    /// 浮层高度自适应内容：内容少时贴合表格高度，内容多时封顶到页面高度、表格内部滚动。
     private var builtInLayout: some View {
         GeometryReader { geo in
             ZStack(alignment: .topTrailing) {
@@ -370,10 +370,10 @@ struct SimulationView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // 明细表浮层：从「成交明细」按钮处展开到页面底部，悬停保持
+                // 明细表浮层：从「成交明细」按钮处向页面底部展开，高度随内容自适应、最多到页面底部
                 if detailRevealed {
                     tradeDetailPanel
-                        .frame(height: geo.size.height)
+                        .frame(maxHeight: geo.size.height)
                         .onHover { inside in
                             hoveringDetailPanel = inside
                             if inside { showDetail() } else { scheduleHideDetail() }

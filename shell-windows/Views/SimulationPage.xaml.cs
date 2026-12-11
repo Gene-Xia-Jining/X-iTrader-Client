@@ -1106,7 +1106,7 @@ public sealed partial class SimulationPage : Page
         PushTradeDetailAvailableHeight();
 
         // 窗口尺寸变化（含插拔显示器导致的内容区变化）时重新检测屏幕数并切换布局；
-        // 内置显示器且浮层展开时，浮层高度撑满页面底部
+        // 内置显示器且浮层展开时，浮层高度上限随页面高度更新（表格内容少则贴合内容，多则封顶滚动）
         MarketAreaGrid.SizeChanged += (_, _) =>
         {
             var before = _builtInOnly;
@@ -1120,7 +1120,7 @@ public sealed partial class SimulationPage : Page
                 var available = MarketAreaGrid.ActualHeight - TradeDetailColumn.Margin.Top;
                 if (available > 0)
                 {
-                    TradeDetailColumn.Height = available;
+                    TradeDetailColumn.MaxHeight = available;
                     PushTradeDetailAvailableHeight();
                 }
             }
@@ -1284,6 +1284,7 @@ public sealed partial class SimulationPage : Page
             TradeDetailColumn.Margin = new Thickness(0, 0, 0, 12);
             TradeDetailColumn.Padding = new Thickness(0);
             TradeDetailColumn.BorderThickness = new Thickness(0);
+            TradeDetailColumn.MaxHeight = double.PositiveInfinity;
             TradeDetailColumn.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             TradeDetailColumn.Visibility = Visibility.Visible;
             TradeDetailRevealButton.Visibility = Visibility.Collapsed;
@@ -1300,7 +1301,14 @@ public sealed partial class SimulationPage : Page
         if (!_builtInOnly) return;
         _revealHideTimer?.Stop();
         _revealPanelShown = true;
+        // 浮层高度上限 = 页面高度 - 顶部偏移：内容少贴合内容，多则封顶滚动
+        var available = MarketAreaGrid.ActualHeight - TradeDetailColumn.Margin.Top;
+        if (available > 0)
+        {
+            TradeDetailColumn.MaxHeight = available;
+        }
         TradeDetailColumn.Visibility = Visibility.Visible;
+        PushTradeDetailAvailableHeight();
     }
 
     private void ScheduleHideRevealPanel()
