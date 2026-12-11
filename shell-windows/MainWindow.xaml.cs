@@ -27,7 +27,6 @@ public sealed partial class MainWindow : Window
     private readonly TrayIcon _tray;
     /// <summary>防止 Maximize 触发的 AppWindow.Changed 回调里再次 Maximize 造成递归。</summary>
     private bool _remaximizing;
-    private bool _syncingToggle;
     /// <summary>启动预检拦截弹窗是否已弹出（避免状态刷新重复打开）</summary>
     private bool _issuesDialogOpen;
     /// <summary>版本胶囊的瞬时提示（已是最新/更新失败）：非空时覆盖版本号</summary>
@@ -697,14 +696,17 @@ public sealed partial class MainWindow : Window
         VersionProgressFill.Visibility = Visibility.Visible;
     }
 
-    private void OnAutoTradeToggled(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// 自动交易胶囊点击：按当前状态切换（开→关、关→开）。
+    /// 未连接或启动检查进行中不响应，与 mac 壳的 disabled 判断一致。
+    /// </summary>
+    private void OnAutoTradeClick(object sender, RoutedEventArgs e)
     {
-        // 初始化/状态回填阶段抑制 Toggled 的副作用，避免把 UI 同步当成用户操作
-        if (_syncingToggle)
+        if (_state.ConnState != ConnState.Connected || _state.StartChecking)
         {
             return;
         }
-        _state.ToggleTrading(AutoTradeToggle.IsOn);
+        _state.ToggleTrading(!_state.EngineStatus.TradingActive);
     }
 
     private void OnThemeToggleClick(object sender, RoutedEventArgs e)
@@ -743,6 +745,29 @@ public sealed partial class MainWindow : Window
         var palette = ThemeTokens.For(IsDark);
         VersionButton.BorderBrush = new SolidColorBrush(palette.Hairline);
         VersionButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
+    /// <summary>
+    /// 自动交易胶囊悬停：与版本胶囊同一套反馈（SidebarHover 底色 + 描边提亮）。
+    /// 胶囊本身没有常驻底色（取消选中态后开/关只靠图标与文字颜色区分）。
+    /// 禁用态不改色，避免看起来像可点。
+    /// </summary>
+    private void OnAutoTradePillPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!AutoTradePill.IsEnabled)
+        {
+            return;
+        }
+        var palette = ThemeTokens.For(IsDark);
+        AutoTradePill.BorderBrush = new SolidColorBrush(palette.Dim);
+        AutoTradePill.Background = new SolidColorBrush(palette.SidebarHover);
+    }
+
+    private void OnAutoTradePillPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        var palette = ThemeTokens.For(IsDark);
+        AutoTradePill.BorderBrush = new SolidColorBrush(palette.Hairline);
+        AutoTradePill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
     /// <summary>
@@ -1069,6 +1094,12 @@ public sealed partial class MainWindow : Window
 
     private bool _autoTradeHelpHovering;
 
+    /// <summary>问号是胶囊（Button）内部的元素：按下事件不拦，冒泡到 Button 会连带切换交易。</summary>
+    private void OnAutoTradeHelpPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        e.Handled = true;
+    }
+
     /// <summary>自动交易开关旁的问号：说明开关控制什么、启动检查项、关闭是否平仓。
     /// 文案与后端 _preflight_start_checks 的实际检查项逐条对应，改预检时同步这里。</summary>
     private async void OnAutoTradeHelpTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
@@ -1096,26 +1127,15 @@ public sealed partial class MainWindow : Window
     private void ApplyAutoTradeHelpStyle()
     {
         var palette = ThemeTokens.For(IsDark);
-        // 胶囊「开」态或启动进度已走满（文字转白）时，问号也跟着转白，与文案保持一致
-        var isOn = _state?.EngineStatus.TradingActive == true
-            || (_state?.StartChecking == true && _state.StartProgressPct >= 100);
-        if (isOn)
-        {
-            AutoTradeHelpIcon.Foreground = new SolidColorBrush(palette.PrimaryForeground);
-            AutoTradeHelpRing.BorderBrush = new SolidColorBrush(
-                _autoTradeHelpHovering ? Windows.UI.Color.FromArgb(204, 255, 255, 255) : Windows.UI.Color.FromArgb(115, 255, 255, 255));
-            AutoTradeHelpRing.Background = new SolidColorBrush(
-                _autoTradeHelpHovering ? Windows.UI.Color.FromArgb(64, 255, 255, 255) : Microsoft.UI.Colors.Transparent);
-        }
-        else
-        {
-            AutoTradeHelpIcon.Foreground = new SolidColorBrush(
-                _autoTradeHelpHovering ? palette.PrimaryHover : palette.Primary);
-            AutoTradeHelpRing.BorderBrush = new SolidColorBrush(
-                _autoTradeHelpHovering ? palette.Primary : palette.Hairline);
-            AutoTradeHelpRing.Background = new SolidColorBrush(
-                _autoTradeHelpHovering ? Windows.UI.Color.FromArgb((byte)(IsDark ? 55 : 30), palette.Primary.R, palette.Primary.G, palette.Primary.B) : Microsoft.UI.Colors.Transparent);
-        }
+        // 胶囊不再有选中态底色，问号也回到常规配色：不再有「开态转白」分支
+        AutoTradeHelpIcon.Foreground = new SolidColorBrush(
+            _autoTradeHelpHovering ? palette.PrimaryHover : palette.Primary);
+        AutoTradeHelpRing.BorderBrush = new SolidColorBrush(
+            _autoTradeHelpHovering ? palette.Primary : palette.Hairline);
+        AutoTradeHelpRing.Background = new SolidColorBrush(
+            _autoTradeHelpHovering
+                ? Windows.UI.Color.FromArgb((byte)(IsDark ? 55 : 30), palette.Primary.R, palette.Primary.G, palette.Primary.B)
+                : Microsoft.UI.Colors.Transparent);
     }
 
     private async Task ShowHelpAsync(string title, string message)
@@ -1390,42 +1410,44 @@ public sealed partial class MainWindow : Window
 
     // -------- 状态刷新 --------
 
+    /// <summary>
+    /// 自动交易胶囊的文案与配色（对应 mac 壳 autoTradePill）。
+    /// 取消选中态底色：开/关只靠图标与文字颜色区分——开=绿、关=红，
+    /// 胶囊本体无底色（仅悬停出现浅底）。检查中是过渡态：图标黄、
+    /// 文字保持默认可读色（黄字压在绿色进度填充上看不清）。
+    /// 文案随阶段变化（如「天勤握手 1/2…」），让用户知道预检在跑而不是按钮没反应。
+    /// </summary>
+    private void ApplyAutoTradeAppearance()
+    {
+        var palette = ThemeTokens.For(IsDark);
+        var engine = _state.EngineStatus;
+
+        // 未连接或启动检查进行中时不可点（同 mac 壳的 disabled）。
+        // 胶囊用的是退化模板（没有 Disabled 视觉态），禁用态靠透明度降档提示不可点
+        var enabled = _state.ConnState == ConnState.Connected && !_state.StartChecking;
+        AutoTradePill.IsEnabled = enabled;
+        AutoTradePill.Opacity = enabled ? 1.0 : 0.5;
+
+        AutoTradeText.Text = _state.StartChecking
+            ? (_state.StartProgressText.Length > 0
+                ? $"自动交易：{_state.StartProgressText}"
+                : "自动交易：检查中…")
+            : (engine.TradingActive ? "自动交易：开" : "自动交易：关");
+
+        AutoTradeIcon.Foreground = new SolidColorBrush(
+            _state.StartChecking ? palette.Warning
+                : (engine.TradingActive ? palette.Success : palette.Danger));
+        // 检查中文字走默认前景色（无底色可覆盖，且要压在绿色进度填充上保持可读）
+        AutoTradeText.Foreground = _state.StartChecking
+            ? new SolidColorBrush(palette.Ink)
+            : new SolidColorBrush(engine.TradingActive ? palette.Success : palette.Danger);
+    }
+
     private void RefreshStatus()
     {
         var engine = _state.EngineStatus;
 
-        // 自动交易开关与引擎实际状态同步（回填时抑制 Toggled 副作用）
-        _syncingToggle = true;
-        AutoTradeToggle.IsEnabled = _state.ConnState == ConnState.Connected && !_state.StartChecking;
-        AutoTradeToggle.IsOn = engine.TradingActive;
-        _syncingToggle = false;
-
-        // 预检（含天勤握手）在跑时让用户看到具体阶段与进度，而不是以为按钮没反应
-        var toggleContent = _state.StartChecking
-            ? (_state.StartProgressText.Length > 0 ? $"自动交易：{_state.StartProgressText}" : "自动交易：检查中…")
-            : "自动交易";
-        AutoTradeToggle.OnContent = toggleContent;
-        AutoTradeToggle.OffContent = toggleContent;
-
-        // 进度填充是绿色：进行中文字用 ink 保证在填充上可读，走满转白字与「开」态一致
-        if (_state.StartChecking)
-        {
-            var palette = ThemeTokens.For(IsDark);
-            AutoTradeToggle.Foreground = new SolidColorBrush(
-                _state.StartProgressPct >= 100 ? palette.PrimaryForeground : palette.Ink);
-        }
-        else
-        {
-            // 关态（未开启）文字用红色，与开启态形成开/关辨识；开启态走默认前景色
-            if (engine.TradingActive)
-            {
-                AutoTradeToggle.ClearValue(Control.ForegroundProperty);
-            }
-            else
-            {
-                AutoTradeToggle.Foreground = new SolidColorBrush(ThemeTokens.StatusRed);
-            }
-        }
+        ApplyAutoTradeAppearance();
 
         // 后端已按各阶段权重折算成整次启动的百分比，从 0 起连续推进。
         // 进度直接填在胶囊里（整颗从左向右）；pct<0（如停止操作）不填充，只显示文案
@@ -1521,6 +1543,8 @@ public sealed partial class MainWindow : Window
         ApplyAutoTradeHelpStyle();
         AutoTradePill.BorderBrush = new SolidColorBrush(palette.Hairline);
         AutoTradeProgress.Fill = new SolidColorBrush(palette.Success);
+        // 自动交易胶囊的三态配色按新色板重算（开绿/关红/检查中黄）
+        ApplyAutoTradeAppearance();
         // 版本胶囊的下载填充：与自动交易进度同为实色（半透明在 XAML 里固定为 0.55）
         VersionProgressFill.Fill = new SolidColorBrush(palette.Primary);
         // 顶栏普通按钮：默认态透明底 + 发丝描边，悬停中的保持悬停配色（换主题不丢态）

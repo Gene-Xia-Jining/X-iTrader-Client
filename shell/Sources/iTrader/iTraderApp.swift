@@ -661,21 +661,24 @@ struct TopBar: View {
         let active = appState.engineStatus.tradingActive
         let checking = appState.startChecking
         let disabled = appState.connState != .connected || checking
-        let progressDone = checking && appState.startProgressPct >= 100
 
+        // 不用选中态底色（isActive）：开/关只靠图标与文字颜色区分——开=绿、关=红，
+        // 胶囊本体与其它顶栏药丸一致，仅悬停时出现浅底。
+        // 检查中是过渡态：图标黄、文字保持默认可读色（黄字压在绿色进度填充上看不清）
         return BarPill(
             title: startButtonTitle,
             systemImage: active ? "bolt.fill" : "bolt",
             tint: active ? AppTheme.success(scheme)
                 : (checking ? AppTheme.warning(scheme) : AppTheme.danger(scheme)),
-            // 关态（未开启且不在检查中）图标与文字同色为红，与开启态的绿色形成开/关辨识
-            textTint: (!active && !checking) ? AppTheme.danger(scheme) : nil,
-            isActive: active || progressDone
+            textTint: active ? AppTheme.success(scheme) : (checking ? nil : AppTheme.danger(scheme))
         ) {
             guard !disabled else { return }
             appState.toggleTrading(!active)
         }
         .disabled(disabled)
+        // 未连接时降透明度提示不可用：BarPill 用 .plain 按钮样式，没有系统禁用灰化。
+        // 检查中虽然也不可点，但进度正在跑，保持正常亮度（否则进度条会被一起压暗）
+        .opacity(appState.connState == .connected ? 1 : 0.5)
         // 启动进度：整颗胶囊从左向右被绿色填满，走满即衔接开启态（同 server 版本药丸的填充做法）
         .overlay(alignment: .leading) {
             startProgressFill

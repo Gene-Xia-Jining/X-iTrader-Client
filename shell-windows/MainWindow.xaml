@@ -107,15 +107,24 @@
                             HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <StackPanel x:Name="TrailingPanel" Grid.Column="2"
                             Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
-                    <!-- 自动交易胶囊：胶囊底色本身随启动进度从左向右填充，
-                         所以 Padding 放在内层 StackPanel、进度条置于最底层 -->
-                    <Border x:Name="AutoTradePill"
+                    <!-- 自动交易胶囊：与 mac 壳同款「图标 + 文字」按钮（不再是系统 ToggleSwitch）。
+                         开关状态只靠图标与文字颜色区分（开=绿、关=红、检查中=黄），
+                         胶囊本体不带选中态底色。Padding 放在内层 StackPanel、
+                         进度条置于最底层，胶囊底色随启动进度从左向右填充 -->
+                    <Button x:Name="AutoTradePill"
                             Tag="autoTrade"
                             VerticalAlignment="Center"
                             MinHeight="36"
+                            MinWidth="0"
+                            Padding="0"
                             BorderThickness="1"
                             CornerRadius="18"
-                            Padding="0"
+                            Background="Transparent"
+                            Style="{StaticResource VersionPillButtonStyle}"
+                            Click="OnAutoTradeClick"
+                            PointerEntered="OnAutoTradePillPointerEntered"
+                            PointerExited="OnAutoTradePillPointerExited"
+                            ToolTipService.ToolTip="点击开启或关闭自动交易"
                             SizeChanged="OnAutoTradePillSizeChanged">
                         <Grid>
                             <!-- Border 的 CornerRadius 不裁剪子元素，填充的右边缘会
@@ -138,16 +147,17 @@
                                 </Rectangle>
                             </Border>
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                        Margin="18,0,12,0">
-                                <ToggleSwitch x:Name="AutoTradeToggle"
-                                              OnContent="自动交易"
-                                              OffContent="自动交易"
-                                              IsOn="False"
-                                              MinWidth="0"
-                                              Toggled="OnAutoTradeToggled" />
-                                <!-- 问号用 Border + TextBlock：Button 悬停会改浅灰底，破坏胶囊整体观感 -->
+                                        HorizontalAlignment="Center" Margin="18,0,12,0">
+                                <FontIcon x:Name="AutoTradeIcon" Glyph="&#xE945;" FontSize="12"
+                                          VerticalAlignment="Center" />
+                                <TextBlock x:Name="AutoTradeText" Text="自动交易" FontSize="12"
+                                           VerticalAlignment="Center" />
+                                <!-- 问号用 Border + TextBlock：Button 悬停会改浅灰底，破坏胶囊整体观感。
+                                     PointerPressed 必须拦下：胶囊整体是 Button，按下事件冒泡上去
+                                     会连带触发开关交易 -->
                                 <Border x:Name="AutoTradeHelpRing" Width="18" Height="18" CornerRadius="9"
                                         BorderThickness="1" VerticalAlignment="Center" Background="Transparent"
+                                        PointerPressed="OnAutoTradeHelpPointerPressed"
                                         Tapped="OnAutoTradeHelpTapped"
                                         PointerEntered="OnAutoTradeHelpPointerEntered"
                                         PointerExited="OnAutoTradeHelpPointerExited">
@@ -157,7 +167,7 @@
                                 </Border>
                             </StackPanel>
                         </Grid>
-                    </Border>
+                    </Button>
                     <!-- 三枚普通按钮统一为「彩色图标 + 文字」：图标固定色（同 mac 壳），
                          主题按钮的图标/文字显示当前所处主题，随主题在 ApplyThemeToChrome 里设 -->
                     <Button x:Name="ThemeButton"
