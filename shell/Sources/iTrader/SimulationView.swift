@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// 行情品种按钮的屏幕坐标（.global），供品种弹层锚定到按钮下方。
 /// 用 global 而非命名坐标系：弹层 overlay 不在页面命名坐标系内，读命名坐标会恒为 .zero。
@@ -257,6 +258,14 @@ struct SimulationView: View {
     @State private var detailDateRange = "all"
     @State private var detailNewestFirst = false
 
+    /// 是否只用内置显示器（无外接）：仅一块屏幕时 K 线旁明细表收起为按钮，hover 显示
+    @State private var builtInOnly = true
+    // 明细表浮层（内置显示器收起态）的展开/收回
+    @State private var detailRevealed = false
+    @State private var hoveringDetailButton = false
+    @State private var hoveringDetailPanel = false
+    @State private var detailHideTask: Task<Void, Never>? = nil
+
     @State private var showKlineSymbolPicker = false
     /// 品种按钮悬停淡底（与入口胶囊同款 hover 反馈）
     @State private var symbolHover = false
@@ -268,39 +277,14 @@ struct SimulationView: View {
     @ObservedObject private var simEntryOrder = SimEntryOrderStore.shared
 
     var body: some View {
-        // 工具条收进左栏 K 线上方（照 server 信号页布局）：入口行只占左栏宽度，
-        // 右栏明细表顶到页面顶部，不再被横贯整页的工具行压住。
-        HStack(alignment: .top, spacing: 12) {
-            VStack(spacing: 0) {
-                entryRow
-                    .padding(.bottom, 8)
-                MarketChartView(
-                    appState: appState,
-                    jumpRequest: chartJumpRequest
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 内置显示器（无外接）时明细表收起为右上角按钮、hover 浮层显示；
+        // 有外接显示器时明细表常驻右栏展开。两种布局共用下方页面级修饰。
+        Group {
+            if builtInOnly {
+                builtInLayout
+            } else {
+                externalLayout
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            TradeDetailTable(
-                trades: appState.simTradeHistory,
-                varietyCode: ChartTool.variety(appState.klineSymbol),
-                dateRange: $detailDateRange,
-                newestFirst: $detailNewestFirst,
-                onRowClick: { timeMs, price in
-                    chartJumpSeq += 1
-                    chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)
-                },
-                onClearSelection: {
-                    chartJumpRequest = nil
-                },
-                clearSelectionToken: $clearSelectionToken,
-                sourceFormatter: { appState.displaySource($0, kind: "sim") }
-            )
-            // 容器宽度放大以容纳新增的「策略」列（列宽合计约 624 + 内边距 24 + 滚动条），K 线吃剩余
-            .frame(width: 660)
-            // 底边对齐 K 线成交量副图的底边：图区底上移 12pt（K 线底部日期轴高度），不含日期轴
-            .padding(.bottom, 12)
-            .frame(maxHeight: .infinity)
         }
         // 底部只留 4：K 线日期标签贴底缘（顶部/左右保持页面统一 16）
         .padding(.init(top: 16, leading: 16, bottom: 4, trailing: 16))
@@ -315,6 +299,11 @@ struct SimulationView: View {
             fillServerUrl()
             // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
             appState.refreshTokenStatus()
+            detectBuiltInDisplay()
+        }
+        // 插拔外接显示器后实时切换明细表显隐（无需重启）
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            detectBuiltInDisplay()
         }
         .onChange(of: appState.accounts) { _ in fillFromAccount() }
         .onChange(of: appState.config) { _ in fillServerUrl() }
@@ -365,6 +354,132 @@ struct SimulationView: View {
                 )
             }
         }
+    }
+
+    // ---- 内置显示器 / 外接显示器两种行情布局 ----
+
+    /// 内置显示器（无外接）布局：K 线图占满，明细表收起为右上角按钮、hover 浮层覆盖。
+    private var builtInLayout: some View {
+        VStack(spacing: 0) {
+            entryRow
+                .padding(.bottom, 8)
+            ZStack(alignment: .topTrailing) {
+                MarketChartView(appState: appState, jumpRequest: chartJumpRequest)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                detailRevealer
+                    .padding(.top, 8)
+                    .padding(.trailing, 8)
+                    .zIndex(10)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// 有外接显示器布局：左栏 K 线图，右栏明细表常驻展开。
+    private var externalLayout: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 0) {
+                entryRow
+                    .padding(.bottom, 8)
+                MarketChartView(
+                    appState: appState,
+                    jumpRequest: chartJumpRequest
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TradeDetailTable(
+                trades: appState.simTradeHistory,
+                varietyCode: ChartTool.variety(appState.klineSymbol),
+                dateRange: $detailDateRange,
+                newestFirst: $detailNewestFirst,
+                onRowClick: { timeMs, price in
+                    chartJumpSeq += 1
+                    chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)
+                },
+                onClearSelection: {
+                    chartJumpRequest = nil
+                },
+                clearSelectionToken: $clearSelectionToken,
+                sourceFormatter: { appState.displaySource($0, kind: "sim") }
+            )
+            // 容器宽度放大以容纳新增的「策略」列（列宽合计约 624 + 内边距 24 + 滚动条），K 线吃剩余
+            .frame(width: 660)
+            // 底边对齐 K 线成交量副图的底边：图区底上移 12pt（K 线底部日期轴高度），不含日期轴
+            .padding(.bottom, 12)
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    /// 明细表收起入口：右上角一枚按钮，悬停弹出明细表浮层（覆盖在 K 线图上方）。
+    private var detailRevealer: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            AppButton("成交明细", variant: .secondary) { showDetail() }
+                .onHover { inside in
+                    hoveringDetailButton = inside
+                    if inside { showDetail() } else { scheduleHideDetail() }
+                }
+            if detailRevealed {
+                tradeDetailPanel
+                    .onHover { inside in
+                        hoveringDetailPanel = inside
+                        if inside { showDetail() } else { scheduleHideDetail() }
+                    }
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    /// 明细表浮层本体：复用 TradeDetailTable，覆盖在 K 线图上方、悬停展开。
+    private var tradeDetailPanel: some View {
+        TradeDetailTable(
+            trades: appState.simTradeHistory,
+            varietyCode: ChartTool.variety(appState.klineSymbol),
+            dateRange: $detailDateRange,
+            newestFirst: $detailNewestFirst,
+            onRowClick: { timeMs, price in
+                chartJumpSeq += 1
+                chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)
+            },
+            onClearSelection: {
+                chartJumpRequest = nil
+            },
+            clearSelectionToken: $clearSelectionToken,
+            sourceFormatter: { appState.displaySource($0, kind: "sim") }
+        )
+        .frame(width: 660)
+        .frame(maxHeight: 520)
+        .padding(12)
+        .background(AppTheme.card(scheme))
+        .cornerRadius(14)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(AppTheme.hairline(scheme), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.15), radius: 18, y: 6)
+    }
+
+    // ---- 明细表浮层展开/收回（带延迟，避免跨间隙时抖动）----
+
+    private func showDetail() {
+        detailHideTask?.cancel()
+        detailRevealed = true
+    }
+
+    private func scheduleHideDetail() {
+        detailHideTask?.cancel()
+        detailHideTask = Task {
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            if !hoveringDetailButton && !hoveringDetailPanel {
+                detailRevealed = false
+            }
+        }
+    }
+
+    /// 检测是否只用内置显示器（无外接）：仅一块屏幕时收起明细表为按钮。
+    private func detectBuiltInDisplay() {
+        builtInOnly = NSScreen.screens.count <= 1
     }
 
     // ---- 页顶入口工具条：隐形三区（默认全在左区），项可拖动重排 ----

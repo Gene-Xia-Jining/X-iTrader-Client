@@ -79,8 +79,8 @@
         <Grid x:Name="MarketAreaGrid" Margin="24,16,24,4" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <!-- 660 = 明细表 8 列（含策略）自适应总宽 624 + 内边距 24 + 少量滚动条余量，避免内容溢出挤压右边距 -->
-                <ColumnDefinition Width="660" />
+                <!-- 内置显示器（无外接）时收起为 0，明细表改为右上角按钮 + 悬停浮层 -->
+                <ColumnDefinition x:Name="TradeDetailColumnWidth" Width="660" />
             </Grid.ColumnDefinitions>
 
             <!-- 左栏：入口工具条在 K 线上方，只占左栏宽度 -->
@@ -122,23 +122,35 @@
                             CornerRadius="18" MinHeight="36" Padding="20,0" />
                 </StackPanel>
 
-                <!-- 实时行情 K 线图 -->
-                <Border x:Name="KlineChartHost" Grid.Row="1" BorderThickness="1" CornerRadius="14" />
+                <!-- 实时行情 K 线图（内含右上角明细表收起按钮，仅内置显示器时显示） -->
+                <Grid x:Name="KlineAreaGrid" Grid.Row="1">
+                    <Border x:Name="KlineChartHost" BorderThickness="1" CornerRadius="14" />
+                    <!-- 明细表收起按钮：仅内置显示器（无外接）时可见，悬停弹出明细表浮层 -->
+                    <Button x:Name="TradeDetailRevealButton" Content="成交明细"
+                            HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Margin="0,8,8,0" Visibility="Collapsed"
+                            CornerRadius="18" MinHeight="32" Padding="14,0" FontSize="12" />
+                </Grid>
             </Grid>
 
             <!-- 右栏：明细表顶到页面顶部。
-                 过滤条（日期/最新在前）在表格之外；表格底边对齐 K 线成交量副图底边 -->
-            <Grid x:Name="TradeDetailColumn" Grid.Column="1" Margin="0,0,0,12" RowSpacing="12">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-                <Border x:Name="TradeDetailFilterHost" Height="34" />
-                <!-- 底边对齐 K 线成交量副图底边：上移 12pt（K 线底部日期轴高度），不含日期轴。
-                     Top 对齐：表格高度随内容收缩，不再被拉伸成大片空框 -->
-                <Border x:Name="TradeDetailHost" Grid.Row="1" BorderThickness="1" CornerRadius="14"
-                        VerticalAlignment="Top" />
-            </Grid>
+                 过滤条（日期/最新在前）在表格之外；表格底边对齐 K 线成交量副图底边。
+                 内置显示器时本栏重定位为 K 线区右上浮层（列宽设为 0，代码里改 Grid 位置），
+                 浮层外观由外层 Border 承载（Grid 本身没有背景/描边）。 -->
+            <Border x:Name="TradeDetailColumn" Grid.Column="1" Margin="0,0,0,12"
+                    Background="Transparent" BorderThickness="0" CornerRadius="14" Padding="0">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border x:Name="TradeDetailFilterHost" Height="34" />
+                    <!-- 底边对齐 K 线成交量副图底边：上移 12pt（K 线底部日期轴高度），不含日期轴。
+                         Top 对齐：表格高度随内容收缩，不再被拉伸成大片空框 -->
+                    <Border x:Name="TradeDetailHost" Grid.Row="1" BorderThickness="1" CornerRadius="14"
+                            VerticalAlignment="Top" />
+                </Grid>
+            </Border>
         </Grid>
 
         <!--
