@@ -359,26 +359,30 @@ struct SimulationView: View {
     // ---- 内置显示器 / 外接显示器两种行情布局 ----
 
     /// 内置显示器（无外接）布局：K 线图占满，明细表收起为入口行「成交明细」按钮、hover 浮层覆盖。
+    /// 浮层从按钮处展开到页面底部：用 GeometryReader 取整页高度，浮层 .frame(height:) 撑满。
     private var builtInLayout: some View {
-        VStack(spacing: 0) {
-            entryRow
-                .padding(.bottom, 8)
-            MarketChartView(appState: appState, jumpRequest: chartJumpRequest)
+        GeometryReader { geo in
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 0) {
+                    entryRow
+                        .padding(.bottom, 8)
+                    MarketChartView(appState: appState, jumpRequest: chartJumpRequest)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 明细表浮层：覆盖在 K 线图右上，悬停「成交明细」按钮时展开（按钮在入口行品种之后）
-        .overlay(alignment: .topTrailing) {
-            if detailRevealed {
-                tradeDetailPanel
-                    .onHover { inside in
-                        hoveringDetailPanel = inside
-                        if inside { showDetail() } else { scheduleHideDetail() }
-                    }
-                    .padding(.top, 8)
-                    .padding(.trailing, 8)
-                    .transition(.opacity)
-                    .zIndex(10)
+                // 明细表浮层：从「成交明细」按钮处展开到页面底部，悬停保持
+                if detailRevealed {
+                    tradeDetailPanel
+                        .frame(height: geo.size.height)
+                        .onHover { inside in
+                            hoveringDetailPanel = inside
+                            if inside { showDetail() } else { scheduleHideDetail() }
+                        }
+                        .padding(.top, 8)
+                        .padding(.trailing, 8)
+                        .transition(.opacity)
+                        .zIndex(10)
+                }
             }
         }
     }
@@ -437,7 +441,6 @@ struct SimulationView: View {
             sourceFormatter: { appState.displaySource($0, kind: "sim") }
         )
         .frame(width: 660)
-        .frame(maxHeight: 520)
         .padding(12)
         .background(AppTheme.card(scheme))
         .cornerRadius(14)

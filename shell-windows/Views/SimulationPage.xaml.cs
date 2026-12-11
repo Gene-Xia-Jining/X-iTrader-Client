@@ -1105,7 +1105,8 @@ public sealed partial class SimulationPage : Page
         TradeDetailColumn.SizeChanged += (_, _) => PushTradeDetailAvailableHeight();
         PushTradeDetailAvailableHeight();
 
-        // 窗口尺寸变化（含插拔显示器导致的内容区变化）时重新检测屏幕数并切换布局
+        // 窗口尺寸变化（含插拔显示器导致的内容区变化）时重新检测屏幕数并切换布局；
+        // 内置显示器且浮层展开时，浮层高度撑满页面底部
         MarketAreaGrid.SizeChanged += (_, _) =>
         {
             var before = _builtInOnly;
@@ -1113,6 +1114,15 @@ public sealed partial class SimulationPage : Page
             if (before != _builtInOnly)
             {
                 ApplyDisplayLayout();
+            }
+            if (_builtInOnly && _revealPanelShown)
+            {
+                var available = MarketAreaGrid.ActualHeight - TradeDetailColumn.Margin.Top;
+                if (available > 0)
+                {
+                    TradeDetailColumn.Height = available;
+                    PushTradeDetailAvailableHeight();
+                }
             }
         };
 
