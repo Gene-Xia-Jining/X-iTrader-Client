@@ -438,6 +438,7 @@ internal sealed class SettingsDialog : IDisposable
         }
         _envScanned = true;
         _envTitle.Text = "正在读取运行环境…";
+        _envTitle.Visibility = Visibility.Visible;
         _envDetail.Text = "";
         _envStack.Children.Clear();
         _ = Task.Run(async () =>
@@ -451,57 +452,85 @@ internal sealed class SettingsDialog : IDisposable
     private void RenderEnvironment(RuntimeInventory.Inventory inventory)
     {
         var palette = _palette;
-        _envTitle.Text = inventory.Installed
-            ? $"Python {inventory.PythonVersion} · 已就绪"
-            : "未安装 Python 运行时";
+        // 顶部只留一行安装位置提示；结论与计数都在下面的结论卡里，不在这里重复
+        _envTitle.Visibility = Visibility.Collapsed;
         _envDetail.Text = inventory.Installed
-            ? $"运行时目录大小 {FormatBytes(inventory.RuntimeBytes ?? 0)}；要求 "
-              + $"{inventory.Requirements.Count} 项，已装 {inventory.Packages.Count} 项"
+            ? $"依赖安装在 {inventory.SitePackagesPath}"
             : "运行时未安装，启动时会在遮罩上提示安装。";
         _envStack.Children.Clear();
-
-        if (inventory.Installed)
-        {
-            _envStack.Children.Add(MakePythonCard(inventory, palette));
-        }
         _envStack.Children.Add(MakeConclusionCard(inventory, palette));
 
-        // 要求清单逐项列出（含缺失项），每项对应一张卡；不在要求里的共享安装附在后面
-        foreach (var row in BuildRows(inventory))
+        // 统一网格：运行时 + 依赖共用一张卡、一个循环，靠分类徽标区分
+        var wrap = new WrapPanel { Spacing = 12 };
+        foreach (var entry in BuildEntries(inventory))
         {
-            _envStack.Children.Add(MakeRequirementCard(row, palette));
+            wrap.Children.Add(MakeEntryCard(entry, palette));
         }
+        _envStack.Children.Add(wrap);
     }
 
-    /// <summary>展示行：要求清单 + 不在要求里的已装项，合成一份。</summary>
-    private sealed record DisplayRow(
+    /// <summary>一类条目：运行时或依赖，两类共用同一张卡。</summary>
+    private enum EntryKind { Runtime, Dependency }
+
+    /// <summary>网格里的一行（运行时或某个依赖）。</summary>
+    private sealed record Entry(
+        string Id,
+        EntryKind Kind,
         string Name,
         string? Version,
         string Specifier,
         string Summary,
+        long? Bytes,
+        string Path,
         PackageStatus Status);
 
-    private static List<DisplayRow> BuildRows(RuntimeInventory.Inventory inventory)
+    /// <summary>运行时排第一，随后是要求清单（含未安装项），最后是要求外的共享安装。</summary>
+    private static List<Entry> BuildEntries(RuntimeInventory.Inventory inventory)
     {
-        var rows = new List<DisplayRow>();
+        var list = new List<Entry>
+        {
+            new(
+                Id: "runtime",
+                Kind: EntryKind.Runtime,
+                Name: "Python 运行时",
+                Version: inventory.PythonCurrentVersion,
+                Specifier: inventory.PythonRequirementSpecifier,
+                Summary: "",
+                Bytes: inventory.RuntimeBytes,
+                Path: inventory.PythonPath ?? "",
+                Status: inventory.PythonStatus),
+        };
+
         foreach (var req in inventory.Requirements)
         {
             var dep = inventory.Packages.FirstOrDefault(p =>
                 p.Requirement?.CanonicalName == req.CanonicalName);
-            rows.Add(new DisplayRow(
-                req.Name,
-                dep?.Version,
-                req.Specifier,
-                dep?.Summary ?? "",
-                dep?.Status ?? PackageStatus.Missing));
+            list.Add(new Entry(
+                Id: req.CanonicalName,
+                Kind: EntryKind.Dependency,
+                Name: req.Name,
+                Version: dep?.Version,
+                Specifier: req.Specifier,
+                Summary: dep?.Summary ?? "",
+                Bytes: dep?.Bytes,
+                Path: dep?.Path ?? "",
+                Status: dep?.Status ?? PackageStatus.Missing));
         }
         // 已装但不在要求清单里的（共享安装带入）：附在后面
         foreach (var dep in inventory.Packages.Where(p => p.Requirement is null))
         {
-            rows.Add(new DisplayRow(
-                dep.Name, dep.Version, "", dep.Summary, PackageStatus.NotRequired));
+            list.Add(new Entry(
+                Id: dep.Name,
+                Kind: EntryKind.Dependency,
+                Name: dep.Name,
+                Version: dep.Version,
+                Specifier: "",
+                Summary: dep.Summary,
+                Bytes: dep.Bytes,
+                Path: dep.Path,
+                Status: PackageStatus.NotRequired));
         }
-        return rows;
+        return list;
     }
 
     /// <summary>要求 vs 现状的总结论卡：全部满足为绿，有缺口为警示色。</summary>
@@ -595,113 +624,97 @@ internal sealed class SettingsDialog : IDisposable
         StartEnvironmentScan(force: true);
     }
 
-    /// <summary>Python 运行时卡片：与依赖卡同形态——要求 / 现状 / 状态徽标。
-    /// 要求只锁 minor（3.14.x），同 minor 的补丁版本 ABI 兼容，不算不符。</summary>
-    private Border MakePythonCard(RuntimeInventory.Inventory inventory, Palette palette)
+    /// <summary>统一卡片：标题 + 分类徽标 + 状态徽标；要求/现状；大小与路径。
+    /// 运行时与依赖共用，运行时的要求只锁 minor（3.14.x），同 minor 补丁版 ABI 兼容。</summary>
+    private Border MakeEntryCard(Entry entry, Palette palette)
     {
-        var status = inventory.PythonStatus;
-        var statusColor = StatusColor(status, palette);
+        var statusColor = StatusColor(entry.Status, palette);
         var inner = new StackPanel { Spacing = 5, Margin = new Thickness(10) };
 
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         head.Children.Add(new TextBlock
         {
-            Text = "Python 运行时",
+            Text = entry.Name,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(palette.Ink),
+            TextTrimming = TextTrimming.CharacterEllipsis,
         });
+        head.Children.Add(MakeKindBadge(entry.Kind, palette));
         var spacer = new Grid();
         spacer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.Children.Add(spacer);
-        head.Children.Add(MakeBadge(PythonStatusLabel(status), statusColor));
+        head.Children.Add(MakeBadge(StatusLabel(entry.Status), statusColor));
         inner.Children.Add(head);
 
-        inner.Children.Add(MonoLine("要求", inventory.PythonRequirementSpecifier, palette.Dim, palette));
-        inner.Children.Add(MonoLine(
-            "现状",
-            inventory.PythonCurrentVersion ?? "未安装",
-            status == PackageStatus.Satisfied ? palette.Ink : statusColor,
-            palette));
+        // 要求 vs 现状：冲突时现状标警示色；无要求的共享安装只显示版本
+        if (!string.IsNullOrEmpty(entry.Specifier))
+        {
+            inner.Children.Add(MonoLine("要求", entry.Specifier, palette.Dim, palette));
+            inner.Children.Add(MonoLine(
+                "现状",
+                entry.Version ?? "未安装",
+                entry.Status == PackageStatus.Satisfied ? palette.Ink : statusColor,
+                palette));
+        }
+        else if (entry.Version is not null)
+        {
+            inner.Children.Add(MonoLine("版本", entry.Version, palette.Dim, palette));
+        }
 
-        if (inventory.Installed)
+        if (!string.IsNullOrEmpty(entry.Summary))
         {
             inner.Children.Add(new TextBlock
             {
-                Text = $"{FormatBytes(inventory.RuntimeBytes ?? 0)} · 解释器 "
-                       + (inventory.PythonActualVersion ?? "未知"),
+                Text = entry.Summary,
                 FontSize = 11,
                 Foreground = new SolidColorBrush(palette.Dim),
                 TextWrapping = TextWrapping.Wrap,
             });
         }
-        inner.Children.Add(new TextBlock
+
+        // 大小与路径：两类都有；未安装的依赖没有这两项
+        if (entry.Bytes is { } bytes)
         {
-            Text = inventory.PythonPath ?? "",
-            FontSize = 10,
-            Foreground = new SolidColorBrush(palette.Dim),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.Wrap,
-            IsTextSelectionEnabled = true,
-        });
+            inner.Children.Add(new TextBlock
+            {
+                Text = FormatBytes(bytes),
+                FontSize = 11,
+                Foreground = new SolidColorBrush(palette.Dim),
+            });
+        }
+        if (!string.IsNullOrEmpty(entry.Path))
+        {
+            inner.Children.Add(new TextBlock
+            {
+                Text = entry.Path,
+                FontSize = 10,
+                Foreground = new SolidColorBrush(palette.Dim),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true,
+            });
+        }
         return MakeCardBorder(inner, palette, statusColor);
     }
 
-    private static string PythonStatusLabel(PackageStatus status) => status switch
+    /// <summary>分类徽标：运行时 / 依赖（中性描边，不抢状态色）。</summary>
+    private static Border MakeKindBadge(EntryKind kind, Palette palette)
     {
-        PackageStatus.Satisfied => "满足",
-        PackageStatus.Missing => "未安装",
-        PackageStatus.OutOfRange => "版本不符",
-        _ => "已安装",
-    };
-
-    /// <summary>依赖卡片：名称 + 状态徽标 + 要求行 + 现状行（不满足时现状标警示色）。</summary>
-    private Border MakeRequirementCard(DisplayRow row, Palette palette)
-    {
-        var statusColor = StatusColor(row.Status, palette);
-        var inner = new StackPanel { Spacing = 5, Margin = new Thickness(10) };
-
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        head.Children.Add(new TextBlock
+        return new Border
         {
-            Text = row.Name,
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(palette.Ink),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        var spacer = new Grid();
-        spacer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.Children.Add(spacer);
-        head.Children.Add(MakeBadge(StatusLabel(row.Status), statusColor));
-        inner.Children.Add(head);
-
-        // 要求 vs 现状：要求一行、现状一行，冲突时现状标警示色
-        if (!string.IsNullOrEmpty(row.Specifier))
-        {
-            inner.Children.Add(MonoLine("要求", row.Specifier, palette.Dim, palette));
-            inner.Children.Add(MonoLine(
-                "现状",
-                row.Version ?? "未安装",
-                row.Status == PackageStatus.Satisfied ? palette.Ink : statusColor,
-                palette));
-        }
-        else if (row.Version is not null)
-        {
-            inner.Children.Add(MonoLine("版本", row.Version, palette.Dim, palette));
-        }
-
-        if (!string.IsNullOrEmpty(row.Summary))
-        {
-            inner.Children.Add(new TextBlock
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(5, 1, 5, 1),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(palette.Hairline),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
             {
-                Text = row.Summary,
-                FontSize = 11,
+                Text = kind == EntryKind.Runtime ? "运行时" : "依赖",
+                FontSize = 9,
                 Foreground = new SolidColorBrush(palette.Dim),
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
-        return MakeCardBorder(inner, palette, statusColor);
+            },
+        };
     }
 
     /// <summary>「标签 + 取值」的等宽小字行。</summary>

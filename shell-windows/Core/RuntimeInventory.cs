@@ -114,6 +114,7 @@ internal sealed record InstalledPackage(
     string Version,
     string Summary,
     long Bytes,
+    string Path,
     PackageRequirement? Requirement,
     PackageStatus Status);
 
@@ -297,6 +298,7 @@ internal static class RuntimeInventory
                 Version: meta.Version ?? parts.Version,
                 Summary: meta.Summary ?? "",
                 Bytes: RecordBytes(Path.Combine(dir, "RECORD")),
+                Path: dir,
                 Requirement: null,
                 Status: PackageStatus.NotRequired));
         }

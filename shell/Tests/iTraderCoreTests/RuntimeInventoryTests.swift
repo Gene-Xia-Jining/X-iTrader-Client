@@ -77,6 +77,10 @@ final class RuntimeInventoryTests: XCTestCase {
         XCTAssertEqual(deps.map(\.version), ["3.14.5", "3.0.5"])
         XCTAssertEqual(deps.map(\.bytes), [100, 200])
         XCTAssertEqual(deps.map(\.summary), ["HTTP.", "Data."])
+        // 路径指向各自的 dist-info 目录
+        XCTAssertTrue(deps.allSatisfy { $0.path.hasSuffix(".dist-info") })
+        XCTAssertTrue(deps[0].path.contains("aiohttp-3.14.5.dist-info"))
+        XCTAssertTrue(deps[1].path.contains("pandas-3.0.5.dist-info"))
 
         try? FileManager.default.removeItem(at: site)
     }

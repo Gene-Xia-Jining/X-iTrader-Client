@@ -96,6 +96,8 @@ public struct RuntimeInventory: Sendable {
         public let bytes: Int64
         /// METADATA 的 Summary 字段，拿不到时为空串
         public let summary: String
+        /// 安装目录（user site 下的 dist-info 目录绝对路径）
+        public let path: String
         /// 该包在要求清单里的约束；不在清单里时为 nil
         public let requirement: Requirement?
         /// 相对要求的现状结论
@@ -221,6 +223,7 @@ public struct RuntimeInventory: Sendable {
                 version: pkg.version,
                 bytes: pkg.bytes,
                 summary: pkg.summary,
+                path: pkg.path,
                 requirement: req,
                 status: status
             )
@@ -288,6 +291,7 @@ public struct RuntimeInventory: Sendable {
                 version: metadata.version ?? fallbackVersion,
                 bytes: recordBytes(entry.appendingPathComponent("RECORD")),
                 summary: metadata.summary ?? "",
+                path: entry.path,
                 requirement: nil,
                 status: .notRequired
             ))
