@@ -50,9 +50,19 @@ struct SettingsSheet: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        // 高度不固定：随内容最长处撑开。width 固定保证左右两栏比例稳定。
-        .frame(width: 720)
+        // 高度吃满主窗口可用高度（上下留白），内容超长时页内滚动。
+        .frame(width: 720, height: Self.sheetHeight)
         .background(AppTheme.canvas(scheme))
+    }
+
+    /// 弹窗高度：吃满主窗口高度，上下各留一点边距（弹窗带圆角阴影，完全贴边会显得憋）。
+    /// sheet 弹出后 keyWindow 会是 sheet 自己，因此只认主业务窗口；拿不到时退回屏幕可视高度。
+    private static var sheetHeight: CGFloat {
+        let main = NSApp.windows.first { !($0 is NSPanel) && $0.isVisible && $0.frame.height > 200 }
+        let windowHeight = main?.frame.height
+            ?? NSScreen.main?.visibleFrame.height
+            ?? 900
+        return max(420, windowHeight - 100)
     }
 
     // MARK: - 左栏
@@ -209,8 +219,6 @@ private struct GeneralSettingsPane: View {
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        // 通用页内容固定不多，给一个稳定的最小高度，切换分类时弹窗不跳动
-        .frame(minHeight: 320)
         .onAppear(perform: fillFromConfig)
         .onChange(of: appState.config) { _ in fillFromConfig() }
     }
@@ -315,14 +323,6 @@ private struct GeneralSettingsPane: View {
 
 // MARK: - 运行环境：解释器与依赖清单
 
-/// 运行环境页内容高度（用来把 ScrollView 撑到内容高度，弹窗随内容自适应）。
-private struct EnvContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat { 0 }
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 /// 运行环境页：只读展示壳实际使用的解释器与全部已装依赖，并与构建期
 /// requirements.txt 的要求逐项对比，给出结论。
 ///
@@ -336,33 +336,17 @@ private struct EnvironmentPane: View {
 
     @Environment(\.colorScheme) private var scheme
 
-    /// 内容实际高度：用来把 ScrollView 撑到内容高度，弹窗随内容自适应；
-    /// 超过上限（屏幕可用高度）则滚动，避免弹窗超出屏幕。
-    @State private var contentHeight: CGFloat = 0
-
     private let columns = [
         GridItem(.flexible(), spacing: 12),
         GridItem(.flexible(), spacing: 12),
     ]
 
     var body: some View {
+        // 弹窗高度固定（外层 frame），这里 ScrollView 直接撑满剩余空间，超长内容页内滚动。
         ScrollView {
             content
-                .background(
-                    GeometryReader { geo in
-                        Color.clear.preference(key: EnvContentHeightKey.self, value: geo.size.height)
-                    }
-                )
         }
-        .frame(height: min(contentHeight, Self.maxHeight))
-        .onPreferenceChange(EnvContentHeightKey.self) { contentHeight = $0 }
         .onAppear(perform: onScan)
-    }
-
-    /// 内容区高度上限：屏幕可用高度减去顶部留白，留出空间给标题与底部。
-    private static var maxHeight: CGFloat {
-        let screen = NSScreen.main?.visibleFrame.height ?? 900
-        return max(320, screen - 220)
     }
 
     @ViewBuilder

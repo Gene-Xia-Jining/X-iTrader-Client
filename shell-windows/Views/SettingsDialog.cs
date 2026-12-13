@@ -128,11 +128,11 @@ internal sealed class SettingsDialog : IDisposable
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
-        // 头部固定、清单跟随内容撑开（对话框高度自适应，不截断）
+        // 弹窗高度固定：头部固定、清单占满剩余空间（超长时页内滚动）
         _environmentPanel = new Grid();
         _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var envHeader = new StackPanel { Spacing = 4, Margin = new Thickness(20, 16, 20, 12) };
         envHeader.Children.Add(_envTitle);
         envHeader.Children.Add(_envDetail);
@@ -188,7 +188,7 @@ internal sealed class SettingsDialog : IDisposable
         var contentCol = new Grid();
         contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        contentCol.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         contentCol.Children.Add(headerRow);
         Grid.SetRow(headerRow, 0);
         var rule = new Rectangle { Height = 1, Fill = new SolidColorBrush(palette.Hairline) };
@@ -222,7 +222,9 @@ internal sealed class SettingsDialog : IDisposable
         // 内容宽：左导航 + 右内容，覆盖默认的最大宽度
         Dialog.Resources["ContentDialogMaxWidth"] = 760.0;
         Dialog.Resources["ContentDialogMinWidth"] = 720.0;
-        // 高度不固定：跟随内容最长处撑开（右栏内容区用 Auto 高度）
+        // 高度吃满主窗口可用高度（上下留白），内容超长时由内部 ScrollViewer 滚动
+        var windowHeight = xamlRoot.Size.Height;
+        body.Height = Math.Max(420, windowHeight - 100);
 
         SelectTab(Tab.General);
 
