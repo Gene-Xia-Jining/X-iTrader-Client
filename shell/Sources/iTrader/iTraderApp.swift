@@ -425,6 +425,13 @@ struct RootView: View {
             page
             StatusBar(appState: appState)
         }
+        // 运行环境未就绪时盖一层遮罩：首次启动要下载 Python 运行时并装依赖，
+        // 这期间后端不存在，直接露出主界面只会是一堆「未连接」。
+        .overlay {
+            if appState.environment.phase != .ready {
+                EnvironmentSetupOverlay(environment: appState.environment)
+            }
+        }
         .hudWindowBase()
         .background(HUDTheme.hudBackground(scheme == .dark))
         .preferredColorScheme(dark ? .dark : .light)
@@ -453,7 +460,7 @@ struct RootView: View {
             Alert(
                 title: Text("发现新版本 \(prompt.version)"),
                 message: Text(
-                    "\(prompt.hasPatch ? "差量更新包" : "完整更新包")。"
+                    "完整更新包。"
                     + "确认后自动下载并安装，完成后客户端会自动重启。"
                 ),
                 primaryButton: .default(Text("更新")) { appState.confirmUpdate() },
@@ -462,10 +469,10 @@ struct RootView: View {
         }
         .onChange(of: appState.updatePhase) { phase in
             switch phase {
-            case .available(let version, let hasPatch):
+            case .available(let version):
                 guard awaitingUpdatePrompt else { break }
                 awaitingUpdatePrompt = false
-                updatePrompt = UpdatePrompt(version: version, hasPatch: hasPatch)
+                updatePrompt = UpdatePrompt(version: version)
             case .latest:
                 awaitingUpdatePrompt = false
                 showVersionHint("已是最新")
@@ -794,7 +801,7 @@ struct TopBar: View {
         case .checking: return "正在检查更新…"
         case .downloading: return "正在下载更新，点击取消"
         case .ready: return "更新包已下载，安装后客户端会重启"
-        case .available(let version, _): return "发现新版本 \(version)，点击更新"
+        case .available(let version): return "发现新版本 \(version)，点击更新"
         default: return "点击检查更新"
         }
     }
@@ -826,8 +833,8 @@ struct TopBar: View {
             if !appState.updateInstalling { appState.applyUpdate() }
         case .checking:
             return  // 检查进行中，忽略点击
-        case .available(let version, let hasPatch):
-            updatePrompt = UpdatePrompt(version: version, hasPatch: hasPatch)
+        case .available(let version):
+            updatePrompt = UpdatePrompt(version: version)
         default:
             if appState.updateInstalling { return }
             versionHint = nil
@@ -1301,5 +1308,5 @@ private struct StartBlockedSheet: View {
 struct UpdatePrompt: Identifiable {
     let id = UUID()
     let version: String
-    let hasPatch: Bool
+
 }

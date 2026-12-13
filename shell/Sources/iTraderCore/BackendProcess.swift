@@ -10,13 +10,12 @@ public struct BackendInfo: Codable {
 
 /// 后端进程管理：定位启动命令、spawn、等待发现文件、健康检查、终止。
 ///
-/// 布局探测（按序取其一）：
-/// - 生产态：.app 内的 Contents/Resources/backend/（内含 runtime/ 与 code/），
-///   由 build.sh 拼装。启动命令固定为
-///   `runtime/bin/python3.X -E -s code/backend_entry.py`，workdir 为数据根
+/// 运行时与依赖都在包外（见 `RuntimeEnvironment`），`.app` 只带源码：
+/// - 生产态：解释器取自共享运行时（uv 的 python 目录），入口脚本在
+///   `Contents/Resources/backend/code/backend_entry.py`，workdir 为数据根
 ///   ~/.X-iTrader-Client（后端自行 chdir 到同一路径，data/ 与 app 位置无关）。
 /// - 源码开发态：从本文件编译位置向上查找 src/backend/__main__.py 所在仓库根，
-///   为 python 模式：.venv/bin/python -m src.backend，业务根须含 .venv 与 src/。
+///   为 python 模式：.venv/bin/python -m src.backend。
 public final class BackendProcess {
     public enum BackendError: LocalizedError, Sendable {
         case layoutNotFound
@@ -41,7 +40,7 @@ public final class BackendProcess {
         }
     }
 
-    /// 启动方式：packaged = .app 内嵌入式运行时；python = .venv 解释器（开发态）
+    /// 启动方式：packaged = 包外共享运行时 + 包内源码；python = .venv 解释器（开发态）
     private enum LaunchPlan {
         case packaged(python: URL, entry: URL, workdir: URL)
         case python(repoRoot: URL)
@@ -77,10 +76,9 @@ public final class BackendProcess {
         }
         self.repoRoot = plan.workdir
         switch plan {
-        case .packaged(let python, let entry, _):
-            guard FileManager.default.fileExists(atPath: python.path) else {
-                throw BackendError.pythonMissing(python.path)
-            }
+        case .packaged(_, let entry, _):
+            // 解释器不在包内，首次启动时可能尚未安装——由 EnvironmentInstaller
+            // 先行安装，这里只校验包内入口脚本是否就位。
             guard FileManager.default.fileExists(atPath: entry.path) else {
                 throw BackendError.backendMissing(entry.path)
             }
@@ -103,13 +101,15 @@ public final class BackendProcess {
 
     /// 打包态拉起后端用的解释器参数。
     ///
-    /// -X pycache_prefix 把字节码缓存引到数据根：Python 默认把 .pyc 写回源码旁边的
-    /// __pycache__，等于往签过名的包里加文件，装好一运行签名校验就不过。必须走
-    /// -X 选项：-E 会忽略 PYTHONPYCACHEPREFIX 这类环境变量，而写在 backend_entry.py
-    /// 里又太晚（解释器启动阶段导入的标准库模块照样写进包内）
+    /// 与改造前的关键差异：**不再带 `-s`**。`-s` 会关闭用户级 site-packages，
+    /// 而依赖正装在解释器标准 user site 里（共享给同运行时家族的应用）。
+    /// `-E` 保留：屏蔽 PYTHON* 环境变量，避免外部环境污染启动。
+    ///
+    /// -X pycache_prefix 把字节码缓存引到数据根：往签过名的包里写 .pyc 会让签名
+    /// 失效。它只能放在解释器启动参数上——-E 会忽略 PYTHONPYCACHEPREFIX 环境变量。
     static func packagedArguments(entry: String, workdir: URL) -> [String] {
         let pycache = workdir.appendingPathComponent("pycache").path
-        return ["-E", "-s", "-X", "pycache_prefix=\(pycache)", entry]
+        return ["-E", "-X", "pycache_prefix=\(pycache)", entry]
     }
 
     public func start() async throws -> BackendInfo {
@@ -190,7 +190,7 @@ public final class BackendProcess {
     }
 
     private static func detectPlan() throws -> LaunchPlan {
-        // 生产态：.app 内 Resources/backend/（runtime/ + code/），由 build.sh 拼装
+        // 生产态：包内有 backend/code/backend_entry.py；解释器在包外的共享运行时
         if let backend = Bundle.main.url(
             forResource: "backend", withExtension: nil, subdirectory: nil
         ), let plan = packagedPlan(backendRoot: backend) {
@@ -207,25 +207,18 @@ public final class BackendProcess {
         throw BackendError.layoutNotFound
     }
 
-    /// 在 backend 根目录下探测解释器与入口脚本。
+    /// 在 backend 根目录下探测入口脚本，解释器取自共享运行时。
     ///
-    /// 解释器名带版本号（python3.14），所以扫 bin/ 而不是硬编码；这样升级
-    /// 运行时版本不用改壳代码。
+    /// 运行时已不在包内，所以不再扫 `runtime/bin/`；解释器由
+    /// `RuntimeEnvironment.pythonURL` 统一解析（含 uv 浮动软链复用）。
+    /// 运行时未装时仍返回 plan（entry 就位即可），真正启动前由环境检测拦截。
     private static func packagedPlan(backendRoot: URL) -> LaunchPlan? {
         let fm = FileManager.default
         let entry = backendRoot.appendingPathComponent("code/backend_entry.py")
         guard fm.fileExists(atPath: entry.path) else { return nil }
 
-        let binDir = backendRoot.appendingPathComponent("runtime/bin")
-        guard let names = try? fm.contentsOfDirectory(atPath: binDir.path) else { return nil }
-        // 只看 python3 / python3.X 本体：*-config 是编译扩展用的脚本，不是解释器
-        let candidates = names
-            .filter { $0.hasPrefix("python3") && !$0.hasSuffix("-config") }
-            .sorted()
-        guard let name = candidates.last else { return nil }
-
-        let python = binDir.appendingPathComponent(name)
-        guard fm.isExecutableFile(atPath: python.path) else { return nil }
+        let python = RuntimeEnvironment.pythonURL
+            ?? RuntimeEnvironment.runtimeDirectory.appendingPathComponent("bin/python\(RuntimeEnvironment.pythonMinor)")
         return .packaged(python: python, entry: entry, workdir: AppPaths.dataRoot)
     }
 }

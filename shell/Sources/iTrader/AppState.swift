@@ -3,6 +3,7 @@ import CryptoKit
 import iTraderCore
 import AppKit
 import SwiftUI
+import Combine
 
 // MARK: - 模型（协议字段手工解析，见 src/backend/PROTOCOL.md）
 
@@ -283,7 +284,7 @@ enum ConnState {
 enum UpdatePhase: Equatable {
     case idle
     case checking
-    case available(version: String, hasPatch: Bool)
+    case available(version: String)
     case latest(String)
     case downloading
     case ready(kind: String)
@@ -296,6 +297,9 @@ enum UpdatePhase: Equatable {
 final class AppState: ObservableObject {
     @Published var connState: ConnState = .starting
     @Published var backendVersion = ""
+    /// 运行环境（Python 解释器 + 依赖）的准备状态。必须先于后端就绪：
+    /// 运行时与依赖都在包外，首次启动需安装。
+    let environment = EnvironmentInstaller()
     @Published var logs: [LogLine] = []
     @Published var engineStatus = EngineStatus()
     @Published var accounts: [AccountInfo] = []
@@ -319,8 +323,6 @@ final class AppState: ObservableObject {
     @Published var updatePhase = UpdatePhase.idle
     /// 下载进度百分比；-1 表示总大小未知
     @Published var updateProgress = -1
-    /// 已下载更新包的类型（"patch" 差量 / "full" 完整）；安装完成后据此决定重连还是退出
-    @Published private(set) var pendingUpdateMode = ""
     /// 正在安装（update.apply 已发出，等后端替换文件并退出）：弹窗据此区分
     /// 「已下载待安装」和「安装中」
     @Published private(set) var updateInstalling = false
@@ -363,11 +365,6 @@ final class AppState: ObservableObject {
     private var periodicUpdateCheckTask: Task<Void, Never>?
     /// 弹窗里已确认更新：下载完成后自动安装并重启
     private var autoApplyUpdate = false
-    /// 差量更新后的重连等待窗口：期间忽略断链/进程退出触发的重连，
-    /// 否则壳会抢在 updater 拉起新后端前自己 spawn 一个，两个后端互相拒绝
-    private var waitingForUpdateBackend = false
-    /// 当前连着的后端进程 pid：差量更新后据此识别「新后端已接管」
-    private var connectedBackendPid: Int32?
 
     // -------- 启动 / 重连 --------
 
@@ -376,8 +373,17 @@ final class AppState: ObservableObject {
         started = true
         Self.purgeLegacyPreferences()
         installExitHooks()
-        reconnect()
+        // 先准备运行环境（Python 运行时 + 依赖），就绪后再连后端。
+        // 观察 environment 的 phase：ready 时才启动连接循环。
+        environmentObserver = environment.$phase.sink { [weak self] phase in
+            guard let self, phase == .ready else { return }
+            self.reconnect()
+        }
+        environment.check()
     }
+
+    /// 环境就绪的观察者（start 里建立）
+    private var environmentObserver: AnyCancellable?
 
     /// 清理已废弃的偏好键：交易记录页不再有模拟 / 实盘分段（模拟账户的记录已并入
     /// 模拟交易页的「账户信息」tab），老版本留下的选择已无意义。
@@ -444,14 +450,12 @@ final class AppState: ObservableObject {
                 try await rpc.connect()
                 client = rpc
                 connState = .connected
-                connectedBackendPid = Int32(info.pid)
                 appendLog(level: "SUCCESS", message: "已连接后端 \(info.version) (pid \(info.pid))")
                 backendVersion = info.version
-                // 差量更新安装完成后的首次连接：暂存包已生效，状态回到 idle
+                // 更新安装完成后新壳的首次连接：状态回到 idle
                 if case .ready = updatePhase {
                     updatePhase = .idle
                     updateProgress = -1
-                    pendingUpdateMode = ""
                     updateInstalling = false
                 }
                 await refreshAll()
@@ -470,35 +474,11 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// 差量更新安装后：后端由 updater 重新拉起，等它写出新的 backend.json 再重连。
-    /// 不能按固定时长等，也不能立刻重连——旧后端退出时会删掉 backend.json，
-    /// 壳若抢先调 connectOrStart 会自己 spawn 一个后端，与 updater 拉起的那个互相拒绝。
-    private func reconnectAfterUpdate() {
-        waitingForUpdateBackend = true
-        let oldPid = connectedBackendPid
-        Task {
-            // 最多等 30 秒；超时仍重连，由 connectOrStart 兜底 spawn
-            for _ in 0..<150 {
-                if let url = backend?.infoURL,
-                   let info = BackendProcess.readInfo(from: url),
-                   let pid = Int32(exactly: info.pid),
-                   pid != oldPid,
-                   BackendProcess.isPidAlive(info.pid) {
-                    break
-                }
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
-            waitingForUpdateBackend = false
-            reconnect()
-        }
-    }
-
     private func handleDisconnect() {
         // 后端退出（quit/update）或崩溃：区分展示，连接循环在 quit 场景外继续重连
         client = nil
         guard connState != .stopped else { return }
         connState = .disconnected
-        guard !waitingForUpdateBackend else { return }
         appendLog(level: "WARNING", message: "与后端断开，正在重连…")
         reconnect()
     }
@@ -507,7 +487,6 @@ final class AppState: ObservableObject {
         client = nil
         guard connState != .stopped else { return }
         connState = .disconnected
-        guard !waitingForUpdateBackend else { return }
         appendLog(level: "ERROR", message: "后端进程已退出，正在重启…")
         appendLog(level: "ERROR", message: "完整日志：\(AppPaths.backendLogFile.path)")
         reconnect()
@@ -616,12 +595,8 @@ final class AppState: ObservableObject {
             startProgressText = data["text"] as? String ?? ""
             startProgressPct = data["pct"] as? Int ?? -1
         case "update_ready":
-            // mode 是后加的字段：旧版后端只发中文 kind，按文案回退判断，
-            // 否则差量更新会被误当成完整更新而直接退出壳
-            let kind = data["kind"] as? String ?? ""
-            pendingUpdateMode = (data["mode"] as? String)
-                ?? (kind.contains("差量") ? "patch" : "full")
-            updatePhase = .ready(kind: kind)
+            // 只剩全量更新：替换 .app 并启动新壳，旧壳随后退出
+            updatePhase = .ready(kind: data["kind"] as? String ?? "完整更新包")
             updateProgress = -1
             // 用户确认过「更新」：下载完直接装，不再要求点第二次
             if autoApplyUpdate {
@@ -630,29 +605,18 @@ final class AppState: ObservableObject {
             }
         case "update_failed":
             autoApplyUpdate = false
-            pendingUpdateMode = ""
             updateProgress = -1
             updatePhase = .failed(data["message"] as? String ?? "下载失败")
         case "update_cancelled":
             autoApplyUpdate = false
-            pendingUpdateMode = ""
             updateProgress = -1
             updatePhase = .idle
         case "backend_stopping":
             appendLog(level: "WARNING", message: "后端正在退出（\(data["reason"] ?? "")）")
-            if data["reason"] as? String == "update" && pendingUpdateMode == "patch" {
-                // 差量更新只替换 src，后端由 updater 重新拉起：壳留在前台等重连
-                client = nil
-                connState = .disconnected
-                appendLog(level: "INFO", message: "差量更新已安装，等待后端重启后重连")
-                reconnectAfterUpdate()
-            } else {
-                // 完整更新会启动新的壳进程，旧壳随后退出（避免两个壳争同一后端）
-                connState = .stopped
-                pendingUpdateMode = ""
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    NSApp.terminate(nil)
-                }
+            // 更新会启动新的壳进程，旧壳随后退出（避免两个壳争同一后端）
+            connState = .stopped
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                NSApp.terminate(nil)
             }
         default:
             break
@@ -1029,10 +993,7 @@ final class AppState: ObservableObject {
             let resp = try? await call(method: "update.check", params: ["silent": true]),
             resp["status"] as? String == "available"
         else { return }
-        updatePhase = .available(
-            version: resp["version"] as? String ?? "",
-            hasPatch: resp["has_patch"] as? Bool ?? false
-        )
+        updatePhase = .available(version: resp["version"] as? String ?? "")
     }
 
     /// 手动检查。只查不下载：发现新版本由壳弹确认框，用户确认后才走 `confirmUpdate()`。
@@ -1043,10 +1004,7 @@ final class AppState: ObservableObject {
                 let resp = try await call(method: "update.check")
                 switch resp["status"] as? String {
                 case "available":
-                    updatePhase = .available(
-                        version: resp["version"] as? String ?? "",
-                        hasPatch: resp["has_patch"] as? Bool ?? false
-                    )
+                    updatePhase = .available(version: resp["version"] as? String ?? "")
                 case "latest":
                     updatePhase = .latest(resp["message"] as? String ?? "已是最新版本")
                 default:

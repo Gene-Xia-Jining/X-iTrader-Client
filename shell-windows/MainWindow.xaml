@@ -276,5 +276,20 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <!-- 运行环境准备遮罩：首次启动要下载 Python 运行时并装依赖。
+             这期间后端还不存在，直接露出主界面只会是一堆「未连接」。 -->
+        <Grid x:Name="EnvironmentOverlay" Grid.RowSpan="3">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="460">
+                <TextBlock Text="X-iTrader-Client" FontSize="17" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" />
+                <TextBlock x:Name="EnvTitleText" FontSize="13" HorizontalAlignment="Center" />
+                <ProgressBar x:Name="EnvProgressBar" Width="320" Minimum="0" Maximum="1" />
+                <TextBlock x:Name="EnvDetailText" FontSize="12" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" TextAlignment="Center" />
+                <Button x:Name="EnvActionButton" Content="一键安装" HorizontalAlignment="Center"
+                        Click="OnEnvActionClick" Visibility="Collapsed" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

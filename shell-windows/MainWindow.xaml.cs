@@ -343,6 +343,9 @@ public sealed partial class MainWindow : Window
         };
         RefreshStatus();
 
+        _state.EnvironmentChanged += RefreshEnvironmentOverlay;
+        RefreshEnvironmentOverlay();
+
         // 完整更新装好后，updater 已拉起新壳：旧壳自行退出，不再向后端发 quit
         // （此时后端已由 updater 重启，旧壳的连接早已断开）
         _state.ExitRequested += ExitShellSilently;
@@ -1238,8 +1241,7 @@ public sealed partial class MainWindow : Window
             {
                 XamlRoot = RootGrid.XamlRoot,
                 Title = $"发现新版本 {available.Version}",
-                Content = (available.HasPatch ? "差量更新包" : "完整更新包")
-                    + "。确认后自动下载并安装，完成后客户端会自动重启。",
+                Content = "完整更新包。确认后自动下载并安装，完成后客户端会自动重启。",
                 PrimaryButtonText = "更新",
                 CloseButtonText = "取消",
                 DefaultButton = ContentDialogButton.Primary,
@@ -1443,6 +1445,102 @@ public sealed partial class MainWindow : Window
             : new SolidColorBrush(engine.TradingActive ? palette.Success : palette.Danger);
     }
 
+    /// <summary>运行环境遮罩：未就绪时盖住主界面，就绪后自动消失。</summary>
+    private void RefreshEnvironmentOverlay()
+    {
+        var env = _state.Environment;
+        var ready = env.Phase is EnvPhase.Ready;
+        EnvironmentOverlay.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+        if (ready)
+        {
+            return;
+        }
+
+        EnvProgressBar.Visibility = Visibility.Collapsed;
+        EnvActionButton.Visibility = Visibility.Collapsed;
+        EnvTitleText.Text = "";
+        EnvDetailText.Text = env.Detail;
+
+        switch (env.Phase)
+        {
+            case EnvPhase.Idle or EnvPhase.Checking:
+                EnvProgressBar.IsIndeterminate = true;
+                EnvProgressBar.Visibility = Visibility.Visible;
+                if (string.IsNullOrEmpty(EnvDetailText.Text))
+                {
+                    EnvDetailText.Text = "正在检查运行环境…";
+                }
+                break;
+
+            case EnvPhase.NeedsSetup setup:
+                EnvTitleText.Text = "需要安装运行环境";
+                var parts = new List<string>();
+                if (setup.RuntimeBytes is { } bytes)
+                {
+                    parts.Add($"Python {RuntimeEnvironment.PythonVersion} 运行时（约 {bytes / 1024.0 / 1024.0:F1} MB）");
+                }
+                if (setup.DepSummary is { } deps)
+                {
+                    var size = env.PendingDependencyBytes > 0
+                        ? $"，约 {env.PendingDependencyBytes / 1024.0 / 1024.0:F1} MB"
+                        : "";
+                    parts.Add($"{deps}{size}");
+                }
+                EnvDetailText.Text = $"缺少 {string.Join("，以及 ", parts)}。"
+                    + "安装到 Python 的标准共享位置，其他使用同一运行时的应用可直接复用。";
+                EnvActionButton.Visibility = Visibility.Visible;
+                break;
+
+            case EnvPhase.Installing:
+                EnvTitleText.Text = "";
+                if (env.Progress is { } pct)
+                {
+                    EnvProgressBar.IsIndeterminate = false;
+                    EnvProgressBar.Value = pct;
+                }
+                else
+                {
+                    EnvProgressBar.IsIndeterminate = true;
+                }
+                EnvProgressBar.Visibility = Visibility.Visible;
+                break;
+
+            case EnvPhase.Failed failed:
+                EnvTitleText.Text = "运行环境准备失败";
+                EnvDetailText.Text = failed.Message;
+                EnvActionButton.Content = "重试";
+                EnvActionButton.Visibility = Visibility.Visible;
+                break;
+        }
+    }
+
+    private void OnEnvActionClick(object sender, RoutedEventArgs e)
+    {
+        EnvActionButton.IsEnabled = false;
+        _ = Task.Run(async () =>
+        {
+            var env = _state.Environment;
+            if (env.Phase is EnvPhase.Failed)
+            {
+                await env.CheckAsync();
+            }
+            else
+            {
+                await env.InstallAllAsync();
+            }
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                EnvActionButton.IsEnabled = true;
+                EnvActionButton.Content = "一键安装";
+                // 安装成功后启动连接循环
+                if (env.Phase is EnvPhase.Ready)
+                {
+                    _state.StartAfterEnvironmentReady();
+                }
+            });
+        });
+    }
+
     private void RefreshStatus()
     {
         var engine = _state.EngineStatus;
@@ -1533,6 +1631,8 @@ public sealed partial class MainWindow : Window
         // HUD 骨架层：半透明叠在 Acrylic 毛玻璃上，浓度对齐 mac HUDTheme
         // （background 0.30/0.66、titleBar 0.55/0.40、topBar 0.52/0.62）
         RootGrid.Background = new SolidColorBrush(WithAlpha(palette.Canvas, IsDark ? 168 : 77));
+        // 环境遮罩：不透明底，盖住主界面；主题切换时同步重设
+        EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.Canvas, IsDark ? 246 : 244));
         TopBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, IsDark ? 102 : 140));
         TopBar.BorderBrush = new SolidColorBrush(palette.Hairline);
         ServerPill.BorderBrush = new SolidColorBrush(palette.Hairline);

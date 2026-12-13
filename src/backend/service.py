@@ -266,7 +266,7 @@ class BackendService:
         self._release: Optional[ReleaseInfo] = None
         self._update_task: Optional[asyncio.Task] = None
         self._staged_item: Optional[Path] = None
-        self._update_kind = "full"
+
         # RPC 广播函数由 rpc 层注入：fn(event_name, data_dict)
         self._broadcast_fn = None
         # Token 轮询错误去重：只在错误首次/变化时记日志，避免每 5 秒刷一条
@@ -1434,11 +1434,13 @@ class BackendService:
         if silent and release.version == self.bootstrap.config.skipped_version:
             return {"status": "skipped", "message": f"已跳过版本 {release.version}"}
         self._release = release
+        # has_patch 恒为 false：外置后全量包只有 ~5M，差量更新已移除。
+        # 字段保留是为了兼容旧壳的解析（它读 has_patch 决定文案）。
         return {
             "status": "available",
             "message": f"发现新版本 {release.version}",
             "version": release.version,
-            "has_patch": release.has_patch,
+            "has_patch": False,
         }
 
     async def update_download(self, params: dict) -> dict:
@@ -1447,10 +1449,7 @@ class BackendService:
             raise ValueError("请先检查更新")
         if self._update_task is not None and not self._update_task.done():
             raise RuntimeError("已有下载任务进行中")
-        # 有补丁包时差量更新，否则回退全量
-        self._update_kind = "patch" if release.has_patch else "full"
-        url = release.patch_url if release.has_patch else release.full_url
-        self._update_task = asyncio.create_task(self._download_update(url))
+        self._update_task = asyncio.create_task(self._download_update(release.full_url))
         return {"status": "downloading"}
 
     def _emit_update_progress(self, pct: int) -> None:
@@ -1508,9 +1507,9 @@ class BackendService:
         self._broadcast(
             "update_ready",
             {
-                "kind": "差量更新包" if self._update_kind == "patch" else "完整更新包",
-                # 机器可读的包类型：壳据此决定安装后是重连（patch）还是退出（full）
-                "mode": self._update_kind,
+                # 只剩全量更新；mode 字段保留兼容旧壳
+                "kind": "完整更新包",
+                "mode": "full",
             },
         )
 
@@ -1526,7 +1525,7 @@ class BackendService:
         await self.stop_engines()
         await self.bootstrap.shutdown()
         try:
-            apply_update_and_restart(self._staged_item, self._update_kind)
+            apply_update_and_restart(self._staged_item)
         except Exception as e:
             raise RuntimeError(f"安装更新失败: {e}") from e
         self._broadcast("backend_stopping", {"reason": "update"})

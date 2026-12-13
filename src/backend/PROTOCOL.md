@@ -55,7 +55,7 @@ headless Python 后端与 UI 壳（SwiftUI / CLI）之间的本地通信协议�
 | `token_status` | `{status, records: [...]}` | token 审批状态变化；后台轮询领取成功后广播，壳据此刷新 Token 页 |
 | `update_progress` | `{pct, received, total}` | 下载/解压进度。`pct` 单调不减，下载字节进度只占 0–85（余下份额留给解压/复制安装物），拿不到字节进度时（本地目录源复制 `.app`、解压、服务器未给 `content-length`）由后端按 1%/秒 缓慢推进；`pct` 恒不为 100，真正就绪以 `update_ready` 为准 |
 | `engine_start_progress` | `{stage, text, pct}` | `engine.start`/`engine.stop` 执行中的进度（该调用返回前过程状态无从获取）。`stage` 依次为 `server`/`accounts`/`tqsdk`/`engines`（stop 为 `stop`，且没有可握手的账户时 `tqsdk` 会被跳过）；`text` 是可直接展示的中文阶段文案，壳自行加前缀；`pct` 是**整次启动**的百分比（按各阶段经验权重折算，起步即 ≥1，正常走到 100），`pct=-1` 表示没有可画的进度（停止操作），壳此时只显示文案。阶段内没有新事件时（如天勤握手要等几十秒）后端按 1%/秒 缓慢推进到下一个真实节点，界面上不会停住；预检被拦时 `pct` 停在拦截点，不会走满 |
-| `update_ready` | `{kind, mode}` | kind 是给人看的中文包名（"差量更新包"/"完整更新包"）；mode 为 `"patch"`/`"full"`，壳据此决定装完是重连还是退出 |
+| `update_ready` | `{kind, mode}` | kind 是给人看的中文包名（恒为"完整更新包"）；mode 恒为 `"full"`（差量更新已移除，字段保留兼容旧壳） |
 | `update_failed` / `update_cancelled` | `{message}` / `{}` | |
 | `backend_stopping` | `{reason: "quit"\|"update"}` | 后端即将退出，壳应断开并等待 |
 
@@ -81,7 +81,7 @@ headless Python 后端与 UI 壳（SwiftUI / CLI）之间的本地通信协议�
 | `engine.set_auto_trade` | `{value}` | `{}` 只改自动执行标志，不动引擎 |
 | `engine.status` | - | `{auto_trade, trading_active, server_online, server_error, accounts: [{account_id, running, server_connected}]}`；`server_online` 为后端心跳探测的 iTrader 服务器连通性（启动即测、每 10s 周期、保存配置后立即重测），与引擎是否运行无关；`server_error` 是最近一次探测失败的可读原因（在线时为空串），供界面展示 |
 | `trading.records` | `{kind?: "sim"\|"live", account_id?, date_range?: "all"\|"1y"\|"30d"\|"today"}` | `{accounts: [{account_id, kind, label, error?, account, positions, orders, trades}]}` 账户交易数据快照（字段见下）。不传 kind / account_id 时返回全部已配置账户；支持按 `date_range` 筛选或查询历史沉淀的成交记录（默认 today 为当日实时）；多账户并发取数，单账户失败只体现在该项 `error` |
-| `update.check` | `{silent?}` | `{status: "latest"\|"available"\|"none"\|"error"\|"skipped", message, version?, has_patch?}`；silent 尊重"跳过此版本" |
+| `update.check` | `{silent?}` | `{status: "latest"\|"available"\|"none"\|"error"\|"skipped", message, version?, has_patch?}`；has_patch 恒为 false（兼容旧壳）；silent 尊重"跳过此版本" |
 | `update.download` | - | `{status: "downloading"}` 进度走 `update_progress` 事件 |
 | `update.cancel` | - | `{}` |
 | `update.apply` | - | `{}` 停引擎→替换安装物→重启后端→`backend_stopping`；开发态报错 |

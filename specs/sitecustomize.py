@@ -1,9 +1,11 @@
-"""包内 sitecustomize：提供 scipy.stats 的最小 stub，避免把 ~72M 的 scipy 装进包。
+"""scipy.stats 的最小 stub，避免 pip 把 ~99M 的 scipy 真身装进用户环境。
 
 tqsdk/tafunc.py 顶层 `from scipy import stats`，但仅有的两处用法
 （stats.norm.cdf / stats.norm.pdf）位于期权定价的私有函数里，客户端不会调用。
-构建脚本装完依赖后删除 scipy，本文件由 Python 启动时自动执行补上等价实现。
-只存在于打包产物（build.sh 拷入 site-packages）；开发态 .venv 装着真 scipy。
+依赖清单因此不含 scipy，改由本文件提供等价实现。
+
+自运行时与依赖外置后，本文件不再位于任何 site-packages 中，site.py 不会自动
+加载它；由 code/backend_entry.py 在导入 tqsdk 之前显式导入。
 
 与服务端 specs/sitecustomize.py 同源：两端都只调 TqApi/TargetPosTask 的
 下单与行情路径，不触发期权定价。

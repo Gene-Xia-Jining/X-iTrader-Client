@@ -1,32 +1,38 @@
-"""把后端拼装成「嵌入式 Python 运行时 + 依赖 + 源码」的目录树，替代 PyInstaller。
+"""把后端拼装成「源码 + 安装清单」，运行时与依赖都在包外按需安装。
 
 产物布局（macOS / Windows 同构，只是相对 .app 或程序目录的位置不同）：
 
     backend/
-      runtime/    python-build-standalone 运行时与全部第三方依赖
-      code/       backend_entry.py + src/
+      code/       backend_entry.py + src/ + sitecustomize.py
+      runtime-plan.json   运行时下载地址 + sha256 + 体积
+      requirements.txt    依赖的区间约束（壳交给 pip 解析与安装）
 
-为什么不用打包器：src 需要以普通目录外置以支持差量更新；PyInstaller 靠静态
-分析猜依赖，历史上漏收过 plistlib / logging.handlers 导致后端启动即崩。
-拼装方案下 src 是真实文件、依赖是真实 site-packages，不存在「猜」这一步。
+运行时与依赖都不在包内，由壳在首次启动时安装到标准共享位置：
+- 解释器：uv 的标准位置（macOS `~/.local/share/uv/python/`，Windows `%APPDATA%/uv/python/`）
+- 依赖：解释器自身的 user site（macOS `~/.local/lib/python3.14/site-packages`，
+  Windows `%APPDATA%/Python/Python314/site-packages`）
 
-入口不复制、不改名：壳直接调用 runtime 里的原版解释器并传入
-code/backend_entry.py。改名副本在 Windows 上要连带处理 python3XX.dll 的
-同目录查找，是没必要引入的风险面。
+两处都是 Python/uv 的标准位置，与服务端同构、共用同一套安装逻辑，也便于其他
+使用同一运行时的应用复用。
 
-用法（由 build.sh / CI 调用）：
-    python specs/build_backend.py --output build/backend
+为什么不在包内带运行时：.app 体积从 ~115M 降到 ~1M。代价是首次启动需联网下载
+运行时（~18MB）并安装依赖。
 
-依赖 uv 与网络（首次下载运行时，之后复用 build/py-runtime 缓存）。
+依赖 uv 与网络（构建期需下载运行时压缩包以计算 sha256，之后复用 build/py-runtime 缓存）。
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import urllib.request
 from pathlib import Path
 from typing import Optional
 
@@ -40,9 +46,17 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
 PYTHON_VERSION = "3.14.3"
+PBS_TAG = "20260303"
 
 # 构建期只走国内镜像：PyPI 直连实测极慢（冷缓存首装 7 分钟）。可用环境变量覆盖。
 DEFAULT_INDEX = "https://pypi.tuna.tsinghua.edu.cn/simple"
+
+# python-build-standalone 资产名按平台区分（均为 install_only 包，内部顶层是 python/）
+PLATFORM_ASSETS = {
+    "darwin": f"cpython-{PYTHON_VERSION}+{PBS_TAG}-aarch64-apple-darwin-install_only.tar.gz",
+    "win32": f"cpython-{PYTHON_VERSION}+{PBS_TAG}-x86_64-pc-windows-msvc-install_only.tar.gz",
+}
+PBS_BASE = f"https://github.com/astral-sh/python-build-standalone/releases/download/{PBS_TAG}"
 
 
 def log(msg: str) -> None:
@@ -55,52 +69,36 @@ def fail(msg: str) -> None:
 
 
 def _find_python(runtime: Path) -> Optional[Path]:
-    """运行时里的解释器；找不到返回 None（供缓存探测与 entry_python 共用）。"""
+    """运行时里的解释器；找不到返回 None。仅构建期验证用，运行时不进包。"""
     if os.name == "nt":
         python = runtime / "python.exe"
         return python if python.is_file() else None
-    matches = sorted(runtime.glob("bin/python3.*"))
-    matches = [p for p in matches if not p.name.endswith("-config") and p.is_file()]
+    # 排除 python3.14-config：它是编译扩展用的脚本，不是解释器
+    matches = sorted(
+        p for p in runtime.glob("bin/python3.*")
+        if p.is_file() and not p.name.endswith("-config")
+    )
     return matches[-1] if matches else None
 
 
 def cached_runtime(cache_dir: Path) -> Optional[Path]:
-    """缓存目录里已有的完整版运行时（解释器齐备），没有则返回 None。
-
-    uv 在缓存目录里维护「主次版本 → 完整版本」的别名（posix 是符号链接，
-    Windows 是 junction）。actions/cache 恢复后，Windows 上的 junction 常常
-    已失效，此时 ``uv python install`` 会先删别名重建，在无效目录上直接抛
-    os error 267 中止整个构建（2026-10-27 的 Windows 发布即因此中断）。
-    缓存里已有可用运行时就不必再问 uv，既绕开这一步也省掉一次网络探测。
-    """
-    for root in sorted(cache_dir.glob(f"cpython-{PYTHON_VERSION}-*")):
-        if root.is_dir() and _find_python(root) is not None:
-            return root
+    """uv 缓存里已下载的运行时根目录。"""
+    if os.name == "nt":
+        pattern = f"cpython-{PYTHON_VERSION}-*win*"
+    else:
+        pattern = f"cpython-{PYTHON_VERSION}-*macos-*"
+    for name in sorted(cache_dir.glob(pattern)):
+        if _find_python(name):
+            return name
     return None
-
-
-def discard_stale_alias(cache_dir: Path) -> None:
-    """摘掉 uv 的主次版本别名（如 cpython-3.14-windows-x86_64-none）。
-
-    只在需要重新安装时调用：先自己删掉可能已失效的链接，uv 随后重建它，
-    免得在无效目录上删不动而中止。删除失败不影响后续流程（最坏是 uv 照旧报错）。
-    """
-    alias_version = PYTHON_VERSION.rsplit(".", 1)[0]
-    for alias in cache_dir.glob(f"cpython-{alias_version}-*"):
-        try:
-            alias.unlink()  # posix 符号链接
-        except OSError:
-            try:
-                alias.rmdir()  # Windows junction / 空目录
-            except OSError:
-                continue
 
 
 def ensure_runtime(cache_dir: Path) -> Path:
     """返回 pbs 运行时根目录，必要时下载。
 
-    UV_PYTHON_INSTALL_DIR 把运行时钉在仓库内（build/py-runtime），便于 CI 缓存，
-    也不污染用户全局的 uv 运行时目录。
+    构建期需要运行时只为两件事：装依赖做验证、生成清单时算校验值。运行时本身
+    不进包。UV_PYTHON_INSTALL_DIR 把运行时钉在仓库内（build/py-runtime），便于
+    CI 缓存，也不污染用户全局的 uv 运行时目录。
     """
     cached = cached_runtime(cache_dir)
     if cached is not None:
@@ -109,7 +107,6 @@ def ensure_runtime(cache_dir: Path) -> Path:
 
     env = {**os.environ, "UV_PYTHON_INSTALL_DIR": str(cache_dir)}
     log(f"准备 Python {PYTHON_VERSION} 运行时（{cache_dir}）")
-    discard_stale_alias(cache_dir)
     subprocess.run(
         ["uv", "python", "install", PYTHON_VERSION],
         check=True,
@@ -129,7 +126,7 @@ def ensure_runtime(cache_dir: Path) -> Path:
     # <root>/python.exe。一律取 parent.parent 在 Windows 上会退到缓存目录，
     # 拷出来的 runtime 里根本没有解释器。
     root = python.parent.parent if python.parent.name == "bin" else python.parent
-    if not entry_python(root).is_file():
+    if not _find_python(root):
         fail(f"运行时根目录中找不到解释器: {root}")
     return root
 
@@ -150,17 +147,16 @@ def site_packages_of(runtime: Path) -> Path:
     return path
 
 
-def entry_python(runtime: Path) -> Path:
-    """运行时中的解释器可执行文件（壳直接调用它，不改名不复制）。"""
+def install_deps(runtime: Path, site_packages: Path) -> None:
+    """构建期把依赖装进运行时，供验证用。运行时不进包，这步只服务构建期自检。
+
+    保留 pip：运行时外置后，运行时压缩包自带 pip（install_only 包含 pip），
+    运行期壳用它做依赖检测与安装。构建期裁剪 pip 会让运行时缺 pip。
+    """
+    log("安装依赖（uv pip install --target）")
     python = _find_python(runtime)
     if python is None:
         fail(f"运行时中找不到解释器: {runtime}")
-    return python
-
-
-def install_deps(runtime: Path, site_packages: Path) -> None:
-    log("安装依赖（uv pip install --target）")
-    python = entry_python(runtime)
     env = {**os.environ}
     env.setdefault("UV_DEFAULT_INDEX", DEFAULT_INDEX)
     subprocess.run(
@@ -175,90 +171,98 @@ def install_deps(runtime: Path, site_packages: Path) -> None:
     )
 
 
-def prune(runtime: Path, site_packages: Path) -> None:
-    """裁剪运行时与依赖：只删运行时不需要的东西，不碰任何被 import 的模块。
-
-    裁剪边界是实测出来的——numpy/typing、numpy/f2py 看似无用实则被 pandas
-    导入链引用（删掉后 pandas 直接 ImportError），所以只清下面这些确定安全的：
-    - scipy：由 sitecustomize 的 stub 替代（tqsdk 只在期权定价里用 stats）
-    - 各包的 tests / __pycache__ / 类型桩
-    - pip / 标准库里的构建与示例目录
-    """
-    log("裁剪运行时")
-
-    # scipy 由 stub 替代。客户端只调 TqApi/TargetPosTask，不触发期权定价。
-    for path in [site_packages / "scipy", *site_packages.glob("scipy-*.dist-info")]:
-        shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
-
-    # pydantic / pydantic_core 是幽灵依赖：项目零引用，yarl 只用 find_spec
-    # 探测存在性（不存在则 HAS_PYDANTIC=False，行为不变）。省 ~6M。
-    # 不删 annotated-types / typing-inspection，其他包仍可能引用。
-    for name in ("pydantic", "pydantic_core"):
-        for path in [site_packages / name, *site_packages.glob(f"{name}-*.dist-info")]:
-            if path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                path.unlink(missing_ok=True)
-
-    # tqsdk 自带的 Web 服务前端与示例代码，客户端只用 TqApi/TqAuth，不触 import 链（-4M）
-    for rel in ("web", "demo"):
-        shutil.rmtree(site_packages / "tqsdk" / rel, ignore_errors=True)
-
-    # 测试与缓存：不影响 import，体积可观（pandas/tests 单独就 17M）
-    for pattern in ("tests", "__pycache__"):
-        for path in site_packages.rglob(pattern):
-            if path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
-    for path in site_packages.rglob("*.pyi"):
-        path.unlink(missing_ok=True)
-
-    # 运行时里的构建工具与示例
-    py_xy = PYTHON_VERSION.rsplit(".", 1)[0]
-    stdlib = runtime / "lib" / f"python{py_xy}" if os.name != "nt" else runtime / "Lib"
-    for rel in ("ensurepip", "idlelib", "tkinter", "test", "turtledemo", "pydoc_data"):
-        shutil.rmtree(stdlib / rel, ignore_errors=True)
-    for rel in ("include", "tcl"):
-        shutil.rmtree(runtime / rel, ignore_errors=True)
-    if os.name != "nt":
-        shutil.rmtree(stdlib / f"config-{py_xy}-darwin", ignore_errors=True)
-        # bin/ 只留解释器本身：pip/idle/pydoc 等脚本在运行时里没有用途，
-        # 且都带指向构建机路径的 shebang，换机器后会成悬空引用；
-        # *-config 是编译扩展用的脚本，运行时用不到
-        for path in (runtime / "bin").iterdir():
-            if path.name.startswith("python") and not path.name.endswith("-config"):
-                continue
-            path.unlink(missing_ok=True)
-    # site-packages 里 uv 顺带装进来的包管理器本身
-    for name in ("pip", "setuptools", "wheel"):
-        for path in [site_packages / name, *site_packages.glob(f"{name}-*.dist-info")]:
-            if path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                path.unlink(missing_ok=True)
+def prune_runtime(runtime: Path) -> None:
+    """裁剪运行时里构建期验证不需要的东西（运行时不进包，这步只让验证更快）。"""
+    stdlib = runtime / "lib" / f"python{PYTHON_VERSION.rsplit('.', 1)[0]}"
+    if not stdlib.is_dir() and os.name == "nt":
+        stdlib = runtime / "Lib"
+    if stdlib.is_dir():
+        for rel in ("ensurepip", "idlelib", "tkinter", "test", "turtledemo", "pydoc_data"):
+            shutil.rmtree(stdlib / rel, ignore_errors=True)
 
 
 def copy_code(output: Path) -> None:
     """源码与资源：code/ 下与仓库根同构，backend_entry.py 据此补 sys.path。"""
     log("拷贝源码")
     code = output / "code"
+    code.mkdir(parents=True, exist_ok=True)
     shutil.copytree(
         ROOT / "src",
         code / "src",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
     )
     shutil.copy2(SPECS / "backend_entry.py", code / "backend_entry.py")
+    # sitecustomize 随源码走：依赖外置后它不在 site-packages 里，由 backend_entry.py
+    # 在导入 tqsdk 之前显式导入（见其 install_scipy_stub）。
+    shutil.copy2(SPECS / "sitecustomize.py", code / "sitecustomize.py")
 
 
-def copy_sitecustomize(site_packages: Path) -> None:
-    shutil.copy2(SPECS / "sitecustomize.py", site_packages / "sitecustomize.py")
+def generate_runtime_plan(output: Path, runtime_cache: Path) -> None:
+    """生成运行时下载清单：URL + sha256 + 体积。
+
+    sha256 与体积从真实资产计算。缓存压缩包避免每次构建都下载。
+    """
+    asset = PLATFORM_ASSETS[sys.platform]
+    url = f"{PBS_BASE}/{asset}"
+    cache_file = runtime_cache / asset
+
+    if not cache_file.exists():
+        log(f"下载运行时清单校验源（{asset}）")
+        runtime_cache.mkdir(parents=True, exist_ok=True)
+        tmp = cache_file.with_suffix(".part")
+        urllib.request.urlretrieve(url, tmp)
+        tmp.replace(cache_file)
+
+    sha256 = hashlib.sha256(cache_file.read_bytes()).hexdigest()
+    size = cache_file.stat().st_size
+
+    plan = {
+        "python": {
+            "version": PYTHON_VERSION,
+            "url": url,
+            "sha256": sha256,
+            "bytes": size,
+            "top_level": "python",
+        }
+    }
+    (output / "runtime-plan.json").write_text(
+        json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    log(f"运行时清单: {asset} ({size / 1024 / 1024:.1f}M) sha256={sha256[:12]}...")
+
+
+def generate_requirements(output: Path) -> None:
+    """由锁定版本生成区间约束的依赖清单。
+
+    下界 = 已验证版本；上界 = 下一主版本（0.x 收紧到次版本）。这样用户机器上
+    已有满足区间的版本就不重装，上界挡住破坏性变更。
+
+    scipy 显式排除：tqsdk 声明了它，pip 会当传递依赖装上（实测 99M），
+    而 sitecustomize 已提供等价 stub。
+    """
+    skip = {"scipy"}
+    out: list[str] = []
+    for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.match(r"^([A-Za-z0-9_.\-]+)==([0-9][^;]*)$", line)
+        if not m:
+            out.append(line)
+            continue
+        name, version = m.group(1), m.group(2)
+        if name.lower() in skip:
+            continue
+        parts = version.split(".")
+        major = int(parts[0])
+        upper = f"<0.{int(parts[1]) + 1}" if (major == 0 and len(parts) > 1) else f"<{major + 1}"
+        out.append(f"{name}>={version},{upper}")
+    (output / "requirements.txt").write_text("\n".join(out) + "\n", encoding="utf-8")
+    log(f"依赖清单 {len(out)} 项（已排除 scipy）")
 
 
 def clean_pycache(path: Path) -> None:
-    """清除 verify 阶段真实启动 import 重新生成的 pyc（约 21M）。
-
-    Python 运行时会按需从 .py 重建，不影响功能。放在 verify 之后，
-    避免边生成边删。
-    """
+    """清除 verify 阶段真实启动 import 重新生成的 pyc。"""
     for cache in path.rglob("__pycache__"):
         shutil.rmtree(cache, ignore_errors=True)
     for pyc in path.rglob("*.pyc"):
@@ -270,18 +274,22 @@ def dir_size(path: Path) -> str:
     return f"{total / 1024 / 1024:.1f}M"
 
 
-def verify(output: Path) -> None:
-    """真实启动一次后端模块导入，确保拼装结果可用。
+def verify(output: Path, runtime: Path) -> None:
+    """真实启动一次后端模块导入，确保源码与依赖清单可行。
 
-    只验证 import 链（tqsdk → pandas → scipy stub），不启动 RPC 服务：
-    构建机不该占用端口，启动逻辑由打包后的实跑验证覆盖。
+    运行时不进包，用构建期缓存的运行时做验证。只验证 import 链
+    （tqsdk → pandas → scipy stub），不启动 RPC 服务。
     """
     log("验证后端可导入")
-    runtime = output / "runtime"
-    python = entry_python(runtime)
+    python = _find_python(runtime)
+    if python is None:
+        fail(f"构建期运行时中找不到解释器: {runtime}")
     probe = (
         "import sys;"
         "sys.path.insert(0, sys.argv[1]);"
+        "sys.path.insert(0, sys.argv[2]);"
+        "import backend_entry;"
+        "backend_entry.install_scipy_stub();"
         "import src.backend.__main__;"
         "import tqsdk;"
         "assert 'scipy' in sys.modules;"
@@ -289,10 +297,10 @@ def verify(output: Path) -> None:
     )
     result = subprocess.run(
         # -X utf8：-E 会屏蔽 PYTHONIOENCODING，只能靠命令行开关让子进程按 UTF-8 输出
-        [str(python), "-E", "-s", "-X", "utf8", "-c", probe, str(output / "code")],
+        [str(python), "-E", "-X", "utf8", "-c", probe,
+         str(output / "code"), str(output / "code")],
         capture_output=True,
         text=True,
-        # 与子进程输出编码一致，避免把编码问题误报成「导入链验证失败」
         encoding="utf-8",
         errors="replace",
     )
@@ -315,19 +323,19 @@ def main() -> None:
         shutil.rmtree(output)
     output.mkdir(parents=True)
 
-    runtime_src = ensure_runtime(Path(args.runtime_cache).resolve())
-    log(f"拷贝运行时到 {output / 'runtime'}")
-    shutil.copytree(runtime_src, output / "runtime", symlinks=True)
-
-    runtime = output / "runtime"
+    runtime_cache = Path(args.runtime_cache).resolve()
+    runtime = ensure_runtime(runtime_cache)
     site_packages = site_packages_of(runtime)
     install_deps(runtime, site_packages)
-    prune(runtime, site_packages)
-    copy_sitecustomize(site_packages)
+    prune_runtime(runtime)
+
+    # 包内不再带运行时，只带源码与两份清单
     copy_code(output)
+    generate_runtime_plan(output, runtime_cache)
+    generate_requirements(output)
 
     if not args.skip_verify:
-        verify(output)
+        verify(output, runtime)
     clean_pycache(output)
 
     log(f"完成: {output} ({dir_size(output)})")

@@ -3,16 +3,19 @@
 # X-iTrader-Client.app。
 #
 #   Contents/MacOS/X-iTrader-Client   Swift 壳（CFBundleExecutable）
-#   Contents/Resources/backend/       后端（runtime/ 嵌入式 Python + code/ 源码）
+#   Contents/Resources/backend/       后端（code/ 源码 + 安装清单；运行时在包外）
 #
 # 后端放 Resources 而非 MacOS：codesign 把 MacOS/ 下的数据目录（*.dist-info、
 # 非 Mach-O 可执行位文件）误判为未签名嵌套代码导致无法签名；Resources 只做
 # 资源封印，可整体通过 ad-hoc 签名。
 #
-# 后端由 specs/build_backend.py 拼装（python-build-standalone + uv），不再用
-# PyInstaller：src 需要以普通目录外置以支持差量更新，打包器的静态分析猜依赖
-# 历史上漏收过标准库模块。启动时后端 chdir 到数据根 ~/.X-iTrader-Client
-# （ITRADER_PACKAGED 分支），data/ 独立于 app 位置。
+# 后端由 specs/build_backend.py 拼装，不再用 PyInstaller：src 需要以普通目录
+# 外置，打包器的静态分析猜依赖历史上漏收过标准库模块。启动时后端 chdir 到数据根
+# ~/.X-iTrader-Client（ITRADER_PACKAGED 分支），data/ 独立于 app 位置。
+#
+# 自运行时与依赖外置起，包内只有 code/ 与两份清单；Python 运行时与第三方依赖由
+# 壳在首次启动时安装到标准共享位置（uv 的 python 目录 + 其 user site），因此
+# 全量更新只替换本 .app，运行时与依赖天然不变。
 #
 # 用法: ./build.sh
 set -euo pipefail
@@ -35,8 +38,9 @@ else
     PY_BUILD=python3
 fi
 "$PY_BUILD" specs/build_backend.py --output build/backend
-[ -d build/backend/runtime ] && [ -d build/backend/code ] || {
-    echo "错误: 后端产物不完整 build/backend/{runtime,code}"; exit 1
+[ -d build/backend/code ] && [ -f build/backend/runtime-plan.json ] \
+    && [ -f build/backend/requirements.txt ] || {
+    echo "错误: 后端产物不完整（需 code/ + runtime-plan.json + requirements.txt）"; exit 1
 }
 
 VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/__init__.py)"

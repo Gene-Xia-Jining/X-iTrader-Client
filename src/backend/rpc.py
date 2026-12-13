@@ -15,7 +15,6 @@ import json
 import os
 import secrets
 import sys
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -24,10 +23,6 @@ from .. import __version__
 
 HANDSHAKE_TIMEOUT = 3.0
 _MAX_LINE_BYTES = 1024 * 1024  # 单行上限 1MB，防止异常客户端撑爆内存
-
-# 差量更新后等待旧后端退出的上限（秒）。旧后端在 apply_update_and_restart
-# 返回后立即退出，实际只需数百毫秒；留足余量避免把慢退出误判成冲突。
-_RESTART_WAIT_SECONDS = 10.0
 
 
 @dataclass(eq=False)  # eq=True 会置 __hash__=None，无法作为 set 元素
@@ -141,16 +136,9 @@ class RpcServer:
             self._info_path.unlink()
 
     def _reject_stale_backend(self) -> None:
-        """已有后端在运行则拒绝启动，避免两个后端同时操作 SQLite 与 TqApi 会话。
-
-        差量更新例外：新后端由旧后端自己拉起（见 updater.apply_update_and_restart
-        的 patch 分支），此刻旧后端往往还没退完。这里改为等它删掉 backend.json
-        （stop() 里的退出清理）再接管；超时仍按原逻辑拒绝，不掩盖真冲突。
-        """
+        """已有后端在运行则拒绝启动，避免两个后端同时操作 SQLite 与 TqApi 会话。"""
         if not self._info_path.exists():
             return
-        restarted = os.environ.get("ITRADER_RESTART_FROM_UPDATE") == "1"
-        deadline = time.monotonic() + (_RESTART_WAIT_SECONDS if restarted else 0)
         stale_port = None
         while self._info_path.exists():
             try:
@@ -166,12 +154,10 @@ class RpcServer:
             # 也不要让两个后端同时操作 SQLite 与 TqApi。
             if pid > 0 and not _pid_alive(pid):
                 break  # 进程已死：残留文件，可覆盖
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    f"后端已在运行 (pid={pid}, port={stale_port})，"
-                    f"请先停止或删除 {self._info_path}"
-                )
-            time.sleep(0.2)
+            raise RuntimeError(
+                f"后端已在运行 (pid={pid}, port={stale_port})，"
+                f"请先停止或删除 {self._info_path}"
+            )
         try:
             self._info_path.unlink()
         except FileNotFoundError:

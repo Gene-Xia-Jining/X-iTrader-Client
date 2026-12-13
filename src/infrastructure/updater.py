@@ -5,11 +5,11 @@ __version__ 打 tag 并发布）：
 
 - X-iTrader-Client-{version}-Mac.dmg      全量包（内含 X-iTrader-Client.app，拖拽安装）
 - X-iTrader-Client-{version}-Windows.zip  全量包（内含程序目录，根级 X-iTrader.exe 壳
-                                          + backend/runtime/python.exe 后端运行时
-                                          + backend/code/ 源码）
-- x-itrader-client-{version}-src.zip      补丁包（仅当相对上一版本只有 src/ 变化时发布，
-                                          全平台共用；src 在打包时外置为普通目录
-                                          backend/code/src，替换该目录即完成差量更新）
+                                          + backend/code/ 源码；运行时与依赖在包外）
+
+运行时与依赖都不在包内，由壳在首次启动时按需安装到标准共享位置（见
+specs/build_backend.py 与壳的 RuntimeEnvironment），因此全量更新只替换 .app
+或程序目录，运行时与依赖天然不变。
 
 本地源是同名安装包所在的目录（默认 DEFAULT_LOCAL_SOURCE，可用
 ITRADER_UPDATE_SOURCE 覆盖）。检查更新时本地目录与 GitHub 并发查询，
@@ -20,11 +20,10 @@ macOS 的本地源只认 build.sh 直接产出的 X-iTrader-Client.app 目录（
 Info.plist），**不扫 dmg**：dmg 是分发物，目录里留着的历史 dmg 会遮住刚打包的
 新版本，导致检查更新误报「已是最新」。Windows 本地源仍为 zip。
 
-全量包两种格式都可解：macOS 用 dmg（hdiutil 挂载后复制 .app），Windows 用 zip；
-补丁包恒为 zip。替换采用 rename→move→Popen→退出 模式：旧安装物整体改名让位，
-新安装物移入原位置，启动新进程后旧进程退出；新进程启动时调用
-cleanup_stale_backups() 清理 .old-* 残留。开发态（未打包）仅允许全量替换
-上级目录已安装的 .app。
+全量包两种格式都可解：macOS 用 dmg（hdiutil 挂载后复制 .app），Windows 用 zip。
+替换采用 rename→move→Popen→退出 模式：旧安装物整体改名让位，新安装物移入原位置，
+启动新进程后旧进程退出；新进程启动时调用 cleanup_stale_backups() 清理 .old-* 残留。
+开发态（未打包）仅允许全量替换上级目录已安装的 .app。
 """
 
 import asyncio
@@ -56,24 +55,15 @@ DEFAULT_LOCAL_SOURCE = "/Users/xiajining/Desktop/Dev/X-iTrader"
 # 当前平台全量包的 asset 名关键字与扩展名
 # （CI 产物 X-iTrader-Client-{version}-Mac.dmg / -Windows.zip）。
 # 匹配前 asset 名已转小写，故 macOS 关键字为 "mac"（对应 -Mac.dmg）。
-# 扩展名参与匹配，避免把 .zip 全量包误当补丁包。
+# 扩展名参与匹配，避免把 .zip 全量包误判为其他类型。
 _FULL_ASSET_KEYWORDS = {"darwin": ("mac", ".dmg"), "win32": ("windows", ".zip")}
-# 补丁包 asset 名关键字（x-itrader-client-{version}-src.zip，恒为 zip）
-_PATCH_ASSET_KEYWORD = "src"
 
 # Windows 全量包根级的壳可执行文件名：程序目录（安装根）即它的父目录。
-# 后端在 backend\runtime\ 下（需要 runtime/ 与 code/ 子树），不再与壳同级；
-# 全量更新后重启的对象是壳。
+# 后端在 backend\ 下（含 code/ 子树），不再与壳同级；全量更新后重启的对象是壳。
 _WIN_SHELL_EXE = "X-iTrader.exe"
 
 # macOS 本地打包产物目录：build.sh 直接产出的 .app 可当全量包用
 _APP_SUFFIX = ".app"
-
-# 差量更新由旧后端进程直接拉起新后端（壳不参与），新进程需要知道两件事：
-# 1) 它不是壳的子进程，不能启用父进程监控——旧后端退出后它会判成孤儿而自杀；
-# 2) 旧后端可能还没退干净，启动时要等它释放 backend.json 再接管。
-# 只在 patch 分支设置：全量更新拉起的是壳，壳再 spawn 的后端是正常子进程。
-RESTART_ENV = "ITRADER_RESTART_FROM_UPDATE"
 
 
 @dataclass
@@ -81,11 +71,6 @@ class ReleaseInfo:
     version: str
     notes: str
     full_url: str
-    patch_url: str = ""
-
-    @property
-    def has_patch(self) -> bool:
-        return bool(self.patch_url)
 
 
 def is_frozen() -> bool:
@@ -117,27 +102,20 @@ def is_newer(remote: str, current: str) -> bool:
     return remote_v > current_v
 
 
-def _select_assets(assets: list[dict]) -> tuple[str, str]:
-    """从 Release assets 中选出当前平台全量包与补丁包的下载地址。
+def _select_assets(assets: list[dict]) -> str:
+    """从 Release assets 中选出当前平台全量包的下载地址。
 
-    全量包按 (关键字, 扩展名) 匹配（macOS=dmg / Windows=zip）；补丁包恒为 zip。
-    扩展名过滤避免把全量包误判为补丁包（两者都含平台/版本片段）。
+    全量包按 (关键字, 扩展名) 匹配（macOS=dmg / Windows=zip）。
     """
     keyword, ext = _FULL_ASSET_KEYWORDS.get(sys.platform, ("", ""))
-    full_url = ""
-    patch_url = ""
     for asset in assets:
         name = str(asset.get("name", "")).lower()
         url = str(asset.get("browser_download_url", ""))
-        is_zip = name.endswith(".zip")
-        is_dmg = name.endswith(".dmg")
-        if not name or not url or not (is_zip or is_dmg):
+        if not name or not url or not (name.endswith(".zip") or name.endswith(".dmg")):
             continue
         if keyword and ext and name.endswith(ext) and keyword in name:
-            full_url = url
-        elif is_zip and _PATCH_ASSET_KEYWORD in name:
-            patch_url = url
-    return full_url, patch_url
+            return url
+    return ""
 
 
 def is_local_source(source: str) -> bool:
@@ -176,7 +154,6 @@ def find_latest_in_folder(folder: Path) -> ReleaseInfo | None:
 
     全量包：macOS 只认 build.sh 直接产出的 .app 目录（版本取自其 Info.plist），
     不扫 dmg——目录里的历史 dmg 会遮住刚打包的新版本；Windows 匹配 .zip。
-    补丁包：匹配含 src 的 .zip。
     """
     if not folder.exists() or not folder.is_dir():
         return None
@@ -191,11 +168,7 @@ def find_latest_in_folder(folder: Path) -> ReleaseInfo | None:
         )
         pattern_app = None
 
-    pattern_patch = re.compile(
-        r"x-itrader-client[_-]v?(\d+(?:\.\d+)+).*src.*\.zip$", re.IGNORECASE
-    )
-
-    versions: dict[tuple[int, ...], tuple[str, Path | None, Path | None]] = {}
+    versions: dict[tuple[int, ...], tuple[str, Path | None]] = {}
 
     for item in folder.iterdir():
         # .app 目录是 macOS 上唯一的本地全量包形态
@@ -208,19 +181,6 @@ def find_latest_in_folder(folder: Path) -> ReleaseInfo | None:
         if not item.is_file() and not is_app:
             continue
 
-        # 补丁包
-        m_patch = pattern_patch.search(item.name) if item.is_file() else None
-        if m_patch:
-            ver_str = m_patch.group(1)
-            parsed = parse_version(ver_str)
-            if parsed is not None:
-                curr_ver, curr_full, curr_patch = versions.get(
-                    parsed, (ver_str, None, None)
-                )
-                versions[parsed] = (ver_str, curr_full, item)
-                continue
-
-        # 全量包
         if is_app:
             # 打包产物名固定为 X-iTrader-Client.app，版本只能取自 bundle 自身
             ver_str = _app_bundle_version(item)
@@ -233,29 +193,16 @@ def find_latest_in_folder(folder: Path) -> ReleaseInfo | None:
             continue
         parsed = parse_version(ver_str)
         if parsed is not None:
-            curr_ver, curr_full, curr_patch = versions.get(
-                parsed, (ver_str, None, None)
-            )
-            versions[parsed] = (ver_str, item, curr_patch)
+            versions[parsed] = (ver_str, item)
 
     if not versions:
         return None
 
-    sorted_versions = sorted(versions.keys(), reverse=True)
-    best_ver, best_full, best_patch = versions[sorted_versions[0]]
-    if best_full is None and best_patch is None:
-        return None
-
-    full_url = str(best_full.resolve()) if best_full else ""
-    patch_url = str(best_patch.resolve()) if best_patch else ""
-    if not full_url and patch_url:
-        full_url = patch_url
-
+    best_ver, best_full = versions[sorted(versions.keys(), reverse=True)[0]]
     return ReleaseInfo(
         version=best_ver,
-        notes=f"本地安装包: {best_full.name if best_full else best_patch.name}",
-        full_url=full_url,
-        patch_url=patch_url,
+        notes=f"本地安装包: {best_full.name}",
+        full_url=str(best_full.resolve()),
     )
 
 
@@ -276,14 +223,13 @@ async def _fetch_github_release(
     version = str(data.get("tag_name", "")).strip()
     if not version:
         return None
-    full_url, patch_url = _select_assets(data.get("assets", []))
+    full_url = _select_assets(data.get("assets", []))
     if not full_url:
         return None
     return ReleaseInfo(
         version=version,
         notes=str(data.get("body") or ""),
         full_url=full_url,
-        patch_url=patch_url,
     )
 
 
@@ -402,11 +348,6 @@ def _is_mac_full_zip(names: list[str]) -> bool:
     return any(name == "X-iTrader-Client.app/" or name.startswith("X-iTrader-Client.app/") for name in names)
 
 
-def _is_patch_zip(names: list[str]) -> bool:
-    top = {name.split("/")[0] for name in names}
-    return "src" in top and "X-iTrader-Client.app" not in top and _WIN_SHELL_EXE not in top
-
-
 def _extract_dmg(dmg_path: Path, extract_root: Path) -> Path:
     """挂载 dmg、用 ditto 复制出 X-iTrader-Client.app、卸载，返回 .app 路径。
 
@@ -455,7 +396,7 @@ def extract_update(archive_path: Path, stage_dir: Path) -> Path:
 
     按扩展名分派：.dmg 走 hdiutil 挂载提取（macOS 全量），.app 是本地打包产物
     直接改名就位，.zip 走 zipfile。返回值按包类型分别是：mac 全量=X-iTrader-Client.app
-    目录、win 全量=程序目录（根级含 X-iTrader.exe）、补丁包=src 目录。
+    目录、win 全量=程序目录（根级含 X-iTrader.exe）。
     zipfile 自带 CRC 校验。
     """
     extract_root = stage_dir / "stage"
@@ -476,7 +417,7 @@ def extract_update(archive_path: Path, stage_dir: Path) -> Path:
     extract_root_res = extract_root.resolve()
     with zipfile.ZipFile(archive_path) as zf:
         names = zf.namelist()
-        if not (_is_mac_full_zip(names) or _is_patch_zip(names)):
+        if not _is_mac_full_zip(names):
             if _WIN_SHELL_EXE not in names and f"{_WIN_SHELL_EXE}/" not in names:
                 raise ValueError("压缩包内容不是有效的 iTrader 更新包")
         # 安全解压：校验每个条目路径，防止 Zip Slip 路径穿越
@@ -500,8 +441,6 @@ def extract_update(archive_path: Path, stage_dir: Path) -> Path:
 
     if _is_mac_full_zip(names):
         item = extract_root / "X-iTrader-Client.app"
-    elif _is_patch_zip(names):
-        item = extract_root / "src"
     else:
         item = extract_root
     if not item.is_dir():
@@ -510,64 +449,51 @@ def extract_update(archive_path: Path, stage_dir: Path) -> Path:
 
 
 def backend_root() -> Path | None:
-    """后端目录（内含 runtime/ 与 code/），由当前解释器位置推导。
+    """后端目录（内含 code/），由**本文件位置**推导。
 
-    打包态的布局是固定的两层：
+    运行时与依赖外置后包内只剩源码，布局是：
 
-        backend/runtime/python.exe            Windows 解释器
-        backend/runtime/bin/python3.14        macOS 解释器
         backend/code/backend_entry.py
-        backend/code/src/
+        backend/code/src/infrastructure/updater.py   ← 本文件
 
-    从入口向上找同时含 runtime/ 与 code/ 的目录，比按层数硬编码 parents[n]
-    更稳：mac 是 bin/ 下一层、win 是 runtime/ 下一层，两者不相同。
+    不能用 sys.executable：它是包外的共享运行时（~/.local/share/uv/python/...），
+    向上找不到包内的 code/。本文件始终位于 backend/code/src/infrastructure/ 下，
+    因此向上四级即 backend。
     """
     if not is_packaged():
         return None
-    exe = Path(sys.executable).resolve()
-    for parent in exe.parents:
-        if (parent / "runtime").is_dir() and (parent / "code").is_dir():
-            return parent
+    here = Path(__file__).resolve()   # .../backend/code/src/infrastructure/updater.py
+    # parents[3] = .../backend（parents[0]=infrastructure, [1]=src, [2]=code）
+    candidate = here.parents[3]
+    if (candidate / "code" / "backend_entry.py").is_file():
+        return candidate
     return None
 
 
 def app_install_root() -> Path | None:
-    """当前安装物的根路径（全量更新的替换对象）：mac=X-iTrader-Client.app，win=程序目录。"""
+    """当前安装物的根路径（全量更新的替换对象）：mac=X-iTrader-Client.app，win=程序目录。
+
+    运行时外置后 `sys.executable` 指向共享运行时、不在 .app 内，不能再从解释器
+    位置向上找。改为从**入口脚本**位置推导：backend_entry.py 在
+    `<安装根>/Contents/Resources/backend/code/`（mac）或 `<安装根>/backend/code/`（win）。
+    """
     if not is_packaged():
         return None
-    exe = Path(sys.executable).resolve()
+    backend = backend_root()
+    if backend is None:
+        return None
+    # backend = <安装根>/Contents/Resources/backend 或 <安装根>/backend
     if sys.platform == "darwin":
-        for parent in exe.parents:
+        # .../X-iTrader-Client.app/Contents/Resources/backend
+        for parent in [backend, *backend.parents]:
             if parent.name == "X-iTrader-Client.app":
                 return parent
         return None
-    # Windows 扁平布局：安装根是含壳 X-iTrader.exe 的目录。后端不再与壳同级
-    # （它需要 runtime/ 子树），因此按壳文件定位而不是取 exe 的父目录。
-    for parent in exe.parents:
-        if (parent / _WIN_SHELL_EXE).is_file():
-            return parent
+    # Windows 扁平布局：安装根是 backend 的父目录（根级含壳 X-iTrader.exe）
+    candidate = backend.parent
+    if (candidate / _WIN_SHELL_EXE).is_file():
+        return candidate
     return None
-
-
-def src_install_dir() -> Path | None:
-    """外置的 src 包目录（补丁更新的替换对象）。"""
-    root = backend_root()
-    if root is None:
-        return None
-    path = (root / "code" / "src").resolve()
-    return path if path.is_dir() else None
-
-
-def _backend_command() -> list[str]:
-    """拉起后端的完整命令行（解释器 + 入口脚本）。
-
-    pbs 布局下后端是「嵌入式解释器 + 入口脚本」，不是单个可执行文件；
-    -E -s 隔离环境变量与 user site，保证只认包内 site-packages。
-    """
-    root = backend_root()
-    if root is None:
-        raise RuntimeError("无法定位后端目录（runtime/ 与 code/）")
-    return [str(Path(sys.executable)), "-E", "-s", str(root / "code" / "backend_entry.py")]
 
 
 def _swap_directory(new_item: Path, target: Path) -> None:
@@ -641,42 +567,24 @@ def _relaunch_full_app(target: Path, binary: Path) -> None:
         )
 
 
-def apply_update_and_restart(stage_item: Path, kind: str) -> Path:
+def apply_update_and_restart(stage_item: Path) -> Path:
     """安装已暂存的更新并启动新进程，返回新进程二进制路径。
 
-    kind: "patch" 只替换外置 src 目录（二进制不变）；"full" 替换整个
-    程序目录 / .app。调用方在返回后应尽快退出当前进程。
-    开发态（非打包）默认拒绝，避免误改源码/虚拟环境；全量更新时若能唯一定位
-    上级目录已安装的 .app 则允许替换。
+    只保留全量更新：替换整个程序目录 / .app，重启壳（由壳再拉起后端）。
+    运行时与依赖在包外，替换不影响它们。
+    调用方在返回后应尽快退出当前进程。
+    开发态（非打包）默认拒绝，避免误改源码/虚拟环境；若能唯一定位上级目录
+    已安装的 .app 则允许替换。
     """
     if not is_packaged():
-        if kind == "full":
-            candidate = Path(__file__).resolve().parents[3] / "X-iTrader-Client.app"
-            if candidate.is_dir():
-                target = candidate
-                _launch_binary_of(stage_item)
-                _swap_directory(stage_item, target)
-                binary = _launch_binary_of(target)
-                _relaunch_full_app(target, binary)
-                return binary
+        candidate = Path(__file__).resolve().parents[3] / "X-iTrader-Client.app"
+        if candidate.is_dir():
+            _launch_binary_of(stage_item)
+            _swap_directory(stage_item, candidate)
+            binary = _launch_binary_of(candidate)
+            _relaunch_full_app(candidate, binary)
+            return binary
         raise RuntimeError("开发模式不支持自动安装，请从 GitHub Release 页面手动下载")
-
-    if kind == "patch":
-        target = src_install_dir()
-        if target is None:
-            raise RuntimeError("当前安装不支持差量更新，请下载完整包安装")
-        _swap_directory(stage_item, target)
-        binary = Path(sys.executable)
-        # 后端进程直接拉起的是「另一个后端」，不是 shell：标记 env 让新进程
-        # 跳过父进程监控（旧后端马上会退出），并等待 backend.json 释放后再接管
-        env = {**os.environ, RESTART_ENV: "1"}
-        subprocess.Popen(
-            _backend_command(),
-            cwd=str(binary.parent),
-            close_fds=True,
-            env=env,
-        )
-        return binary
 
     target = app_install_root()
     if target is None:
@@ -697,12 +605,8 @@ def cleanup_stale_backups() -> None:
     """
     if not is_packaged():
         return
-    candidates: list[Path] = []
     app_root = app_install_root()
-    if app_root is not None:
-        candidates += list(app_root.parent.glob(f"{app_root.name}.old-*"))
-    src_root = src_install_dir()
-    if src_root is not None:
-        candidates += list(src_root.parent.glob(f"{src_root.name}.old-*"))
-    for path in candidates:
+    if app_root is None:
+        return
+    for path in app_root.parent.glob(f"{app_root.name}.old-*"):
         shutil.rmtree(path, ignore_errors=True)

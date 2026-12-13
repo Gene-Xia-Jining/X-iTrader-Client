@@ -263,7 +263,7 @@ public abstract record UpdatePhase
 {
     public sealed record Idle : UpdatePhase;
     public sealed record Checking : UpdatePhase;
-    public sealed record Available(string Version, bool HasPatch) : UpdatePhase;
+    public sealed record Available(string Version) : UpdatePhase;
     public sealed record Latest(string Message) : UpdatePhase;
     public sealed record Downloading : UpdatePhase;
     public sealed record Ready(string Kind) : UpdatePhase;
@@ -297,15 +297,6 @@ public sealed class AppState : INotifyPropertyChanged
     private int _periodicUpdateStarted;
     /// <summary>弹窗里已确认更新：下载完成后自动安装并重启</summary>
     private bool _autoApplyUpdate;
-    /// <summary>已下载更新包的类型（"patch"/"full"）；安装后据此决定重连还是退出</summary>
-    private string _pendingUpdateMode = "";
-    /// <summary>
-    /// 差量更新后的重连等待窗口：期间忽略断链/进程退出触发的重连，
-    /// 否则壳会抢在 updater 拉起新后端前自己 spawn 一个，两个后端互相拒绝
-    /// </summary>
-    private bool _waitingForUpdateBackend;
-    /// <summary>更新前那一个后端进程的 pid：用来识别「新后端已接管」</summary>
-    private int _oldBackendPid;
 
     internal AppState(DispatcherQueue dispatcher)
     {
@@ -587,8 +578,27 @@ public sealed class AppState : INotifyPropertyChanged
             return;
         }
         _started = true;
-        StartReconnectLoop();
+        // 先准备运行环境（Python 运行时 + 依赖），就绪后再连后端。
+        // 运行时与依赖都在包外，首次启动需安装。
+        Environment.Changed += () => Post(() => EnvironmentChanged?.Invoke());
+        _ = Task.Run(async () =>
+        {
+            await Environment.CheckAsync(_lifetime.Token);
+            if (Environment.Phase is EnvPhase.Ready)
+            {
+                StartReconnectLoop();
+            }
+        });
     }
+
+    /// <summary>运行环境准备状态（首次启动要装运行时与依赖）</summary>
+    internal EnvironmentInstaller Environment { get; } = new();
+
+    /// <summary>环境状态变化（已切回 UI 线程）</summary>
+    internal event Action? EnvironmentChanged;
+
+    /// <summary>环境就绪后确认并启动连接（安装完成由 UI 调用）</summary>
+    internal void StartAfterEnvironmentReady() => StartReconnectLoop();
 
     /// <summary>
     /// 壳退出时收尾：先尽力让后端优雅退出（app.quit，后端据此释放 TqApi 连接），
@@ -672,11 +682,10 @@ public sealed class AppState : INotifyPropertyChanged
                     ConnState = ConnState.Connected;
                     BackendVersion = info.Version;
                     AppendLog("SUCCESS", $"已连接后端 {info.Version} (pid {info.Pid})");
-                    // 差量更新安装完成后的首次连接：暂存包已生效，状态回到 idle
+                    // 更新安装完成后新壳的首次连接：状态回到 idle
                     if (UpdatePhase is UpdatePhase.Ready)
                     {
                         UpdateProgress = -1;
-                        _pendingUpdateMode = "";
                         UpdateInstalling = false;
                         UpdatePhase = new UpdatePhase.Idle();
                     }
@@ -728,10 +737,6 @@ public sealed class AppState : INotifyPropertyChanged
             return;
         }
         ConnState = ConnState.Disconnected;
-        if (_waitingForUpdateBackend)
-        {
-            return;
-        }
         AppendLog("WARNING", "与后端断开，正在重连…");
         StartReconnectLoop();
     }
@@ -744,10 +749,6 @@ public sealed class AppState : INotifyPropertyChanged
             return;
         }
         ConnState = ConnState.Disconnected;
-        if (_waitingForUpdateBackend)
-        {
-            return;
-        }
         AppendLog("ERROR", "后端进程已退出，正在重启…");
         // 后端在写出 backend.json 前就崩溃时，它的 stderr 是唯一线索；
         // 没有这行，界面上只会无限重复「后端进程已退出」，无从定位
@@ -757,39 +758,6 @@ public sealed class AppState : INotifyPropertyChanged
             AppendLog("ERROR", $"后端输出：{tail}");
         }
         AppendLog("ERROR", $"完整日志：{AppPaths.BackendLogFile}");
-        StartReconnectLoop();
-    }
-
-    /// <summary>
-    /// 差量更新安装后：后端由 updater 重新拉起，等它写出新的 backend.json 再重连。
-    /// 不能固定等几秒：旧后端退出时会删掉 backend.json，壳若抢先调 connectOrStart
-    /// 会自己 spawn 一个后端，与 updater 拉起的那个互相拒绝。
-    /// </summary>
-    private async Task ReconnectAfterUpdateAsync(CancellationToken ct)
-    {
-        _waitingForUpdateBackend = true;
-        try
-        {
-            var infoFile = _backend?.InfoFile;
-            // 最多等 30 秒；超时仍重连，由 ConnectOrStartAsync 兜底
-            for (var i = 0; infoFile is not null && i < 150; i++)
-            {
-                var info = BackendProcess.ReadInfoFrom(infoFile);
-                if (info is not null && info.Pid != _oldBackendPid && BackendProcess.IsPidAlive(info.Pid))
-                {
-                    break;
-                }
-                await Task.Delay(200, ct);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        finally
-        {
-            _waitingForUpdateBackend = false;
-        }
         StartReconnectLoop();
     }
 
@@ -976,13 +944,9 @@ public sealed class AppState : INotifyPropertyChanged
                 }
                 break;
             case "update_ready":
-                // mode 是后加的字段：旧版后端只发中文 kind，按文案回退判断，
-                // 否则差量更新会被误当成完整更新而直接退出壳
-                var kind = data["kind"]?.GetValue<string>() ?? "";
-                _pendingUpdateMode = data["mode"]?.GetValue<string>()
-                    ?? (kind.Contains("差量") ? "patch" : "full");
+                // 只剩全量更新：替换程序目录并启动新壳，旧壳随后退出
                 UpdateProgress = -1;
-                UpdatePhase = new UpdatePhase.Ready(kind);
+                UpdatePhase = new UpdatePhase.Ready(data["kind"]?.GetValue<string>() ?? "完整更新包");
                 // 用户确认过「更新」：下载完直接装，不再要求点第二次
                 if (_autoApplyUpdate)
                 {
@@ -992,35 +956,20 @@ public sealed class AppState : INotifyPropertyChanged
                 break;
             case "update_failed":
                 _autoApplyUpdate = false;
-                _pendingUpdateMode = "";
                 UpdateProgress = -1;
                 UpdatePhase = new UpdatePhase.Failed(data["message"]?.GetValue<string>() ?? "下载失败");
                 break;
             case "update_cancelled":
                 _autoApplyUpdate = false;
-                _pendingUpdateMode = "";
                 UpdateProgress = -1;
                 UpdatePhase = new UpdatePhase.Idle();
                 break;
             case "backend_stopping":
                 AppendLog("WARNING", $"后端正在退出（{data["reason"]?.GetValue<string>() ?? ""}）");
-                if (data["reason"]?.GetValue<string>() == "update" && _pendingUpdateMode == "patch")
-                {
-                    // 差量更新只替换 src，后端由 updater 重新拉起：壳留在前台等重连
-                    _oldBackendPid = _backend?.Info?.Pid ?? 0;
-                    _client = null;
-                    ConnState = ConnState.Disconnected;
-                    AppendLog("INFO", "差量更新已安装，等待后端重启后重连");
-                    _ = Task.Run(() => ReconnectAfterUpdateAsync(_lifetime.Token));
-                }
-                else
-                {
-                    // 完整更新：updater 启动了新的壳进程，旧壳必须退出，
-                    // 否则两个壳会争同一个后端（单实例互斥也拦不住已运行的进程）
-                    _pendingUpdateMode = "";
-                    ConnState = ConnState.Stopped;
-                    _ = Task.Delay(1500).ContinueWith(_ => Post(() => ExitRequested?.Invoke()));
-                }
+                // 更新会启动新的壳进程，旧壳必须退出，
+                // 否则两个壳会争同一个后端（单实例互斥也拦不住已运行的进程）
+                ConnState = ConnState.Stopped;
+                _ = Task.Delay(1500).ContinueWith(_ => Post(() => ExitRequested?.Invoke()));
                 break;
         }
     }
@@ -1671,8 +1620,7 @@ public sealed class AppState : INotifyPropertyChanged
                 if (UpdatePhase is UpdatePhase.Idle or UpdatePhase.Latest or UpdatePhase.Failed)
                 {
                     UpdatePhase = new UpdatePhase.Available(
-                        resp["version"]?.GetValue<string>() ?? "",
-                        resp["has_patch"]?.GetValue<bool>() ?? false);
+                        resp["version"]?.GetValue<string>() ?? "");
                 }
             });
         }
@@ -1696,8 +1644,7 @@ public sealed class AppState : INotifyPropertyChanged
             Post(() => UpdatePhase = status switch
             {
                 "available" => new UpdatePhase.Available(
-                    resp["version"]?.GetValue<string>() ?? "",
-                    resp["has_patch"]?.GetValue<bool>() ?? false),
+                    resp["version"]?.GetValue<string>() ?? ""),
                 "latest" => new UpdatePhase.Latest(resp["message"]?.GetValue<string>() ?? "已是最新版本"),
                 _ => new UpdatePhase.Failed(resp["message"]?.GetValue<string>() ?? "未找到可用更新"),
             });

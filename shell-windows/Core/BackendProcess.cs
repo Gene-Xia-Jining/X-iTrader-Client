@@ -17,13 +17,15 @@ internal sealed class BackendInfo
 /// <summary>
 /// 后端进程管理：定位启动命令、spawn、等待发现文件、复用存活实例、终止。
 ///
-/// Windows 上程序目录的布局：
+/// 运行时与依赖都在包外（见 RuntimeEnvironment），程序目录布局：
 /// <code>
 ///   X-iTrader.exe                       壳（根级）
-///   backend\runtime\python.exe          嵌入式 Python 与依赖
 ///   backend\code\backend_entry.py       源码入口
+///   backend\runtime-plan.json          运行时下载清单
+///   backend\requirements.txt           依赖的区间约束
 /// </code>
-/// 启动命令固定为 <c>backend\runtime\python.exe -E -s backend\code\backend_entry.py</c>。
+/// 启动命令为 <c>&lt;共享运行时&gt;\python.exe -E backend\code\backend_entry.py</c>。
+/// 启动参数**不带 -s**：依赖装在解释器标准 user site 里，-s 会关掉它。
 /// 布局探测顺序：
 /// - 同目录：与壳 exe 同目录的 backend\ 子树（发布包的实际形态）。
 /// - 开发态：ITRADER_PYTHON 指定解释器 + 仓库根（含 src/backend/__main__.py），
@@ -137,9 +139,9 @@ internal sealed class BackendProcess : IDisposable
         }
         else
         {
-            // -E -s：隔离环境变量与 user site，保证只认包内 site-packages
+            // -E：隔离 PYTHON* 环境变量。**不带 -s**——依赖装在解释器标准
+            // user site 里，-s 会关掉用户级 site-packages，后端 import 必失败。
             psi.ArgumentList.Add("-E");
-            psi.ArgumentList.Add("-s");
             psi.ArgumentList.Add(_entryScript);
         }
 
@@ -289,7 +291,7 @@ internal sealed class BackendProcess : IDisposable
     /// <summary>按序探测可用的启动方式，返回 (类型, 解释器路径, 入口脚本)。</summary>
     private static (LaunchPlanKind, string, string) DetectPlan()
     {
-        // 1) 发布包：与壳同级的 backend\（runtime\ + code\），见 specs/build_backend.py
+        // 1) 发布包：与壳同级的 backend\code\；解释器在包外的共享运行时
         var backendRoot = Path.Combine(AppContext.BaseDirectory, "backend");
         if (PackagedPlan(backendRoot) is { } packaged)
         {
@@ -307,15 +309,25 @@ internal sealed class BackendProcess : IDisposable
         }
 
         throw new BackendException(
-            $"未找到后端。已尝试：\n  {backendRoot}\\runtime\\python.exe\n  {backendRoot}\\code\\{EntryScriptName}");
+            $"未找到后端。已尝试：\n  {backendRoot}\\code\\{EntryScriptName}");
     }
 
-    /// <summary>在 backend 根下探测解释器与入口脚本；不完整时返回 null。</summary>
+    /// <summary>在 backend 根下探测入口脚本，解释器取自共享运行时。</summary>
+    /// <remarks>
+    /// 运行时已不在包内，不再检查 backend\runtime\python.exe；解释器由
+    /// RuntimeEnvironment.PythonPath 统一解析（含 uv 浮动软链复用）。
+    /// 运行时未装时仍返回 plan，真正启动前由环境检测拦截。
+    /// </remarks>
     private static (string python, string entry)? PackagedPlan(string backendRoot)
     {
-        var python = Path.Combine(backendRoot, "runtime", "python.exe");
         var entry = Path.Combine(backendRoot, "code", EntryScriptName);
-        return File.Exists(python) && File.Exists(entry) ? (python, entry) : null;
+        if (!File.Exists(entry))
+        {
+            return null;
+        }
+        var python = RuntimeEnvironment.PythonPath
+            ?? Path.Combine(RuntimeEnvironment.RuntimeDirectory, "python.exe");
+        return (python, entry);
     }
 
     public void Dispose()
