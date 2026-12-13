@@ -624,7 +624,7 @@ struct TopBar: View {
         case .navDashboard:
             // 历史存档项：仪表盘已移除，不再显示药丸（case 保留只为兼容旧存档解码）
             EmptyView()
-        case .navSim, .navLive, .navLog:
+        case .navSim, .navLive:
             if let route = item.route {
                 NavPill(title: route.title,
                         systemImage: route.systemImage,
@@ -633,6 +633,9 @@ struct TopBar: View {
                     onNavigate(route)
                 }
             }
+        case .navLog:
+            // 系统日志已收进「⋯」菜单，不再显示药丸（case 保留只为兼容旧存档解码）
+            EmptyView()
         case .server:
             serverPill
         case .autoTrade:
@@ -644,6 +647,7 @@ struct TopBar: View {
             versionPill
         case .more:
             MoreMenuPill(
+                onLog: { onOpenDoc(.log) },
                 onManual: { onOpenDoc(.manual) },
                 onDesign: { onOpenDoc(.design) }
             )

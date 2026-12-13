@@ -80,25 +80,6 @@
                             </StackPanel>
                         </Grid>
                     </Button>
-                    <!-- 「⋯」更多：点开下拉菜单，装用户手册与系统设计两份应用内文档。
-                         Tag="more" 参与顶栏排序（默认紧跟版本胶囊） -->
-                    <Button x:Name="MoreButton"
-                            Tag="more"
-                            VerticalAlignment="Center"
-                            MinHeight="36"
-                            MinWidth="36"
-                            Padding="0"
-                            BorderThickness="1"
-                            CornerRadius="18"
-                            Background="Transparent"
-                            Style="{StaticResource CapsuleButtonStyle}"
-                            Click="OnMoreClick"
-                            PointerEntered="OnTopBarButtonPointerEntered"
-                            PointerExited="OnTopBarButtonPointerExited"
-                            ToolTipService.ToolTip="更多：用户手册与系统设计">
-                        <FontIcon x:Name="MoreIcon" Glyph="&#xE712;" FontSize="12"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Button>
                     <!-- 服务器状态胶囊：整颗可点，弹出服务器信息（地址 / 连通性 / 探测方式） -->
                     <Button x:Name="ServerPill"
                             Tag="server"
@@ -126,6 +107,27 @@
                             HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <StackPanel x:Name="TrailingPanel" Grid.Column="2"
                             Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+                    <!-- 「⋯」更多：点开下拉菜单，装系统日志与用户手册 / 系统设计两份应用内文档。
+                         Tag="more" 参与顶栏排序（默认在自动交易之前）。真正的落位由
+                         ApplyTopBarOrder 按 TopBarKeys 重排，这里的位置只影响首次布局。
+                         外观与普通顶栏按钮一致，内容只有一枚省略号图标 -->
+                    <Button x:Name="MoreButton"
+                            Tag="more"
+                            VerticalAlignment="Center"
+                            MinHeight="36"
+                            MinWidth="36"
+                            Padding="0"
+                            BorderThickness="1"
+                            CornerRadius="18"
+                            Background="Transparent"
+                            Style="{StaticResource CapsuleButtonStyle}"
+                            Click="OnMoreClick"
+                            PointerEntered="OnTopBarButtonPointerEntered"
+                            PointerExited="OnTopBarButtonPointerExited"
+                            ToolTipService.ToolTip="更多：系统日志、用户手册、系统设计">
+                        <FontIcon x:Name="MoreIcon" Glyph="&#xE712;" FontSize="12"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Button>
                     <!-- 自动交易胶囊：与 mac 壳同款「图标 + 文字」按钮（不再是系统 ToggleSwitch）。
                          开关状态只靠图标与文字颜色区分（开=绿、关=红、检查中=黄），
                          胶囊本体不带选中态底色。Padding 放在内层 StackPanel、

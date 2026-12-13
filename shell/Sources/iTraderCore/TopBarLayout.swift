@@ -40,6 +40,36 @@ public enum TopBarLayout {
             && snapshot.centerEnd == def.centerEnd
     }
 
+    /// 把新增项 `item` 插到锚点 `anchor` 之前，并同步挪分区边界。
+    ///
+    /// 用途：老存档没有后加的项（如顶栏的「⋯」），直接补缺会落到尾部；
+    /// 这里在补缺之前把它插到设计好的位置。以下两种情况原样返回：
+    /// - `snapshot` 已含 `item`（新装或已迁移，尊重用户当前排列）；
+    /// - 不含 `anchor`（无法定位，交给调用方的补缺逻辑落尾部）。
+    ///
+    /// 分区边界按新项落点的索引判断：落在 lead 区 → lead/center 各 +1，
+    /// 落在 center 区 → center +1，落在 trailing 区 → 分界不变。
+    public static func insert<Item: Equatable>(
+        _ item: Item, before anchor: Item, in snapshot: Snapshot<Item>
+    ) -> Snapshot<Item> {
+        guard !snapshot.order.contains(item),
+              let anchorIndex = snapshot.order.firstIndex(of: anchor)
+        else { return snapshot }
+
+        var order = snapshot.order
+        order.insert(item, at: anchorIndex)
+        var lead = snapshot.leadEnd
+        var center = snapshot.centerEnd
+        // 新项占据 anchorIndex，故按 anchorIndex 落在哪个区决定边界（严格小于）。
+        if anchorIndex < snapshot.leadEnd {
+            lead += 1
+            center += 1
+        } else if anchorIndex < snapshot.centerEnd {
+            center += 1
+        }
+        return Snapshot(order: order, leadEnd: lead, centerEnd: center)
+    }
+
     /// 存档恢复决策（纯函数，便于覆盖各种历史存档组合）。
     ///
     /// - Parameters:

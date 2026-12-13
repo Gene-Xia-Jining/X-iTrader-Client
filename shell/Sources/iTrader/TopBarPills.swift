@@ -37,10 +37,11 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     /// 窗控顺序照系统红绿灯：退出(红) · 最小化(黄) · 全屏(绿)，
     /// 色值见 HUDTheme.trafficRed/Yellow/Green。
     /// 仪表盘药丸（navDashboard）已移除，默认中区不再含它。
-    /// more（⋯）紧跟版本号：版本看更新、⋯ 看文档，两者都是低频、贴着放。
+    /// 系统日志（navLog）已收进「⋯」菜单，默认中区不再含它，case 保留兼容旧存档。
+    /// more（⋯）放在自动交易之前：日志/文档是低频查看，紧挨服务器状态、不挤自动交易。
     static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom]
-    static let defaultCenter: [TopBarPill] = [.navSim, .navLive, .navLog]
-    static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .version, .more, .theme]
+    static let defaultCenter: [TopBarPill] = [.navSim, .navLive]
+    static let defaultTrailing: [TopBarPill] = [.server, .more, .autoTrade, .version, .theme]
     static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
 
     static var defaultArrangement: (order: [TopBarPill], leadEnd: Int, centerEnd: Int) {
@@ -100,12 +101,17 @@ final class TopBarOrderStore: ObservableObject {
         )
         defaults.set(true, forKey: adoptedKey)
 
-        let clean = TopBarPill.sanitized(resolved.snapshot.order)
-        let lead = min(max(resolved.snapshot.leadEnd, 0), clean.count)
+        // 老存档没有后加的「⋯」：直接补缺会落到尾部。先把它插到自动交易之前
+        // 再补缺，老用户升级后也能落在自动交易左边（新装档本就含 it，原样返回）。
+        let anchored = TopBarLayout.insert(
+            .more, before: .autoTrade, in: resolved.snapshot
+        )
+        let clean = TopBarPill.sanitized(anchored.order)
+        let lead = min(max(anchored.leadEnd, 0), clean.count)
         order = clean
         leadEnd = lead
-        centerEnd = min(max(resolved.snapshot.centerEnd, lead), clean.count)
-        if resolved.needsSave { save() }
+        centerEnd = min(max(anchored.centerEnd, lead), clean.count)
+        if resolved.needsSave || anchored.order != resolved.snapshot.order { save() }
     }
 
     private static func legacySnapshot(

@@ -60,15 +60,17 @@ public sealed partial class MainWindow : Window
     /// <summary>顶栏排序存档键。与 mac 壳同义但独立存档：两端默认排列不同。</summary>
     private const string TopBarOrderKey = "window.topBarOrder.v1";
 
-    /// <summary>顶栏可排序项，默认三区：左=版本/更多/服务器，中=页面导航，右=动作按钮。
-    /// 键即控件 Tag（导航项用路由标签），顺序即默认序。仪表盘已移除。</summary>
+    /// <summary>顶栏可排序项，默认三区：左=版本/服务器，中=页面导航，右=更多/自动交易/动作。
+    /// 键即控件 Tag（导航项用路由标签），顺序即默认序。
+    /// 「⋯」放在自动交易之前（与 mac 壳一致）：日志/文档是低频查看，不挤自动交易。
+    /// 系统日志已收进「⋯」，仪表盘已移除。</summary>
     private static readonly string[] TopBarKeys =
-        ["version", "more", "server", "sim", "live", "log", "autoTrade", "theme", "quit"];
+        ["version", "server", "sim", "live", "more", "autoTrade", "theme", "quit"];
 
-    /// <summary>默认分界：左区 3 项（版本、更多、服务器）</summary>
-    private const int TopBarDefaultLeadEnd = 3;
-    /// <summary>默认分界：中区到导航末尾</summary>
-    private const int TopBarDefaultCenterEnd = 6;
+    /// <summary>默认分界：左区 2 项（版本、服务器）</summary>
+    private const int TopBarDefaultLeadEnd = 2;
+    /// <summary>默认分界：中区到导航末尾（模拟、实盘两项）</summary>
+    private const int TopBarDefaultCenterEnd = 4;
 
     private List<string> _topBarOrder = [];
     private int _topBarLeadEnd = TopBarDefaultLeadEnd;
@@ -84,7 +86,11 @@ public sealed partial class MainWindow : Window
     /// <summary>顶栏排序初始化：读存档 → 挂拖拽 → 首次排布。</summary>
     private void SetupTopBarOrder()
     {
-        var restored = TopBarOrderModel.Decode(ShellPrefs.Get(TopBarOrderKey), TopBarKeys);
+        // 老存档没有「⋯」：解码时把它归位到自动交易之前（再做补缺），
+        // 老用户升级后也能落在自动交易左边；新装档本就含 more，原样返回。
+        var restored = TopBarOrderModel.Decode(
+            ShellPrefs.Get(TopBarOrderKey), TopBarKeys,
+            anchorKey: "more", anchorBefore: "autoTrade");
         if (restored is { } snapshot)
         {
             _topBarOrder = snapshot.Order;
@@ -272,11 +278,12 @@ public sealed partial class MainWindow : Window
     ];
 
     /// <summary>
-    /// 侧边栏实际展示的路由。Token 管理暂时隐藏（Token 已在模拟页就地申请、查看），
-    /// 仪表盘已移除；页面与路由分发保留，后续需要时把 "token" 从排除项去掉即可。
+    /// 侧边栏实际展示的路由。Token 管理暂时隐藏（Token 已在模拟页就地申请、查看）；
+    /// 系统日志已收进顶栏「⋯」菜单，不再占导航；仪表盘已移除。
+    /// 页面与路由分发保留，后续需要时把对应 tag 从排除项去掉即可。
     /// </summary>
     private static readonly (string Tag, string Title)[] _navRoutes =
-        _routes.Where(r => r.Tag != "token").ToArray();
+        _routes.Where(r => r.Tag != "token" && r.Tag != "log").ToArray();
 
     /// <summary>导航项彩色图标字形（Segoe MDL2），语义对齐 mac 壳 AppRoute.systemImage。</summary>
     private static string NavGlyph(string tag) => tag switch
@@ -1195,16 +1202,20 @@ public sealed partial class MainWindow : Window
     private DocDialog? _docDialog;
 
     /// <summary>
-    /// 顶栏「⋯」点击：在按钮下方弹下拉菜单，含「用户手册」与「系统设计」。
-    /// 与 mac 壳 MoreMenuPill 同义——两份应用内文档收在这一颗里。
+    /// 顶栏「⋯」点击：在按钮下方弹下拉菜单，含「系统日志」与「用户手册」「系统设计」。
+    /// 与 mac 壳 MoreMenuPill 同义——系统日志与两份应用内文档收在这一颗里。
     /// </summary>
     private void OnMoreClick(object sender, RoutedEventArgs e)
     {
         var flyout = new MenuFlyout();
+        var log = new MenuFlyoutItem { Text = "系统日志" };
+        log.Click += (_, _) => ShowTopBarDialog("log");
         var manual = new MenuFlyoutItem { Text = "用户手册" };
         manual.Click += (_, _) => ShowDoc(design: false);
         var design = new MenuFlyoutItem { Text = "系统设计" };
         design.Click += (_, _) => ShowDoc(design: true);
+        flyout.Items.Add(log);
+        flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(manual);
         flyout.Items.Add(design);
         flyout.ShowAt(MoreButton);

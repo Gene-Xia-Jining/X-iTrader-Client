@@ -121,4 +121,55 @@ final class TopBarLayoutTests: XCTestCase {
         XCTAssertEqual(result.snapshot.order, def.order)
         XCTAssertFalse(result.needsSave, "旧档没信息量时不改写")
     }
+
+    // MARK: - insert：后加项归位到锚点之前
+
+    func testInsertPlacesItemBeforeAnchorWhenMissing() {
+        // 老存档没有 more：插到 autoTrade 之前
+        let old = Snapshot(order: ["server", "autoTrade", "version", "theme"],
+                           leadEnd: 0, centerEnd: 0)
+        let result = TopBarLayout.insert("more", before: "autoTrade", in: old)
+        XCTAssertEqual(result.order, ["server", "more", "autoTrade", "version", "theme"])
+        XCTAssertEqual(result.leadEnd, 0)
+        XCTAssertEqual(result.centerEnd, 0)
+    }
+
+    func testInsertExpandsLeadBoundaryWhenPlacedInLeadZone() {
+        // 锚点在 lead 区内：新项插在其前仍在 lead，lead/center 各 +1
+        let old = Snapshot(order: ["quit", "autoTrade", "sim", "live"],
+                           leadEnd: 2, centerEnd: 4)
+        let result = TopBarLayout.insert("more", before: "autoTrade", in: old)
+        XCTAssertEqual(result.order, ["quit", "more", "autoTrade", "sim", "live"])
+        XCTAssertEqual(result.leadEnd, 3)
+        XCTAssertEqual(result.centerEnd, 5)
+    }
+
+    func testInsertExpandsCenterBoundaryWhenPlacedInCenterZone() {
+        // 锚点在 center 区：新项插在其前仍在 center，center +1
+        let old = Snapshot(order: ["quit", "autoTrade", "sim", "live"],
+                           leadEnd: 1, centerEnd: 4)
+        let result = TopBarLayout.insert("more", before: "autoTrade", in: old)
+        XCTAssertEqual(result.order, ["quit", "more", "autoTrade", "sim", "live"])
+        XCTAssertEqual(result.leadEnd, 1)
+        XCTAssertEqual(result.centerEnd, 5)
+    }
+
+    func testInsertNoOpWhenAlreadyPresent() {
+        // 新装或已迁移：尊重用户当前排列，不重复插
+        let snapshot = Snapshot(order: ["theme", "version", "more"],
+                                leadEnd: 0, centerEnd: 0)
+        XCTAssertEqual(
+            TopBarLayout.insert("more", before: "autoTrade", in: snapshot).order,
+            snapshot.order
+        )
+    }
+
+    func testInsertNoOpWhenAnchorMissing() {
+        // 找不到锚点：原样返回，交给调用方的补缺逻辑落尾部
+        let snapshot = Snapshot(order: ["quit", "sim"], leadEnd: 1, centerEnd: 2)
+        XCTAssertEqual(
+            TopBarLayout.insert("more", before: "autoTrade", in: snapshot).order,
+            snapshot.order
+        )
+    }
 }

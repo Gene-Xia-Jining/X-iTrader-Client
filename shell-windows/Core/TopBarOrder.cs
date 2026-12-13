@@ -23,9 +23,14 @@ internal static class TopBarOrderModel
 
     /// <summary>
     /// 解码存档。缺失/格式损坏返回 null；未知键丢弃、缺项补齐，分界收敛到合法范围。
+    /// <paramref name="anchorBefore"/> 非 null 时，先把它指定的新项归位到
+    /// <paramref name="anchorKey"/> 之前，再做补缺——老存档没有新项时也能落在设计位置。
     /// </summary>
     internal static (List<string> Order, int LeadEnd, int CenterEnd)? Decode(
-        string? serialized, IReadOnlyList<string> knownKeys)
+        string? serialized,
+        IReadOnlyList<string> knownKeys,
+        string? anchorKey = null,
+        string? anchorBefore = null)
     {
         if (string.IsNullOrWhiteSpace(serialized))
         {
@@ -38,7 +43,24 @@ internal static class TopBarOrderModel
         {
             return null;
         }
-        var order = Sanitize(parts.Skip(2), knownKeys);
+        // 先把只在已知键里的原始序取出来（未知键丢弃、去重），再按需把新项归位，
+        // 最后才补缺（补缺会把仍缺的项追加到尾部）。
+        var raw = new List<string>();
+        var seen = new HashSet<string>();
+        foreach (var key in parts.Skip(2))
+        {
+            if (knownKeys.Contains(key) && seen.Add(key))
+            {
+                raw.Add(key);
+            }
+        }
+        var order = raw;
+        if (anchorKey is not null && anchorBefore is not null)
+        {
+            (order, leadEnd, centerEnd) = InsertBefore(
+                raw, leadEnd, centerEnd, anchorKey, anchorBefore);
+        }
+        order = Sanitize(order, knownKeys);
         var lead = Math.Clamp(leadEnd, 0, order.Count);
         var center = Math.Clamp(centerEnd, lead, order.Count);
         return (order, lead, center);
@@ -64,6 +86,38 @@ internal static class TopBarOrderModel
             }
         }
         return clean;
+    }
+
+    /// <summary>
+    /// 把后加的 <paramref name="key"/> 插到锚点 <paramref name="anchor"/> 之前，并同步挪分区边界。
+    /// 用途：老存档没有新项（如顶栏「⋯」），直接补缺会落到尾部，这里先归位到设计位置。
+    /// 已含该 key（新装或已迁移），或不含锚点时原样返回。
+    /// 分区边界按新项落点的索引判断：落在 lead 区 → lead/center 各 +1，
+    /// 落在 center 区 → center +1，落在 trailing 区 → 分界不变。
+    /// </summary>
+    internal static (List<string> Order, int LeadEnd, int CenterEnd) InsertBefore(
+        IReadOnlyList<string> order, int leadEnd, int centerEnd,
+        string key, string anchor)
+    {
+        var anchorPos = order.ToList().IndexOf(anchor);
+        if (order.Contains(key) || anchorPos < 0)
+        {
+            return (order.ToList(), leadEnd, centerEnd);
+        }
+        var next = order.ToList();
+        next.Insert(anchorPos, key);
+        var lead = leadEnd;
+        var center = centerEnd;
+        if (anchorPos < leadEnd)
+        {
+            lead += 1;
+            center += 1;
+        }
+        else if (anchorPos < centerEnd)
+        {
+            center += 1;
+        }
+        return (next, lead, center);
     }
 
     /// <summary>
