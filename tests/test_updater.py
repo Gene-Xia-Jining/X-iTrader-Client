@@ -168,7 +168,8 @@ class ExtractUpdateTest(unittest.TestCase):
         self.assertTrue((item / "Contents" / "MacOS" / "X-iTrader-Client").is_file())
 
     def test_windows_full_zip(self):
-        # Windows 全量包：根级壳 + backend\（runtime\ 嵌入式 Python + code\ 源码）
+        # Windows 全量包：根级壳 + backend\（code\ 源码 + 两份清单）。
+        # 这里的 runtime/python.exe 是历史包形态的残留条目，解压逻辑不区分内容
         _make_zip(self.zip_path, {
             "X-iTrader.exe": b"MZ",
             "backend/runtime/python.exe": b"MZ",

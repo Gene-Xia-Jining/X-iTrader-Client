@@ -518,8 +518,8 @@ def _launch_binary_of(install_root: Path) -> Path:
     if sys.platform == "darwin":
         binary = install_root / "Contents" / "MacOS" / "X-iTrader-Client"
     else:
-        # Windows 扁平布局：安装根（后端 exe 的父目录）根级是壳 X-iTrader.exe，
-        # 全量更新后重启的是壳（由壳再拉起 backend\runtime 下的后端入口）
+        # Windows 扁平布局：安装根根级是壳 X-iTrader.exe，后端入口在 backend\code\ 下
+        # （运行时在包外的共享位置），全量更新后重启的是壳，由壳再拉起后端入口
         binary = install_root / _WIN_SHELL_EXE
     if not binary.is_file():
         raise RuntimeError(f"更新包中未找到可执行文件: {binary}")

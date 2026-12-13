@@ -7,8 +7,9 @@ namespace XTrader.Shell.Core;
 ///
 ///   %USERPROFILE%\.X-iTrader-Client\data\   业务数据（后端 workdir、SQLite、token）
 ///
-/// 后端是程序目录的一部分（backend\runtime\ + backend\code\），由 CI 用嵌入式
-/// Python 拼装（见 specs/build_backend.py），不再单独下载。
+/// 程序目录只带壳与后端源码（backend\code\ + 两份清单），由 specs/build_backend.py 拼装；
+/// Python 运行时与依赖都在包外，由壳首次启动时安装到标准共享位置
+/// （%APPDATA%\uv\python\ 与解释器的 user site）。
 /// </summary>
 internal static class AppPaths
 {
