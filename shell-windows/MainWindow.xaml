@@ -107,10 +107,11 @@
                             HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <StackPanel x:Name="TrailingPanel" Grid.Column="2"
                             Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
-                    <!-- 「⋯」更多：点开下拉菜单，装系统日志与用户手册 / 系统设计两份应用内文档。
-                         Tag="more" 参与顶栏排序（默认在自动交易之前）。真正的落位由
-                         ApplyTopBarOrder 按 TopBarKeys 重排，这里的位置只影响首次布局。
-                         外观与普通顶栏按钮一致，内容只有一枚省略号图标 -->
+                    <!-- 「⋯」更多：点开下拉菜单，装移到显示器、系统日志、设置与
+                         用户手册 / 系统设计两份应用内文档。
+                         Tag="more" 参与顶栏排序（默认紧跟退出，对齐 mac 壳放在全屏之后）。
+                         真正的落位由 ApplyTopBarOrder 按 TopBarKeys 重排，这里的位置
+                         只影响首次布局。外观与普通顶栏按钮一致，内容只有一枚省略号图标 -->
                     <Button x:Name="MoreButton"
                             Tag="more"
                             VerticalAlignment="Center"
@@ -124,7 +125,7 @@
                             Click="OnMoreClick"
                             PointerEntered="OnTopBarButtonPointerEntered"
                             PointerExited="OnTopBarButtonPointerExited"
-                            ToolTipService.ToolTip="更多：系统日志、用户手册、系统设计">
+                            ToolTipService.ToolTip="更多：移到显示器、系统日志、设置、用户手册、系统设计">
                         <FontIcon x:Name="MoreIcon" Glyph="&#xE712;" FontSize="12"
                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Button>

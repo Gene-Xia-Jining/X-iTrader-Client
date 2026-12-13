@@ -70,6 +70,35 @@ public enum TopBarLayout {
         return Snapshot(order: order, leadEnd: lead, centerEnd: center)
     }
 
+    /// 把 `item` 挪到锚点 `anchor` 之后，并同步挪分区边界。
+    ///
+    /// 用途：某项的默认位置改了（如顶栏「⋯」从自动交易之前移到全屏之后），
+    /// 老用户升上来要跟着走。已在锚点之后时结果与入参相同（幂等）。
+    /// 新项跟锚点同区：先按原位置是否落在区内收回一格，再按锚点所在区扩一格。
+    public static func move<Item: Equatable>(
+        _ item: Item, after anchor: Item, in snapshot: Snapshot<Item>
+    ) -> Snapshot<Item> {
+        guard item != anchor,
+              let from = snapshot.order.firstIndex(of: item),
+              let anchorPos = snapshot.order.firstIndex(of: anchor)
+        else { return snapshot }
+
+        var order = snapshot.order
+        order.remove(at: from)
+        var lead = snapshot.leadEnd - (from < snapshot.leadEnd ? 1 : 0)
+        var center = snapshot.centerEnd - (from < snapshot.centerEnd ? 1 : 0)
+        guard let anchorIndex = order.firstIndex(of: anchor) else { return snapshot }
+        order.insert(item, at: anchorIndex + 1)
+        // 锚点在原快照里的区归属决定新项落区（锚点自身位置不因摘除 item 而换区）
+        if anchorPos < snapshot.leadEnd {
+            lead += 1
+            center += 1
+        } else if anchorPos < snapshot.centerEnd {
+            center += 1
+        }
+        return Snapshot(order: order, leadEnd: lead, centerEnd: center)
+    }
+
     /// 存档恢复决策（纯函数，便于覆盖各种历史存档组合）。
     ///
     /// - Parameters:

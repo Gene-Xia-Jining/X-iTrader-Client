@@ -1,7 +1,6 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml;using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using XTrader.Shell.Core;
@@ -60,12 +59,12 @@ public sealed partial class MainWindow : Window
     /// <summary>顶栏排序存档键。与 mac 壳同义但独立存档：两端默认排列不同。</summary>
     private const string TopBarOrderKey = "window.topBarOrder.v1";
 
-    /// <summary>顶栏可排序项，默认三区：左=版本/服务器，中=页面导航，右=更多/自动交易/动作。
+    /// <summary>顶栏可排序项，默认三区：左=版本/服务器，中=页面导航，右=动作/更多。
     /// 键即控件 Tag（导航项用路由标签），顺序即默认序。
-    /// 「⋯」放在自动交易之前（与 mac 壳一致）：日志/文档是低频查看，不挤自动交易。
-    /// 系统日志已收进「⋯」，仪表盘已移除。</summary>
+    /// 「⋯」紧跟退出之后（对齐 mac 壳放在全屏之后）：窗口级低频入口与窗口动作同族。
+    /// 系统日志与设置已收进「⋯」，仪表盘已移除。</summary>
     private static readonly string[] TopBarKeys =
-        ["version", "server", "sim", "live", "more", "autoTrade", "theme", "quit"];
+        ["version", "server", "sim", "live", "autoTrade", "theme", "quit", "more"];
 
     /// <summary>默认分界：左区 2 项（版本、服务器）</summary>
     private const int TopBarDefaultLeadEnd = 2;
@@ -86,11 +85,10 @@ public sealed partial class MainWindow : Window
     /// <summary>顶栏排序初始化：读存档 → 挂拖拽 → 首次排布。</summary>
     private void SetupTopBarOrder()
     {
-        // 老存档没有「⋯」：解码时把它归位到自动交易之前（再做补缺），
-        // 老用户升级后也能落在自动交易左边；新装档本就含 more，原样返回。
+        // 老存档缺「⋯」时先由 Sanitize 补到尾部，再由下面的 MoveAfter 统一
+        // 归位到退出之后——新装、老档补缺、旧档搬家三种情况走同一条路径。
         var restored = TopBarOrderModel.Decode(
-            ShellPrefs.Get(TopBarOrderKey), TopBarKeys,
-            anchorKey: "more", anchorBefore: "autoTrade");
+            ShellPrefs.Get(TopBarOrderKey), TopBarKeys);
         if (restored is { } snapshot)
         {
             _topBarOrder = snapshot.Order;
@@ -103,6 +101,16 @@ public sealed partial class MainWindow : Window
             _topBarLeadEnd = TopBarDefaultLeadEnd;
             _topBarCenterEnd = TopBarDefaultCenterEnd;
             SaveTopBarOrder(); // 默认序立即落盘，不拖动也留下存档
+        }
+        // ⋯ 的默认位置改过：从自动交易之前挪到退出之后。只迁一次（迁完落标记），
+        // 否则用户之后把它拖到别处，每次启动又会被拽回去。
+        const string movedMoreKey = "window.topBarOrder.v1.didMoveMore";
+        if (ShellPrefs.Get(movedMoreKey) is null)
+        {
+            (_topBarOrder, _topBarLeadEnd, _topBarCenterEnd) = TopBarOrderModel.MoveAfter(
+                _topBarOrder, _topBarLeadEnd, _topBarCenterEnd, "more", "quit");
+            ShellPrefs.Set(movedMoreKey, "1");
+            SaveTopBarOrder();
         }
         // 防御：控件存在但存档没记的项（例如以后把隐藏的 token 导航加回来）
         // 追加到尾部，否则 ApplyTopBarOrder 清空容器后它就再也不显示了
@@ -361,12 +369,11 @@ public sealed partial class MainWindow : Window
         // 初始页面：恢复上次打开的页面（存档无效或为隐藏路由时回退模拟页）
         NavigateTo(LastRouteTag());
 
-        // 系统托盘：左键唤窗，右键菜单（含「设置…」）
+        // 系统托盘：左键唤窗，右键菜单（设置已收进顶栏「⋯」）
         _tray = new TrayIcon(
             onShow: Restore,
             onQuitBackend: () => _state.QuitBackend(),
-            onQuit: ExitApp,
-            onPreferences: ShowPreferences);
+            onQuit: ExitApp);
         _tray.Add();
 
         Closed += (_, _) =>
@@ -1196,30 +1203,114 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // -------- 「⋯」更多菜单：用户手册 / 系统设计 --------
+    // -------- 「⋯」更多菜单：移到显示器 / 系统日志 / 设置 / 用户手册 / 系统设计 --------
 
     /// <summary>文档弹窗是否已打开：同一时间只能开一个 ContentDialog，重复触发直接忽略。</summary>
     private DocDialog? _docDialog;
 
     /// <summary>
-    /// 顶栏「⋯」点击：在按钮下方弹下拉菜单，含「系统日志」与「用户手册」「系统设计」。
-    /// 与 mac 壳 MoreMenuPill 同义——系统日志与两份应用内文档收在这一颗里。
+    /// 顶栏「⋯」点击：在按钮下方弹下拉菜单。低频入口都收在这一颗里——把窗口
+    /// 搬到别的显示器、系统日志、设置，以及用户手册 / 系统设计两份应用内文档。
+    /// 与 mac 壳 MoreMenuPill 同义，条目带彩色图标（与顶栏药丸同一组辨识色，
+    /// 字形语义对齐 mac 的 SF Symbol）。
     /// </summary>
     private void OnMoreClick(object sender, RoutedEventArgs e)
     {
         var flyout = new MenuFlyout();
-        var log = new MenuFlyoutItem { Text = "系统日志" };
+        // 窗口动作排最前：只有一块显示器时整组不出现（没别处可去）
+        var destinations = DisplayDestinations();
+        if (destinations.Count > 1)
+        {
+            var group = new MenuFlyoutSubItem { Text = "移到显示器" };
+            foreach (var (title, displayArea) in destinations)
+            {
+                var entry = new MenuFlyoutItem { Text = title };
+                entry.Click += (_, _) => MoveToDisplay(displayArea);
+                group.Items.Add(entry);
+            }
+            flyout.Items.Add(group);
+            flyout.Items.Add(new MenuFlyoutSeparator());
+        }
+        var log = new MenuFlyoutItem
+        {
+            Text = "系统日志",
+            Icon = MenuIcon("\uE8A5", ThemeTokens.IconLog(IsDark)),      // Document（mac: doc.text）
+        };
         log.Click += (_, _) => ShowTopBarDialog("log");
-        var manual = new MenuFlyoutItem { Text = "用户手册" };
+        var settings = new MenuFlyoutItem
+        {
+            Text = "设置",
+            Icon = MenuIcon("\uE713", ThemeTokens.IconSettings(IsDark)), // Settings（mac: gearshape）
+        };
+        settings.Click += (_, _) => ShowPreferences();
+        var manual = new MenuFlyoutItem
+        {
+            Text = "用户手册",
+            Icon = MenuIcon("\uE736", ThemeTokens.IconManual(IsDark)),   // ReadingMode（mac: book）
+        };
         manual.Click += (_, _) => ShowDoc(design: false);
-        var design = new MenuFlyoutItem { Text = "系统设计" };
+        var design = new MenuFlyoutItem
+        {
+            Text = "系统设计",
+            Icon = MenuIcon("\uE81E", ThemeTokens.IconDesign(IsDark)),   // MapLayers（mac: square.3.layers.3d）
+        };
         design.Click += (_, _) => ShowDoc(design: true);
         flyout.Items.Add(log);
+        flyout.Items.Add(settings);
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(manual);
         flyout.Items.Add(design);
         flyout.ShowAt(MoreButton);
     }
+
+    /// <summary>当前所有显示器（含主屏）。WinUI 的 DisplayArea 拿不到显示器名称，
+    /// 按「主显示器 / 显示器 2、3…」编号；窗口当前所在那块在后面标注「当前」。</summary>
+    private List<(string Title, DisplayArea DisplayArea)> DisplayDestinations()
+    {
+        var currentId = AppWindow.CurrentDisplayArea()?.Id;
+        var result = new List<(string, DisplayArea)>();
+        var index = 0;
+        foreach (var display in DisplayArea.FindAll())
+        {
+            index += 1;
+            var title = display.IsPrimary ? "主显示器" : $"显示器 {index}";
+            if (display.Id == currentId)
+            {
+                title += "（当前）";
+            }
+            result.Add((title, display));
+        }
+        return result;
+    }
+
+    /// <summary>把窗口搬到指定显示器的工作区并保持铺满（与启动时的最大化态一致）。
+    /// 用带 DisplayArea 的重载：WorkArea 的坐标是相对该显示器的，单参重载会按
+    /// 屏幕绝对坐标解析，多屏下会落到错误的屏。</summary>
+    private void MoveToDisplay(DisplayArea display)
+    {
+        AppWindow.MoveAndResize(display.WorkArea, display);
+        if (AppWindow.Presenter is OverlappedPresenter presenter
+            && presenter.State != OverlappedPresenterState.Maximized)
+        {
+            _remaximizing = true;
+            try
+            {
+                presenter.Maximize();
+            }
+            finally
+            {
+                _remaximizing = false;
+            }
+        }
+    }
+
+    /// <summary>「⋯」菜单条目的彩色图标：显式设 Foreground，否则图标会被菜单模板染成文字色。</summary>
+    private static FontIcon MenuIcon(string glyph, Windows.UI.Color color) => new()
+    {
+        Glyph = glyph,
+        FontSize = 12,
+        Foreground = new SolidColorBrush(color),
+    };
 
     /// <summary>打开一份应用内文档（三栏下钻）。</summary>
     private async void ShowDoc(bool design)

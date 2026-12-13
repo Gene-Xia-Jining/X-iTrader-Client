@@ -112,6 +112,11 @@ internal static class ThemeTokens
     internal static Color IconLive(bool dark) => dark ? Hex(0xF0913C) : Hex(0xB0540F);
     internal static Color IconLog(bool dark) => dark ? Hex(0xA78BFA) : Hex(0x7350C8);
     internal static Color IconTheme(bool dark) => dark ? Hex(0xF5C044) : Hex(0x9A6805);
+    /// <summary>「⋯」菜单里的用户手册（青）与系统设计（靛），与 mac 壳 iconManual / iconDesign 同值</summary>
+    internal static Color IconManual(bool dark) => dark ? Hex(0x22B8CF) : Hex(0x0E7490);
+    internal static Color IconDesign(bool dark) => dark ? Hex(0x818CF8) : Hex(0x4338CA);
+    /// <summary>「⋯」菜单里的设置（石板灰），与 mac 壳 iconSettings 同值</summary>
+    internal static Color IconSettings(bool dark) => dark ? Hex(0x94A3B8) : Hex(0x475569);
 
     internal static Palette For(bool dark) => dark ? Dark : Light;
 }

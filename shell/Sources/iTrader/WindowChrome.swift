@@ -159,38 +159,84 @@ struct BarPill: View {
     }
 }
 
+// MARK: - 把窗口搬到别的显示器
+
+/// 「⋯」菜单里的「移到显示器」。
+///
+/// 系统的「窗口 → 移到」在本项目的主窗口上恒为灰色：AppDelegate 为了掐掉
+/// titlebar 拖动语义把窗口设成了 `isMovable = false`，AppKit 校验菜单项时
+/// 就按这一位判不可用。这里自建一份，直接摆窗口。
+enum WindowDisplayMover {
+    struct Destination {
+        let screen: NSScreen
+        let title: String
+        /// 这块屏此刻是否就是窗口所在的那块（菜单里打勾）
+        let isCurrent: Bool
+    }
+
+    /// 枚举可去的地方。同名屏（两台一模一样的显示器）标题补序号区分。
+    static func destinations(for window: NSWindow?) -> [Destination] {
+        let current = window?.screen
+        var seen: [String: Int] = [:]
+        return NSScreen.screens.map { screen in
+            var title = screen.localizedName
+            let count = (seen[title] ?? 0) + 1
+            seen[title] = count
+            if count > 1 { title += "（\(count)）" }
+            return Destination(screen: screen, title: title, isCurrent: screen === current)
+        }
+    }
+
+    /// 窗口铺满这块屏的可视区（与 AppDelegate.fitWindowToScreen 同一套尺寸锁）。
+    ///
+    /// 直接 setFrame 会被旧屏尺寸的 min/max 锁卡住（新屏更宽时摆不过去），
+    /// 所以先放开锁、摆好位置、再按新屏重新锁死——最终状态与启动时一致。
+    static func move(_ window: NSWindow, to screen: NSScreen) {
+        guard window.screen !== screen else { return }
+        let visible = screen.visibleFrame
+        window.minSize = .zero
+        window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
+                                height: CGFloat.greatestFiniteMagnitude)
+        window.setFrame(visible, display: true, animate: false)
+        window.minSize = visible.size
+        window.maxSize = visible.size
+    }
+}
+
 // MARK: - 「⋯」更多菜单药丸
 
-/// 顶栏「⋯」药丸：点开下拉菜单，装系统日志与用户手册、系统设计两份应用内文档。
+/// 顶栏「⋯」药丸：低频入口都收在这里——把窗口搬到别的显示器、设置、
+/// 系统日志，以及用户手册 / 系统设计两份应用内文档。
 ///
-/// 用 SwiftUI `Menu` 而不是自绘 NSMenu：这里只有三个普通菜单项、不显示快捷键，
-/// `Menu` 足够且更省事（X-Ai-Agent 自绘 NSMenu 是为了在菜单里渲染 ⇧⌘3 截屏快捷键）。
+/// 自绘 `NSMenu` 而不是 SwiftUI `Menu`：菜单项要带彩色图标，而 SwiftUI `Menu` 会把
+/// 条目图标当模板图染成文字色，辨识色留不住；`NSMenuItem.image` 去掉 isTemplate、
+/// 用 SF Symbol 调色板配置后能保住颜色。定位靠一颗不参与命中测试的锚点 NSView。
 /// 外观与 `BarPill` 对齐：同样的胶囊底、图标色、悬停效果，点开时不显示选中态。
 struct MoreMenuPill: View {
     let onLog: () -> Void
     let onManual: () -> Void
     let onDesign: () -> Void
+    let onSettings: () -> Void
 
     @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
+    /// NSMenu 定位锚点：SwiftUI 视图没有窗口坐标，得借一层 NSView
+    @State private var anchor: NSView?
 
     var body: some View {
-        Menu {
-            Button("系统日志") { onLog() }
-            Divider()
-            Button("用户手册") { onManual() }
-            Button("系统设计") { onDesign() }
-        } label: {
+        Button(action: showMenu) {
             Image(systemName: "ellipsis")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(HUDTheme.mutedForeground(dark))
                 .frame(width: 32, height: 32)
                 .background(background)
+                .background(MenuAnchorView { view in
+                    // makeNSView 期间改 SwiftUI 状态会触发运行时警告，挪到下一轮
+                    DispatchQueue.main.async { anchor = view }
+                })
                 .contentShape(Capsule())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help("更多")
         .pointerCursor()
@@ -204,6 +250,105 @@ struct MoreMenuPill: View {
             Capsule().fill(HUDTheme.foreground(dark).opacity(0.06))
         }
     }
+
+    private func showMenu() {
+        guard let anchor else { return }
+        let menu = NSMenu()
+        // 自己管启用状态：条目 target/action 都实现了，自动启用会再问一遍 validate
+        menu.autoenablesItems = false
+        // 菜单是独立 AppKit 窗口，不会跟随 .preferredColorScheme，显式对齐应用主题
+        menu.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+
+        // 窗口动作排最前：只有一块屏时整组不出现（没别处可去，列出来只是噪音）
+        if let destinationGroup = displayDestinationItem() {
+            menu.addItem(destinationGroup)
+            menu.addItem(.separator())
+        }
+        menu.addItem(menuItem("系统日志", symbol: "doc.text",
+                              tint: AppTheme.iconLog(scheme)) { onLog() })
+        menu.addItem(menuItem("设置…", symbol: "gearshape",
+                              tint: AppTheme.iconSettings(scheme)) { onSettings() })
+        menu.addItem(.separator())
+        menu.addItem(menuItem("用户手册", symbol: "book",
+                              tint: AppTheme.iconManual(scheme)) { onManual() })
+        menu.addItem(menuItem("系统设计", symbol: "square.3.layers.3d",
+                              tint: AppTheme.iconDesign(scheme)) { onDesign() })
+        // 从左边缘、药丸底边再往下 6pt 展开（NSView 坐标原点在左下，y 取负即向下）
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -6), in: anchor)
+    }
+
+    /// 「移到显示器」子菜单。窗口尺寸被锁死在当前屏可视区，系统的
+    /// 「窗口 → 移到…」在 isMovable=false 的窗口上恒灰，只有这里能换屏。
+    /// 显示器列表现算：插拔外接屏后展开看到的就是当下状态。
+    private func displayDestinationItem() -> NSMenuItem? {
+        let window = AppDelegate.current?.mainWindow
+        let destinations = WindowDisplayMover.destinations(for: window)
+        guard destinations.count > 1 else { return nil }
+
+        let group = NSMenuItem(title: "移到显示器", action: nil, keyEquivalent: "")
+        group.isEnabled = true
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        submenu.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        for destination in destinations {
+            let item = MenuActionItem(title: destination.title, image: nil) {
+                guard let window = AppDelegate.current?.mainWindow else { return }
+                WindowDisplayMover.move(window, to: destination.screen)
+            }
+            item.state = destination.isCurrent ? .on : .off
+            // 菜单收尾后再搬窗口：菜单跟踪期间改窗口 frame 会与它抢存活性
+            submenu.addItem(item)
+        }
+        group.submenu = submenu
+        return group
+    }
+
+    /// 带彩色 SF Symbol 的菜单项。菜单项图标默认按模板图染色，这里显式关掉模板
+    /// 并用调色板配置上色。
+    private func menuItem(_ title: String, symbol: String, tint: Color,
+                          handler: @escaping () -> Void) -> NSMenuItem {
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(tint)]))
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+        image?.isTemplate = false
+        return MenuActionItem(title: title, image: image, handler: handler)
+    }
+}
+
+/// NSMenuItem 只能走 target/action，SwiftUI 的 View 是 struct 不能当 target，
+/// 用一个小类把闭包包住。
+private final class MenuActionItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, image: NSImage?, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(invoke), keyEquivalent: "")
+        self.image = image
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func invoke() { handler() }
+}
+
+/// 只做 NSMenu 的定位锚点：不参与命中测试，点击与悬停仍归上层药丸按钮。
+private struct MenuAnchorView: NSViewRepresentable {
+    let onResolve: (NSView) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassthroughAnchor()
+        onResolve(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+private final class PassthroughAnchor: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 // MARK: - 标题行

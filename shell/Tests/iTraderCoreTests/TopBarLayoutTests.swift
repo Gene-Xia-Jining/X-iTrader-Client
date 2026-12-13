@@ -172,4 +172,56 @@ final class TopBarLayoutTests: XCTestCase {
             snapshot.order
         )
     }
+
+    // MARK: - move(_:after:in:)：⋯ 从自动交易之前挪到全屏之后
+
+    func testMoveAfterKeepsZoneBoundariesWhenBothInLead() {
+        // 窗控区：把 more 从 autoTrade 之前挪到 zoom 之后，仍留在 lead 区
+        let old = Snapshot(
+            order: ["quit", "minimize", "zoom", "server", "more", "autoTrade"],
+            leadEnd: 3, centerEnd: 3
+        )
+        let result = TopBarLayout.move("more", after: "zoom", in: old)
+        XCTAssertEqual(
+            result.order,
+            ["quit", "minimize", "zoom", "more", "server", "autoTrade"]
+        )
+        XCTAssertEqual(result.leadEnd, 4)
+        XCTAssertEqual(result.centerEnd, 4)
+    }
+
+    func testMoveAfterFromTrailingIntoLeadExpandsLead() {
+        // 旧默认（more 在右区）迁到窗控之后：lead/center 各 +1
+        let old = Snapshot(
+            order: ["quit", "minimize", "zoom", "sim", "live", "server", "more", "autoTrade"],
+            leadEnd: 3, centerEnd: 5
+        )
+        let result = TopBarLayout.move("more", after: "zoom", in: old)
+        XCTAssertEqual(
+            result.order,
+            ["quit", "minimize", "zoom", "more", "sim", "live", "server", "autoTrade"]
+        )
+        XCTAssertEqual(result.leadEnd, 4)
+        XCTAssertEqual(result.centerEnd, 6)
+    }
+
+    func testMoveAfterIsIdempotent() {
+        // 已经在锚点之后：结果与入参一致，重复启动不会继续挪
+        let snapshot = Snapshot(
+            order: ["quit", "minimize", "zoom", "more", "sim", "live"],
+            leadEnd: 4, centerEnd: 6
+        )
+        let result = TopBarLayout.move("more", after: "zoom", in: snapshot)
+        XCTAssertEqual(result.order, snapshot.order)
+        XCTAssertEqual(result.leadEnd, snapshot.leadEnd)
+        XCTAssertEqual(result.centerEnd, snapshot.centerEnd)
+    }
+
+    func testMoveAfterNoOpWhenAnchorOrItemMissing() {
+        let snapshot = Snapshot(order: ["quit", "more"], leadEnd: 1, centerEnd: 1)
+        XCTAssertEqual(TopBarLayout.move("more", after: "zoom", in: snapshot).order,
+                       snapshot.order)
+        XCTAssertEqual(TopBarLayout.move("theme", after: "quit", in: snapshot).order,
+                       snapshot.order)
+    }
 }

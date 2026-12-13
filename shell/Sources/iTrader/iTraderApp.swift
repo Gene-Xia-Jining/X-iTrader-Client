@@ -37,20 +37,17 @@ struct iTraderApp: App {
             CommandGroup(replacing: .sidebar) {}
             CommandGroup(replacing: .toolbar) {}
             CommandGroup(replacing: .appSettings) {
-                SettingsCommand()
+                // 「设置…」只保留顶栏「⋯」菜单这一个可见入口。这里不再放菜单项，
+                // ⌘, 由 AppDelegate 的本机按键监视器接管（见 setupPreferencesShortcut）。
             }
         }
     }
 }
 
 /// 「设置…」(⌘,)：菜单动作在视图树外，通过通知让 RootView 弹出面板。
-private struct SettingsCommand: View {
-    var body: some View {
-        Button("设置…") {
-            NotificationCenter.default.post(name: .openPreferences, object: nil)
-        }
-        .keyboardShortcut(",", modifiers: .command)
-    }
+/// 由 AppDelegate 的本机按键监视器触发（应用菜单里已无该条目）。
+private func postOpenPreferences() {
+    NotificationCenter.default.post(name: .openPreferences, object: nil)
 }
 
 // MARK: - App Delegate：菜单栏图标 + Dock 唤回 + 自绘标题行的窗口装扮
@@ -79,6 +76,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
         scheduleMainMenuCustomization()
+        setupPreferencesShortcut()
         NSAppleEventManager.shared().setEventHandler(
             self,
             andSelector: #selector(handleGetURLEvent(_:withReply:)),
@@ -153,6 +151,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 菜单标题随系统语言本地化，中英文两种都匹配
         for item in mainMenu.items where Self.hiddenMenuTitles.contains(item.title) {
             item.isHidden = true
+        }
+    }
+
+    // ---- ⌘, 设置快捷键 ----
+
+    /// 应用菜单里的「设置…」条目已删（可见入口只在顶栏「⋯」），⌘, 改由本机
+    /// 按键监视器接管。用监视器而不是再加一条隐藏菜单项：SwiftUI 的
+    /// appSettings 分组即使放了空内容，系统仍会补一条默认「设置…」。
+    private func setupPreferencesShortcut() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags == .command, event.charactersIgnoringModifiers == "," else {
+                return event
+            }
+            postOpenPreferences()
+            return nil   // 吞掉事件，避免系统再派发一次
         }
     }
 
@@ -405,7 +419,7 @@ struct RootView: View {
     @AppStorage(Self.themePrefKey) private var dark: Bool = RootView.systemIsDark
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
-    /// 设置弹窗（应用菜单「设置…」/ ⌘,）
+    /// 设置弹窗（顶栏「⋯」菜单「设置…」/ ⌘,）
     @State private var showPreferences = false
     /// 「发现新版本」确认框；非空即弹出
     @State private var updatePrompt: UpdatePrompt?
@@ -430,6 +444,7 @@ struct RootView: View {
                     updatePrompt: $updatePrompt,
                     onNavigate: switchRoute,
                     onOpenDoc: { topBarSheet = $0 },
+                    onOpenSettings: { showPreferences = true },
                     onQuit: confirmQuit
                 )
             }
@@ -580,6 +595,8 @@ struct TopBar: View {
     let onNavigate: (AppRoute) -> Void
     /// 「⋯」菜单打开应用内文档：RootView 据此设置 topBarSheet
     let onOpenDoc: (TopBarSheet) -> Void
+    /// 「⋯」菜单里的「设置…」：RootView 据此弹设置面板
+    let onOpenSettings: () -> Void
     let onQuit: () -> Void
 
     @EnvironmentObject private var order: TopBarOrderStore
@@ -649,7 +666,8 @@ struct TopBar: View {
             MoreMenuPill(
                 onLog: { onOpenDoc(.log) },
                 onManual: { onOpenDoc(.manual) },
-                onDesign: { onOpenDoc(.design) }
+                onDesign: { onOpenDoc(.design) },
+                onSettings: onOpenSettings
             )
         case .theme:
             BarPill(title: dark ? "深色" : "浅色",

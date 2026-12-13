@@ -98,6 +98,15 @@ enum AppTheme {
     static func iconTheme(_ s: ColorScheme) -> Color {
         s == .dark ? Color(hex: 0xF5C044) : Color(hex: 0x9A6805)   // 金（浅色转琥珀）
     }
+    static func iconManual(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0x22B8CF) : Color(hex: 0x0E7490)   // 青
+    }
+    static func iconDesign(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0x818CF8) : Color(hex: 0x4338CA)   // 靛
+    }
+    static func iconSettings(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0x94A3B8) : Color(hex: 0x475569)   // 石板灰
+    }
 
     // 字号（照搬 server：正文 12、标题 16、head 14、small 11、等宽 12）
     static let titleFont = Font.system(size: 16, weight: .semibold)

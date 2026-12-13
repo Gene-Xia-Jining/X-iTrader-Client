@@ -23,14 +23,10 @@ internal static class TopBarOrderModel
 
     /// <summary>
     /// 解码存档。缺失/格式损坏返回 null；未知键丢弃、缺项补齐，分界收敛到合法范围。
-    /// <paramref name="anchorBefore"/> 非 null 时，先把它指定的新项归位到
-    /// <paramref name="anchorKey"/> 之前，再做补缺——老存档没有新项时也能落在设计位置。
     /// </summary>
     internal static (List<string> Order, int LeadEnd, int CenterEnd)? Decode(
         string? serialized,
-        IReadOnlyList<string> knownKeys,
-        string? anchorKey = null,
-        string? anchorBefore = null)
+        IReadOnlyList<string> knownKeys)
     {
         if (string.IsNullOrWhiteSpace(serialized))
         {
@@ -43,8 +39,8 @@ internal static class TopBarOrderModel
         {
             return null;
         }
-        // 先把只在已知键里的原始序取出来（未知键丢弃、去重），再按需把新项归位，
-        // 最后才补缺（补缺会把仍缺的项追加到尾部）。
+        // 先取出只在已知键里的原始序（未知键丢弃、去重），最后再补缺
+        // （补缺会把仍缺的项追加到尾部）。
         var raw = new List<string>();
         var seen = new HashSet<string>();
         foreach (var key in parts.Skip(2))
@@ -54,13 +50,7 @@ internal static class TopBarOrderModel
                 raw.Add(key);
             }
         }
-        var order = raw;
-        if (anchorKey is not null && anchorBefore is not null)
-        {
-            (order, leadEnd, centerEnd) = InsertBefore(
-                raw, leadEnd, centerEnd, anchorKey, anchorBefore);
-        }
-        order = Sanitize(order, knownKeys);
+        var order = Sanitize(raw, knownKeys);
         var lead = Math.Clamp(leadEnd, 0, order.Count);
         var center = Math.Clamp(centerEnd, lead, order.Count);
         return (order, lead, center);
@@ -89,25 +79,28 @@ internal static class TopBarOrderModel
     }
 
     /// <summary>
-    /// 把后加的 <paramref name="key"/> 插到锚点 <paramref name="anchor"/> 之前，并同步挪分区边界。
-    /// 用途：老存档没有新项（如顶栏「⋯」），直接补缺会落到尾部，这里先归位到设计位置。
-    /// 已含该 key（新装或已迁移），或不含锚点时原样返回。
-    /// 分区边界按新项落点的索引判断：落在 lead 区 → lead/center 各 +1，
-    /// 落在 center 区 → center +1，落在 trailing 区 → 分界不变。
+    /// 把 <paramref name="key"/> 挪到锚点 <paramref name="anchor"/> 之后，并同步挪分区边界。
+    /// 用途：某项默认位置改了（如顶栏「⋯」从自动交易之前移到窗口动作之后），
+    /// 老存档要跟着走。已在锚点之后时结果与入参相同（幂等）。
+    /// 新项跟锚点同区：先按原位置是否落在区内收回一格，再按锚点所在区扩一格。
     /// </summary>
-    internal static (List<string> Order, int LeadEnd, int CenterEnd) InsertBefore(
+    internal static (List<string> Order, int LeadEnd, int CenterEnd) MoveAfter(
         IReadOnlyList<string> order, int leadEnd, int centerEnd,
         string key, string anchor)
     {
-        var anchorPos = order.ToList().IndexOf(anchor);
-        if (order.Contains(key) || anchorPos < 0)
+        var list = order.ToList();
+        var from = list.IndexOf(key);
+        var anchorPos = list.IndexOf(anchor);
+        if (from < 0 || anchorPos < 0 || key == anchor)
         {
-            return (order.ToList(), leadEnd, centerEnd);
+            return (list, leadEnd, centerEnd);
         }
-        var next = order.ToList();
-        next.Insert(anchorPos, key);
-        var lead = leadEnd;
-        var center = centerEnd;
+        list.RemoveAt(from);
+        var lead = leadEnd - (from < leadEnd ? 1 : 0);
+        var center = centerEnd - (from < centerEnd ? 1 : 0);
+        var anchorIndex = list.IndexOf(anchor);
+        list.Insert(anchorIndex + 1, key);
+        // 锚点在原序里的区归属决定新项落区（锚点自身不因摘除 key 而换区）
         if (anchorPos < leadEnd)
         {
             lead += 1;
@@ -117,7 +110,7 @@ internal static class TopBarOrderModel
         {
             center += 1;
         }
-        return (next, lead, center);
+        return (list, lead, center);
     }
 
     /// <summary>

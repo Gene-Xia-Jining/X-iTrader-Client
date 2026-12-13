@@ -34,14 +34,17 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
 
     /// 默认三区：窗控贴左、页面导航居中、服务器与动作贴右。
     /// 服务器状态胶囊并入右区：导航进驻中区后顶部宽度不够再放它。
-    /// 窗控顺序照系统红绿灯：退出(红) · 最小化(黄) · 全屏(绿)，
-    /// 色值见 HUDTheme.trafficRed/Yellow/Green。
+    /// 窗控顺序照系统红绿灯：退出(红) · 最小化(黄) · 全屏(绿) · 更多(⋯)，
+    /// 色值见 HUDTheme.trafficRed/Yellow/Green。⋯ 紧跟全屏：窗口级低频入口
+    /// （移到显示器 / 设置 / 日志 / 两份文档）与窗控同族，不挤右侧动作区。
     /// 仪表盘药丸（navDashboard）已移除，默认中区不再含它。
     /// 系统日志（navLog）已收进「⋯」菜单，默认中区不再含它，case 保留兼容旧存档。
-    /// more（⋯）放在自动交易之前：日志/文档是低频查看，紧挨服务器状态、不挤自动交易。
-    static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom]
+    static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom, .more]
     static let defaultCenter: [TopBarPill] = [.navSim, .navLive]
-    static let defaultTrailing: [TopBarPill] = [.server, .more, .autoTrade, .version, .theme]
+    static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .version, .theme]
+    /// 换存档键时按新语义重新归位的项（只有窗控三枚；⋯ 不参与，
+    /// 它有自己的位置迁移，见 TopBarOrderStore.init）
+    static let controls: [TopBarPill] = [.quit, .minimize, .zoom]
     static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
 
     static var defaultArrangement: (order: [TopBarPill], leadEnd: Int, centerEnd: Int) {
@@ -77,6 +80,8 @@ final class TopBarOrderStore: ObservableObject {
     /// 一次性补回标记：0.8.13 已经把 v3 写成默认值的那批用户，靠 v2 补回一次。
     /// 有标记后不再补，否则用户主动拖回默认排列后每次启动都会被旧档覆盖。
     private let adoptedKey = "window.topBarPillOrder.v3.didAdoptLegacy"
+    /// 「⋯」位置一次性迁移标记：默认位置改到全屏之后那次，老档只搬一次。
+    private let movedMoreKey = "window.topBarPillOrder.v3.didMoveMore"
 
     static let shared = TopBarOrderStore()
 
@@ -97,21 +102,31 @@ final class TopBarOrderStore: ObservableObject {
             defaultArrangement: TopBarLayout.Snapshot(
                 order: def.order, leadEnd: def.leadEnd, centerEnd: def.centerEnd
             ),
-            controls: TopBarPill.defaultLead
+            controls: TopBarPill.controls
         )
         defaults.set(true, forKey: adoptedKey)
 
-        // 老存档没有后加的「⋯」：直接补缺会落到尾部。先把它插到自动交易之前
-        // 再补缺，老用户升级后也能落在自动交易左边（新装档本就含 it，原样返回）。
+        // 老存档没有后加的「⋯」：直接补缺会落到尾部。先把它插到锚点之前
+        // 再补缺（新装档本就含 it，原样返回）。
         let anchored = TopBarLayout.insert(
             .more, before: .autoTrade, in: resolved.snapshot
         )
-        let clean = TopBarPill.sanitized(anchored.order)
-        let lead = min(max(anchored.leadEnd, 0), clean.count)
+        // ⋯ 的默认位置改过：从自动交易之前挪到全屏之后。只迁一次，迁完落标记，
+        // 否则用户之后把它拖到别处，每次启动又会被拽回全屏后面。
+        let moved: TopBarLayout.Snapshot<TopBarPill>
+        let didMove = defaults.bool(forKey: movedMoreKey)
+        if didMove {
+            moved = anchored
+        } else {
+            moved = TopBarLayout.move(.more, after: .zoom, in: anchored)
+            defaults.set(true, forKey: movedMoreKey)
+        }
+        let clean = TopBarPill.sanitized(moved.order)
+        let lead = min(max(moved.leadEnd, 0), clean.count)
         order = clean
         leadEnd = lead
-        centerEnd = min(max(anchored.centerEnd, lead), clean.count)
-        if resolved.needsSave || anchored.order != resolved.snapshot.order { save() }
+        centerEnd = min(max(moved.centerEnd, lead), clean.count)
+        if resolved.needsSave || moved.order != resolved.snapshot.order { save() }
     }
 
     private static func legacySnapshot(
