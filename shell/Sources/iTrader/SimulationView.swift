@@ -259,14 +259,13 @@ struct SimulationView: View {
     @State private var detailDateRange = "all"
     @State private var detailNewestFirst = false
 
-    /// 窗口当前所在的是否内置显示器：内置屏上 K 线旁明细表收起为按钮，hover 显示。
+    /// 窗口当前所在的是否内置显示器：内置屏上 K 线旁明细表收起为按钮，点击显示。
     /// 判据是窗口所在屏（而非屏幕数量）——双屏常连时把窗口移到内置屏也要收起。
     @State private var builtInOnly = true
-    // 明细表浮层（内置显示器收起态）的展开/收回
+    // 明细表浮层（内置显示器收起态）：点「成交明细」按钮 toggle
     @State private var detailRevealed = false
+    /// 「成交明细」按钮 hover 淡底（不再驱动展开）
     @State private var hoveringDetailButton = false
-    @State private var hoveringDetailPanel = false
-    @State private var detailHideTask: Task<Void, Never>? = nil
 
     @State private var showKlineSymbolPicker = false
     /// 品种按钮悬停淡底（与入口胶囊同款 hover 反馈）
@@ -368,7 +367,7 @@ struct SimulationView: View {
 
     // ---- 内置显示器 / 外接显示器两种行情布局 ----
 
-    /// 内置显示器（无外接）布局：K 线图占满，明细表收起为入口行「成交明细」按钮、hover 浮层覆盖。
+    /// 内置显示器（无外接）布局：K 线图占满，明细表收起为入口行「成交明细」按钮、点击浮层覆盖。
     /// 浮层高度自适应内容：内容少时贴合表格高度，内容多时封顶到页面高度、表格内部滚动。
     private var builtInLayout: some View {
         GeometryReader { geo in
@@ -380,14 +379,10 @@ struct SimulationView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // 明细表浮层：从「成交明细」按钮处向页面底部展开，高度随内容自适应、最多到页面底部
+                // 明细表浮层：点「成交明细」按钮展开，再点按钮收起；高度随内容自适应、最多到页面底部
                 if detailRevealed {
                     tradeDetailPanel
                         .frame(maxHeight: geo.size.height)
-                        .onHover { inside in
-                            hoveringDetailPanel = inside
-                            if inside { showDetail() } else { scheduleHideDetail() }
-                        }
                         .padding(.top, 8)
                         .padding(.trailing, 8)
                         .transition(.opacity)
@@ -461,22 +456,10 @@ struct SimulationView: View {
         .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.15), radius: 18, y: 6)
     }
 
-    // ---- 明细表浮层展开/收回（带延迟，避免跨间隙时抖动）----
+    // ---- 明细表浮层：点「成交明细」按钮 toggle ----
 
-    private func showDetail() {
-        detailHideTask?.cancel()
-        detailRevealed = true
-    }
-
-    private func scheduleHideDetail() {
-        detailHideTask?.cancel()
-        detailHideTask = Task {
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            guard !Task.isCancelled else { return }
-            if !hoveringDetailButton && !hoveringDetailPanel {
-                detailRevealed = false
-            }
-        }
+    private func toggleDetail() {
+        withAnimation(.easeInOut(duration: 0.15)) { detailRevealed.toggle() }
     }
 
     /// 判定并同步展开态：从外接切到内置时把可能残留的浮层收掉。
@@ -493,7 +476,6 @@ struct SimulationView: View {
         let wasBuiltIn = builtInOnly
         detectBuiltInDisplay()
         if !wasBuiltIn && builtInOnly {
-            detailHideTask?.cancel()
             detailRevealed = false
         }
     }
@@ -574,28 +556,26 @@ struct SimulationView: View {
                         )
                     }
                 )
-                // 内置显示器时「成交明细」按钮：同款描边胶囊，悬停展开明细表浮层
+                // 内置显示器时「成交明细」按钮：同款描边胶囊，点击展开/收起明细表浮层；
+                // 展开态给淡底+加深描边指示当前状态。
                 if builtInOnly {
-                    Button { showDetail() } label: {
+                    Button { toggleDetail() } label: {
                         Text("成交明细")
                             .font(AppTheme.dimFont)
                             .padding(.horizontal, 14)
                             .frame(height: 32)
                             .foregroundColor(AppTheme.primary(scheme))
                             .background(
-                                Capsule().fill(hoveringDetailButton ? AppTheme.sidebarHover(scheme) : Color.clear)
+                                Capsule().fill((hoveringDetailButton || detailRevealed) ? AppTheme.sidebarHover(scheme) : Color.clear)
                             )
                             .overlay(
-                                Capsule().stroke(hoveringDetailButton ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
+                                Capsule().stroke((hoveringDetailButton || detailRevealed) ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
                     .pointerCursor()
-                    .onHover { inside in
-                        hoveringDetailButton = inside
-                        if inside { showDetail() } else { scheduleHideDetail() }
-                    }
-                    .help("悬停查看成交明细与筛选")
+                    .onHover { hoveringDetailButton = $0 }
+                    .help("点击查看成交明细与筛选")
                 }
             }
         } else {

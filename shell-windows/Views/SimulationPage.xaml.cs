@@ -1,6 +1,5 @@
 using XTrader.Shell.Theme;
 using System.Text.Json.Nodes;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -92,13 +91,10 @@ public sealed partial class SimulationPage : Page
     private KlineChart? _klineChart;
     private TradeDetailTable? _tradeDetail;
 
-    /// <summary>是否只用内置显示器（无外接）：仅一块屏幕时明细表收起为按钮、悬停浮层</summary>
+    /// <summary>是否只用内置显示器（无外接）：仅一块屏幕时明细表收起为按钮、点击浮层</summary>
     private bool _builtInOnly = true;
-    /// <summary>收起态浮层是否展开；与按钮/浮层悬停态共同决定收回</summary>
+    /// <summary>收起态浮层是否展开：点「成交明细」按钮 toggle</summary>
     private bool _revealPanelShown;
-    private bool _hoveringRevealButton;
-    private bool _hoveringRevealPanel;
-    private DispatcherQueueTimer? _revealHideTimer;
 
     // -------- 页顶入口行：拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 SimEntryItem）--------
 
@@ -1126,39 +1122,11 @@ public sealed partial class SimulationPage : Page
             }
         };
 
-        // 内置显示器（无外接）时明细表收起为按钮、悬停浮层；有外接则常驻右栏
-        TradeDetailRevealButton.PointerEntered += (_, _) =>
-        {
-            _hoveringRevealButton = true;
-            ShowRevealPanel();
-        };
-        TradeDetailRevealButton.PointerExited += (_, _) =>
-        {
-            _hoveringRevealButton = false;
-            ScheduleHideRevealPanel();
-        };
-        TradeDetailRevealButton.Click += (_, _) => ShowRevealPanel();
-        TradeDetailColumn.PointerEntered += (_, _) =>
-        {
-            _hoveringRevealPanel = true;
-            ShowRevealPanel();
-        };
-        TradeDetailColumn.PointerExited += (_, _) =>
-        {
-            _hoveringRevealPanel = false;
-            ScheduleHideRevealPanel();
-        };
-        _revealHideTimer = DispatcherQueue.CreateTimer();
-        _revealHideTimer.Interval = TimeSpan.FromMilliseconds(180);
-        _revealHideTimer.IsRepeating = false;
-        _revealHideTimer.Tick += (_, _) =>
-        {
-            if (!_hoveringRevealButton && !_hoveringRevealPanel)
-            {
-                _revealPanelShown = false;
-                if (_builtInOnly) TradeDetailColumn.Visibility = Visibility.Collapsed;
-            }
-        };
+        // 内置显示器（无外接）时明细表收起为按钮、点击 toggle 浮层；有外接则常驻右栏。
+        // 按钮用退化模板不自带 PointerOver 灰底，hover 上色自己管（展开态保持淡底）。
+        TradeDetailRevealButton.PointerEntered += (_, _) => RefreshRevealButtonChrome(hovering: true);
+        TradeDetailRevealButton.PointerExited += (_, _) => RefreshRevealButtonChrome(hovering: false);
+        TradeDetailRevealButton.Click += (_, _) => ToggleRevealPanel();
         ApplyDisplayLayout();
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += (ms, price) => _klineChart?.JumpTo(ms, price);
@@ -1270,6 +1238,7 @@ public sealed partial class SimulationPage : Page
             TradeDetailColumn.BorderBrush = Brush(Palette.Hairline);
             TradeDetailColumn.Visibility = _revealPanelShown ? Visibility.Visible : Visibility.Collapsed;
             TradeDetailRevealButton.Visibility = Visibility.Visible;
+            RefreshRevealButtonChrome(hovering: false);
         }
         else
         {
@@ -1296,26 +1265,33 @@ public sealed partial class SimulationPage : Page
     private FrameworkElement KlineAreaGridOwner() =>
         (FrameworkElement)VisualTreeHelper.GetParent(KlineAreaGrid);
 
-    private void ShowRevealPanel()
+    /// <summary>点「成交明细」按钮：展开/收起浮层，并同步按钮淡底指示当前态。</summary>
+    private void ToggleRevealPanel()
     {
         if (!_builtInOnly) return;
-        _revealHideTimer?.Stop();
-        _revealPanelShown = true;
-        // 浮层高度上限 = 页面高度 - 顶部偏移：内容少贴合内容，多则封顶滚动
-        var available = MarketAreaGrid.ActualHeight - TradeDetailColumn.Margin.Top;
-        if (available > 0)
+        _revealPanelShown = !_revealPanelShown;
+        TradeDetailColumn.Visibility = _revealPanelShown ? Visibility.Visible : Visibility.Collapsed;
+        if (_revealPanelShown)
         {
-            TradeDetailColumn.MaxHeight = available;
+            // 浮层高度上限 = 页面高度 - 顶部偏移：内容少贴合内容，多则封顶滚动
+            var available = MarketAreaGrid.ActualHeight - TradeDetailColumn.Margin.Top;
+            if (available > 0)
+            {
+                TradeDetailColumn.MaxHeight = available;
+            }
+            PushTradeDetailAvailableHeight();
         }
-        TradeDetailColumn.Visibility = Visibility.Visible;
-        PushTradeDetailAvailableHeight();
+        RefreshRevealButtonChrome(hovering: false);
     }
 
-    private void ScheduleHideRevealPanel()
+    /// <summary>「成交明细」按钮底色/描边：hover 或展开态时淡底加深描边。</summary>
+    private void RefreshRevealButtonChrome(bool hovering)
     {
-        if (!_builtInOnly) return;
-        _revealHideTimer?.Stop();
-        _revealHideTimer?.Start();
+        var active = hovering || _revealPanelShown;
+        TradeDetailRevealButton.Background = active
+            ? Brush(Palette.SidebarHover)
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        TradeDetailRevealButton.BorderBrush = Brush(active ? Palette.Dim : Palette.Hairline);
     }
 
     // -------- 页顶入口行品种胶囊文案 --------
@@ -1600,11 +1576,11 @@ public sealed partial class SimulationPage : Page
         ShowTradeCapsule.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         ShowTradeCapsule.BorderBrush = Brush(Palette.Hairline);
 
-        // 明细表收起按钮与浮层（内置显示器态）：与入口胶囊同一套描边风格，浮层用卡片底
-        TradeDetailRevealButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        TradeDetailRevealButton.BorderBrush = Brush(Palette.Hairline);
+        // 明细表收起按钮与浮层（内置显示器态）：与入口胶囊同一套描边风格，浮层用卡片底。
+        // 按钮底色交给 RefreshRevealButtonChrome，保留展开态淡底（主题切换时重刷）。
         TradeDetailRevealButton.BorderThickness = new Thickness(1);
         TradeDetailRevealButton.Foreground = Brush(Palette.Ink);
+        RefreshRevealButtonChrome(hovering: false);
         TradeDetailColumn.Background = Brush(Palette.Card);
         TradeDetailColumn.BorderBrush = Brush(Palette.Hairline);
 

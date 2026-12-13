@@ -105,7 +105,7 @@
                         <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12"
                                    VerticalAlignment="Center" />
                     </Button>
-                    <!-- 明细表收起按钮（仅内置显示器时显示）：紧随品种之后，同款样式，悬停展开明细表浮层 -->
+                    <!-- 明细表收起按钮（仅内置显示器时显示）：紧随品种之后，同款样式，点击展开/收起明细表浮层 -->
                     <Button x:Name="TradeDetailRevealButton" Tag="detail" Content="成交明细"
                             Style="{StaticResource SymbolEntryButtonStyle}"
                             CornerRadius="18" MinHeight="36" Padding="20,0"
