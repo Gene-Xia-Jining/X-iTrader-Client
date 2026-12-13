@@ -224,4 +224,59 @@ final class TopBarLayoutTests: XCTestCase {
         XCTAssertEqual(TopBarLayout.move("theme", after: "quit", in: snapshot).order,
                        snapshot.order)
     }
+
+    // MARK: - retuneTail：默认排列改序时只迁「没动过」的存档
+
+    func testRetuneTailReplacesOldDefaultTrailing() {
+        // 用户没动过：尾部恰好是旧默认右区，整体换成新默认右区
+        let snapshot = Snapshot(
+            order: ["quit", "minimize", "zoom", "more", "sim", "live",
+                    "server", "autoTrade", "version", "theme"],
+            leadEnd: 4, centerEnd: 6
+        )
+        let result = TopBarLayout.retuneTail(
+            snapshot, from: ["server", "autoTrade", "version", "theme"],
+            to: ["autoTrade", "server", "theme", "version"]
+        )
+        XCTAssertEqual(
+            result.order,
+            ["quit", "minimize", "zoom", "more", "sim", "live",
+             "autoTrade", "server", "theme", "version"]
+        )
+        // 只在尾部替换，分区边界不动
+        XCTAssertEqual(result.leadEnd, 4)
+        XCTAssertEqual(result.centerEnd, 6)
+    }
+
+    func testRetuneTailKeepsUserArrangedTrailing() {
+        // 用户拖过右区（自动交易已提到最前但其余不同）：原样返回
+        let snapshot = Snapshot(
+            order: ["quit", "sim", "live", "autoTrade", "theme", "server", "version"],
+            leadEnd: 1, centerEnd: 3
+        )
+        let result = TopBarLayout.retuneTail(
+            snapshot, from: ["server", "autoTrade", "version", "theme"],
+            to: ["autoTrade", "server", "theme", "version"]
+        )
+        XCTAssertEqual(result.order, snapshot.order)
+    }
+
+    func testRetuneTailNoOpOnMismatchedLengths() {
+        let snapshot = Snapshot(order: ["sim", "server", "autoTrade"], leadEnd: 0, centerEnd: 1)
+        XCTAssertEqual(
+            TopBarLayout.retuneTail(snapshot, from: ["server", "autoTrade"], to: ["theme"]).order,
+            snapshot.order
+        )
+    }
+
+    func testRetuneTailNoOpWhenOrderShorterThanFrom() {
+        let snapshot = Snapshot(order: ["autoTrade"], leadEnd: 0, centerEnd: 0)
+        XCTAssertEqual(
+            TopBarLayout.retuneTail(
+                snapshot, from: ["server", "autoTrade", "version", "theme"],
+                to: ["autoTrade", "server", "theme", "version"]
+            ).order,
+            snapshot.order
+        )
+    }
 }

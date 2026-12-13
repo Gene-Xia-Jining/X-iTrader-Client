@@ -99,6 +99,21 @@ public enum TopBarLayout {
         return Snapshot(order: order, leadEnd: lead, centerEnd: center)
     }
 
+    /// 把排列末尾恰好等于 `from` 的一段替换为 `to`（分区边界不变，项数须相同）。
+    ///
+    /// 用途：某个区的默认排列改了（如顶栏右区把自动交易提到最前），只有仍
+    /// 停在旧默认排列的存档跟着改；用户自己拖过的排列原样返回。
+    public static func retuneTail<Item: Equatable>(
+        _ snapshot: Snapshot<Item>, from: [Item], to: [Item]
+    ) -> Snapshot<Item> {
+        guard from.count == to.count, !from.isEmpty,
+              snapshot.order.count >= from.count,
+              Array(snapshot.order.suffix(from.count)) == from
+        else { return snapshot }
+        let order = Array(snapshot.order.dropLast(from.count)) + to
+        return Snapshot(order: order, leadEnd: snapshot.leadEnd, centerEnd: snapshot.centerEnd)
+    }
+
     /// 存档恢复决策（纯函数，便于覆盖各种历史存档组合）。
     ///
     /// - Parameters:

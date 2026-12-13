@@ -41,7 +41,11 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     /// 系统日志（navLog）已收进「⋯」菜单，默认中区不再含它，case 保留兼容旧存档。
     static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom, .more]
     static let defaultCenter: [TopBarPill] = [.navSim, .navLive]
-    static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .version, .theme]
+    /// 右区按「操作 → 状态 → 主题 → 版本」排：自动交易是高频动作放最前，
+    /// 服务器状态紧随，主题与版本是低频的窗口级入口靠右。
+    static let defaultTrailing: [TopBarPill] = [.autoTrade, .server, .theme, .version]
+    /// 右区上一次的默认序：老存档迁移时用来判定「用户没动过」。
+    static let legacyDefaultTrailing: [TopBarPill] = [.server, .autoTrade, .version, .theme]
     /// 换存档键时按新语义重新归位的项（只有窗控三枚；⋯ 不参与，
     /// 它有自己的位置迁移，见 TopBarOrderStore.init）
     static let controls: [TopBarPill] = [.quit, .minimize, .zoom]
@@ -82,6 +86,9 @@ final class TopBarOrderStore: ObservableObject {
     private let adoptedKey = "window.topBarPillOrder.v3.didAdoptLegacy"
     /// 「⋯」位置一次性迁移标记：默认位置改到全屏之后那次，老档只搬一次。
     private let movedMoreKey = "window.topBarPillOrder.v3.didMoveMore"
+    /// 右区默认序一次性迁移标记：右区从「服务器·自动交易·版本·主题」
+    /// 改为「自动交易·服务器·主题·版本」那次，只归一还停在旧默认序的存档。
+    private let retunedTrailingKey = "window.topBarPillOrder.v3.didRetuneTrailing"
 
     static let shared = TopBarOrderStore()
 
@@ -126,7 +133,25 @@ final class TopBarOrderStore: ObservableObject {
         order = clean
         leadEnd = lead
         centerEnd = min(max(moved.centerEnd, lead), clean.count)
-        if resolved.needsSave || moved.order != resolved.snapshot.order { save() }
+        var needsSave = resolved.needsSave || moved.order != resolved.snapshot.order
+        // 右区默认序改过：老存档仍停在旧默认序时跟着改一次。只认「尾部恰好是
+        // 旧默认右区」的存档——用户拖过的排列不动；标记落盘后不再介入，否则
+        // 用户主动拖回旧序每次启动都会被改回去。
+        if !defaults.bool(forKey: retunedTrailingKey) {
+            defaults.set(true, forKey: retunedTrailingKey)
+            let retuned = TopBarLayout.retuneTail(
+                TopBarLayout.Snapshot(order: order, leadEnd: leadEnd, centerEnd: centerEnd),
+                from: TopBarPill.legacyDefaultTrailing,
+                to: TopBarPill.defaultTrailing
+            )
+            if retuned.order != order {
+                order = retuned.order
+                leadEnd = retuned.leadEnd
+                centerEnd = retuned.centerEnd
+                needsSave = true
+            }
+        }
+        if needsSave { save() }
     }
 
     private static func legacySnapshot(
