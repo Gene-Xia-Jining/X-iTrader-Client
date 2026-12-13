@@ -106,7 +106,6 @@ struct BarPill: View {
     var tint: Color? = nil
     /// 文本着色：默认 nil 走常规前景色；需要图标与文字同色（如自动交易关态红）时显式传入
     var textTint: Color? = nil
-    var isActive = false
     var destructive = false
     let action: () -> Void
 
@@ -148,12 +147,7 @@ struct BarPill: View {
 
     @ViewBuilder
     private var background: some View {
-        if isActive {
-            Capsule()
-                .fill(HUDTheme.hudCard(dark))
-                .overlay(Capsule().stroke(HUDTheme.border(dark), lineWidth: 1))
-                .shadow(color: .black.opacity(0.07), radius: 4, y: 1)
-        } else if hovering {
+        if hovering {
             Capsule().fill(HUDTheme.foreground(dark).opacity(0.06))
         }
     }

@@ -792,7 +792,7 @@ struct TopBar: View {
         let checking = appState.startChecking
         let disabled = appState.connState != .connected || checking
 
-        // 不用选中态底色（isActive）：开/关只靠图标与文字颜色区分——开=绿、关=红，
+        // 不用选中态底色：开/关只靠图标与文字颜色区分——开=绿、关=红，
         // 胶囊本体与其它顶栏药丸一致，仅悬停时出现浅底。
         // 检查中是过渡态：图标黄、文字保持默认可读色（黄字压在绿色进度填充上看不清）
         return BarPill(
@@ -850,12 +850,13 @@ struct TopBar: View {
 
     /// 版本药丸：平时显示当前版本；点击即检查更新，发现新版本弹确认框。
     /// 下载中胶囊本身随进度从左向右填充，此时点击即取消下载。
+    /// 不用选中态底色：发现新版本靠彩色图标 + 红点 + tooltip 提示，
+    /// 胶囊本体与其它顶栏药丸一致，仅悬停时出现浅底。
     private var versionPill: some View {
         BarPill(
             title: versionPillText,
             systemImage: versionPillIcon,
-            tint: versionPillColor,
-            isActive: versionPillActive
+            tint: versionPillColor
         ) {
             handleVersionPillClick()
         }
@@ -883,11 +884,6 @@ struct TopBar: View {
         case .downloading, .ready: return "arrow.down.circle"
         default: return "info.circle"
         }
-    }
-
-    private var versionPillActive: Bool {
-        if case .available = appState.updatePhase { return true }
-        return false
     }
 
     /// 胶囊文案：更新流程各阶段优先，其次是几秒内的终态提示，最后是版本号
