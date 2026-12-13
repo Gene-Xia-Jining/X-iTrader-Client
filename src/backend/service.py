@@ -59,6 +59,8 @@ from ..infrastructure.trading.tqsdk_records import (
 )
 from ..infrastructure.db.repositories import SQLiteTradeHistoryRepository
 from ..infrastructure.updater import (
+    RELEASE_PAGE_URL,
+    GitHubRateLimitedError,
     ReleaseInfo,
     apply_update_and_restart,
     cleanup_stale_backups,
@@ -80,6 +82,25 @@ def _cache_date(updated_at: int) -> datetime.date:
     """
     beijing = datetime.timezone(datetime.timedelta(hours=8))
     return datetime.datetime.fromtimestamp(updated_at, tz=datetime.timezone.utc).astimezone(beijing).date()
+
+
+def _rate_limit_message(reset_at: int) -> str:
+    """GitHub 限流提示文案：带北京时间重置时刻，双端逐字一致地展示。
+
+    reset_at 是 GitHub 返回的 Unix 秒（额度恢复时刻），换算到北京时间输出，
+    方便用户判断何时可以「稍后重试」。时间戳无效时省略该句。
+    """
+    base = "GitHub 更新接口匿名请求额度已用尽，请到下载页手动下载安装，或等待额度恢复后再试。"
+    if reset_at <= 0:
+        return base
+    try:
+        beijing = datetime.timezone(datetime.timedelta(hours=8))
+        reset_text = datetime.datetime.fromtimestamp(
+            reset_at, tz=datetime.timezone.utc
+        ).astimezone(beijing).strftime("%H:%M")
+    except (ValueError, OSError, OverflowError):
+        return base
+    return f"{base}\n额度预计于北京时间 {reset_text} 恢复。"
 
 
 def _cached_symbols(cached, today: datetime.date) -> tuple[list, bool]:
@@ -1420,6 +1441,17 @@ class BackendService:
         silent = bool(params.get("silent"))
         try:
             release = await fetch_latest_release()
+        except GitHubRateLimitedError as e:
+            # GitHub 匿名额度用尽：给出明确提示和下载页地址，让用户自行下载安装，
+            # 或等额度恢复后再点版本胶囊重试。静默检查不上报，避免限流期间反复打扰。
+            if silent:
+                return {"status": "error", "message": str(e)}
+            return {
+                "status": "rate_limited",
+                "message": _rate_limit_message(e.reset_at),
+                "download_url": RELEASE_PAGE_URL,
+                "reset_at": e.reset_at,
+            }
         except Exception as e:
             if not silent:
                 raise RuntimeError(f"检查更新失败: {e}") from e

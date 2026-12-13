@@ -265,6 +265,8 @@ public abstract record UpdatePhase
     public sealed record Checking : UpdatePhase;
     public sealed record Available(string Version) : UpdatePhase;
     public sealed record Latest(string Message) : UpdatePhase;
+    /// <summary>GitHub 匿名额度用尽：携带提示与下载页地址，供弹窗引导手动下载</summary>
+    public sealed record RateLimited(string Message, string DownloadUrl) : UpdatePhase;
     public sealed record Downloading : UpdatePhase;
     public sealed record Ready(string Kind) : UpdatePhase;
     public sealed record Failed(string Message) : UpdatePhase;
@@ -1645,6 +1647,9 @@ public sealed class AppState : INotifyPropertyChanged
             {
                 "available" => new UpdatePhase.Available(
                     resp["version"]?.GetValue<string>() ?? ""),
+                "rate_limited" => new UpdatePhase.RateLimited(
+                    resp["message"]?.GetValue<string>() ?? "GitHub 更新接口受限，请手动下载安装。",
+                    resp["download_url"]?.GetValue<string>() ?? ""),
                 "latest" => new UpdatePhase.Latest(resp["message"]?.GetValue<string>() ?? "已是最新版本"),
                 _ => new UpdatePhase.Failed(resp["message"]?.GetValue<string>() ?? "未找到可用更新"),
             });

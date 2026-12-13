@@ -286,6 +286,8 @@ enum UpdatePhase: Equatable {
     case checking
     case available(version: String)
     case latest(String)
+    /// GitHub 匿名额度用尽：携带提示文案与下载页地址，供弹窗引导手动下载
+    case rateLimited(message: String, downloadURL: String)
     case downloading
     case ready(kind: String)
     case failed(String)
@@ -1005,6 +1007,11 @@ final class AppState: ObservableObject {
                 switch resp["status"] as? String {
                 case "available":
                     updatePhase = .available(version: resp["version"] as? String ?? "")
+                case "rate_limited":
+                    updatePhase = .rateLimited(
+                        message: resp["message"] as? String ?? "GitHub 更新接口受限，请手动下载安装。",
+                        downloadURL: resp["download_url"] as? String ?? ""
+                    )
                 case "latest":
                     updatePhase = .latest(resp["message"] as? String ?? "已是最新版本")
                 default:

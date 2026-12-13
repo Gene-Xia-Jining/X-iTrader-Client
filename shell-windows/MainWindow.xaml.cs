@@ -1404,6 +1404,11 @@ public sealed partial class MainWindow : Window
                 SetVersionHint(null, null);
                 ShowUpdatePrompt(available);
                 return;
+            // 已限流：再点胶囊重弹下载提示，不必重复请求接口
+            case UpdatePhase.RateLimited rateLimited:
+                SetVersionHint(null, null);
+                ShowRateLimitPrompt(rateLimited);
+                return;
         }
         // 清掉上一次的终态提示，进度文案由 RefreshVersionPill 按 phase 显示
         SetVersionHint(null, null);
@@ -1446,6 +1451,48 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
+    /// GitHub 限流提示框：写明额度恢复时间，提供「打开下载页」让用户在浏览器手动下载安装，
+    /// 或「稍后重试」等额度恢复后再点版本胶囊。
+    /// </summary>
+    private async void ShowRateLimitPrompt(UpdatePhase.RateLimited rateLimited)
+    {
+        if (_updatePromptOpen || RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+        _updatePromptOpen = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = RootGrid.XamlRoot,
+                Title = "更新受限",
+                Content = rateLimited.Message,
+                PrimaryButtonText = "打开下载页",
+                CloseButtonText = "稍后重试",
+                DefaultButton = ContentDialogButton.Primary,
+                RequestedTheme = IsDark ? ElementTheme.Dark : ElementTheme.Light,
+            };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(rateLimited.DownloadUrl))
+            {
+                try
+                {
+                    await Windows.System.Launcher.LaunchUriAsync(new Uri(rateLimited.DownloadUrl));
+                }
+                catch (Exception ex)
+                {
+                    await ShowInfoAsync("打开下载页失败", ex.Message);
+                }
+            }
+        }
+        finally
+        {
+            _updatePromptOpen = false;
+        }
+    }
+
+    /// <summary>
     /// 更新终态的瞬时提示：已是最新/失败时把胶囊文字换成结论并挂上完整原因，
     /// 5 秒后自动回到版本号。检查、下载、安装阶段由胶囊自身的进度文案表达。
     ///
@@ -1461,6 +1508,10 @@ public sealed partial class MainWindow : Window
                     _awaitingUpdatePrompt = false;
                     ShowUpdatePrompt(available);
                 }
+                break;
+            case UpdatePhase.RateLimited rateLimited:
+                _awaitingUpdatePrompt = false;
+                ShowRateLimitPrompt(rateLimited);
                 break;
             case UpdatePhase.Latest latest:
                 _awaitingUpdatePrompt = false;
@@ -1520,6 +1571,11 @@ public sealed partial class MainWindow : Window
                 // 只发现未更新：保留版本号，靠红点与 tooltip 提示，不打断阅读
                 text = VersionTextOf();
                 tooltip = $"发现新版本 {available.Version}，点击更新";
+                break;
+            case UpdatePhase.RateLimited:
+                text = VersionTextOf();
+                color = palette.Warning;
+                tooltip = "GitHub 更新接口受限，点击查看下载方式";
                 break;
             case UpdatePhase.Downloading:
                 text = _state.UpdateProgress >= 0 ? $"取消 {_state.UpdateProgress}%" : "取消下载";

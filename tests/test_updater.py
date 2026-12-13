@@ -13,9 +13,12 @@ from unittest import mock
 
 import httpx
 
+from src.backend.service import BackendService
 from src.infrastructure import updater
 from src.infrastructure.updater import (
     RELEASES_API_URL,
+    RELEASE_PAGE_URL,
+    GitHubRateLimitedError,
     ReleaseInfo,
     apply_update_and_restart,
     cleanup_stale_backups,
@@ -146,6 +149,34 @@ class FetchLatestReleaseTest(unittest.TestCase):
         with mock.patch.object(sys, "platform", "darwin"):
             with self.assertRaises(httpx.HTTPStatusError):
                 self._fetch({}, status=404)
+
+    def test_rate_limit_raises_dedicated_error(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                403,
+                json={"message": "API rate limit exceeded"},
+                headers={
+                    "x-ratelimit-remaining": "0",
+                    "x-ratelimit-reset": "1797166294",
+                },
+            )
+
+        with mock.patch.object(sys, "platform", "darwin"):
+            with self.assertRaises(GitHubRateLimitedError) as ctx:
+                asyncio.run(
+                    fetch_latest_release(transport=httpx.MockTransport(handler))
+                )
+        self.assertEqual(ctx.exception.reset_at, 1797166294)
+
+    def test_plain_403_without_rate_limit_headers_is_http_error(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(403, json={"message": "forbidden"})
+
+        with mock.patch.object(sys, "platform", "darwin"):
+            with self.assertRaises(httpx.HTTPStatusError):
+                asyncio.run(
+                    fetch_latest_release(transport=httpx.MockTransport(handler))
+                )
 
 
 class ExtractUpdateTest(unittest.TestCase):
@@ -706,6 +737,35 @@ class DevModeFullUpdateTest(unittest.TestCase):
 class ReleaseInfoTest(unittest.TestCase):
     def test_full_url(self):
         self.assertEqual(ReleaseInfo("0.0.3", "", "full").full_url, "full")
+
+
+class UpdateCheckRateLimitTest(unittest.TestCase):
+    """update.check 遇到 GitHub 限流时返回明确提示与下载页地址。"""
+
+    def setUp(self):
+        self.service = BackendService(Path(tempfile.mkdtemp()))
+
+    def test_manual_check_returns_rate_limited_with_download_url(self):
+        # service 直接 import 了 fetch_latest_release，patch 它的引用命名空间
+        with mock.patch(
+            "src.backend.service.fetch_latest_release",
+            new=mock.AsyncMock(side_effect=GitHubRateLimitedError(1797166294)),
+        ):
+            resp = asyncio.run(self.service.update_check({}))
+        self.assertEqual(resp["status"], "rate_limited")
+        self.assertIn("下载页", resp["message"])
+        self.assertIn("北京时间", resp["message"])
+        self.assertIn("20:51", resp["message"])  # 1797166294 = 北京时间 20:51:34
+        self.assertEqual(resp["download_url"], RELEASE_PAGE_URL)
+        self.assertEqual(resp["reset_at"], 1797166294)
+
+    def test_silent_check_hides_rate_limit(self):
+        with mock.patch(
+            "src.backend.service.fetch_latest_release",
+            new=mock.AsyncMock(side_effect=GitHubRateLimitedError(1797166294)),
+        ):
+            resp = asyncio.run(self.service.update_check({"silent": True}))
+        self.assertEqual(resp["status"], "error")
 
 
 if __name__ == "__main__":

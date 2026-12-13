@@ -72,6 +72,28 @@ class ReleaseInfo:
     full_url: str
 
 
+class GitHubRateLimitedError(RuntimeError):
+    """GitHub 匿名 API 额度用尽（HTTP 403 且 x-ratelimit-remaining 为 0）。
+
+    携带限流重置的 Unix 时间戳，供界面显示大约何时恢复；下载页不消耗 API
+    额度，限流时仍可打开手动下载。
+    """
+
+    def __init__(self, reset_at: int = 0):
+        self.reset_at = reset_at
+        super().__init__("GitHub API 匿名请求额度已用尽")
+
+
+def _is_rate_limited(resp: httpx.Response) -> bool:
+    """判断是否为 GitHub 匿名限流：403 且剩余额度为 0。"""
+    if resp.status_code != 403:
+        return False
+    try:
+        return int(resp.headers.get("x-ratelimit-remaining", "1")) == 0
+    except (TypeError, ValueError):
+        return False
+
+
 def is_frozen() -> bool:
     """打包态判定的兼容别名（见 paths.is_packaged）。
 
@@ -216,6 +238,12 @@ async def _fetch_github_release(
         resp = await client.get(
             api_url, headers={"Accept": "application/vnd.github+json"}
         )
+        if _is_rate_limited(resp):
+            try:
+                reset_at = int(resp.headers.get("x-ratelimit-reset", "0"))
+            except (TypeError, ValueError):
+                reset_at = 0
+            raise GitHubRateLimitedError(reset_at)
         resp.raise_for_status()
         data = resp.json()
 

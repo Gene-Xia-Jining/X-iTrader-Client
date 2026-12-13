@@ -423,6 +423,8 @@ struct RootView: View {
     @State private var showPreferences = false
     /// 「发现新版本」确认框；非空即弹出
     @State private var updatePrompt: UpdatePrompt?
+    /// GitHub 限流提示弹窗；非空即弹出，附下载页地址供手动下载
+    @State private var rateLimitPrompt: RateLimitPrompt?
     /// 本次点击触发的检查是否还在等结果：只有用户主动点出来的新版本才弹确认框，
     /// 启动时的静默检查只亮红点
     @State private var awaitingUpdatePrompt = false
@@ -442,6 +444,7 @@ struct RootView: View {
                     versionHint: $versionHint,
                     awaitingUpdatePrompt: $awaitingUpdatePrompt,
                     updatePrompt: $updatePrompt,
+                    rateLimitPrompt: $rateLimitPrompt,
                     onNavigate: switchRoute,
                     onOpenDoc: { topBarSheet = $0 },
                     onOpenSettings: { showPreferences = true },
@@ -493,12 +496,27 @@ struct RootView: View {
                 secondaryButton: .cancel(Text("取消"))
             )
         }
+        .alert(item: $rateLimitPrompt) { prompt in
+            Alert(
+                title: Text("更新受限"),
+                message: Text(prompt.message),
+                primaryButton: .default(Text("打开下载页")) {
+                    if let url = URL(string: prompt.downloadURL) {
+                        NSWorkspace.shared.open(url)
+                    }
+                },
+                secondaryButton: .cancel(Text("稍后重试"))
+            )
+        }
         .onChange(of: appState.updatePhase) { phase in
             switch phase {
             case .available(let version):
                 guard awaitingUpdatePrompt else { break }
                 awaitingUpdatePrompt = false
                 updatePrompt = UpdatePrompt(version: version)
+            case .rateLimited(let message, let url):
+                awaitingUpdatePrompt = false
+                rateLimitPrompt = RateLimitPrompt(message: message, downloadURL: url)
             case .latest:
                 awaitingUpdatePrompt = false
                 showVersionHint("已是最新")
@@ -591,6 +609,7 @@ struct TopBar: View {
     @Binding var versionHint: String?
     @Binding var awaitingUpdatePrompt: Bool
     @Binding var updatePrompt: UpdatePrompt?
+    @Binding var rateLimitPrompt: RateLimitPrompt?
     /// 导航药丸点击回调：RootView 的 switchRoute（含切页拉取品种的副作用）
     let onNavigate: (AppRoute) -> Void
     /// 「⋯」菜单打开应用内文档：RootView 据此设置 topBarSheet
@@ -823,7 +842,7 @@ struct TopBar: View {
 
     private var versionPillColor: Color {
         switch appState.updatePhase {
-        case .downloading, .ready:
+        case .downloading, .ready, .rateLimited:
             return AppTheme.warning(scheme)
         case .failed:
             return versionHint == nil ? AppTheme.dim(scheme) : AppTheme.danger(scheme)
@@ -842,6 +861,7 @@ struct TopBar: View {
         case .downloading: return "正在下载更新，点击取消"
         case .ready: return "更新包已下载，安装后客户端会重启"
         case .available(let version): return "发现新版本 \(version)，点击更新"
+        case .rateLimited: return "GitHub 更新接口受限，点击查看下载方式"
         default: return "点击检查更新"
         }
     }
@@ -875,6 +895,9 @@ struct TopBar: View {
             return  // 检查进行中，忽略点击
         case .available(let version):
             updatePrompt = UpdatePrompt(version: version)
+        case .rateLimited(let message, let url):
+            // 已限流时再点胶囊：重弹下载提示，不必重复请求接口
+            rateLimitPrompt = RateLimitPrompt(message: message, downloadURL: url)
         default:
             if appState.updateInstalling { return }
             versionHint = nil
@@ -1362,4 +1385,11 @@ struct UpdatePrompt: Identifiable {
     let id = UUID()
     let version: String
 
+}
+
+/// GitHub 限流提示弹窗的数据：携带完整说明与下载页地址。
+struct RateLimitPrompt: Identifiable {
+    let id = UUID()
+    let message: String
+    let downloadURL: String
 }
