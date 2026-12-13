@@ -1,6 +1,7 @@
 import SwiftUI
 import iTraderCore
 import AppKit
+import Combine
 
 @main
 struct iTraderApp: App {
@@ -625,6 +626,13 @@ struct TopBar: View {
     /// 自动交易使用说明：右键胶囊弹出
     @State private var showAutoTradeHelp = false
 
+    /// 版本胶囊更新进度条的平滑显示值（0…100）。后端只在 downloading 按整秒整格
+    /// 推 pct，直接绑宽度会一顿一顿；这里用定时器朝目标值插值，让整条更新流程
+    /// （检查→下载→安装→完成）的填充连续移动。nil 表示当前没有进行中的更新。
+    @State private var smoothUpdate: Double? = nil
+    /// 插值定时器：16ms（约 60fps）足够顺滑，又不至于空转浪费 CPU。
+    private let updateTimer = Timer.publish(every: 0.016, on: .main, in: .common).autoconnect()
+
     /// 本视图直接作为标题行的药丸内容：三区药丸可拖动排序并持久化，
     /// 区之间空白拖动窗口（缩放已禁用）。
     var body: some View {
@@ -642,6 +650,62 @@ struct TopBar: View {
             onBlankDragEnd: { actions.endDrag() }
         )
         .frame(maxWidth: .infinity)
+        // 更新进度条：每帧朝目标值插值，实现从点击检查到安装完成的连续移动。
+        .onReceive(updateTimer) { _ in stepSmoothUpdate() }
+        .onChange(of: appState.updatePhase) { _ in syncSmoothUpdateStart() }
+    }
+
+    /// 更新流程的目标进度（0…100）。后端只在 downloading 推真实 pct（0…85），
+    /// 这里把各阶段映射到整条流程的份额，让填充从点击那一刻就起步：
+    /// 检查 5% → 下载 8%~80% → 安装完成 100%。
+    private var updateTarget: Double? {
+        switch appState.updatePhase {
+        case .checking:
+            return 5
+        case .downloading:
+            let pct = appState.updateProgress >= 0 ? Double(appState.updateProgress) : 0
+            return 8 + pct / 85 * 72
+        case .ready:
+            // 进入安装即视为即将完成：安装动作本身很快且随后立刻重启新壳，
+            // 直接推到 100 让进度条走满，避免停在 96% 就被新壳替换。
+            return 100
+        default:
+            return nil
+        }
+    }
+
+    /// 流程刚开始（进入 checking）时从 0 起画，保证「从点击开始」有起点。
+    private func syncSmoothUpdateStart() {
+        if case .checking = appState.updatePhase {
+            smoothUpdate = 0
+        }
+    }
+
+    /// 每帧把显示值朝目标平滑推进。用固定比例的指数趋近：每一帧补上剩余差距
+    /// 的一小部分，视觉上先快后慢地贴近目标，直到与目标足够接近才停。
+    private func stepSmoothUpdate() {
+        guard let target = updateTarget else {
+            // 流程结束或失败：让填充留在终点一瞬后清掉，避免出现「退回去」的观感
+            if let current = smoothUpdate, current >= 99.5 {
+                smoothUpdate = nil
+            } else if appState.updatePhase == .idle || isUpdateTerminal {
+                smoothUpdate = nil
+            }
+            return
+        }
+        let current = smoothUpdate ?? 0
+        let next = current + (target - current) * 0.08
+        smoothUpdate = abs(target - next) < 0.3 ? target : next
+    }
+
+    /// 更新是否已进入终态（最新/失败/限流/仅发现有新版本未确认）。
+    private var isUpdateTerminal: Bool {
+        switch appState.updatePhase {
+        case .latest, .failed, .rateLimited, .available:
+            return true
+        default:
+            return false
+        }
     }
 
     /// 药丸项 → 视图。每个 case 对应一个药丸。
@@ -831,7 +895,10 @@ struct TopBar: View {
         switch appState.updatePhase {
         case .checking: return "检查中…"
         case .downloading:
-            return appState.updateProgress >= 0 ? "取消 \(appState.updateProgress)%" : "取消下载"
+            if let smooth = smoothUpdate {
+                return "取消 \(Int(smooth))%"
+            }
+            return "取消下载"
         case .ready: return appState.updateInstalling ? "安装中…" : "待安装…"
         case .available: break  // 只发现未更新：保留版本号，靠红点与 tooltip 提示
         default: break
@@ -866,16 +933,16 @@ struct TopBar: View {
         }
     }
 
-    /// 下载进度：整颗胶囊从左向右被填充，宽度即完成百分比。
-    /// 填充压低不透明度，让覆盖其上的版本号/百分比文字保持可读。
-    /// 总量未知（-1）时不填充，只显示文案。
+    /// 更新进度：整颗胶囊从左向右被平滑填充，宽度即 smoothUpdate。
+    /// 从点击检查起、经下载与安装直到完成全程显示，靠定时器插值连续移动；
+    /// 填充压低不透明度，让覆盖其上的文案保持可读。
     @ViewBuilder
     private var downloadProgressFill: some View {
-        if case .downloading = appState.updatePhase, appState.updateProgress >= 0 {
+        if let smooth = smoothUpdate, smooth > 0 {
             GeometryReader { geo in
                 Rectangle()
                     .fill(AppTheme.primary(scheme).opacity(0.55))
-                    .frame(width: geo.size.width * CGFloat(appState.updateProgress) / 100)
+                    .frame(width: geo.size.width * CGFloat(smooth) / 100)
             }
         }
     }

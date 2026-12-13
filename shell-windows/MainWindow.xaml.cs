@@ -35,6 +35,14 @@ public sealed partial class MainWindow : Window
     private int _versionHintSerial;
     /// <summary>瞬时提示的清除定时器（持引用，避免被 GC 回收后不再触发）</summary>
     private DispatcherQueueTimer? _versionHintTimer;
+    /// <summary>
+    /// 版本胶囊更新进度条的平滑显示值（0~100），null 表示当前没有进行中的更新。
+    /// 后端只在 downloading 按整秒整格推 pct，直接绑 ScaleX 会一顿一顿；
+    /// 这里用定时器朝目标值插值，让「检查→下载→安装→完成」全程连续移动。
+    /// </summary>
+    private double? _smoothUpdate;
+    /// <summary>更新进度插值定时器（约 60fps，持引用防止被 GC）</summary>
+    private DispatcherQueueTimer? _updateProgressTimer;
     /// <summary>「发现新版本」确认框是否已打开（防止重复弹出）</summary>
     private bool _updatePromptOpen;
     /// <summary>本次点击触发的检查是否还在等结果：只有用户主动点出来的新版本才弹确认框</summary>
@@ -392,6 +400,7 @@ public sealed partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(AppState.UpdatePhase))
             {
+                SyncSmoothUpdateStart();
                 NotifyUpdatePhase(_state.UpdatePhase);
             }
             RefreshStatus();
@@ -400,6 +409,14 @@ public sealed partial class MainWindow : Window
 
         _state.EnvironmentChanged += RefreshEnvironmentOverlay;
         RefreshEnvironmentOverlay();
+
+        // 更新进度条：约 60fps 朝目标值插值，让整条更新流程的填充连续移动。
+        // 用常驻定时器而非只在 downloading 时启动，才覆盖检查→下载→安装全程。
+        _updateProgressTimer = RootGrid.DispatcherQueue.CreateTimer();
+        _updateProgressTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _updateProgressTimer.IsRepeating = true;
+        _updateProgressTimer.Tick += (_, _) => StepSmoothUpdate();
+        _updateProgressTimer.Start();
 
         // 完整更新装好后，updater 已拉起新壳：旧壳自行退出，不再向后端发 quit
         // （此时后端已由 updater 重启，旧壳的连接早已断开）
@@ -706,7 +723,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnVersionPillSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        ApplyVersionProgress(_state.UpdatePhase is UpdatePhase.Downloading ? _state.UpdateProgress : -1);
+        ApplyVersionProgress(_smoothUpdate);
     }
 
     /// <summary>
@@ -734,18 +751,86 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 用 RenderTransform 的 ScaleX 表达下载进度，机制同 <see cref="ApplyAutoTradeProgress"/>。
+    /// 更新流程的目标进度（0~100）。后端只在 downloading 推真实 pct（0~85），
+    /// 这里把各阶段映射到整条流程的份额，让填充从点击那一刻就起步：
+    /// 检查 5% → 下载 8%~80% → 安装完成 100%。null 表示当前没有进行中的更新。
+    /// </summary>
+    private double? UpdateTarget()
+    {
+        var phase = _state.UpdatePhase;
+        switch (phase)
+        {
+            case UpdatePhase.Checking:
+                return 5;
+            case UpdatePhase.Downloading:
+                var pct = _state.UpdateProgress >= 0 ? _state.UpdateProgress : 0;
+                return 8 + pct / 85.0 * 72;
+            case UpdatePhase.Ready:
+                // 进入安装即视为即将完成：安装很快且随后立刻重启新壳，
+                // 直接推到 100 让进度条走满，避免停在 96% 就被新壳替换。
+                return 100;
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>更新是否已进入终态（最新/失败/限流/仅发现有新版本未确认）。</summary>
+    private bool IsUpdateTerminal() => _state.UpdatePhase is UpdatePhase.Latest
+        or UpdatePhase.Failed or UpdatePhase.RateLimited or UpdatePhase.Available;
+
+    /// <summary>检查刚开始时从 0 起画，保证「从点击开始」有起点。</summary>
+    private void SyncSmoothUpdateStart()
+    {
+        if (_state.UpdatePhase is UpdatePhase.Checking)
+        {
+            _smoothUpdate = 0;
+        }
+    }
+
+    /// <summary>每帧把显示值朝目标平滑推进：补上剩余差距的一小部分，先快后慢贴近目标。</summary>
+    private void StepSmoothUpdate()
+    {
+        var target = UpdateTarget();
+        if (target is null)
+        {
+            // 流程结束或失败：走满的留在终点一瞬后清掉，其余立即清，避免「退回去」的观感
+            if (_smoothUpdate is { } cur && cur >= 99.5)
+            {
+                _smoothUpdate = null;
+            }
+            else if (_state.UpdatePhase is UpdatePhase.Idle || IsUpdateTerminal())
+            {
+                _smoothUpdate = null;
+            }
+        }
+        else
+        {
+            var current = _smoothUpdate ?? 0;
+            var next = current + (target.Value - current) * 0.08;
+            _smoothUpdate = Math.Abs(target.Value - next) < 0.3 ? target.Value : next;
+        }
+
+        ApplyVersionProgress(_smoothUpdate);
+        if (_state.UpdatePhase is UpdatePhase.Downloading)
+        {
+            VersionText.Text = _smoothUpdate is { } v ? $"取消 {(int)v}%" : "取消下载";
+        }
+    }
+
+    /// <summary>
+    /// 用 RenderTransform 的 ScaleX 表达更新进度，机制同 <see cref="ApplyAutoTradeProgress"/>。
+    /// 接收平滑显示值（0~100）；null 表示当前没有进行中的更新，隐藏填充。
     /// 不透明度恒为 0.55（XAML 里固定）：版本胶囊的文字不转白，走满转实色会让末段文字糊掉。
     /// </summary>
-    private void ApplyVersionProgress(int pct)
+    private void ApplyVersionProgress(double? pct)
     {
-        if (pct < 0)
+        if (pct is null)
         {
             VersionProgressFill.Visibility = Visibility.Collapsed;
             return;
         }
 
-        var clamped = Math.Clamp(pct, 0, 100);
+        var clamped = Math.Clamp(pct.Value, 0, 100);
         if (VersionProgressFill.RenderTransform is ScaleTransform scale)
         {
             scale.ScaleX = clamped / 100.0;
@@ -1578,7 +1663,7 @@ public sealed partial class MainWindow : Window
                 tooltip = "GitHub 更新接口受限，点击查看下载方式";
                 break;
             case UpdatePhase.Downloading:
-                text = _state.UpdateProgress >= 0 ? $"取消 {_state.UpdateProgress}%" : "取消下载";
+                text = _smoothUpdate is { } v ? $"取消 {(int)v}%" : "取消下载";
                 color = palette.Warning;
                 tooltip = "正在下载更新，点击取消";
                 break;
@@ -1603,10 +1688,10 @@ public sealed partial class MainWindow : Window
         VersionBadge.Visibility = _state.UpdateBadgeVisible ? Visibility.Visible : Visibility.Collapsed;
         VersionBadge.Fill = new SolidColorBrush(palette.Danger);
 
-        // 下载中整颗胶囊从左向右填充；总量未知（-1）时不填充，只显示文案。
+        // 更新全程（检查→下载→安装）整颗胶囊从左向右平滑填充，由插值定时器驱动。
         // 不透明度恒为 0.55：版本胶囊的文字随阶段变色（不转白），走满转实色会让
         // 末段文字糊在填充里
-        ApplyVersionProgress(phase is UpdatePhase.Downloading ? _state.UpdateProgress : -1);
+        ApplyVersionProgress(_smoothUpdate);
 
         ToolTipService.SetToolTip(VersionButton, tooltip);
     }
