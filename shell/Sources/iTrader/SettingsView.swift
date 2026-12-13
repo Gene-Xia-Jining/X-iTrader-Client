@@ -42,17 +42,35 @@ struct SettingsSheet: View {
     @State private var inventoryScanned = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            sidebar
-            Rectangle()
-                .fill(AppTheme.hairline(scheme))
-                .frame(width: 1)
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        VStack(spacing: 0) {
+            header
+            HairlineDivider()
+            HStack(alignment: .top, spacing: 0) {
+                sidebar
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
         }
         // 高度吃满主窗口可用高度（上下留白），内容超长时页内滚动。
         .frame(width: 720, height: Self.sheetHeight)
         .background(AppTheme.canvas(scheme))
+    }
+
+    /// 标题栏拉通整个弹窗：左侧「设置」，右侧「完成」。
+    /// 分类由左栏选中态表达，内容区不再重复显示分类标题。
+    private var header: some View {
+        HStack(spacing: 10) {
+            Text("设置")
+                .font(.system(size: 16))
+                .foregroundColor(AppTheme.ink(scheme))
+            Spacer(minLength: 12)
+            AppButton("完成", variant: .primary, size: .inline) { onClose() }
+                .keyboardShortcut(.cancelAction)
+                .help("关闭")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
     }
 
     /// 弹窗高度：吃满主窗口高度，上下各留一点边距（弹窗带圆角阴影，完全贴边会显得憋）。
@@ -67,22 +85,21 @@ struct SettingsSheet: View {
 
     // MARK: - 左栏
 
+    /// 左栏导航：宽度随内容自适应（最长项「运行环境」自然宽），minWidth 兜底。
+    /// 不铺整列底色、不画分隔线，选中项靠实底高亮区分。
+    ///
+    /// `fixedSize` 不能省：行内 `Spacer` 是弹性视图，不锁自然宽度的话
+    /// HStack 会把剩余空间分一半给侧栏，选中胶囊被拉到几百点宽。
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("设置")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(AppTheme.ink(scheme))
-                .padding(.horizontal, 14)
-                .padding(.top, 16)
-                .padding(.bottom, 10)
-
             ForEach(Tab.allCases) { item in
                 sidebarRow(item)
             }
             Spacer(minLength: 0)
         }
-        .frame(width: 176)
-        .background(AppTheme.chrome(scheme).opacity(scheme == .dark ? 0.35 : 0.55))
+        .padding(.top, 10)
+        .frame(minWidth: 148, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func sidebarRow(_ item: Tab) -> some View {
@@ -116,33 +133,15 @@ struct SettingsSheet: View {
 
     @ViewBuilder
     private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text(tab.title)
-                    .font(.system(size: 16))
-                    .foregroundColor(AppTheme.ink(scheme))
-                Spacer(minLength: 12)
-                // 关闭按钮放标题行右侧，与服务器信息弹窗一致，底部不留按钮行
-                AppButton("完成", variant: .primary, size: .inline) { onClose() }
-                    .keyboardShortcut(.cancelAction)
-                    .help("关闭")
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-
-            HairlineDivider()
-
-            switch tab {
-            case .general:
-                GeneralSettingsPane(appState: appState)
-            case .environment:
-                EnvironmentPane(
-                    inventory: inventory,
-                    onScan: { scanInventory(force: false) },
-                    onRepair: repairDependencies
-                )
-            }
+        switch tab {
+        case .general:
+            GeneralSettingsPane(appState: appState)
+        case .environment:
+            EnvironmentPane(
+                inventory: inventory,
+                onScan: { scanInventory(force: false) },
+                onRepair: repairDependencies
+            )
         }
     }
 
@@ -336,11 +335,6 @@ private struct EnvironmentPane: View {
 
     @Environment(\.colorScheme) private var scheme
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-    ]
-
     var body: some View {
         // 弹窗高度固定（外层 frame），这里 ScrollView 直接撑满剩余空间，超长内容页内滚动。
         ScrollView {
@@ -354,7 +348,8 @@ private struct EnvironmentPane: View {
         VStack(alignment: .leading, spacing: 14) {
             if let inventory {
                 conclusionBar(inventory)
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                // 瀑布流：卡片按各自高度落进当前最矮的列，短卡下方不再留空白
+                MasonryLayout(columns: 2, spacing: 12) {
                     ForEach(entries(inventory)) { entry in
                         entryCard(entry)
                     }
@@ -632,5 +627,73 @@ private struct EnvironmentPane: View {
 
     private func sizeText(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+// MARK: - 瀑布流布局
+
+/// 等宽多列瀑布流：每个子视图保持自身高度，按顺序落进「当前最矮的列」。
+///
+/// 与 `LazyVGrid` 的区别：网格按行对齐（行高取该行最高项），短卡下方会留下大片空白；
+/// 这里逐列堆叠，卡片高度差异大时能明显省垂直空间。
+///
+/// 用 `Layout` 协议而非「测量 + PreferenceKey 回传」：后者要先渲染一帧再重排，
+/// 切换分类时会闪一下；`Layout` 在同一布局周期内拿到尺寸，无二次重排。
+/// 列数固定（传 2），不做按宽度自动改列——与 Windows 壳的规则保持一致。
+private struct MasonryLayout: Layout {
+    /// 列数
+    var columns: Int = 2
+    /// 列间距与行间距（这里两者取同值）
+    var spacing: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        let columnWidth = max(0, (width - spacing * CGFloat(columns - 1)) / CGFloat(columns))
+        // 每列当前累积高度，用来决定下一张卡片落在哪列
+        var heights = Array(repeating: CGFloat(0), count: columns)
+        var maxHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil))
+            let target = tallestIndex(heights)
+            heights[target] += size.height + spacing
+            maxHeight = max(maxHeight, heights[target])
+        }
+        // 末尾多算了一个 interitem spacing，扣掉
+        let totalHeight = maxHeight > 0 ? maxHeight - spacing : 0
+        return CGSize(width: width, height: totalHeight)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let columnWidth = max(0, (bounds.width - spacing * CGFloat(columns - 1)) / CGFloat(columns))
+        // 每列下一张卡片的 y 偏移
+        var offsets = Array(repeating: CGFloat(0), count: columns)
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil))
+            let column = tallestIndex(offsets)
+            let x = bounds.minX + CGFloat(column) * (columnWidth + spacing)
+            let y = bounds.minY + offsets[column]
+            subview.place(
+                at: CGPoint(x: x, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: columnWidth, height: nil)
+            )
+            offsets[column] += size.height + spacing
+        }
+    }
+
+    /// 当前最矮列：`sizeThatFits` 与 `placeSubviews` 用同一规则，两趟结果才一致。
+    private func tallestIndex(_ heights: [CGFloat]) -> Int {
+        var index = 0
+        for i in 1..<heights.count where heights[i] < heights[index] {
+            index = i
+        }
+        return index
     }
 }

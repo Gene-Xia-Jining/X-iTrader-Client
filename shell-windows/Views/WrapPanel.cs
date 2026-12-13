@@ -81,3 +81,104 @@ public sealed class WrapPanel : Panel
             ? style as Style
             : null;
 }
+
+/// <summary>
+/// 等宽多列瀑布流：子元素等宽，按顺序落进「当前最矮的列」。
+///
+/// 与 <see cref="WrapPanel"/> 的区别：WrapPanel 按行排（行高取该行最高项），
+/// 短卡下方留大片空白；这里逐列堆叠，卡片高度差异大时能明显省垂直空间。
+/// 用于「设置 → 运行环境」的依赖清单。
+///
+/// 列数固定，不做按宽度自动改列——与 macOS 壳的 MasonryLayout 规则保持一致。
+/// </summary>
+public sealed class MasonryPanel : Panel
+{
+    public static readonly DependencyProperty ColumnsProperty = DependencyProperty.Register(
+        nameof(Columns), typeof(int), typeof(MasonryPanel),
+        new PropertyMetadata(2, OnLayoutPropertyChanged));
+
+    public static readonly DependencyProperty SpacingProperty = DependencyProperty.Register(
+        nameof(Spacing), typeof(double), typeof(MasonryPanel),
+        new PropertyMetadata(12.0, OnLayoutPropertyChanged));
+
+    /// <summary>列数（至少 1）</summary>
+    public int Columns
+    {
+        get => (int)GetValue(ColumnsProperty);
+        set => SetValue(ColumnsProperty, value);
+    }
+
+    /// <summary>列间距与行间距（两者取同值）</summary>
+    public double Spacing
+    {
+        get => (double)GetValue(SpacingProperty);
+        set => SetValue(SpacingProperty, value);
+    }
+
+    private static void OnLayoutPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
+        ((MasonryPanel)d).InvalidateMeasure();
+
+    /// <summary>当前最矮列的下标；测量与排布两趟用同一规则，结果才一致。</summary>
+    private static int LowestIndex(double[] heights)
+    {
+        var index = 0;
+        for (var i = 1; i < heights.Length; i++)
+        {
+            if (heights[i] < heights[index])
+            {
+                index = i;
+            }
+        }
+        return index;
+    }
+
+    private static double ColumnWidth(double totalWidth, int columns, double spacing)
+    {
+        // 宽度未定（NaN / Infinity）时无从分列：由 Arrange 阶段拿到的最终宽度决定，
+        // 这里返回 0 作为占位，避免算出宽度为负的列。
+        if (double.IsInfinity(totalWidth) || double.IsNaN(totalWidth) || columns <= 0)
+        {
+            return 0;
+        }
+        return Math.Max(0, (totalWidth - spacing * (columns - 1)) / columns);
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var columns = Math.Max(1, Columns);
+        var columnWidth = ColumnWidth(availableSize.Width, columns, Spacing);
+        var heights = new double[columns];
+        var maxHeight = 0.0;
+
+        foreach (var child in Children)
+        {
+            child.Measure(new Size(columnWidth, double.PositiveInfinity));
+            var column = LowestIndex(heights);
+            heights[column] += child.DesiredSize.Height + Spacing;
+            maxHeight = Math.Max(maxHeight, heights[column]);
+        }
+
+        // 每列末尾多算了一个行间距，扣掉
+        var height = maxHeight > 0 ? maxHeight - Spacing : 0;
+        var width = double.IsInfinity(availableSize.Width) ? columnWidth * columns + Spacing * (columns - 1) : availableSize.Width;
+        return new Size(width, height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var columns = Math.Max(1, Columns);
+        var columnWidth = ColumnWidth(finalSize.Width, columns, Spacing);
+        var offsets = new double[columns];
+
+        foreach (var child in Children)
+        {
+            var column = LowestIndex(offsets);
+            var x = column * (columnWidth + Spacing);
+            var height = child.DesiredSize.Height;
+            child.Arrange(new Rect(x, offsets[column], columnWidth, height));
+            offsets[column] += height + Spacing;
+        }
+
+        return finalSize;
+    }
+}

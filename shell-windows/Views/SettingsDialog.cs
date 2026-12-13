@@ -6,7 +6,6 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
 using Windows.UI;
 using XTrader.Shell.Core;
 using XTrader.Shell.State;
@@ -39,7 +38,6 @@ internal sealed class SettingsDialog : IDisposable
     private readonly TextBlock _envTitle;
     private readonly TextBlock _envDetail;
     private readonly StackPanel _envStack;
-    private readonly TextBlock _headerTitle;
     private readonly List<NavButton> _navButtons = [];
     private readonly DispatcherQueue _dispatcher;
 
@@ -142,58 +140,25 @@ internal sealed class SettingsDialog : IDisposable
         Grid.SetRow(envScroll, 2);
 
         // ---- 左右布局 ----
+        // 标题栏由 ContentDialog 的 Title 拉通整个弹窗；这里只有左导航 + 右内容两列。
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
+        // 左列：导航宽度随内容自适应（minWidth 兜底），不铺底色、不画分隔线，
+        // 选中项靠实底高亮区分
         var navCol = new Border
         {
             Child = BuildNav(),
-            Background = new SolidColorBrush(Opacity(palette.Chrome, isDark ? 0.35 : 0.55)),
+            MinWidth = 148,
             VerticalAlignment = VerticalAlignment.Stretch,
         };
-        var divider = new Rectangle
-        {
-            Width = 1,
-            Fill = new SolidColorBrush(palette.Hairline),
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        // 左列：导航底 + 右缘分隔线叠在一起
-        var leadCell = new Grid();
-        leadCell.Children.Add(navCol);
-        leadCell.Children.Add(divider);
-        body.Children.Add(leadCell);
-        Grid.SetColumn(leadCell, 0);
+        body.Children.Add(navCol);
+        Grid.SetColumn(navCol, 0);
 
-        // 右列：页头（分类标题）+ 分隔线 + 内容区。内容区用 Grid 撑满，
-        // 内部的 ScrollViewer 才能拿到确定高度并滚动。
-        _headerTitle = new TextBlock
-        {
-            Text = "通用",
-            FontSize = 16,
-            Foreground = new SolidColorBrush(palette.Ink),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var headerRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 0,
-            Margin = new Thickness(20, 16, 20, 12),
-        };
-        var headerSpacer = new Grid();
-        headerSpacer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headerRow.Children.Add(_headerTitle);
-        headerRow.Children.Add(headerSpacer);
-
+        // 右列：内容区用 Grid 撑满，内部的 ScrollViewer 才能拿到确定高度并滚动。
         var contentCol = new Grid();
-        contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contentCol.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        contentCol.Children.Add(headerRow);
-        Grid.SetRow(headerRow, 0);
-        var rule = new Rectangle { Height = 1, Fill = new SolidColorBrush(palette.Hairline) };
-        contentCol.Children.Add(rule);
-        Grid.SetRow(rule, 1);
 
         var panes = new Grid();
         var generalScroll = new ScrollViewer
@@ -201,11 +166,13 @@ internal sealed class SettingsDialog : IDisposable
             Content = _generalPanel,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            // 页头（分类标题）已并到弹窗标题栏，这里补回原先页头提供的上留白
+            Margin = new Thickness(20, 16, 20, 0),
         };
         panes.Children.Add(generalScroll);
         panes.Children.Add(_environmentPanel);
         contentCol.Children.Add(panes);
-        Grid.SetRow(panes, 2);
+        Grid.SetRow(panes, 0);
 
         body.Children.Add(contentCol);
         Grid.SetColumn(contentCol, 1);
@@ -232,18 +199,11 @@ internal sealed class SettingsDialog : IDisposable
         FillFromConfig();
     }
 
-    /// <summary>左栏导航：通用 / 运行环境。选中态实底，与 mac 壳 SettingsSheet 同结构。</summary>
+    /// <summary>左栏导航：通用 / 运行环境。宽度随内容自适应，选中项实底高亮。</summary>
     private StackPanel BuildNav()
     {
-        var nav = new StackPanel { Spacing = 2 };
-        nav.Children.Add(new TextBlock
-        {
-            Text = "设置",
-            FontSize = 16,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(_palette.Ink),
-            Margin = new Thickness(14, 16, 14, 10),
-        });
+        // 顶部留白对齐右列内容的起始位置（标题栏由 ContentDialog 拉通，这里不再重复「设置」）
+        var nav = new StackPanel { Spacing = 2, Margin = new Thickness(0, 16, 0, 0) };
 
         nav.Children.Add(MakeNavButton("通用", "\uE8A8", Tab.General));
         nav.Children.Add(MakeNavButton("运行环境", "\uE8B8", Tab.Environment));
@@ -322,7 +282,6 @@ internal sealed class SettingsDialog : IDisposable
             var border = (Border)nav.Btn.Content;
             border.Background = new SolidColorBrush(selected ? _palette.Soft : Colors.Transparent);
         }
-        _headerTitle.Text = tab == Tab.General ? "通用" : "运行环境";
         _generalPanel.Visibility = tab == Tab.General ? Visibility.Visible : Visibility.Collapsed;
         _environmentPanel.Visibility = tab == Tab.Environment ? Visibility.Visible : Visibility.Collapsed;
         if (tab == Tab.Environment && !_envScanned)
@@ -462,13 +421,13 @@ internal sealed class SettingsDialog : IDisposable
         _envStack.Children.Clear();
         _envStack.Children.Add(MakeConclusionCard(inventory, palette));
 
-        // 统一网格：运行时 + 依赖共用一张卡、一个循环，靠分类徽标区分
-        var wrap = new WrapPanel { Spacing = 12 };
+        // 瀑布流：卡片按各自高度落进当前最矮的列，短卡下方不再留空白
+        var masonry = new MasonryPanel { Columns = 2, Spacing = 12 };
         foreach (var entry in BuildEntries(inventory))
         {
-            wrap.Children.Add(MakeEntryCard(entry, palette));
+            masonry.Children.Add(MakeEntryCard(entry, palette));
         }
-        _envStack.Children.Add(wrap);
+        _envStack.Children.Add(masonry);
     }
 
     /// <summary>一类条目：运行时或依赖，两类共用同一张卡。</summary>
