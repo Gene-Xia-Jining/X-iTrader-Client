@@ -128,11 +128,11 @@ internal sealed class SettingsDialog : IDisposable
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
-        // 头部固定、清单滚动：用三行 Grid 撑满可用高度
+        // 头部固定、清单跟随内容撑开（对话框高度自适应，不截断）
         _environmentPanel = new Grid();
         _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var envHeader = new StackPanel { Spacing = 4, Margin = new Thickness(20, 16, 20, 12) };
         envHeader.Children.Add(_envTitle);
         envHeader.Children.Add(_envDetail);
@@ -188,7 +188,7 @@ internal sealed class SettingsDialog : IDisposable
         var contentCol = new Grid();
         contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        contentCol.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contentCol.Children.Add(headerRow);
         Grid.SetRow(headerRow, 0);
         var rule = new Rectangle { Height = 1, Fill = new SolidColorBrush(palette.Hairline) };
@@ -222,7 +222,7 @@ internal sealed class SettingsDialog : IDisposable
         // 内容宽：左导航 + 右内容，覆盖默认的最大宽度
         Dialog.Resources["ContentDialogMaxWidth"] = 760.0;
         Dialog.Resources["ContentDialogMinWidth"] = 720.0;
-        Dialog.Height = 520;
+        // 高度不固定：跟随内容最长处撑开（右栏内容区用 Auto 高度）
 
         SelectTab(Tab.General);
 
@@ -430,8 +430,12 @@ internal sealed class SettingsDialog : IDisposable
 
     // ---- 运行环境 ----
 
-    private void StartEnvironmentScan()
+    private void StartEnvironmentScan(bool force = false)
     {
+        if (_envScanned && !force)
+        {
+            return;
+        }
         _envScanned = true;
         _envTitle.Text = "正在读取运行环境…";
         _envDetail.Text = "";
@@ -451,7 +455,8 @@ internal sealed class SettingsDialog : IDisposable
             ? $"Python {inventory.PythonVersion} · 已就绪"
             : "未安装 Python 运行时";
         _envDetail.Text = inventory.Installed
-            ? $"运行时目录大小 {FormatBytes(inventory.RuntimeBytes ?? 0)}；依赖 {inventory.Packages.Count} 项"
+            ? $"运行时目录大小 {FormatBytes(inventory.RuntimeBytes ?? 0)}；要求 "
+              + $"{inventory.Requirements.Count} 项，已装 {inventory.Packages.Count} 项"
             : "运行时未安装，启动时会在遮罩上提示安装。";
         _envStack.Children.Clear();
 
@@ -459,74 +464,177 @@ internal sealed class SettingsDialog : IDisposable
         {
             _envStack.Children.Add(MakePythonCard(inventory, palette));
         }
+        _envStack.Children.Add(MakeConclusionCard(inventory, palette));
 
-        if (inventory.Packages.Count == 0)
+        // 要求清单逐项列出（含缺失项），每项对应一张卡；不在要求里的共享安装附在后面
+        foreach (var row in BuildRows(inventory))
         {
-            _envStack.Children.Add(new TextBlock
-            {
-                Text = "未检测到已安装的依赖。",
-                Foreground = new SolidColorBrush(palette.Dim),
-                FontSize = 12,
-            });
-            return;
+            _envStack.Children.Add(MakeRequirementCard(row, palette));
         }
-
-        var depsLabel = new TextBlock
-        {
-            Text = $"依赖 {inventory.Packages.Count} 项 · {FormatBytes(inventory.PackagesBytes)}",
-            FontSize = 14,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(palette.Ink),
-            Margin = new Thickness(0, 8, 0, 0),
-        };
-        _envStack.Children.Add(depsLabel);
-
-        var wrap = new WrapPanel { Spacing = 12 };
-        foreach (var p in inventory.Packages)
-        {
-            wrap.Children.Add(MakePackageCard(p, palette));
-        }
-        _envStack.Children.Add(wrap);
     }
 
+    /// <summary>展示行：要求清单 + 不在要求里的已装项，合成一份。</summary>
+    private sealed record DisplayRow(
+        string Name,
+        string? Version,
+        string Specifier,
+        string Summary,
+        PackageStatus Status);
+
+    private static List<DisplayRow> BuildRows(RuntimeInventory.Inventory inventory)
+    {
+        var rows = new List<DisplayRow>();
+        foreach (var req in inventory.Requirements)
+        {
+            var dep = inventory.Packages.FirstOrDefault(p =>
+                p.Requirement?.CanonicalName == req.CanonicalName);
+            rows.Add(new DisplayRow(
+                req.Name,
+                dep?.Version,
+                req.Specifier,
+                dep?.Summary ?? "",
+                dep?.Status ?? PackageStatus.Missing));
+        }
+        // 已装但不在要求清单里的（共享安装带入）：附在后面
+        foreach (var dep in inventory.Packages.Where(p => p.Requirement is null))
+        {
+            rows.Add(new DisplayRow(
+                dep.Name, dep.Version, "", dep.Summary, PackageStatus.NotRequired));
+        }
+        return rows;
+    }
+
+    /// <summary>要求 vs 现状的总结论卡：全部满足为绿，有缺口为警示色。</summary>
+    private Border MakeConclusionCard(RuntimeInventory.Inventory inventory, Palette palette)
+    {
+        var unmet = inventory.UnmetCount;
+        var ok = inventory.RequirementsAvailable && unmet == 0;
+        var accent = ok ? palette.Success : (inventory.RequirementsAvailable ? palette.Warning : palette.Dim);
+
+        string title;
+        string detail;
+        if (!inventory.RequirementsAvailable)
+        {
+            title = "缺少要求清单，无法对比";
+            detail = "未找到包内的 requirements.txt，只展示已安装项。重新安装应用可恢复。";
+        }
+        else if (unmet == 0)
+        {
+            title = $"全部满足要求（{inventory.TotalRequirementCount} 项）";
+            detail = "运行时与已装依赖均满足要求，后端可直接运行。";
+        }
+        else
+        {
+            title = $"有 {unmet} 项不满足要求";
+            var parts = new List<string>();
+            if (inventory.PythonStatus != PackageStatus.Satisfied)
+            {
+                parts.Add(inventory.PythonStatus == PackageStatus.Missing
+                    ? "运行时未安装" : "运行时版本不符");
+            }
+            if (inventory.MissingCount > 0)
+            {
+                parts.Add($"未安装 {inventory.MissingCount} 项");
+            }
+            if (inventory.OutOfRangeCount > 0)
+            {
+                parts.Add($"版本不符 {inventory.OutOfRangeCount} 项");
+            }
+            detail = string.Join("、", parts) + "。点「修复」重装缺失或超界的项。";
+        }
+
+        var inner = new StackPanel { Spacing = 6, Margin = new Thickness(10) };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        row.Children.Add(new TextBlock
+        {
+            Text = ok ? "\uE73E" : "\uE7BA",   // CheckMark / Warning
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 12,
+            Foreground = new SolidColorBrush(accent),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        row.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(ok ? palette.Success : palette.Ink),
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        // 有缺口时给「修复」入口：复用首次启动的安装流程，pip 只补缺失/超界的包
+        if (inventory.RequirementsAvailable && unmet > 0)
+        {
+            var spacer = new Grid();
+            spacer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.Children.Add(spacer);
+            var repair = new Button { Content = "修复", Height = 26, Padding = new Thickness(10, 0, 10, 0) };
+            repair.Click += (_, _) => RepairDependencies();
+            row.Children.Add(repair);
+        }
+        inner.Children.Add(row);
+        inner.Children.Add(new TextBlock
+        {
+            Text = detail,
+            FontSize = 11,
+            Foreground = new SolidColorBrush(palette.Dim),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        return MakeCardBorder(inner, palette, accent);
+    }
+
+    /// <summary>
+    /// 「修复」：复用首次启动的安装流程（pip 只补缺失/超界的包），完成后重扫。
+    /// 安装期间主界面会被环境遮罩盖住显示进度，这里只负责收尾刷新。
+    /// </summary>
+    private async void RepairDependencies()
+    {
+        _envTitle.Text = "正在修复依赖…";
+        await _state.Environment.InstallAllAsync();
+        // 安装是异步的：完成后重扫一次，避免展示旧结论
+        StartEnvironmentScan(force: true);
+    }
+
+    /// <summary>Python 运行时卡片：与依赖卡同形态——要求 / 现状 / 状态徽标。
+    /// 要求只锁 minor（3.14.x），同 minor 的补丁版本 ABI 兼容，不算不符。</summary>
     private Border MakePythonCard(RuntimeInventory.Inventory inventory, Palette palette)
     {
-        var icon = new FontIcon
-        {
-            Glyph = "\uE8EF",
-            FontSize = 14,
-            Foreground = new SolidColorBrush(palette.Ink),
-            Width = 30,
-            Height = 30,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var iconBox = new Border
-        {
-            Child = icon,
-            CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(palette.Soft),
-        };
-        var col = new StackPanel { Spacing = 2 };
-        col.Children.Add(new TextBlock
+        var status = inventory.PythonStatus;
+        var statusColor = StatusColor(status, palette);
+        var inner = new StackPanel { Spacing = 5, Margin = new Thickness(10) };
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        head.Children.Add(new TextBlock
         {
             Text = "Python 运行时",
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(palette.Ink),
         });
-        col.Children.Add(new TextBlock
-        {
-            Text = $"{inventory.PythonVersion} · {FormatBytes(inventory.RuntimeBytes ?? 0)}",
-            FontSize = 11,
-            Foreground = new SolidColorBrush(palette.Dim),
-        });
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        row.Children.Add(iconBox);
-        row.Children.Add(col);
+        var spacer = new Grid();
+        spacer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.Children.Add(spacer);
+        head.Children.Add(MakeBadge(PythonStatusLabel(status), statusColor));
+        inner.Children.Add(head);
 
-        var inner = new StackPanel { Spacing = 8, Margin = new Thickness(10) };
-        inner.Children.Add(row);
+        inner.Children.Add(MonoLine("要求", inventory.PythonRequirementSpecifier, palette.Dim, palette));
+        inner.Children.Add(MonoLine(
+            "现状",
+            inventory.PythonCurrentVersion ?? "未安装",
+            status == PackageStatus.Satisfied ? palette.Ink : statusColor,
+            palette));
+
+        if (inventory.Installed)
+        {
+            inner.Children.Add(new TextBlock
+            {
+                Text = $"{FormatBytes(inventory.RuntimeBytes ?? 0)} · 解释器 "
+                       + (inventory.PythonActualVersion ?? "未知"),
+                FontSize = 11,
+                Foreground = new SolidColorBrush(palette.Dim),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
         inner.Children.Add(new TextBlock
         {
             Text = inventory.PythonPath ?? "",
@@ -536,57 +644,122 @@ internal sealed class SettingsDialog : IDisposable
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
         });
-        return MakeCardBorder(inner, palette);
+        return MakeCardBorder(inner, palette, statusColor);
     }
 
-    private Border MakePackageCard(InstalledPackage p, Palette palette)
+    private static string PythonStatusLabel(PackageStatus status) => status switch
     {
-        var inner = new StackPanel
+        PackageStatus.Satisfied => "满足",
+        PackageStatus.Missing => "未安装",
+        PackageStatus.OutOfRange => "版本不符",
+        _ => "已安装",
+    };
+
+    /// <summary>依赖卡片：名称 + 状态徽标 + 要求行 + 现状行（不满足时现状标警示色）。</summary>
+    private Border MakeRequirementCard(DisplayRow row, Palette palette)
+    {
+        var statusColor = StatusColor(row.Status, palette);
+        var inner = new StackPanel { Spacing = 5, Margin = new Thickness(10) };
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        head.Children.Add(new TextBlock
         {
-            Spacing = 6,
-            Margin = new Thickness(10),
-            HorizontalAlignment = HorizontalAlignment.Left,
-        };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Left };
-        row.Children.Add(new TextBlock
-        {
-            Text = p.Name,
+            Text = row.Name,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(palette.Ink),
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
-        row.Children.Add(new TextBlock
-        {
-            Text = p.Version,
-            FontSize = 11,
-            Foreground = new SolidColorBrush(palette.Dim),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
         var spacer = new Grid();
         spacer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(spacer);
-        row.Children.Add(new TextBlock
+        head.Children.Add(spacer);
+        head.Children.Add(MakeBadge(StatusLabel(row.Status), statusColor));
+        inner.Children.Add(head);
+
+        // 要求 vs 现状：要求一行、现状一行，冲突时现状标警示色
+        if (!string.IsNullOrEmpty(row.Specifier))
         {
-            Text = FormatBytes(p.Bytes),
-            FontSize = 11,
-            Foreground = new SolidColorBrush(palette.Dim),
-        });
-        inner.Children.Add(row);
-        if (!string.IsNullOrEmpty(p.Summary))
+            inner.Children.Add(MonoLine("要求", row.Specifier, palette.Dim, palette));
+            inner.Children.Add(MonoLine(
+                "现状",
+                row.Version ?? "未安装",
+                row.Status == PackageStatus.Satisfied ? palette.Ink : statusColor,
+                palette));
+        }
+        else if (row.Version is not null)
+        {
+            inner.Children.Add(MonoLine("版本", row.Version, palette.Dim, palette));
+        }
+
+        if (!string.IsNullOrEmpty(row.Summary))
         {
             inner.Children.Add(new TextBlock
             {
-                Text = p.Summary,
+                Text = row.Summary,
                 FontSize = 11,
                 Foreground = new SolidColorBrush(palette.Dim),
                 TextWrapping = TextWrapping.Wrap,
             });
         }
-        return MakeCardBorder(inner, palette);
+        return MakeCardBorder(inner, palette, statusColor);
     }
 
-    private static Border MakeCardBorder(UIElement child, Palette palette)
+    /// <summary>「标签 + 取值」的等宽小字行。</summary>
+    private static TextBlock MonoLine(string label, string value, Color valueColor, Palette palette)
+    {
+        var tb = new TextBlock
+        {
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 10,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+        {
+            Text = label + " ",
+            Foreground = new SolidColorBrush(palette.Dim),
+        });
+        tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+        {
+            Text = value,
+            Foreground = new SolidColorBrush(valueColor),
+        });
+        return tb;
+    }
+
+    /// <summary>状态徽标：淡底 + 同色文字。</summary>
+    private static Border MakeBadge(string text, Color color)
+    {
+        return new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 2, 6, 2),
+            Background = new SolidColorBrush(Opacity(color, 0.12)),
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = 10,
+                FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(color),
+            },
+        };
+    }
+
+    private static Color StatusColor(PackageStatus status, Palette palette) => status switch
+    {
+        PackageStatus.Satisfied => palette.Success,
+        PackageStatus.Missing or PackageStatus.OutOfRange => palette.Warning,
+        _ => palette.Dim,
+    };
+
+    private static string StatusLabel(PackageStatus status) => status switch
+    {
+        PackageStatus.Satisfied => "满足",
+        PackageStatus.Missing => "未安装",
+        PackageStatus.OutOfRange => "版本不符",
+        _ => "共享安装",
+    };
+
+    private static Border MakeCardBorder(UIElement child, Palette palette, Color? borderColor = null)
     {
         return new Border
         {
@@ -594,7 +767,7 @@ internal sealed class SettingsDialog : IDisposable
             CornerRadius = new CornerRadius(8),
             Background = new SolidColorBrush(palette.Card),
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(palette.Hairline),
+            BorderBrush = new SolidColorBrush(borderColor ?? palette.Hairline),
         };
     }
 

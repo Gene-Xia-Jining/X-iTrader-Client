@@ -86,4 +86,75 @@ final class RuntimeInventoryTests: XCTestCase {
             .appendingPathComponent("no-such-" + UUID().uuidString)
         XCTAssertTrue(RuntimeInventory.scanDependencies(sitePackages: missing).isEmpty)
     }
+
+    // MARK: 版本比较
+
+    func testCompareVersionsOrdering() {
+        XCTAssertLessThan(RuntimeInventory.Requirement.compareVersions("3.14.5", "3.14.6"), 0)
+        XCTAssertGreaterThan(RuntimeInventory.Requirement.compareVersions("3.14.6", "3.14.5"), 0)
+        XCTAssertEqual(RuntimeInventory.Requirement.compareVersions("3.14.5", "3.14.5"), 0)
+    }
+
+    func testCompareVersionsWithPostRelease() {
+        XCTAssertLessThan(
+            RuntimeInventory.Requirement.compareVersions("1.0.5.post0", "1.1"), 0)
+        XCTAssertGreaterThan(
+            RuntimeInventory.Requirement.compareVersions("2.9.0.post0", "2.8.9"), 0)
+    }
+
+    func testCompareVersionsNumericSegmentBeatsString() {
+        // 数字段优先：3.14.5 的 3 大于 "post" 段
+        XCTAssertGreaterThan(
+            RuntimeInventory.Requirement.compareVersions("3.14.5", "post0"), 0)
+    }
+
+    // MARK: 要求解析与满足判定
+
+    func testParseRequirementsRange() {
+        let list = RuntimeInventory.parseRequirements(text: "pandas>=3.0.5,<4\nnumpy>=2.4.6,<3\n")
+        XCTAssertEqual(list.count, 2)
+        XCTAssertEqual(list[0].name, "pandas")
+        XCTAssertEqual(list[0].specifier, ">=3.0.5,<4")
+        XCTAssertEqual(list[0].lower, "3.0.5")
+        XCTAssertEqual(list[0].upper, "4")
+        XCTAssertEqual(list[1].name, "numpy")
+        XCTAssertEqual(list[1].lower, "2.4.6")
+        XCTAssertEqual(list[1].upper, "3")
+    }
+
+    func testParseRequirementsSkipsCommentsAndBlanks() {
+        let list = RuntimeInventory.parseRequirements(text: "# comment\n\nnumpy>=2.4.6,<3\n")
+        XCTAssertEqual(list.count, 1)
+        XCTAssertEqual(list[0].name, "numpy")
+    }
+
+    func testRequirementSatisfiedByVersion() {
+        let req = RuntimeInventory.Requirement(
+            name: "pandas", specifier: ">=3.0.5,<4", lower: "3.0.5", upper: "4", exact: nil)
+        XCTAssertTrue(req.isSatisfied(by: "3.0.5"))
+        XCTAssertTrue(req.isSatisfied(by: "3.9.0"))
+        XCTAssertFalse(req.isSatisfied(by: "3.0.4"))
+        XCTAssertFalse(req.isSatisfied(by: "4.0.0"))
+    }
+
+    func testRequirementExactMatch() {
+        let req = RuntimeInventory.Requirement(
+            name: "x", specifier: "==1.2.3", lower: nil, upper: nil, exact: "1.2.3")
+        XCTAssertTrue(req.isSatisfied(by: "1.2.3"))
+        XCTAssertFalse(req.isSatisfied(by: "1.2.4"))
+    }
+
+    func testCanonicalNameNormalizesSeparators() {
+        XCTAssertEqual(RuntimeInventory.Requirement.canonical("typing_extensions"), "typing-extensions")
+        XCTAssertEqual(RuntimeInventory.Requirement.canonical("PyJWT"), "pyjwt")
+        XCTAssertEqual(RuntimeInventory.Requirement.canonical("a.b-c"), "a-b-c")
+    }
+
+    // MARK: minor 提取（运行时要求的比较基准）
+
+    func testMinorExtractsFirstTwoSegments() {
+        XCTAssertEqual(RuntimeInventory.minor(of: "3.14.5"), "3.14")
+        XCTAssertEqual(RuntimeInventory.minor(of: "3.14"), "3.14")
+        XCTAssertEqual(RuntimeInventory.minor(of: "4"), "4")
+    }
 }

@@ -50,7 +50,8 @@ struct SettingsSheet: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(width: 720, height: 520)
+        // 高度不固定：随内容最长处撑开。width 固定保证左右两栏比例稳定。
+        .frame(width: 720)
         .background(AppTheme.canvas(scheme))
     }
 
@@ -128,21 +129,35 @@ struct SettingsSheet: View {
             case .environment:
                 EnvironmentPane(
                     inventory: inventory,
-                    onScan: scanInventoryIfNeeded
+                    onScan: { scanInventory(force: false) },
+                    onRepair: repairDependencies
                 )
             }
         }
     }
 
-    /// 首次进入「运行环境」时扫一次；目录遍历是阻塞 IO，放后台线程。
-    private func scanInventoryIfNeeded() {
-        guard !inventoryScanned else { return }
+    /// 首次进入「运行环境」时扫一次；`force` 用于修复完成后重新取一遍。
+    private func scanInventory(force: Bool) {
+        guard force || !inventoryScanned else { return }
         inventoryScanned = true
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 RuntimeInventory.scan()
             }.value
             inventory = result
+        }
+    }
+
+    /// 「修复」：复用首次启动的安装流程（pip 只补缺失/超界的包），完成后重扫。
+    /// 安装期间主界面会被 EnvironmentSetupOverlay 盖住显示进度，这里只负责收尾刷新。
+    private func repairDependencies() {
+        appState.environment.installAll()
+        // 安装是异步的：轮询 phase 回到 ready 后再重扫，避免展示旧结论
+        Task {
+            while appState.environment.phase == .installing {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
+            scanInventory(force: true)
         }
     }
 }
@@ -194,6 +209,8 @@ private struct GeneralSettingsPane: View {
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // 通用页内容固定不多，给一个稳定的最小高度，切换分类时弹窗不跳动
+        .frame(minHeight: 320)
         .onAppear(perform: fillFromConfig)
         .onChange(of: appState.config) { _ in fillFromConfig() }
     }
@@ -298,15 +315,30 @@ private struct GeneralSettingsPane: View {
 
 // MARK: - 运行环境：解释器与依赖清单
 
-/// 运行环境页：只读展示壳实际使用的解释器与全部已装依赖。
+/// 运行环境页内容高度（用来把 ScrollView 撑到内容高度，弹窗随内容自适应）。
+private struct EnvContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// 运行环境页：只读展示壳实际使用的解释器与全部已装依赖，并与构建期
+/// requirements.txt 的要求逐项对比，给出结论。
 ///
 /// 清单直接从文件系统扫（`RuntimeInventory`），不经后端——后端可能还没起来，
 /// 而这一页恰恰是用户排查「为什么起不来」时最需要看的。
 private struct EnvironmentPane: View {
     let inventory: RuntimeInventory?
     let onScan: () -> Void
+    /// 「修复」：重装缺失/超界依赖。执行期间由外层遮罩显示进度
+    let onRepair: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+
+    /// 内容实际高度：用来把 ScrollView 撑到内容高度，弹窗随内容自适应；
+    /// 超过上限（屏幕可用高度）则滚动，避免弹窗超出屏幕。
+    @State private var contentHeight: CGFloat = 0
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -315,96 +347,209 @@ private struct EnvironmentPane: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if let inventory {
-                    pythonCard(inventory)
-                    if inventory.dependencies.isEmpty {
-                        Text("未检测到已安装的依赖。")
-                            .font(AppTheme.dimFont)
-                            .foregroundColor(AppTheme.dim(scheme))
-                    } else {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("依赖")
-                                .font(AppTheme.headFont)
-                                .foregroundColor(AppTheme.ink(scheme))
-                            Text("\(inventory.dependencies.count) 项 · "
-                                + sizeText(inventory.dependencyBytes))
-                                .font(AppTheme.smallFont)
-                                .foregroundColor(AppTheme.dim(scheme))
-                        }
-                        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
-                            ForEach(inventory.dependencies) { dep in
-                                dependencyCard(dep)
-                            }
-                        }
+            content
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(key: EnvContentHeightKey.self, value: geo.size.height)
                     }
-                } else {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("正在读取运行环境…")
-                            .font(AppTheme.dimFont)
-                            .foregroundColor(AppTheme.dim(scheme))
-                    }
-                    .padding(.top, 8)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+                )
         }
+        .frame(height: min(contentHeight, Self.maxHeight))
+        .onPreferenceChange(EnvContentHeightKey.self) { contentHeight = $0 }
         .onAppear(perform: onScan)
     }
 
-    // MARK: 卡片
+    /// 内容区高度上限：屏幕可用高度减去顶部留白，留出空间给标题与底部。
+    private static var maxHeight: CGFloat {
+        let screen = NSScreen.main?.visibleFrame.height ?? 900
+        return max(320, screen - 220)
+    }
 
-    private func pythonCard(_ inventory: RuntimeInventory) -> some View {
-        card {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(AppTheme.primary(scheme))
-                        .frame(width: 30, height: 30)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8).fill(AppTheme.pearl(scheme))
-                        )
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Python 运行时")
-                            .font(AppTheme.bodyFont.weight(.semibold))
-                            .foregroundColor(AppTheme.ink(scheme))
-                        Text(inventory.installed
-                            ? "\(inventory.pythonVersion) · \(sizeText(inventory.runtimeBytes ?? 0))"
-                            : "未安装")
-                            .font(AppTheme.smallFont)
-                            .foregroundColor(inventory.installed
-                                ? AppTheme.dim(scheme) : AppTheme.warning(scheme))
-                    }
+    @ViewBuilder
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let inventory {
+                pythonCard(inventory)
+                conclusionBar(inventory)
+                dependenciesSection(inventory)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在读取运行环境…")
+                        .font(AppTheme.dimFont)
+                        .foregroundColor(AppTheme.dim(scheme))
+                }
+                .padding(.top, 8)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 要求 vs 现状的总结论：全部满足为绿，有缺口为警示色，并给出各类计数。
+    private func conclusionBar(_ inventory: RuntimeInventory) -> some View {
+        let unmet = inventory.unmetCount
+        let ok = inventory.requirementsAvailable && unmet == 0
+        let accent = ok ? AppTheme.success(scheme)
+            : (inventory.requirementsAvailable ? AppTheme.warning(scheme) : AppTheme.dim(scheme))
+
+        return card(borderColor: accent.opacity(0.55)) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: ok ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 13))
+                        .foregroundColor(accent)
+                    Text(conclusionTitle(inventory))
+                        .font(AppTheme.bodyFont.weight(.semibold))
+                        .foregroundColor(ok ? AppTheme.success(scheme) : AppTheme.ink(scheme))
                     Spacer(minLength: 0)
                 }
-                pathText(inventory.pythonURL?.path ?? "（运行时未安装）")
+                Text(conclusionDetail(inventory))
+                    .font(AppTheme.smallFont)
+                    .foregroundColor(AppTheme.dim(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    private func dependencyCard(_ dep: RuntimeInventory.Dependency) -> some View {
-        card {
+    private func conclusionTitle(_ inventory: RuntimeInventory) -> String {
+        guard inventory.requirementsAvailable else {
+            return "缺少要求清单，无法对比"
+        }
+        if inventory.unmetCount == 0 {
+            return "全部满足要求（\(inventory.totalRequirementCount) 项）"
+        }
+        return "有 \(inventory.unmetCount) 项不满足要求"
+    }
+
+    private func conclusionDetail(_ inventory: RuntimeInventory) -> String {
+        guard inventory.requirementsAvailable else {
+            return "未找到包内的 requirements.txt，只展示已安装项。重新安装应用可恢复。"
+        }
+        if inventory.unmetCount == 0 {
+            return "运行时与已装依赖均满足要求，后端可直接运行。"
+        }
+        var parts: [String] = []
+        if inventory.pythonStatus != .satisfied {
+            parts.append(inventory.pythonStatus == .missing ? "运行时未安装" : "运行时版本不符")
+        }
+        if inventory.missingCount > 0 {
+            parts.append("未安装 \(inventory.missingCount) 项")
+        }
+        if inventory.outOfRangeCount > 0 {
+            parts.append("版本不符 \(inventory.outOfRangeCount) 项")
+        }
+        return parts.joined(separator: "、")
+            + "。点「修复」重装缺失或超界的项。"
+    }
+
+    // MARK: 依赖区
+
+    @ViewBuilder
+    private func dependenciesSection(_ inventory: RuntimeInventory) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("依赖要求")
+                .font(AppTheme.headFont)
+                .foregroundColor(AppTheme.ink(scheme))
+            Text("要求 \(inventory.totalRequirementCount) 项 · 已装 \(inventory.dependencies.count) 项")
+                .font(AppTheme.smallFont)
+                .foregroundColor(AppTheme.dim(scheme))
+            Spacer(minLength: 0)
+            if inventory.unmetCount > 0 {
+                AppButton("修复", variant: .secondary, size: .inline) { onRepair() }
+                    .help("重新安装缺少或版本不符的依赖")
+            }
+        }
+
+        // 要求清单逐项列出（含缺失项），每项对应一张卡；不在要求里的共享安装附在后面
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            ForEach(requirementRows(inventory), id: \.id) { row in
+                dependencyCard(row)
+            }
+        }
+    }
+
+    /// 要求清单 + 不在要求里的已装项，合成一份展示行。
+    /// 要求项即使没装也展示（标「未安装」），这样「要求 vs 现状」才完整。
+    private struct Row: Identifiable {
+        let id: String
+        let name: String
+        /// 已装版本；nil 表示未安装
+        let version: String?
+        let specifier: String
+        let summary: String
+        let bytes: Int64?
+        let status: RuntimeInventory.Status
+    }
+
+    private func requirementRows(_ inventory: RuntimeInventory) -> [Row] {
+        var rows: [Row] = []
+        for req in inventory.requirements {
+            let dep = inventory.dependencies.first {
+                $0.requirement?.canonicalName == req.canonicalName
+            }
+            rows.append(Row(
+                id: req.canonicalName,
+                name: req.name,
+                version: dep?.version,
+                specifier: req.specifier,
+                summary: dep?.summary ?? "",
+                bytes: dep?.bytes,
+                status: dep?.status ?? .missing
+            ))
+        }
+        // 已装但不在要求清单里的（共享安装带入）：附在后面，状态 notRequired
+        for dep in inventory.dependencies where dep.requirement == nil {
+            rows.append(Row(
+                id: dep.name,
+                name: dep.name,
+                version: dep.version,
+                specifier: "",
+                summary: dep.summary,
+                bytes: dep.bytes,
+                status: .notRequired
+            ))
+        }
+        return rows
+    }
+
+    private func dependencyCard(_ row: Row) -> some View {
+        card(borderColor: statusColor(row.status).opacity(0.5)) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(dep.name)
+                    Text(row.name)
                         .font(AppTheme.bodyFont.weight(.semibold))
                         .foregroundColor(AppTheme.ink(scheme))
                         .lineLimit(1)
-                    Text(dep.version)
-                        .font(AppTheme.smallFont)
-                        .foregroundColor(AppTheme.dim(scheme))
-                        .lineLimit(1)
                     Spacer(minLength: 0)
-                    Text(sizeText(dep.bytes))
-                        .font(AppTheme.smallFont)
+                    statusBadge(row)
+                }
+                // 要求 vs 现状：要求一行、现状一行，冲突时现状标红
+                if !row.specifier.isEmpty {
+                    HStack(spacing: 4) {
+                        Text("要求")
+                            .foregroundColor(AppTheme.dim(scheme))
+                        Text(row.specifier)
+                            .foregroundColor(AppTheme.dim(scheme))
+                    }
+                    .font(.system(size: 10, design: .monospaced))
+                    HStack(spacing: 4) {
+                        Text("现状")
+                            .foregroundColor(AppTheme.dim(scheme))
+                        Text(row.version ?? "未安装")
+                            .foregroundColor(row.status == .satisfied
+                                ? AppTheme.ink(scheme) : statusColor(row.status))
+                    }
+                    .font(.system(size: 10, design: .monospaced))
+                } else if let version = row.version {
+                    Text(version)
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(AppTheme.dim(scheme))
                 }
-                if !dep.summary.isEmpty {
-                    Text(dep.summary)
+                if !row.summary.isEmpty {
+                    Text(row.summary)
                         .font(AppTheme.smallFont)
                         .foregroundColor(AppTheme.dim(scheme))
                         .lineLimit(2)
@@ -414,8 +559,102 @@ private struct EnvironmentPane: View {
         }
     }
 
+    /// 右上角状态徽标：满足绿、缺失/超界警示、共享安装中性
+    private func statusBadge(_ row: Row) -> some View {
+        let color = statusColor(row.status)
+        return Text(statusLabel(row))
+            .font(.system(size: 10, weight: .medium))
+            .foregroundColor(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.12))
+            )
+    }
+
+    private func statusLabel(_ row: Row) -> String {
+        switch row.status {
+        case .satisfied: return "满足"
+        case .missing: return "未安装"
+        case .outOfRange: return "版本不符"
+        case .notRequired: return "共享安装"
+        }
+    }
+
+    private func statusColor(_ status: RuntimeInventory.Status) -> Color {
+        switch status {
+        case .satisfied: return AppTheme.success(scheme)
+        case .missing, .outOfRange: return AppTheme.warning(scheme)
+        case .notRequired: return AppTheme.dim(scheme)
+        }
+    }
+
+    // MARK: 卡片
+
+    /// Python 运行时卡片：与依赖卡同形态——要求 / 现状 / 状态徽标。
+    /// 要求只锁 minor（3.14.x），同 minor 的补丁版本 ABI 兼容，不算不符。
+    private func pythonCard(_ inventory: RuntimeInventory) -> some View {
+        card(borderColor: statusColor(inventory.pythonStatus).opacity(0.5)) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Python 运行时")
+                        .font(AppTheme.bodyFont.weight(.semibold))
+                        .foregroundColor(AppTheme.ink(scheme))
+                    Spacer(minLength: 0)
+                    pythonStatusBadge(inventory)
+                }
+                HStack(spacing: 4) {
+                    Text("要求")
+                        .foregroundColor(AppTheme.dim(scheme))
+                    Text(inventory.pythonRequirementSpecifier)
+                        .foregroundColor(AppTheme.dim(scheme))
+                }
+                .font(.system(size: 10, design: .monospaced))
+                HStack(spacing: 4) {
+                    Text("现状")
+                        .foregroundColor(AppTheme.dim(scheme))
+                    Text(inventory.pythonCurrentVersion ?? "未安装")
+                        .foregroundColor(inventory.pythonStatus == .satisfied
+                            ? AppTheme.ink(scheme) : statusColor(inventory.pythonStatus))
+                }
+                .font(.system(size: 10, design: .monospaced))
+
+                if inventory.installed {
+                    Text("\(sizeText(inventory.runtimeBytes ?? 0)) · 解释器 " + (inventory.pythonActualVersion ?? "未知"))
+                        .font(AppTheme.smallFont)
+                        .foregroundColor(AppTheme.dim(scheme))
+                }
+                pathText(inventory.pythonURL?.path ?? "（运行时未安装）")
+            }
+        }
+    }
+
+    private func pythonStatusBadge(_ inventory: RuntimeInventory) -> some View {
+        let status = inventory.pythonStatus
+        let color = statusColor(status)
+        let label: String = {
+            switch status {
+            case .satisfied: return "满足"
+            case .missing: return "未安装"
+            case .outOfRange: return "版本不符"
+            case .notRequired: return "已安装"
+            }
+        }()
+        return Text(label)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundColor(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.12))
+            )
+    }
+
     /// 卡片外壳：1px 描边 + 卡片底，与页内其它卡片一致
-    private func card<C: View>(@ViewBuilder content: () -> C) -> some View {
+    private func card<C: View>(
+        borderColor: Color? = nil,
+        @ViewBuilder content: () -> C
+    ) -> some View {
         content()
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -424,7 +663,7 @@ private struct EnvironmentPane: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(AppTheme.border(scheme), lineWidth: 1)
+                    .stroke(borderColor ?? AppTheme.border(scheme), lineWidth: 1)
             )
     }
 
