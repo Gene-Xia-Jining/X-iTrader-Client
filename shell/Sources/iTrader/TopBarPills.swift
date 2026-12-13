@@ -9,12 +9,13 @@ enum ToolbarZone: CaseIterable, Hashable {
 }
 
 /// 标题行可排序的药丸项。字符串 rawValue 直接落 JSON，新增项由 sanitized 补齐。
-/// 客户端项：窗控三枚 + 页面导航三枚（居中，互斥选中）+ 服务器状态 + 自动交易 / 版本 / 主题。
+/// 客户端项：窗控三枚 + 页面导航三枚（居中，互斥选中）+ 服务器状态 +
+/// 自动交易 / 版本 / 更多（⋯：用户手册与系统设计）/ 主题。
 enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     case minimize, zoom, quit
     case navDashboard, navSim, navLive, navLog
     case server
-    case autoTrade, refresh, version, theme
+    case autoTrade, refresh, version, more, theme
 
     var id: String { rawValue }
 
@@ -36,9 +37,10 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     /// 窗控顺序照系统红绿灯：退出(红) · 最小化(黄) · 全屏(绿)，
     /// 色值见 HUDTheme.trafficRed/Yellow/Green。
     /// 仪表盘药丸（navDashboard）已移除，默认中区不再含它。
+    /// more（⋯）紧跟版本号：版本看更新、⋯ 看文档，两者都是低频、贴着放。
     static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom]
     static let defaultCenter: [TopBarPill] = [.navSim, .navLive, .navLog]
-    static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .version, .theme]
+    static let defaultTrailing: [TopBarPill] = [.server, .autoTrade, .version, .more, .theme]
     static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
 
     static var defaultArrangement: (order: [TopBarPill], leadEnd: Int, centerEnd: Int) {

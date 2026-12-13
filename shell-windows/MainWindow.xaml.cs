@@ -60,15 +60,15 @@ public sealed partial class MainWindow : Window
     /// <summary>顶栏排序存档键。与 mac 壳同义但独立存档：两端默认排列不同。</summary>
     private const string TopBarOrderKey = "window.topBarOrder.v1";
 
-    /// <summary>顶栏可排序项，默认三区：左=版本/服务器，中=页面导航，右=动作按钮。
+    /// <summary>顶栏可排序项，默认三区：左=版本/更多/服务器，中=页面导航，右=动作按钮。
     /// 键即控件 Tag（导航项用路由标签），顺序即默认序。仪表盘已移除。</summary>
     private static readonly string[] TopBarKeys =
-        ["version", "server", "sim", "live", "log", "autoTrade", "theme", "quit"];
+        ["version", "more", "server", "sim", "live", "log", "autoTrade", "theme", "quit"];
 
-    /// <summary>默认分界：左区 2 项（版本、服务器）</summary>
-    private const int TopBarDefaultLeadEnd = 2;
+    /// <summary>默认分界：左区 3 项（版本、更多、服务器）</summary>
+    private const int TopBarDefaultLeadEnd = 3;
     /// <summary>默认分界：中区到导航末尾</summary>
-    private const int TopBarDefaultCenterEnd = 5;
+    private const int TopBarDefaultCenterEnd = 6;
 
     private List<string> _topBarOrder = [];
     private int _topBarLeadEnd = TopBarDefaultLeadEnd;
@@ -123,6 +123,7 @@ public sealed partial class MainWindow : Window
         var cells = new Dictionary<string, FrameworkElement>
         {
             ["version"] = VersionButton,
+            ["more"] = MoreButton,
             ["server"] = ServerPill,
             ["autoTrade"] = AutoTradePill,
             ["theme"] = ThemeButton,
@@ -1188,6 +1189,50 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // -------- 「⋯」更多菜单：用户手册 / 系统设计 --------
+
+    /// <summary>文档弹窗是否已打开：同一时间只能开一个 ContentDialog，重复触发直接忽略。</summary>
+    private DocDialog? _docDialog;
+
+    /// <summary>
+    /// 顶栏「⋯」点击：在按钮下方弹下拉菜单，含「用户手册」与「系统设计」。
+    /// 与 mac 壳 MoreMenuPill 同义——两份应用内文档收在这一颗里。
+    /// </summary>
+    private void OnMoreClick(object sender, RoutedEventArgs e)
+    {
+        var flyout = new MenuFlyout();
+        var manual = new MenuFlyoutItem { Text = "用户手册" };
+        manual.Click += (_, _) => ShowDoc(design: false);
+        var design = new MenuFlyoutItem { Text = "系统设计" };
+        design.Click += (_, _) => ShowDoc(design: true);
+        flyout.Items.Add(manual);
+        flyout.Items.Add(design);
+        flyout.ShowAt(MoreButton);
+    }
+
+    /// <summary>打开一份应用内文档（三栏下钻）。</summary>
+    private async void ShowDoc(bool design)
+    {
+        if (_docDialog is not null || RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+        var palette = ThemeTokens.For(IsDark);
+        var sheet = design
+            ? DocDialog.ForDesign(palette, RootGrid.XamlRoot, IsDark)
+            : DocDialog.ForManual(palette, RootGrid.XamlRoot, IsDark);
+        _docDialog = sheet;
+        try
+        {
+            await sheet.Dialog.ShowAsync();
+        }
+        finally
+        {
+            sheet.Dispose();
+            _docDialog = null;
+        }
+    }
+
     /// <summary>
     /// 版本胶囊点击：平时检查更新（发现新版本先弹确认框询问，确认后才下载）；
     /// 下载中表示取消。进度与结果都落在胶囊上。
@@ -1648,10 +1693,12 @@ public sealed partial class MainWindow : Window
         // 版本胶囊的下载填充：与自动交易进度同为实色（半透明在 XAML 里固定为 0.55）
         VersionProgressFill.Fill = new SolidColorBrush(palette.Primary);
         // 顶栏普通按钮：默认态透明底 + 发丝描边，悬停中的保持悬停配色（换主题不丢态）
-        foreach (var button in new[] { ThemeButton, QuitButton })
+        foreach (var button in new[] { ThemeButton, QuitButton, MoreButton })
         {
             ApplyTopBarButtonState(button);
         }
+        // 「⋯」图标随主题取次要前景色
+        MoreIcon.Foreground = new SolidColorBrush(palette.Dim);
         QuitButton.Foreground = new SolidColorBrush(palette.Danger);
         // 退出图标与文字同色（Danger 随主题）；主题图标是固定彩色，文字随主题 Dim
         QuitIcon.Foreground = QuitButton.Foreground;

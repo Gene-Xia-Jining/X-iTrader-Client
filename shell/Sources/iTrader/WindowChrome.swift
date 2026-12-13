@@ -159,6 +159,50 @@ struct BarPill: View {
     }
 }
 
+// MARK: - 「⋯」更多菜单药丸
+
+/// 顶栏「⋯」药丸：点开下拉菜单，装用户手册与系统设计两份应用内文档。
+///
+/// 用 SwiftUI `Menu` 而不是自绘 NSMenu：这里只有两个普通菜单项、不显示快捷键，
+/// `Menu` 足够且更省事（X-Ai-Agent 自绘 NSMenu 是为了在菜单里渲染 ⇧⌘3 截屏快捷键）。
+/// 外观与 `BarPill` 对齐：同样的胶囊底、图标色、悬停效果，点开时不显示选中态。
+struct MoreMenuPill: View {
+    let onManual: () -> Void
+    let onDesign: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            Button("用户手册") { onManual() }
+            Button("系统设计") { onDesign() }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(HUDTheme.mutedForeground(dark))
+                .frame(width: 32, height: 32)
+                .background(background)
+                .contentShape(Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .help("更多")
+        .pointerCursor()
+    }
+
+    private var dark: Bool { scheme == .dark }
+
+    @ViewBuilder
+    private var background: some View {
+        if hovering {
+            Capsule().fill(HUDTheme.foreground(dark).opacity(0.06))
+        }
+    }
+}
+
 // MARK: - 标题行
 
 /// 标题行的容器：HUD 底色 + 固定行高。拖动窗口由 content 内的

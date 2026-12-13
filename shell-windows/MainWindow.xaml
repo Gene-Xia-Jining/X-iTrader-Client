@@ -80,6 +80,25 @@
                             </StackPanel>
                         </Grid>
                     </Button>
+                    <!-- 「⋯」更多：点开下拉菜单，装用户手册与系统设计两份应用内文档。
+                         Tag="more" 参与顶栏排序（默认紧跟版本胶囊） -->
+                    <Button x:Name="MoreButton"
+                            Tag="more"
+                            VerticalAlignment="Center"
+                            MinHeight="36"
+                            MinWidth="36"
+                            Padding="0"
+                            BorderThickness="1"
+                            CornerRadius="18"
+                            Background="Transparent"
+                            Style="{StaticResource CapsuleButtonStyle}"
+                            Click="OnMoreClick"
+                            PointerEntered="OnTopBarButtonPointerEntered"
+                            PointerExited="OnTopBarButtonPointerExited"
+                            ToolTipService.ToolTip="更多：用户手册与系统设计">
+                        <FontIcon x:Name="MoreIcon" Glyph="&#xE712;" FontSize="12"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Button>
                     <!-- 服务器状态胶囊：整颗可点，弹出服务器信息（地址 / 连通性 / 探测方式） -->
                     <Button x:Name="ServerPill"
                             Tag="server"

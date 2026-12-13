@@ -313,11 +313,20 @@ extension Notification.Name {
     static let openPreferences = Notification.Name("iTrader.openPreferences")
 }
 
-/// 顶栏弹窗类型：系统日志不再切页，改为 sheet 承载原页面。
+/// 顶栏弹窗类型：系统日志不再切页，改为 sheet 承载原页面；
+/// 用户手册 / 系统设计两份应用内文档也走同一套 sheet 通道（由「⋯」菜单触发）。
 enum TopBarSheet: Identifiable {
     case log
+    case manual
+    case design
 
-    var id: String { "log" }
+    var id: String {
+        switch self {
+        case .log: return "log"
+        case .manual: return "manual"
+        case .design: return "design"
+        }
+    }
 }
 
 enum AppRoute: String, CaseIterable, Identifiable {
@@ -420,6 +429,7 @@ struct RootView: View {
                     awaitingUpdatePrompt: $awaitingUpdatePrompt,
                     updatePrompt: $updatePrompt,
                     onNavigate: switchRoute,
+                    onOpenDoc: { topBarSheet = $0 },
                     onQuit: confirmQuit
                 )
             }
@@ -568,6 +578,8 @@ struct TopBar: View {
     @Binding var updatePrompt: UpdatePrompt?
     /// 导航药丸点击回调：RootView 的 switchRoute（含切页拉取品种的副作用）
     let onNavigate: (AppRoute) -> Void
+    /// 「⋯」菜单打开应用内文档：RootView 据此设置 topBarSheet
+    let onOpenDoc: (TopBarSheet) -> Void
     let onQuit: () -> Void
 
     @EnvironmentObject private var order: TopBarOrderStore
@@ -630,6 +642,11 @@ struct TopBar: View {
             EmptyView()
         case .version:
             versionPill
+        case .more:
+            MoreMenuPill(
+                onManual: { onOpenDoc(.manual) },
+                onDesign: { onOpenDoc(.design) }
+            )
         case .theme:
             BarPill(title: dark ? "深色" : "浅色",
                     systemImage: dark ? "moon.fill" : "sun.max",
@@ -899,10 +916,10 @@ private struct NavPill: View {
     }
 }
 
-// MARK: - 顶栏弹窗：系统日志
+// MARK: - 顶栏弹窗：系统日志 / 用户手册 / 系统设计
 
-/// 顶栏「系统日志」弹出的 sheet：沿用原页面本体，加标题栏与关闭按钮。
-/// 照搬 server 的 ExchangesSheet 形态，内容仍从 AppState 取实时数据，弹窗开着时持续刷新。
+/// 顶栏弹窗：系统日志沿用原页面本体，用户手册与系统设计是三栏文档。
+/// 加统一标题栏与关闭按钮；文档比日志页大一圈（三栏下钻要横向空间）。
 private struct TopBarSheetView: View {
     let sheet: TopBarSheet
     let onClose: () -> Void
@@ -912,6 +929,17 @@ private struct TopBarSheetView: View {
     private var title: String {
         switch sheet {
         case .log: return "系统日志"
+        case .manual: return "用户手册"
+        case .design: return "系统设计"
+        }
+    }
+
+    /// 文档弹窗比日志页大：三栏（152 + 208 + 正文）要横向空间，也要够高放长文。
+    /// 主窗口默认 1020×760，这里取 1000×700，留出窗口边距、不把 sheet 撑出屏幕。
+    private var size: CGSize {
+        switch sheet {
+        case .log: return CGSize(width: 920, height: 620)
+        case .manual, .design: return CGSize(width: 1000, height: 700)
         }
     }
 
@@ -934,11 +962,13 @@ private struct TopBarSheetView: View {
             Group {
                 switch sheet {
                 case .log: TradingLogView()
+                case .manual: HelpView()
+                case .design: SystemDesignView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 920, height: 620)
+        .frame(width: size.width, height: size.height)
         .background(AppTheme.canvas(scheme))
     }
 }
