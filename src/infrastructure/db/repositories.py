@@ -478,7 +478,7 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
 class SQLitePositionStateRepository(PositionStateRepository):
     """仓位管理状态 SQLite 仓储。
 
-    表结构详见 doc/POSITION-SIZING.md。读不到时返回初始状态（units=1, total_profit=0），
+    表结构详见应用内文档「系统设计 → 仓位管理」。读不到时返回初始状态（units=1, total_profit=0），
     不强制调用方先做存在性校验。
     """
 

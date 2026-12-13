@@ -98,7 +98,7 @@ TqSdk 的实际职责
 > * 改完代码需要沉淀说明时，写进这两份，不要新建 markdown 需求文档。
 > * 双端文案必须**逐字一致**：Windows 侧在 `shell-windows/Views/DocContent.cs`，改完两端要同步并比对字符串。
 > * 分流：面向用户的操作写「用户手册」，架构、约束、异常与恢复写「系统设计」；纯本地排查流程（如打包验证）写在本文档，不塞进用户手册。
-> * `doc/` 下其余文件（`FUTURES-PRODUCTS.md`、`POSITION-SIZING.md`、`SHINNY-PRODUCT-LINE.md`）是参考资料，不属于上述两份文档体系。
+> * 原 `doc/` 下的参考资料（`FUTURES-PRODUCTS.md`、`POSITION-SIZING.md`、`SHINNY-PRODUCT-LINE.md`）已整合进上述两份应用内文档并删除，`doc/` 目录已清空；面向用户的期货知识与产品设计约束见应用内「用户手册 → 期货知识」「系统设计 → 仓位管理 / 设计边界」。
 
 ## 收尾流程
 

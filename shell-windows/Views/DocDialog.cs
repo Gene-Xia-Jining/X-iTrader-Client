@@ -21,6 +21,7 @@ namespace XTrader.Shell.Views;
 internal sealed class DocDialog : IDisposable
 {
     private readonly Palette _palette;
+    private readonly bool _isDark;
     private readonly IReadOnlyList<TopicEntry> _topics;
     private readonly Func<int, IReadOnlyList<DocItem>> _itemsFor;
     private readonly List<TopicRow> _topicRows = [];
@@ -30,7 +31,7 @@ internal sealed class DocDialog : IDisposable
     private readonly ColumnDefinition _itemDividerColumn;
     private readonly Rectangle _itemDivider;
     private readonly TextBlock _detailTitle;
-    private readonly TextBlock _detailBody;
+    private readonly StackPanel _detailBody;
 
     private int _topicIndex;
     private string? _selectedItemId;
@@ -61,6 +62,7 @@ internal sealed class DocDialog : IDisposable
         bool isDark)
     {
         _palette = palette;
+        _isDark = isDark;
         _topics = topics;
         _itemsFor = itemsFor;
 
@@ -81,15 +83,7 @@ internal sealed class DocDialog : IDisposable
             Foreground = new SolidColorBrush(palette.Ink),
             TextWrapping = TextWrapping.Wrap,
         };
-        _detailBody = new TextBlock
-        {
-            FontSize = 12,
-            Foreground = new SolidColorBrush(palette.Dim),
-            TextWrapping = TextWrapping.Wrap,
-            LineHeight = 20,
-            LineStackingStrategy = LineStackingStrategy.MaxHeight,
-            IsTextSelectionEnabled = true,
-        };
+        _detailBody = new StackPanel { Spacing = 4 };
         var detailStack = new StackPanel { Spacing = 10 };
         detailStack.Children.Add(_detailTitle);
         detailStack.Children.Add(_detailBody);
@@ -340,7 +334,11 @@ internal sealed class DocDialog : IDisposable
     private void ShowDetail(DocItem? item)
     {
         _detailTitle.Text = item?.Title ?? "";
-        _detailBody.Text = item?.Detail ?? "在左侧选一条目查看说明。";
+        DocMarkdown.Render(
+            item?.Detail ?? "在左侧选一条目查看说明。",
+            _detailBody,
+            _palette,
+            _isDark);
     }
 
     // ---- 小工具 ----

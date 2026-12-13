@@ -96,11 +96,7 @@ struct DocDetailColumn: View {
                     Text(item.title)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(AppTheme.ink(scheme))
-                    Text(item.detail)
-                        .font(.system(size: 12))
-                        .foregroundColor(AppTheme.dim(scheme))
-                        .lineSpacing(5)
-                        .fixedSize(horizontal: false, vertical: true)
+                    DocMarkdownView(markdown: item.detail)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)

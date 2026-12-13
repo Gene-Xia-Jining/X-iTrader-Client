@@ -17,6 +17,7 @@ internal enum HelpTopic
     Account,
     AutoTrade,
     Settings,
+    Knowledge,
     Faq,
 }
 
@@ -42,6 +43,7 @@ internal static class DocTopicInfo
         HelpTopic.Account => "账户与成交",
         HelpTopic.AutoTrade => "自动交易",
         HelpTopic.Settings => "设置与更新",
+        HelpTopic.Knowledge => "期货知识",
         HelpTopic.Faq => "常见问题",
         _ => "",
     };
@@ -53,6 +55,7 @@ internal static class DocTopicInfo
         HelpTopic.Account => "\uE8FD",    // List
         HelpTopic.AutoTrade => "\uE945",  // Lightning
         HelpTopic.Settings => "\uE713",   // Settings
+        HelpTopic.Knowledge => "\uE8FD",  // List/book
         HelpTopic.Faq => "\uE897",        // Help
         _ => "\uE8A5",
     };

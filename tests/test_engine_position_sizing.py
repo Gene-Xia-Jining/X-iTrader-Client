@@ -1,6 +1,6 @@
 """TradingEngine 仓位管理与手数换算的集成测试。
 
-覆盖 doc/POSITION-SIZING.md 定义的执行链路：
+覆盖应用内文档「系统设计 → 仓位管理」定义的执行链路：
 - 乘数 0 = 关闭，原样执行且不写 position_state
 - target=0（离场）落成 0 手，不放大
 - 换算手数正确下发给执行器，并落库 trade_commands.actual_target

@@ -121,7 +121,7 @@ class ConfigService:
                 db.execute("ALTER TABLE accounts ADD COLUMN lot_multiplier INTEGER NOT NULL DEFAULT 0")
             except sqlite3.OperationalError:
                 pass  # 列已存在
-            # 仓位管理状态表（按账户 + 品种独立记录），详见 doc/POSITION-SIZING.md
+            # 仓位管理状态表（按账户 + 品种独立记录），详见应用内文档「系统设计 → 仓位管理」
             db.execute("""
                 CREATE TABLE IF NOT EXISTS position_state (
                     account_id  TEXT NOT NULL,
