@@ -161,6 +161,10 @@ struct BarPill: View {
 /// titlebar 拖动语义把窗口设成了 `isMovable = false`，AppKit 校验菜单项时
 /// 就按这一位判不可用。这里自建一份，直接摆窗口。
 enum WindowDisplayMover {
+    /// 窗口被搬到另一块显示器后发出。窗口锁死不可拖，只有这里能跨屏，
+    /// 模拟页据此按新所在屏重算明细表显隐（setFrame 不发 didMoveNotification）。
+    static let didMoveToDisplay = Notification.Name("windowDidMoveToDisplay")
+
     struct Destination {
         let screen: NSScreen
         let title: String
@@ -194,6 +198,7 @@ enum WindowDisplayMover {
         window.setFrame(visible, display: true, animate: false)
         window.minSize = visible.size
         window.maxSize = visible.size
+        NotificationCenter.default.post(name: Self.didMoveToDisplay, object: window)
     }
 }
 

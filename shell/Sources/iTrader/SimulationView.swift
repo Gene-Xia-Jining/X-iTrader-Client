@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreGraphics
 
 /// 行情品种按钮的屏幕坐标（.global），供品种弹层锚定到按钮下方。
 /// 用 global 而非命名坐标系：弹层 overlay 不在页面命名坐标系内，读命名坐标会恒为 .zero。
@@ -258,7 +259,8 @@ struct SimulationView: View {
     @State private var detailDateRange = "all"
     @State private var detailNewestFirst = false
 
-    /// 是否只用内置显示器（无外接）：仅一块屏幕时 K 线旁明细表收起为按钮，hover 显示
+    /// 窗口当前所在的是否内置显示器：内置屏上 K 线旁明细表收起为按钮，hover 显示。
+    /// 判据是窗口所在屏（而非屏幕数量）——双屏常连时把窗口移到内置屏也要收起。
     @State private var builtInOnly = true
     // 明细表浮层（内置显示器收起态）的展开/收回
     @State private var detailRevealed = false
@@ -299,11 +301,19 @@ struct SimulationView: View {
             fillServerUrl()
             // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
             appState.refreshTokenStatus()
-            detectBuiltInDisplay()
+            refreshBuiltInState()
         }
         // 插拔外接显示器后实时切换明细表显隐（无需重启）
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
-            detectBuiltInDisplay()
+            refreshBuiltInState()
+        }
+        // 窗口锁死不可拖，只有 ⋯→移到显示器 能跨屏；它搬完会发自定义通知
+        // （setFrame 不发 didMoveNotification），据此按新所在屏重算明细表显隐。
+        .onReceive(NotificationCenter.default.publisher(for: WindowDisplayMover.didMoveToDisplay)) { _ in
+            // setFrame 后 window.screen 要等尺寸锁更新才稳定，延后一帧再读。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                refreshBuiltInState()
+            }
         }
         .onChange(of: appState.accounts) { _ in fillFromAccount() }
         .onChange(of: appState.config) { _ in fillServerUrl() }
@@ -469,9 +479,46 @@ struct SimulationView: View {
         }
     }
 
-    /// 检测是否只用内置显示器（无外接）：仅一块屏幕时收起明细表为按钮。
+    /// 判定并同步展开态：从外接切到内置时把可能残留的浮层收掉。
+    /// mainWindow 由 WindowChromeAccessor 异步登记，onAppear 可能早于它；未就绪时短暂重试。
+    private func refreshBuiltInState(retry: Int = 3) {
+        guard AppDelegate.current?.mainWindow != nil else {
+            if retry > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    refreshBuiltInState(retry: retry - 1)
+                }
+            }
+            return
+        }
+        let wasBuiltIn = builtInOnly
+        detectBuiltInDisplay()
+        if !wasBuiltIn && builtInOnly {
+            detailHideTask?.cancel()
+            detailRevealed = false
+        }
+    }
+
+    /// 按窗口当前所在屏是否为内置屏决定是否收起明细表。
+    /// 取 mainWindow.screen 而非屏幕数量：双屏常连时窗口从外接移到内置也要收起；
+    /// 拿不到窗口时退回「仅一块屏」的旧口径，避免误判成外接而常驻一张宽表。
     private func detectBuiltInDisplay() {
-        builtInOnly = NSScreen.screens.count <= 1
+        guard let window = AppDelegate.current?.mainWindow else {
+            builtInOnly = NSScreen.screens.count <= 1
+            return
+        }
+        guard let screen = window.screen else {
+            builtInOnly = true
+            return
+        }
+        builtInOnly = Self.isBuiltInScreen(screen)
+    }
+
+    /// CGDisplayIsBuiltin 识别内置屏；deviceDescription 的 NSScreenNumber 即 displayID。
+    private static func isBuiltInScreen(_ screen: NSScreen) -> Bool {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return false
+        }
+        return CGDisplayIsBuiltin(number.uint32Value) != 0
     }
 
     // ---- 页顶入口工具条：隐形三区（默认全在左区），项可拖动重排 ----
