@@ -65,6 +65,8 @@ internal static class DocContent
             "顶栏「⋯」菜单里的「设置」（macOS 也可按 ⌘,）打开设置弹窗，两个分类：\n\n• 通用：代理服务器配置（直连 / 系统代理 / 自定义）。代理只影响天勤行情与交易连接，iTrader 服务器始终直连；直连会忽略系统代理。\n• 运行环境：解释器与已装依赖的清单（只读展示），可扫描与修复。\n\n服务器地址与测试连接在顶栏服务器胶囊的弹窗里；软件更新在顶栏版本胶囊。同一颗「⋯」里还有「移到显示器」（多屏时出现）、系统日志与两份应用内文档。"),
         new("软件更新", null, "软件更新",
             "顶栏版本胶囊显示当前版本号，点击即检查更新。发现新版本先弹确认框，确认后才下载安装，完成后客户端自动重启。\n\n更新源分两种：GitHub Releases（线上）与本地安装包目录（开发态常用）。macOS 本地源只认 .app 目录，Windows 用 zip。运行时与依赖不在包内，由壳首次启动时按需安装，全量更新只替换安装物。"),
+        new("顶栏布局", null, "顶栏布局",
+            "顶栏分三个区，默认排列两端一致：\n\n• 左区：退出、⋯（macOS 另有最小化、全屏）。\n• 中区：模拟交易、实盘交易两个页面导航，互斥选中。\n• 右区：自动交易 → 服务器 → 主题 → 版本。\n\n所有药丸都可以拖动重排，跨区拖动也行，排列记在本地，重启后保持。区之间的空白处按住拖动可移动窗口（macOS）。"),
     };
 
     private static readonly DocItem[] HelpFaq =
@@ -100,6 +102,8 @@ internal static class DocContent
             "自顶向下四层，依赖单向向下：\n\n• 壳层：macOS SwiftUI 或 Windows WinUI 3，只做后端进程管理、RPC 通信与界面，不含交易逻辑。通过本地 TCP NDJSON 协议与后端通信。\n• 后端层（backend）：BackendService 是壳的唯一入口，注册全部 RPC 方法，管理后端生命周期、配置、账户、Token、引擎启停、更新等。\n• 领域层（domain）：实体、事件、仓储协议、TradingEngine 与仓位管理，与具体 TqSdk / SQLite 实现解耦，便于测试。\n• 基础设施层（infrastructure）：TqSdk 执行器、SQLite 仓储、API 客户端、更新器、配置、加密等具体实现，被领域层通过协议注入。\n\n领域层定义协议，基础设施层实现，后端层装配，壳层调用。交易逻辑集中在领域层的 TradingEngine，壳与基础设施都不碰。"),
         new("TqSdk 的实际职责", null, "TqSdk 的实际职责",
             "TqSdk 在客户端承担四件事：\n\n• 交易执行：TargetPosTask 以 ACTIVE 追价把持仓调到目标手数，持续推进 wait_update 直到 get_position 确认到位才算成功；超时或拒单判失败并撤单。\n• 账户数据：读取资金 / 持仓 / 委托 / 成交，另有按账户常驻的监听会话推送快照；当日成交沉淀到本地 SQLite。\n• 行情元信息（不驱动策略）：trading_time 用于非交易时段门控，last_price / volume_multiple 用于持仓估值与合约乘数，underlying_symbol 用于把主连换成可下单的实际合约。\n• 认证与连通：TqAuth 登录快期权限账户、启动前交易网关预探测、TqApi 握手校验账户权限。\n\n客户端不计算指标、不重复实现服务器策略；K 线只取原始 OHLCV 用于展示。"),
+        new("顶栏分区与排列存档", null, "顶栏分区与排列存档",
+            "顶栏由壳自己绘制，分左 / 中 / 右三区，默认排列两端一致：左区放窗口级动作（macOS 为退出·最小化·全屏·⋯，Windows 为退出·⋯，系统自带的最小化/关闭仍在原生标题栏），中区放页面导航（模拟交易、实盘交易，互斥选中），右区放自动交易 → 服务器 → 主题 → 版本。\n\n排列以「一份全局序 + 两个区分界」存本地偏好：macOS 存 UserDefaults（window.topBarPillOrder.v3），Windows 存 ShellPrefs（window.topBarOrder.v2）。拖动只挪分界，跨区拖动即换所属区。\n\n默认排列变更靠带标记的一次性迁移：只有仍停在旧默认序的存档跟着改，用户拖过的排列不动，迁完落标记，避免每次启动把用户刻意拖回的位置改掉。"),
     };
 
     private static readonly DocItem[] DesignExecution =

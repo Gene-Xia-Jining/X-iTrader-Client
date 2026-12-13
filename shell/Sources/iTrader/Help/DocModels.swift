@@ -162,6 +162,10 @@ enum HelpContent {
         DocItem("软件更新",
                 title: "软件更新",
                 detail: "顶栏版本胶囊显示当前版本号，点击即检查更新。发现新版本先弹确认框，确认后才下载安装，完成后客户端自动重启。\n\n更新源分两种：GitHub Releases（线上）与本地安装包目录（开发态常用）。macOS 本地源只认 .app 目录，Windows 用 zip。运行时与依赖不在包内，由壳首次启动时按需安装，全量更新只替换安装物。"),
+
+        DocItem("顶栏布局",
+                title: "顶栏布局",
+                detail: "顶栏分三个区，默认排列两端一致：\n\n• 左区：退出、⋯（macOS 另有最小化、全屏）。\n• 中区：模拟交易、实盘交易两个页面导航，互斥选中。\n• 右区：自动交易 → 服务器 → 主题 → 版本。\n\n所有药丸都可以拖动重排，跨区拖动也行，排列记在本地，重启后保持。区之间的空白处按住拖动可移动窗口（macOS）。"),
     ]
 
     private static let faq: [DocItem] = [
@@ -201,6 +205,10 @@ enum DesignContent {
         DocItem("TqSdk 的实际职责",
                 title: "TqSdk 的实际职责",
                 detail: "TqSdk 在客户端承担四件事：\n\n• 交易执行：TargetPosTask 以 ACTIVE 追价把持仓调到目标手数，持续推进 wait_update 直到 get_position 确认到位才算成功；超时或拒单判失败并撤单。\n• 账户数据：读取资金 / 持仓 / 委托 / 成交，另有按账户常驻的监听会话推送快照；当日成交沉淀到本地 SQLite。\n• 行情元信息（不驱动策略）：trading_time 用于非交易时段门控，last_price / volume_multiple 用于持仓估值与合约乘数，underlying_symbol 用于把主连换成可下单的实际合约。\n• 认证与连通：TqAuth 登录快期权限账户、启动前交易网关预探测、TqApi 握手校验账户权限。\n\n客户端不计算指标、不重复实现服务器策略；K 线只取原始 OHLCV 用于展示。"),
+
+        DocItem("顶栏分区与排列存档",
+                title: "顶栏分区与排列存档",
+                detail: "顶栏由壳自己绘制，分左 / 中 / 右三区，默认排列两端一致：左区放窗口级动作（macOS 为退出·最小化·全屏·⋯，Windows 为退出·⋯，系统自带的最小化/关闭仍在原生标题栏），中区放页面导航（模拟交易、实盘交易，互斥选中），右区放自动交易 → 服务器 → 主题 → 版本。\n\n排列以「一份全局序 + 两个区分界」存本地偏好：macOS 存 UserDefaults（window.topBarPillOrder.v3），Windows 存 ShellPrefs（window.topBarOrder.v2）。拖动只挪分界，跨区拖动即换所属区。\n\n默认排列变更靠带标记的一次性迁移：只有仍停在旧默认序的存档跟着改，用户拖过的排列不动，迁完落标记，避免每次启动把用户刻意拖回的位置改掉。"),
     ]
 
     private static let execution: [DocItem] = [

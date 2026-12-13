@@ -56,20 +56,31 @@ public sealed partial class MainWindow : Window
 
     // -------- 顶栏三区排序（拖动重排，顺序存 ShellPrefs）--------
 
-    /// <summary>顶栏排序存档键。与 mac 壳同义但独立存档：两端默认排列不同。</summary>
-    private const string TopBarOrderKey = "window.topBarOrder.v1";
+    /// <summary>顶栏排序存档键。与 mac 壳同义但独立存档。
+    /// v2：默认三区改为与 mac 壳同构（左=退出/⋯，右=自动交易/服务器/主题/版本）。</summary>
+    private const string TopBarOrderKey = "window.topBarOrder.v2";
+    /// <summary>上一版存档键：迁移时用来判定用户是否动过排列。</summary>
+    private const string LegacyTopBarOrderKey = "window.topBarOrder.v1";
 
-    /// <summary>顶栏可排序项，默认三区：左=版本/服务器，中=页面导航，右=动作/更多。
+    /// <summary>顶栏可排序项，默认三区与 mac 壳同构：
+    /// 左=窗口动作（退出、⋯），中=页面导航，右=自动交易 / 服务器 / 主题 / 版本。
     /// 键即控件 Tag（导航项用路由标签），顺序即默认序。
-    /// 「⋯」紧跟退出之后（对齐 mac 壳放在全屏之后）：窗口级低频入口与窗口动作同族。
+    /// 「⋯」紧跟退出：窗口级低频入口与窗口动作同族。
     /// 系统日志与设置已收进「⋯」，仪表盘已移除。</summary>
     private static readonly string[] TopBarKeys =
+        ["quit", "more", "sim", "live", "autoTrade", "server", "theme", "version"];
+
+    /// <summary>右区上一次的默认序：老存档迁移时用来判定「用户没动过」。</summary>
+    private static readonly string[] LegacyTopBarKeys =
         ["version", "server", "sim", "live", "autoTrade", "theme", "quit", "more"];
 
-    /// <summary>默认分界：左区 2 项（版本、服务器）</summary>
+    /// <summary>默认分界：左区 2 项（退出、⋯）</summary>
     private const int TopBarDefaultLeadEnd = 2;
     /// <summary>默认分界：中区到导航末尾（模拟、实盘两项）</summary>
     private const int TopBarDefaultCenterEnd = 4;
+    /// <summary>右区上一次的默认分界（对应 <see cref="LegacyTopBarKeys"/>）</summary>
+    private const int LegacyTopBarLeadEnd = 2;
+    private const int LegacyTopBarCenterEnd = 4;
 
     private List<string> _topBarOrder = [];
     private int _topBarLeadEnd = TopBarDefaultLeadEnd;
@@ -85,8 +96,10 @@ public sealed partial class MainWindow : Window
     /// <summary>顶栏排序初始化：读存档 → 挂拖拽 → 首次排布。</summary>
     private void SetupTopBarOrder()
     {
-        // 老存档缺「⋯」时先由 Sanitize 补到尾部，再由下面的 MoveAfter 统一
-        // 归位到退出之后——新装、老档补缺、旧档搬家三种情况走同一条路径。
+        // 默认排列改过：v1 左区放版本/服务器，v2 改为三区与 mac 壳同构
+        // （左=窗口动作、中=导航、右=自动交易/服务器/主题/版本）。先读新键；
+        // 新键没有时回退旧键——旧档恰好是旧默认的升级成新默认，用户拖过的
+        // 保留他的排列（只把「⋯」归位到退出之后）。
         var restored = TopBarOrderModel.Decode(
             ShellPrefs.Get(TopBarOrderKey), TopBarKeys);
         if (restored is { } snapshot)
@@ -97,10 +110,29 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            _topBarOrder = TopBarOrderModel.Sanitize(TopBarKeys, TopBarKeys);
-            _topBarLeadEnd = TopBarDefaultLeadEnd;
-            _topBarCenterEnd = TopBarDefaultCenterEnd;
-            SaveTopBarOrder(); // 默认序立即落盘，不拖动也留下存档
+            var legacy = TopBarOrderModel.Decode(
+                ShellPrefs.Get(LegacyTopBarOrderKey), LegacyTopBarKeys);
+            if (legacy is { } old && IsLegacyDefaultArrangement(old.Order, old.LeadEnd, old.CenterEnd))
+            {
+                // 没动过：直接换成新默认
+                _topBarOrder = TopBarOrderModel.Sanitize(TopBarKeys, TopBarKeys);
+                _topBarLeadEnd = TopBarDefaultLeadEnd;
+                _topBarCenterEnd = TopBarDefaultCenterEnd;
+            }
+            else if (legacy is { } user)
+            {
+                // 用户拖过：保留排列（项集相同，新键已知项即可解码），项的分界照旧
+                _topBarOrder = TopBarOrderModel.Sanitize(user.Order, TopBarKeys);
+                _topBarLeadEnd = user.LeadEnd;
+                _topBarCenterEnd = user.CenterEnd;
+            }
+            else
+            {
+                _topBarOrder = TopBarOrderModel.Sanitize(TopBarKeys, TopBarKeys);
+                _topBarLeadEnd = TopBarDefaultLeadEnd;
+                _topBarCenterEnd = TopBarDefaultCenterEnd;
+            }
+            SaveTopBarOrder(); // 默认序/迁移结果立即落盘，不拖动也留下存档
         }
         // ⋯ 的默认位置改过：从自动交易之前挪到退出之后。只迁一次（迁完落标记），
         // 否则用户之后把它拖到别处，每次启动又会被拽回去。
@@ -130,6 +162,13 @@ public sealed partial class MainWindow : Window
         AttachTopBarDrag();
         ApplyTopBarOrder();
     }
+
+    /// <summary>旧默认排列判定：旧档恰好是 v1 默认（没拖过）才升级成 v2 默认。</summary>
+    private static bool IsLegacyDefaultArrangement(
+        IReadOnlyList<string> order, int leadEnd, int centerEnd) =>
+        order.SequenceEqual(LegacyTopBarKeys)
+        && leadEnd == LegacyTopBarLeadEnd
+        && centerEnd == LegacyTopBarCenterEnd;
 
     /// <summary>所有顶栏可排序控件（按控件 Tag 索引）</summary>
     private Dictionary<string, FrameworkElement> TopBarCellByKey()
