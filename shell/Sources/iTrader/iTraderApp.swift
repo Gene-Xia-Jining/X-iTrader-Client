@@ -23,7 +23,7 @@ struct iTraderApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1020, height: 760)
         .windowResizability(.contentMinSize)
-        // 系统主菜单只留应用菜单（含「偏好设置…」）：
+        // 系统主菜单只留应用菜单（含「设置…」）：
         // 文件 / 显示两菜单里的分组全部清空后，SwiftUI 基本不再生成这两个顶层
         // 菜单（AppKit 层 removeItem 会被 SwiftUI 随后的菜单重装冲掉，所以清
         // 分组必须走声明式）；个别情况下仍会残留，由 AppDelegate 补一遍隐藏。
@@ -37,16 +37,16 @@ struct iTraderApp: App {
             CommandGroup(replacing: .sidebar) {}
             CommandGroup(replacing: .toolbar) {}
             CommandGroup(replacing: .appSettings) {
-                PreferencesCommand()
+                SettingsCommand()
             }
         }
     }
 }
 
-/// 「偏好设置…」(⌘,)：菜单动作在视图树外，通过通知让 RootView 弹出面板。
-private struct PreferencesCommand: View {
+/// 「设置…」(⌘,)：菜单动作在视图树外，通过通知让 RootView 弹出面板。
+private struct SettingsCommand: View {
     var body: some View {
-        Button("偏好设置…") {
+        Button("设置…") {
             NotificationCenter.default.post(name: .openPreferences, object: nil)
         }
         .keyboardShortcut(",", modifiers: .command)
@@ -307,7 +307,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
 // MARK: - 路由（侧栏顺序以此声明顺序为准）
 
-/// AppDelegate 菜单项通知 SwiftUI 层弹出偏好设置（菜单回调不在视图树里）
+/// AppDelegate 菜单项通知 SwiftUI 层弹出设置（菜单回调不在视图树里）。
+/// 通知名沿用 openPreferences：它只是进程内标识，改名没有收益。
 extension Notification.Name {
     static let openPreferences = Notification.Name("iTrader.openPreferences")
 }
@@ -321,7 +322,7 @@ enum TopBarSheet: Identifiable {
 
 enum AppRoute: String, CaseIterable, Identifiable {
     // 声明顺序即侧栏顺序
-    // 服务器地址已并入顶栏服务器弹窗，代理配置改由「偏好设置」弹窗承载（应用菜单 ⌘,）；
+    // 服务器地址已并入顶栏服务器弹窗，代理配置与运行环境改由「设置」弹窗承载（应用菜单 ⌘,）；
     // 交易记录已分别并入模拟 / 实盘交易页的「账户信息」tab，不再单列页面；
     // 仪表盘已移除（账户汇总并入模拟 / 实盘页的「账户信息」），case 保留仅为兼容旧存档。
     case dashboard, token, sim, live, log
@@ -395,7 +396,7 @@ struct RootView: View {
     @AppStorage(Self.themePrefKey) private var dark: Bool = RootView.systemIsDark
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
-    /// 偏好设置弹窗（应用菜单「偏好设置…」/ ⌘,）
+    /// 设置弹窗（应用菜单「设置…」/ ⌘,）
     @State private var showPreferences = false
     /// 「发现新版本」确认框；非空即弹出
     @State private var updatePrompt: UpdatePrompt?
@@ -447,7 +448,7 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $showPreferences) {
-            PreferencesSheet(appState: appState) { showPreferences = false }
+            SettingsSheet(appState: appState) { showPreferences = false }
         }
         .sheet(item: $topBarSheet) { sheet in
             TopBarSheetView(sheet: sheet, onClose: { topBarSheet = nil })

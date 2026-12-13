@@ -1,0 +1,612 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.UI;
+using XTrader.Shell.Core;
+using XTrader.Shell.State;
+using XTrader.Shell.Theme;
+
+namespace XTrader.Shell.Views;
+
+/// <summary>
+/// 设置弹窗：左侧分类导航 + 右侧内容，由托盘右键菜单「设置…」弹出。
+///
+/// 两个分类：
+/// - 通用：代理服务器配置（原「偏好设置」页内容）；
+/// - 运行环境：解释器与已装依赖的清单（只读展示）。
+///
+/// 服务器地址与测试连接在顶栏服务器弹窗（点击服务器状态胶囊）；
+/// 软件更新在顶栏版本胶囊（点击即检查更新）。
+///
+/// 与 mac 壳的 SettingsSheet 一一对应。没有保存按钮：切换选项 / 输入完成
+/// （回车或失焦）即落库；config_changed 引起的外部变更回填表单。
+/// </summary>
+internal sealed class SettingsDialog : IDisposable
+{
+    private readonly AppState _state;
+    private readonly RadioButton _direct;
+    private readonly RadioButton _system;
+    private readonly RadioButton _custom;
+    private readonly TextBox _proxyBox;
+    private readonly StackPanel _generalPanel;
+    private readonly Grid _environmentPanel;
+    private readonly TextBlock _envTitle;
+    private readonly TextBlock _envDetail;
+    private readonly StackPanel _envStack;
+    private readonly TextBlock _headerTitle;
+    private readonly List<NavButton> _navButtons = [];
+    private readonly DispatcherQueue _dispatcher;
+
+    private bool _filling;
+    /// <summary>表单当前展示值对应的已落库值：既用于「未改动才回填」，也用于避免重复提交</summary>
+    private string _savedProxy = "";
+    private bool _envScanned;
+
+    private readonly Palette _palette;
+    private Tab _tab;
+
+    public ContentDialog Dialog { get; }
+
+    /// <summary>导航按钮的可刷新外观引用。</summary>
+    private sealed class NavButton
+    {
+        public required Button Btn;
+        public required TextBlock Label;
+        public required FontIcon Icon;
+        public required Tab Target;
+    }
+
+    public SettingsDialog(AppState state, bool isDark, XamlRoot xamlRoot)
+    {
+        _state = state;
+        _dispatcher = DispatcherQueue.GetForCurrentThread();
+        var palette = ThemeTokens.For(isDark);
+        _palette = palette;
+
+        // ---- 通用：代理表单（原 PreferencesDialog 内容）----
+        _direct = new RadioButton { Content = "直连（默认）", GroupName = "proxy", IsChecked = true };
+        _system = new RadioButton { Content = "系统代理", GroupName = "proxy" };
+        _custom = new RadioButton { Content = "自定义", GroupName = "proxy" };
+        _proxyBox = new TextBox
+        {
+            IsEnabled = false,
+            PlaceholderText = "http://127.0.0.1:7890 或 socks5://127.0.0.1:1080",
+        };
+
+        var label = new TextBlock
+        {
+            Text = "代理服务器:",
+            Foreground = new SolidColorBrush(palette.Ink),
+        };
+        var hint = new TextBlock
+        {
+            Text = "仅影响天勤行情/交易连接，iTrader 服务器始终直连；直连会忽略系统代理。socks5 代理需安装 python-socks",
+            Foreground = new SolidColorBrush(palette.Dim),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        _generalPanel = new StackPanel { Spacing = 14, MinWidth = 520 };
+        _generalPanel.Children.Add(label);
+        var radios = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+        radios.Children.Add(_direct);
+        radios.Children.Add(_system);
+        radios.Children.Add(_custom);
+        _generalPanel.Children.Add(radios);
+        _generalPanel.Children.Add(_proxyBox);
+        _generalPanel.Children.Add(hint);
+
+        _proxyBox.LostFocus += (_, _) => SaveProxyIfChanged();
+        _proxyBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                SaveProxyIfChanged();
+            }
+        };
+        _direct.Checked += (_, _) => OnProxyModeChecked(ProxyMode.Direct);
+        _system.Checked += (_, _) => OnProxyModeChecked(ProxyMode.System);
+        _custom.Checked += (_, _) => OnProxyModeChecked(ProxyMode.Custom);
+
+        // ---- 运行环境：解释器与依赖清单 ----
+        _envTitle = new TextBlock { Text = "正在读取运行环境…", Foreground = new SolidColorBrush(palette.Dim), FontSize = 12 };
+        _envDetail = new TextBlock { Text = "", Foreground = new SolidColorBrush(palette.Dim), FontSize = 11, TextWrapping = TextWrapping.Wrap };
+        _envStack = new StackPanel
+        {
+            Spacing = 12,
+            Margin = new Thickness(20, 0, 20, 16),
+        };
+        var envScroll = new ScrollViewer
+        {
+            Content = _envStack,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        // 头部固定、清单滚动：用三行 Grid 撑满可用高度
+        _environmentPanel = new Grid();
+        _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _environmentPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var envHeader = new StackPanel { Spacing = 4, Margin = new Thickness(20, 16, 20, 12) };
+        envHeader.Children.Add(_envTitle);
+        envHeader.Children.Add(_envDetail);
+        _environmentPanel.Children.Add(envHeader);
+        Grid.SetRow(envHeader, 0);
+        _environmentPanel.Children.Add(envScroll);
+        Grid.SetRow(envScroll, 2);
+
+        // ---- 左右布局 ----
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var navCol = new Border
+        {
+            Child = BuildNav(),
+            Background = new SolidColorBrush(Opacity(palette.Chrome, isDark ? 0.35 : 0.55)),
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        var divider = new Rectangle
+        {
+            Width = 1,
+            Fill = new SolidColorBrush(palette.Hairline),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        // 左列：导航底 + 右缘分隔线叠在一起
+        var leadCell = new Grid();
+        leadCell.Children.Add(navCol);
+        leadCell.Children.Add(divider);
+        body.Children.Add(leadCell);
+        Grid.SetColumn(leadCell, 0);
+
+        // 右列：页头（分类标题）+ 分隔线 + 内容区。内容区用 Grid 撑满，
+        // 内部的 ScrollViewer 才能拿到确定高度并滚动。
+        _headerTitle = new TextBlock
+        {
+            Text = "通用",
+            FontSize = 16,
+            Foreground = new SolidColorBrush(palette.Ink),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var headerRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 0,
+            Margin = new Thickness(20, 16, 20, 12),
+        };
+        var headerSpacer = new Grid();
+        headerSpacer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.Children.Add(_headerTitle);
+        headerRow.Children.Add(headerSpacer);
+
+        var contentCol = new Grid();
+        contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        contentCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        contentCol.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        contentCol.Children.Add(headerRow);
+        Grid.SetRow(headerRow, 0);
+        var rule = new Rectangle { Height = 1, Fill = new SolidColorBrush(palette.Hairline) };
+        contentCol.Children.Add(rule);
+        Grid.SetRow(rule, 1);
+
+        var panes = new Grid();
+        var generalScroll = new ScrollViewer
+        {
+            Content = _generalPanel,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        panes.Children.Add(generalScroll);
+        panes.Children.Add(_environmentPanel);
+        contentCol.Children.Add(panes);
+        Grid.SetRow(panes, 2);
+
+        body.Children.Add(contentCol);
+        Grid.SetColumn(contentCol, 1);
+
+        Dialog = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            RequestedTheme = isDark ? ElementTheme.Dark : ElementTheme.Light,
+            Title = "设置",
+            Content = body,
+            CloseButtonText = "完成",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        // 内容宽：左导航 + 右内容，覆盖默认的最大宽度
+        Dialog.Resources["ContentDialogMaxWidth"] = 760.0;
+        Dialog.Resources["ContentDialogMinWidth"] = 720.0;
+        Dialog.Height = 520;
+
+        SelectTab(Tab.General);
+
+        _state.PropertyChanged += OnStateChanged;
+        FillFromConfig();
+    }
+
+    /// <summary>左栏导航：通用 / 运行环境。选中态实底，与 mac 壳 SettingsSheet 同结构。</summary>
+    private StackPanel BuildNav()
+    {
+        var nav = new StackPanel { Spacing = 2 };
+        nav.Children.Add(new TextBlock
+        {
+            Text = "设置",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(_palette.Ink),
+            Margin = new Thickness(14, 16, 14, 10),
+        });
+
+        nav.Children.Add(MakeNavButton("通用", "\uE8A8", Tab.General));
+        nav.Children.Add(MakeNavButton("运行环境", "\uE8B8", Tab.Environment));
+        return nav;
+    }
+
+    private Button MakeNavButton(string title, string glyph, Tab target)
+    {
+        var label = new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = new SolidColorBrush(_palette.Dim),
+        };
+        var icon = new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 11,
+            Foreground = new SolidColorBrush(_palette.Dim),
+            Width = 16,
+            Margin = new Thickness(0, 0, 9, 0),
+        };
+        var inner = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 9,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        inner.Children.Add(icon);
+        inner.Children.Add(label);
+
+        var border = new Border
+        {
+            Child = inner,
+            Padding = new Thickness(10, 6, 10, 6),
+            CornerRadius = new CornerRadius(7),
+            Margin = new Thickness(8, 2, 8, 2),
+            Background = new SolidColorBrush(Colors.Transparent),
+        };
+        // 复用导航项样式：纯边框模板，不叠系统 PointerOver 灰底
+        var btn = new Button
+        {
+            Content = border,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = new SolidColorBrush(Colors.Transparent),
+        };
+        if (Application.Current?.Resources.TryGetValue("SidebarNavItemStyle", out var style) == true)
+        {
+            btn.Style = style as Style;
+        }
+        btn.Click += (_, _) => SelectTab(target);
+
+        var nav = new NavButton
+        {
+            Btn = btn,
+            Label = label,
+            Icon = icon,
+            Target = target,
+        };
+        _navButtons.Add(nav);
+        return btn;
+    }
+
+    /// <summary>切换分类：面板互斥显示，切到运行环境时启动一次扫描。</summary>
+    private void SelectTab(Tab tab)
+    {
+        _tab = tab;
+        foreach (var nav in _navButtons)
+        {
+            bool selected = nav.Target == tab;
+            nav.Label.Foreground = new SolidColorBrush(selected ? _palette.Ink : _palette.Dim);
+            nav.Label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Regular;
+            nav.Icon.Foreground = new SolidColorBrush(selected ? _palette.Ink : _palette.Dim);
+            var border = (Border)nav.Btn.Content;
+            border.Background = new SolidColorBrush(selected ? _palette.Soft : Colors.Transparent);
+        }
+        _headerTitle.Text = tab == Tab.General ? "通用" : "运行环境";
+        _generalPanel.Visibility = tab == Tab.General ? Visibility.Visible : Visibility.Collapsed;
+        _environmentPanel.Visibility = tab == Tab.Environment ? Visibility.Visible : Visibility.Collapsed;
+        if (tab == Tab.Environment && !_envScanned)
+        {
+            StartEnvironmentScan();
+        }
+    }
+
+    private void OnStateChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (!_filling)
+        {
+            // 配置事件（config_changed）引起的外部变更回填表单
+            FillFromConfig();
+        }
+    }
+
+    /// <summary>
+    /// 用当前配置回填表单：正在编辑（与已落库值不同）的字段不回填，
+    /// 免得 config_changed 把输入到一半的内容覆盖掉。
+    /// </summary>
+    private void FillFromConfig()
+    {
+        _filling = true;
+        var proxy = _state.Config.ProxyUrl.Trim();
+        var trimmedProxy = _proxyBox.Text.Trim();
+        // 自定义模式下输入框为空：用户刚切过来还没填，别把单选跳回直连
+        var awaitingCustomInput = _custom.IsChecked == true && trimmedProxy.Length == 0;
+        var editingProxy = trimmedProxy.Length > 0 && trimmedProxy != _savedProxy;
+        if (!awaitingCustomInput && !editingProxy)
+        {
+            switch (proxy)
+            {
+                case "system":
+                    _system.IsChecked = true;
+                    _proxyBox.Text = "";
+                    break;
+                case "":
+                    _direct.IsChecked = true;
+                    _proxyBox.Text = "";
+                    break;
+                default:
+                    _custom.IsChecked = true;
+                    _proxyBox.Text = proxy;
+                    break;
+            }
+        }
+        _savedProxy = proxy;
+        _proxyBox.IsEnabled = _custom.IsChecked == true;
+        _filling = false;
+    }
+
+    /// <summary>代理模式切换即保存；自定义模式的地址还没填时不落库，等输入完成。</summary>
+    private void OnProxyModeChecked(ProxyMode mode)
+    {
+        if (_filling)
+        {
+            return;
+        }
+        _proxyBox.IsEnabled = mode == ProxyMode.Custom;
+        switch (mode)
+        {
+            case ProxyMode.Direct:
+                _proxyBox.Text = "";
+                CommitProxy("");
+                break;
+            case ProxyMode.System:
+                _proxyBox.Text = "";
+                CommitProxy("system");
+                break;
+            case ProxyMode.Custom:
+                // 直连/系统代理没有可回填的地址，输入框留空等用户填写
+                _proxyBox.Text = _savedProxy == "system" ? "" : _savedProxy;
+                break;
+        }
+    }
+
+    /// <summary>代理地址输入完成（回车或失焦）即保存；只在自定义模式下生效，空值视为放弃修改。</summary>
+    private void SaveProxyIfChanged()
+    {
+        if (_custom.IsChecked != true)
+        {
+            return;
+        }
+        var value = _proxyBox.Text.Trim();
+        if (value.Length == 0)
+        {
+            _proxyBox.Text = _savedProxy == "system" ? "" : _savedProxy;
+            return;
+        }
+        if (_proxyBox.Text != value)
+        {
+            _proxyBox.Text = value;
+        }
+        CommitProxy(value);
+    }
+
+    private void CommitProxy(string value)
+    {
+        if (value == _savedProxy)
+        {
+            return;
+        }
+        _savedProxy = value;
+        _state.SaveConfig(null, value);
+    }
+
+    // ---- 运行环境 ----
+
+    private void StartEnvironmentScan()
+    {
+        _envScanned = true;
+        _envTitle.Text = "正在读取运行环境…";
+        _envDetail.Text = "";
+        _envStack.Children.Clear();
+        _ = Task.Run(async () =>
+        {
+            // 目录遍历是阻塞 IO，放后台线程，避免打开设置窗口时卡一下
+            var inventory = await Task.Run(RuntimeInventory.Scan);
+            _dispatcher.TryEnqueue(() => RenderEnvironment(inventory));
+        });
+    }
+
+    private void RenderEnvironment(RuntimeInventory.Inventory inventory)
+    {
+        var palette = _palette;
+        _envTitle.Text = inventory.Installed
+            ? $"Python {inventory.PythonVersion} · 已就绪"
+            : "未安装 Python 运行时";
+        _envDetail.Text = inventory.Installed
+            ? $"运行时目录大小 {FormatBytes(inventory.RuntimeBytes ?? 0)}；依赖 {inventory.Packages.Count} 项"
+            : "运行时未安装，启动时会在遮罩上提示安装。";
+        _envStack.Children.Clear();
+
+        if (inventory.Installed)
+        {
+            _envStack.Children.Add(MakePythonCard(inventory, palette));
+        }
+
+        if (inventory.Packages.Count == 0)
+        {
+            _envStack.Children.Add(new TextBlock
+            {
+                Text = "未检测到已安装的依赖。",
+                Foreground = new SolidColorBrush(palette.Dim),
+                FontSize = 12,
+            });
+            return;
+        }
+
+        var depsLabel = new TextBlock
+        {
+            Text = $"依赖 {inventory.Packages.Count} 项 · {FormatBytes(inventory.PackagesBytes)}",
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(palette.Ink),
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        _envStack.Children.Add(depsLabel);
+
+        var wrap = new WrapPanel { Spacing = 12 };
+        foreach (var p in inventory.Packages)
+        {
+            wrap.Children.Add(MakePackageCard(p, palette));
+        }
+        _envStack.Children.Add(wrap);
+    }
+
+    private Border MakePythonCard(RuntimeInventory.Inventory inventory, Palette palette)
+    {
+        var icon = new FontIcon
+        {
+            Glyph = "\uE8EF",
+            FontSize = 14,
+            Foreground = new SolidColorBrush(palette.Ink),
+            Width = 30,
+            Height = 30,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var iconBox = new Border
+        {
+            Child = icon,
+            CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(palette.Soft),
+        };
+        var col = new StackPanel { Spacing = 2 };
+        col.Children.Add(new TextBlock
+        {
+            Text = "Python 运行时",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(palette.Ink),
+        });
+        col.Children.Add(new TextBlock
+        {
+            Text = $"{inventory.PythonVersion} · {FormatBytes(inventory.RuntimeBytes ?? 0)}",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(palette.Dim),
+        });
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        row.Children.Add(iconBox);
+        row.Children.Add(col);
+
+        var inner = new StackPanel { Spacing = 8, Margin = new Thickness(10) };
+        inner.Children.Add(row);
+        inner.Children.Add(new TextBlock
+        {
+            Text = inventory.PythonPath ?? "",
+            FontSize = 10,
+            Foreground = new SolidColorBrush(palette.Dim),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+        });
+        return MakeCardBorder(inner, palette);
+    }
+
+    private Border MakePackageCard(InstalledPackage p, Palette palette)
+    {
+        var inner = new StackPanel
+        {
+            Spacing = 6,
+            Margin = new Thickness(10),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Left };
+        row.Children.Add(new TextBlock
+        {
+            Text = p.Name,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(palette.Ink),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        row.Children.Add(new TextBlock
+        {
+            Text = p.Version,
+            FontSize = 11,
+            Foreground = new SolidColorBrush(palette.Dim),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        var spacer = new Grid();
+        spacer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(spacer);
+        row.Children.Add(new TextBlock
+        {
+            Text = FormatBytes(p.Bytes),
+            FontSize = 11,
+            Foreground = new SolidColorBrush(palette.Dim),
+        });
+        inner.Children.Add(row);
+        if (!string.IsNullOrEmpty(p.Summary))
+        {
+            inner.Children.Add(new TextBlock
+            {
+                Text = p.Summary,
+                FontSize = 11,
+                Foreground = new SolidColorBrush(palette.Dim),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        return MakeCardBorder(inner, palette);
+    }
+
+    private static Border MakeCardBorder(UIElement child, Palette palette)
+    {
+        return new Border
+        {
+            Child = child,
+            CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(palette.Card),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(palette.Hairline),
+        };
+    }
+
+    /// <summary>与底色叠一档的半透明色（对应 Swift 侧 Color.opacity）。</summary>
+    private static Color Opacity(Color color, double alpha) => Color.FromArgb(
+        (byte)(alpha * 255), color.R, color.G, color.B);
+
+    private static string FormatBytes(long bytes) =>
+        $"{bytes / 1024.0 / 1024.0:F1} MB";
+
+    public void Dispose()
+    {
+        _state.PropertyChanged -= OnStateChanged;
+    }
+}

@@ -105,8 +105,8 @@ internal sealed class TrayIcon : IDisposable
         var menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, CmdShow, "显示窗口");
         AppendMenuW(menu, MF_SEPARATOR, 0, null);
-        // 偏好设置：与 mac 壳应用菜单里的「偏好设置…」同名同位（原「设置」页内容）
-        AppendMenuW(menu, MF_STRING, CmdPreferences, "偏好设置…");
+        // 设置：与 mac 壳应用菜单里的「设置…」同名同位（原「偏好设置」）
+        AppendMenuW(menu, MF_STRING, CmdPreferences, "设置…");
         AppendMenuW(menu, MF_SEPARATOR, 0, null);
         AppendMenuW(menu, MF_STRING, CmdQuitBackend, "退出后端");
         AppendMenuW(menu, MF_STRING, CmdQuit, "退出");

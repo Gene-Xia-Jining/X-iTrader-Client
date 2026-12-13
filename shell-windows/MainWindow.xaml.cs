@@ -261,7 +261,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>路由标签与标题（顺序与 mac 壳的 AppRoute 一致）。
-    /// 代理配置改由托盘右键菜单「偏好设置…」弹出的弹窗承载，不再单列页面。</summary>
+    /// 代理配置与运行环境改由托盘右键菜单「设置…」的弹窗承载，不再单列页面。</summary>
     private static readonly (string Tag, string Title)[] _routes =
     [
         ("token", "Token 管理"),
@@ -353,7 +353,7 @@ public sealed partial class MainWindow : Window
         // 初始页面：恢复上次打开的页面（存档无效或为隐藏路由时回退模拟页）
         NavigateTo(LastRouteTag());
 
-        // 系统托盘：左键唤窗，右键菜单（含「偏好设置…」）
+        // 系统托盘：左键唤窗，右键菜单（含「设置…」）
         _tray = new TrayIcon(
             onShow: Restore,
             onQuitBackend: () => _state.QuitBackend(),
@@ -1160,23 +1160,23 @@ public sealed partial class MainWindow : Window
         await dialog.ShowAsync();
     }
 
-    /// <summary>偏好设置弹窗是否已打开：同一时间只能开一个 ContentDialog，
+    /// <summary>设置弹窗是否已打开：同一时间只能开一个 ContentDialog，
     /// 托盘菜单重复触发时直接复用已开的那份。</summary>
-    private PreferencesDialog? _preferencesDialog;
+    private SettingsDialog? _settingsDialog;
 
     /// <summary>
-    /// 托盘右键「偏好设置…」：弹出代理配置弹窗（原「设置」页内容）。
+    /// 托盘右键「设置…」：弹出分类设置弹窗（通用 / 运行环境）。
     /// 先把窗口唤回前台，再弹窗——托盘菜单点完窗口可能还在最小化。
     /// </summary>
     private async void ShowPreferences()
     {
-        if (_preferencesDialog is not null || RootGrid.XamlRoot is null)
+        if (_settingsDialog is not null || RootGrid.XamlRoot is null)
         {
             return;
         }
         Restore();
-        var sheet = new PreferencesDialog(_state, IsDark, RootGrid.XamlRoot);
-        _preferencesDialog = sheet;
+        var sheet = new SettingsDialog(_state, IsDark, RootGrid.XamlRoot);
+        _settingsDialog = sheet;
         try
         {
             await sheet.Dialog.ShowAsync();
@@ -1184,7 +1184,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             sheet.Dispose();
-            _preferencesDialog = null;
+            _settingsDialog = null;
         }
     }
 
