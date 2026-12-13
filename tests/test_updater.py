@@ -582,8 +582,8 @@ class LocalSourceTest(unittest.TestCase):
         self.assertEqual(cmd[2], str(stage / "update.app"))
 
 
-class DualSourceFetchTest(unittest.TestCase):
-    """未显式指定更新源时：本地目录与 GitHub 同时查，取版本更高者。"""
+class LocalPreferredFetchTest(unittest.TestCase):
+    """未显式指定更新源时：先查本地目录，命中即返回；本地没有才查 GitHub。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -624,34 +624,24 @@ class DualSourceFetchTest(unittest.TestCase):
         )
         return app
 
-    def test_remote_newer_wins_over_local(self):
-        # 关键回归：本地残留旧包不能遮住线上新版本
-        self._local("0.6.1")
-        release = self._fetch(self._remote("0.6.2"))
-        self.assertEqual(release.version, "0.6.2")
-        self.assertEqual(release.full_url, "https://x/0.6.2.dmg")
+    def test_local_package_wins_even_if_remote_newer(self):
+        # 本地优先：命中本地包即返回，不再查 GitHub（哪怕远端版本更高）
+        local = self._local("0.6.1")
+        called = []
 
-    def test_local_newer_wins_over_remote(self):
-        local = self._local("0.7.0")
-        release = self._fetch(self._remote("0.6.2"))
-        self.assertEqual(release.version, "0.7.0")
-        self.assertEqual(release.full_url, str(local.resolve()))
+        def handler(request: httpx.Request) -> httpx.Response:
+            called.append(request)
+            return httpx.Response(200, json=self._remote("0.6.2"))
 
-    def test_same_version_prefers_local(self):
-        local = self._local("0.6.2")
-        release = self._fetch(self._remote("0.6.2"))
-        self.assertEqual(release.version, "0.6.2")
+        release = asyncio.run(fetch_latest_release(transport=httpx.MockTransport(handler)))
+        self.assertEqual(release.version, "0.6.1")
         self.assertEqual(release.full_url, str(local.resolve()))
+        self.assertEqual(called, [])  # 本地命中，GitHub 根本没被请求
 
     def test_no_local_package_falls_back_to_remote(self):
         release = self._fetch(self._remote("0.6.2"))
         self.assertEqual(release.version, "0.6.2")
-
-    def test_github_error_falls_back_to_local(self):
-        local = self._local("0.6.1")
-        release = self._fetch({}, status=403)
-        self.assertEqual(release.version, "0.6.1")
-        self.assertEqual(release.full_url, str(local.resolve()))
+        self.assertEqual(release.full_url, "https://x/0.6.2.dmg")
 
     def test_github_error_raises_when_no_local(self):
         with self.assertRaises(httpx.HTTPStatusError):
@@ -659,6 +649,12 @@ class DualSourceFetchTest(unittest.TestCase):
 
     def test_both_empty_returns_none(self):
         self.assertIsNone(self._fetch({"tag_name": "", "assets": []}))
+
+    def test_empty_local_source_skips_to_remote(self):
+        with mock.patch.object(updater, "DEFAULT_LOCAL_SOURCE", ""):
+            self._local("0.6.1")
+            release = self._fetch(self._remote("0.6.2"))
+        self.assertEqual(release.version, "0.6.2")
 
 
 class DevModeFullUpdateTest(unittest.TestCase):

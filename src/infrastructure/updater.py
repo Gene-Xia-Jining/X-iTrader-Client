@@ -1,4 +1,4 @@
-"""自动更新基础设施（本地目录 + GitHub Releases 双源）。
+"""自动更新基础设施（本地目录优先，回退 GitHub Releases）。
 
 主源是本仓库的 GitHub Releases（CI 在 push main 时以 src/__init__.py 的
 __version__ 打 tag 并发布）：
@@ -12,9 +12,9 @@ specs/build_backend.py 与壳的 RuntimeEnvironment），因此全量更新只�
 或程序目录，运行时与依赖天然不变。
 
 本地源是同名安装包所在的目录（默认 DEFAULT_LOCAL_SOURCE，可用
-ITRADER_UPDATE_SOURCE 覆盖）。检查更新时本地目录与 GitHub 并发查询，
-取版本更高者、同版本优先本地；GitHub 失败（如匿名 API 403 限流）时回落到本地结果。
-显式指定 source 时只查该源。
+ITRADER_UPDATE_SOURCE 覆盖）。检查更新时先看本地目录，命中就直接返回、不查 GitHub；
+本地没有才回退 GitHub Releases。显式指定 source 时只查该源。
+这样本地验证时检查更新是瞬时的，不会被 GitHub 接口的慢响应或匿名限流拖住。
 
 macOS 的本地源只认 build.sh 直接产出的 X-iTrader-Client.app 目录（版本取自其
 Info.plist），**不扫 dmg**：dmg 是分发物，目录里留着的历史 dmg 会遮住刚打包的
@@ -48,8 +48,7 @@ RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASE_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 
 # 默认本地更新源目录（与服务端一致）：
-# 非空时检查更新会同时扫描该目录与 GitHub Releases，取版本更高者；
-# 置空字符串可关闭默认本地源。
+# 非空时优先扫描该目录，命中更新包就不再查 GitHub；置空字符串可关闭默认本地源。
 DEFAULT_LOCAL_SOURCE = "/Users/xiajining/Desktop/Dev/X-iTrader"
 
 # 当前平台全量包的 asset 名关键字与扩展名
@@ -233,31 +232,15 @@ async def _fetch_github_release(
     )
 
 
-def _pick_higher(local: ReleaseInfo | None, remote: ReleaseInfo | None) -> ReleaseInfo | None:
-    """两路结果取版本更高者；同版本优先本地（本机包免下载）。
-
-    版本无法解析时退回「有本地用本地，否则用远端」，避免把可用结果丢掉。
-    """
-    if local is None:
-        return remote
-    if remote is None:
-        return local
-    local_v = parse_version(local.version)
-    remote_v = parse_version(remote.version)
-    if local_v is None or remote_v is None:
-        return local
-    return remote if remote_v > local_v else local
-
-
 async def fetch_latest_release(
     source: str = "", timeout: float = 10.0, transport=None
 ) -> ReleaseInfo | None:
-    """查询最新 Release（支持本地目录与 GitHub Releases）。
+    """查询最新 Release（本地目录优先，本地没有才查 GitHub Releases）。
 
     - 显式给定 source（入参或 ITRADER_UPDATE_SOURCE）时只查该源：本地目录即扫描目录，
       owner/repo 即查该仓库。
-    - 未显式指定时同时查默认本地目录与 GITHUB_REPO，取版本更高者（同版本优先本地）；
-      GitHub 请求失败时若本地有结果就返回本地，两路都没有才抛出网络错误。
+    - 未显式指定时先扫默认本地目录，命中更新包就直接返回（瞬时，不碰网络）；
+      本地没有或本地源被置空才查 GITHUB_REPO。
     """
     src = (source or os.environ.get("ITRADER_UPDATE_SOURCE", "")).strip()
     if src:
@@ -268,29 +251,15 @@ async def fetch_latest_release(
             raise FileNotFoundError(f"本地更新目录不存在: {folder}")
         return find_latest_in_folder(folder)
 
-    local_task = None
     default_dir = (DEFAULT_LOCAL_SOURCE or "").strip()
     if default_dir:
         default_p = Path(default_dir).expanduser()
         if default_p.is_dir():
-            local_task = asyncio.to_thread(find_latest_in_folder, default_p)
+            local_release = await asyncio.to_thread(find_latest_in_folder, default_p)
+            if local_release is not None:
+                return local_release
 
-    remote_task = _fetch_github_release(GITHUB_REPO, timeout, transport)
-    if local_task is None:
-        return await remote_task
-
-    # 两路并发：本地扫描几乎瞬时，不等 GitHub 超时就能拿到结果
-    local_release, remote_result = await asyncio.gather(
-        local_task, remote_task, return_exceptions=True
-    )
-    if isinstance(local_release, BaseException):
-        local_release = None
-    if isinstance(remote_result, BaseException):
-        # 本地有可用包时不让网络故障挡住更新；两路皆空才把错误抛给调用方
-        if local_release is None:
-            raise remote_result
-        return local_release
-    return _pick_higher(local_release, remote_result)
+    return await _fetch_github_release(GITHUB_REPO, timeout, transport)
 
 
 def _copy_app_bundle(src: Path, dst: Path) -> None:
