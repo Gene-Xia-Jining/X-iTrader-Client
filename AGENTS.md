@@ -92,6 +92,14 @@ TqSdk 的实际职责
 >
 > 探活用裸 TCP（不是 HTTP）：`data/backend.json` 取 `port`/`token`，首行发 `{"token":"..."}` 握手，收到 `{"ok":true,...}` 再发 `{"id":1,"method":"app.status","params":{}}`。常用方法见 `src/backend/service.py` 的 `build_routes`。
 
+## 文档
+
+> * 项目文档只有两份：应用内「用户手册」（`shell/Sources/iTrader/Help/DocModels.swift` 的 `HelpContent`）与「系统设计」（同文件 `DesignContent`），入口在顶栏「⋯」菜单。**不再维护 `doc/REQUIREMENTS.md`**——该文件已删除，内容已并入这两份。
+> * 改完代码需要沉淀说明时，写进这两份，不要新建 markdown 需求文档。
+> * 双端文案必须**逐字一致**：Windows 侧在 `shell-windows/Views/DocContent.cs`，改完两端要同步并比对字符串。
+> * 分流：面向用户的操作写「用户手册」，架构、约束、异常与恢复写「系统设计」；纯本地排查流程（如打包验证）写在本文档，不塞进用户手册。
+> * `doc/` 下其余文件（`FUTURES-PRODUCTS.md`、`POSITION-SIZING.md`、`SHINNY-PRODUCT-LINE.md`）是参考资料，不属于上述两份文档体系。
+
 ## 收尾流程
 
 > * 完成代码改动后默认自动收尾：升 `src/__init__.py` 的 `__version__`（补丁位 +1，0→99 后进位）→ `git commit` → `./build.sh`。

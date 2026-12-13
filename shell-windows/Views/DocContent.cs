@@ -112,6 +112,12 @@ internal static class DocContent
             "主连（KQ.m@ / KQ.i@）只能看行情，不能下单。TqSdk 的 TargetPosTask 对主连无法真正报单。\n\n因此下单前必须把主连换成 quote.underlying_symbol 的实际合约（如 SHFE.rb2405）。客户端用行情元信息里的 underlying_symbol 完成这一转换，再由 TargetPosTask 以 ACTIVE 追价把持仓调到目标手数。"),
         new("非交易时段门控", null, "非交易时段门控",
             "服务器不判交易时段、持续推信号，而快期模拟柜台在非交易时段也照常撮合。若客户端不设防，非交易时段收到的信号会真实成交，产生账户里一笔莫名其妙的持仓。\n\n客户端在执行前做第二道门控：按品种查交易时段（trading_time），不在时段内的信号停在 pending，不下单也不记失败，等该品种下一笔交易时段信号再执行。拿不到时段表时放行（fail-open），避免因时段表缺失误挡所有信号。"),
+        new("信号到成交的完整链路", null, "信号到成交的完整链路",
+            "服务器只给目标仓位，剩下全在客户端完成：\n\n收到信号 → 查 trade_commands 判断是否已执行（已执行直接忽略）→ 检查该品种是否在交易时段（不在则停在 pending）→ 读当前持仓，并把主连换成 underlying_symbol 的实际合约 → TargetPosTask 以 ACTIVE 追价调仓 → 推进 wait_update 直到持仓到位 → 记录执行结果。\n\n信号携带 signal_id / symbol / direction / position / created_at，其中 signal_id 是防重复执行的唯一依据。调仓前的持仓、本次新产生的委托、调仓后的实际持仓都从 TqSdk 会话读取，不用本地推算。\n\n最需要防的反面场景：已经下了单，客户端却认为没执行，重启后又下一次。所以执行状态先落库再执行，成功与否只认实际持仓。"),
+        new("自动交易启动的四阶段", null, "自动交易启动的四阶段",
+            "点顶栏「自动交易」后，后端按四个阶段推进，通过 engine_start_progress 上报（胶囊显示阶段文案，pct 按各阶段经验权重折算）：\n\n• server：校验服务器连通。\n• accounts：校验账户字段齐全（品种、策略必选）与本地 token 可用。\n• tqsdk：逐个账户做 TqApi 握手——TqAuth 登录快期权限账户 + 建账户对象，建连前对交易网关做一次带认证头的预探测（避免等 tqsdk 自己 60 秒兜底）；没有可握手的凭据时跳过。\n• engines：为每个账户启动信号流与执行会话。\n\n任一步失败即中止并返回问题清单，不会「部分启动」后静默运行。阶段内真实进度节点之间按 1%/秒 缓慢推进，爬行只到下一个真实节点为止；预检被拦时停在拦截点，不假装走完。"),
+        new("异常与恢复", null, "异常与恢复",
+            "网络异常：服务器不可达、连接断开、服务器重启、通知连接断开、API 超时、重复通知、取信号失败，都不能损坏本地交易状态库；恢复后客户端重连并查询未处理信号。\n\nTqSdk 异常：连接失败（TqConnectionError）、快期权限认证失败（TqAuthError）、交易网关不可达（预探测拦截，不等 60 秒兜底）、行情/时段表未就绪（放行，由成交确认与超时兜底）、调仓超时未成交、委托被拒（只看本次新产生的委托）、撤单失败、账户状态异常；账户监听会话断线后 15 秒重试。\n\n交易失败必须记录原因并撤回本次未成交委托；不能因一次交易异常让客户端无提示退出。"),
     };
 
     private static readonly DocItem[] DesignSizing =
@@ -128,6 +134,8 @@ internal static class DocContent
             "本地 SQLite（client.db）记录三类数据，数据根在 ~/.X-iTrader-Client/data/：\n\n• trade_commands：信号执行状态。主键 (account_id, id)，记录 signal_id、品种、方向、目标仓位、接收时间、状态（pending/executing/executed/failed）、执行时间、错误信息、实际下发手数。防重复执行靠它。\n• trade_history：历史成交。后端常驻账户监听会话把 TqSdk 当日成交幂等写入，跨交易日留存。含配对开仓字段（open_price/open_time）供壳端 K 线连线。\n• position_state：仓位管理状态。按 (account_id, symbol) 记单位数与累计盈亏，必须持久化（重启丢失会让规则失效，且无法从柜台数据反推）。"),
         new("数据根与迁移", null, "数据根与迁移",
             "打包态的应用可写数据集中在 ~/.X-iTrader-Client/data/，与 .app 安装位置无关：业务数据（client.db、token、密钥、配置）与更新暂存都在此处。\n\n旧版本数据根是 ~/.iTrader，升级后由 migrate_legacy_data_root() 一次性迁入新根，避免 token / client_id / 数据库静默失联。迁移逐项移动，目标同名项一律跳过，绝不覆盖新根已有数据。"),
+        new("配置与日志", null, "配置与日志",
+            "服务器地址、端口、TqSdk 与账户配置、交易品种、日志配置等都不硬编码，敏感信息（密码、token、密钥）不入 Git，本地加密存储。\n\n日志要能回答「为什么这个信号最终产生了这笔交易」，至少覆盖：客户端启动、服务器连接与断开、TqSdk 连接、engine.start 四阶段、账户监听会话的连接与断线重试、收到信号、信号是否已执行、调仓目标仓位与实际合约、调仓结果（到位/超时/拒单）、当前仓位、异常与重连。\n\n后端日志写到数据根下的 data/logs/backend.log，5MB × 6 份轮转；界面里可从顶栏「⋯」→ 系统日志查看。"),
     };
 
     private static readonly DocItem[] DesignRpc =
