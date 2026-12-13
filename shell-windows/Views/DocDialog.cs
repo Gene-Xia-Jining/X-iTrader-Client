@@ -25,11 +25,18 @@ internal sealed class DocDialog : IDisposable
     private readonly Func<int, IReadOnlyList<DocItem>> _itemsFor;
     private readonly List<TopicRow> _topicRows = [];
     private readonly StackPanel _itemStack;
+    private readonly ScrollViewer _itemScroll;
+    private readonly ColumnDefinition _itemColumn;
+    private readonly ColumnDefinition _itemDividerColumn;
+    private readonly Rectangle _itemDivider;
     private readonly TextBlock _detailTitle;
     private readonly TextBlock _detailBody;
 
     private int _topicIndex;
     private string? _selectedItemId;
+
+    /// <summary>条目栏最小宽度（与设置弹窗左栏、mac 壳同值）。</summary>
+    private const double ItemMinWidth = 148;
 
     public ContentDialog Dialog { get; }
 
@@ -59,7 +66,7 @@ internal sealed class DocDialog : IDisposable
 
         var topicCol = BuildTopicColumn();
         _itemStack = new StackPanel { Spacing = 2, Padding = new Thickness(8) };
-        var itemScroll = new ScrollViewer
+        _itemScroll = new ScrollViewer
         {
             Content = _itemStack,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -94,18 +101,29 @@ internal sealed class DocDialog : IDisposable
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
 
-        // 三栏骨架：152 / 208 / 其余。固定高度让三栏各自滚动，
+        // 三栏骨架：152 / 条目栏（按内容自适应，最小 148）/ 其余。固定高度让三栏各自滚动，
         // 不随正文长短把对话框撑得忽高忽低（与 mac 侧 1000×700 等效）。
+        // 条目栏宽度在 RebuildItems 里量最长标题后重设；只有一条条目时整栏（含分隔线）折叠。
         var body = new Grid { Height = 560 };
+        _itemColumn = new ColumnDefinition { Width = new GridLength(ItemMinWidth) };
+        _itemDividerColumn = new ColumnDefinition { Width = new GridLength(1) };
+        _itemDivider = new Rectangle
+        {
+            Width = 1,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Fill = new SolidColorBrush(palette.Hairline),
+        };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(152) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(208) });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+        body.ColumnDefinitions.Add(_itemColumn);
+        body.ColumnDefinitions.Add(_itemDividerColumn);
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         AddColumn(body, topicCol, 0);
         AddDivider(body, 1);
-        AddColumn(body, itemScroll, 2);
-        AddDivider(body, 3);
+        AddColumn(body, _itemScroll, 2);
+        body.Children.Add(_itemDivider);
+        Grid.SetColumn(_itemDivider, 3);
         AddColumn(body, detailScroll, 4);
 
         Dialog = new ContentDialog
@@ -223,11 +241,17 @@ internal sealed class DocDialog : IDisposable
         RebuildItems();
     }
 
-    /// <summary>重建第二栏条目：分组变化处插一行小标题。</summary>
+    /// <summary>重建第二栏条目：分组变化处插一行小标题。顺手按最长标题重设栏宽。</summary>
     private void RebuildItems()
     {
         _itemStack.Children.Clear();
         var items = _itemsFor(_topicIndex);
+        // 单条目时不显示条目栏：那一行与正文标题完全重复
+        var showItemColumn = items.Count > 1;
+        _itemScroll.Visibility = showItemColumn ? Visibility.Visible : Visibility.Collapsed;
+        _itemDivider.Visibility = showItemColumn ? Visibility.Visible : Visibility.Collapsed;
+        _itemColumn.Width = new GridLength(showItemColumn ? ItemColumnWidth(items) : 0);
+        _itemDividerColumn.Width = new GridLength(showItemColumn ? 1 : 0);
         // 当前选中项：用上次点选的；没有（或不在本列表）则取第一条
         var current = items.FirstOrDefault(i => i.Id == _selectedItemId) ?? items.FirstOrDefault();
         _selectedItemId = current?.Id;
@@ -250,6 +274,22 @@ internal sealed class DocDialog : IDisposable
             _itemStack.Children.Add(MakeItemRow(item, item.Id == _selectedItemId));
         }
         ShowDetail(current);
+    }
+
+    /// <summary>
+    /// 条目栏宽度：最长标题实测宽 + 行内左右各 8 + 列内左右各 8，最小 148。
+    /// 与 mac 侧 DocItemColumn.width(for:) 同一算法。
+    /// </summary>
+    private double ItemColumnWidth(IReadOnlyList<DocItem> items)
+    {
+        var widest = 0.0;
+        foreach (var item in items)
+        {
+            var probe = new TextBlock { Text = item.Title, FontSize = 12 };
+            probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            widest = Math.Max(widest, probe.DesiredSize.Width);
+        }
+        return Math.Max(ItemMinWidth, Math.Ceiling(widest) + 32);
     }
 
     private Button MakeItemRow(DocItem item, bool isSelected)

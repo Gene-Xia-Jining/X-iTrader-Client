@@ -15,8 +15,10 @@ struct HelpView: View {
         items.first { $0.id == pickedItemID } ?? items.first
     }
 
+    /// 条目栏只在多条目时出现：单条目那一行与正文标题完全重复，多一栏纯属噪音。
+    private var showsItemColumn: Bool { items.count > 1 }
+
     private static let topicWidth: CGFloat = 152
-    private static let itemWidth: CGFloat = 208
 
     var body: some View {
         HStack(spacing: 0) {
@@ -32,11 +34,13 @@ struct HelpView: View {
 
             Rectangle().fill(AppTheme.hairline(scheme)).frame(width: 1)
 
-            DocItemColumn(items: items, selectedID: selectedItem?.id) { pickedItemID = $0.id }
-                .frame(width: Self.itemWidth)
-                .frame(maxHeight: .infinity, alignment: .top)
+            if showsItemColumn {
+                DocItemColumn(items: items, selectedID: selectedItem?.id) { pickedItemID = $0.id }
+                    .frame(width: DocItemColumn.width(for: items))
+                    .frame(maxHeight: .infinity, alignment: .top)
 
-            Rectangle().fill(AppTheme.hairline(scheme)).frame(width: 1)
+                Rectangle().fill(AppTheme.hairline(scheme)).frame(width: 1)
+            }
 
             DocDetailColumn(item: selectedItem)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -58,8 +62,10 @@ struct SystemDesignView: View {
         items.first { $0.id == pickedItemID } ?? items.first
     }
 
+    /// 条目栏只在多条目时出现（同 HelpView）。
+    private var showsItemColumn: Bool { items.count > 1 }
+
     private static let topicWidth: CGFloat = 152
-    private static let itemWidth: CGFloat = 208
 
     var body: some View {
         HStack(spacing: 0) {
@@ -75,11 +81,13 @@ struct SystemDesignView: View {
 
             Rectangle().fill(AppTheme.hairline(scheme)).frame(width: 1)
 
-            DocItemColumn(items: items, selectedID: selectedItem?.id) { pickedItemID = $0.id }
-                .frame(width: Self.itemWidth)
-                .frame(maxHeight: .infinity, alignment: .top)
+            if showsItemColumn {
+                DocItemColumn(items: items, selectedID: selectedItem?.id) { pickedItemID = $0.id }
+                    .frame(width: DocItemColumn.width(for: items))
+                    .frame(maxHeight: .infinity, alignment: .top)
 
-            Rectangle().fill(AppTheme.hairline(scheme)).frame(width: 1)
+                Rectangle().fill(AppTheme.hairline(scheme)).frame(width: 1)
+            }
 
             DocDetailColumn(item: selectedItem)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

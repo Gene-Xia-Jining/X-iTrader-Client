@@ -1,8 +1,10 @@
+import AppKit
 import SwiftUI
 
 // MARK: - 三栏文档浏览器（照搬 X-Ai-Agent 的 DocBrowser）
 //
-// 三栏：节目录（调用方自绘，固定宽 152）｜条目栏（208）｜正文栏（吃剩余）。
+// 三栏：节目录（调用方自绘，固定宽 152）｜条目栏（按最长标题自适应，最小 148）｜正文栏（吃剩余）。
+// 只有一条条目的节不显示条目栏——那一行与正文标题完全重复。
 // 本文件只提供后两栏的通用组件，三栏骨架与节目录由 HelpView / SystemDesignView
 // 各自的 body 组装——两份文档的节目录数据源不同（固定顺序），骨架一致。
 
@@ -11,6 +13,21 @@ struct DocItemColumn: View {
     let items: [DocItem]
     let selectedID: String?
     let onSelect: (DocItem) -> Void
+
+    /// 条目栏最小宽度（与设置弹窗左栏同值）。
+    static let minWidth: CGFloat = 148
+
+    /// 条目栏宽度：最长标题实测宽 + 行内左右各 8 + 列内左右各 8。
+    ///
+    /// 不能靠 `fixedSize` 让 ScrollView 自己撑开：垂直 ScrollView 的横向理想宽度不可靠
+    /// （常常退化成 10pt），所以这里直接量文字。
+    static func width(for items: [DocItem]) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 12)
+        let widest = items
+            .map { ($0.title as NSString).size(withAttributes: [.font: font]).width }
+            .max() ?? 0
+        return max(minWidth, ceil(widest) + 32)
+    }
 
     @Environment(\.colorScheme) private var scheme
 
