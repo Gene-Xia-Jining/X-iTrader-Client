@@ -1591,6 +1591,20 @@ public sealed partial class SimulationPage : Page
             button.BorderThickness = new Thickness(1);
             button.Foreground = Brush(Palette.Ink);
         }
+        // 入口胶囊彩色图标：与 mac 壳 SimEntryItem.tint 同一组辨识色（深浅两档）
+        StartEntryIcon.Foreground = Brush(ThemeTokens.IconSim(Host.IsDark));
+        KlineSymbolEntryIcon.Foreground = Brush(ThemeTokens.IconDashboard(Host.IsDark));
+        AccountEntryIcon.Foreground = Brush(ThemeTokens.IconLive(Host.IsDark));
+        TradesEntryIcon.Foreground = Brush(ThemeTokens.IconLog(Host.IsDark));
+        FaqEntryIcon.Foreground = Brush(ThemeTokens.IconTheme(Host.IsDark));
+        ShowTradeIcon.Foreground = Brush(ThemeTokens.IconManual(Host.IsDark));
+        TradeDetailRevealIcon.Foreground = Brush(ThemeTokens.IconDesign(Host.IsDark));
+        // 胶囊内的文字显式上色：Content 换成自绘 StackPanel 后不再从 Button.Foreground 继承
+        foreach (var label in new[] { StartEntryLabel, AccountEntryLabel, TradesEntryLabel, FaqEntryLabel,
+                                     KlineSymbolEntryLabel, TradeDetailRevealLabel })
+        {
+            label.Foreground = Brush(Palette.Ink);
+        }
         // 显示交易：同款描边胶囊（内部保留开关）
         ShowTradeCapsule.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         ShowTradeCapsule.BorderBrush = Brush(Palette.Hairline);

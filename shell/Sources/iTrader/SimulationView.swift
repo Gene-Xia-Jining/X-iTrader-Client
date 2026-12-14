@@ -42,6 +42,29 @@ enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    /// 入口胶囊的彩色图标：复用顶栏药丸那套 12 号 SF Symbol + 色板槽位（每项一个辨识色）。
+    var systemImage: String {
+        switch self {
+        case .start: return "play.circle"
+        case .symbol: return "chart.line.uptrend.xyaxis"
+        case .showTrade: return "eye"
+        case .account: return "person.crop.circle"
+        case .trades: return "clock.arrow.circlepath"
+        case .faq: return "questionmark.circle"
+        }
+    }
+
+    func tint(_ s: ColorScheme) -> Color {
+        switch self {
+        case .start: return AppTheme.iconSim(s)
+        case .symbol: return AppTheme.iconDashboard(s)
+        case .showTrade: return AppTheme.iconManual(s)
+        case .account: return AppTheme.iconLive(s)
+        case .trades: return AppTheme.iconLog(s)
+        case .faq: return AppTheme.iconTheme(s)
+        }
+    }
+
     /// 默认分区：左「快速开始/常见问题」，中「账户信息/历史成交/显示交易」，右「行情品种」。
     static let defaultLead: [SimEntryItem] = [.start, .faq]
     static let defaultCenter: [SimEntryItem] = [.account, .trades, .showTrade]
@@ -543,29 +566,33 @@ struct SimulationView: View {
     private func simEntryItemView(_ item: SimEntryItem) -> some View {
         if item == .showTrade {
             // 描边胶囊（同「快速开始」入口样式），内部保留缩小开关；整体 hover 淡底
-            ShowTradeCapsule(scheme: scheme, isOn: $showTradeMarks)
-                .help("控制 K 线上的成交连线、三角形与本单开仓价线")
+            ShowTradeCapsule(scheme: scheme, isOn: $showTradeMarks,
+                             systemImage: item.systemImage, iconTint: item.tint(scheme))
         } else if item == .symbol {
             // 行情品种 + 内置显示器时的「成交明细」按钮（紧随品种之后，同款描边胶囊）
             HStack(spacing: 6) {
                 // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
                 Button { showKlineSymbolPicker = true } label: {
-                    Text(klineShortSymbolLabel)
-                        .font(AppTheme.dimFont)
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .foregroundColor(AppTheme.primary(scheme))
-                        .background(
-                            Capsule().fill(symbolHover ? AppTheme.sidebarHover(scheme) : Color.clear)
-                        )
-                        .overlay(
-                            Capsule().stroke(symbolHover ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-                        )
+                    HStack(spacing: 6) {
+                        Image(systemName: item.systemImage)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(item.tint(scheme))
+                        Text(klineShortSymbolLabel)
+                            .font(AppTheme.dimFont)
+                            .foregroundColor(AppTheme.primary(scheme))
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .background(
+                        Capsule().fill(symbolHover ? AppTheme.sidebarHover(scheme) : Color.clear)
+                    )
+                    .overlay(
+                        Capsule().stroke(symbolHover ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
+                    )
                 }
                 .buttonStyle(.plain)
                 .pointerCursor()
                 .onHover { symbolHover = $0 }
-                .help("选择行情品种")
                 // 上报品种按钮屏幕坐标（global），品种弹层用同一坐标系锚定到它下方
                 .background(
                     GeometryReader { geo in
@@ -579,26 +606,30 @@ struct SimulationView: View {
                 // 展开态给淡底+加深描边指示当前状态。
                 if builtInOnly {
                     Button { toggleDetail() } label: {
-                        Text("成交明细")
-                            .font(AppTheme.dimFont)
-                            .padding(.horizontal, 14)
-                            .frame(height: 32)
-                            .foregroundColor(AppTheme.primary(scheme))
-                            .background(
-                                Capsule().fill((hoveringDetailButton || detailRevealed) ? AppTheme.sidebarHover(scheme) : Color.clear)
-                            )
-                            .overlay(
-                                Capsule().stroke((hoveringDetailButton || detailRevealed) ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-                            )
+                        HStack(spacing: 6) {
+                            Image(systemName: "list.bullet.rectangle")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(AppTheme.iconDesign(scheme))
+                            Text("成交明细")
+                                .font(AppTheme.dimFont)
+                                .foregroundColor(AppTheme.primary(scheme))
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(
+                            Capsule().fill((hoveringDetailButton || detailRevealed) ? AppTheme.sidebarHover(scheme) : Color.clear)
+                        )
+                        .overlay(
+                            Capsule().stroke((hoveringDetailButton || detailRevealed) ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
+                        )
                     }
                     .buttonStyle(.plain)
                     .pointerCursor()
                     .onHover { hoveringDetailButton = $0 }
-                    .help("点击查看成交明细与筛选")
                 }
             }
         } else {
-            entryCapsule(item.title, height: 32) {
+            entryCapsule(item.title, systemImage: item.systemImage, iconTint: item.tint(scheme), height: 32) {
                 switch item {
                 case .start: self.dialog = .start
                 case .account: self.dialog = .account
@@ -1014,6 +1045,8 @@ struct SimulationView: View {
     /// 页顶入口工具条的胶囊高 32（对齐顶栏药丸）；弹窗卡片内的沿用 30。
     private func entryCapsule(
         _ title: String,
+        systemImage: String? = nil,
+        iconTint: Color? = nil,
         titleColor: Color? = nil,
         helpText: String? = nil,
         isHelpPresented: Binding<Bool>? = nil,
@@ -1023,6 +1056,8 @@ struct SimulationView: View {
     ) -> some View {
         EntryCapsuleRow(
             title: title,
+            systemImage: systemImage,
+            iconTint: iconTint,
             titleColor: titleColor,
             helpText: helpText,
             isHelpPresented: isHelpPresented,
@@ -1038,6 +1073,9 @@ struct SimulationView: View {
 
     private struct EntryCapsuleRow: View {
         let title: String
+        /// 彩色图标（与顶栏药丸同款 12 号 SF Symbol，只给图标上色）
+        let systemImage: String?
+        let iconTint: Color?
         let titleColor: Color?
         let helpText: String?
         let isHelpPresented: Binding<Bool>?
@@ -1052,9 +1090,16 @@ struct SimulationView: View {
         var body: some View {
             HStack(spacing: 6) {
                 Button(action: action) {
-                    Text(title)
-                        .font(AppTheme.dimFont)
-                        .foregroundColor(titleColor ?? AppTheme.primary(scheme))
+                    HStack(spacing: 6) {
+                        if let systemImage {
+                            Image(systemName: systemImage)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(iconTint ?? AppTheme.primary(scheme))
+                        }
+                        Text(title)
+                            .font(AppTheme.dimFont)
+                            .foregroundColor(titleColor ?? AppTheme.primary(scheme))
+                    }
                 }
                 .buttonStyle(.plain)
                 .pointerCursor()
@@ -1079,13 +1124,21 @@ struct SimulationView: View {
     private struct ShowTradeCapsule: View {
         let scheme: ColorScheme
         @Binding var isOn: Bool
+        /// 彩色图标（与其他入口胶囊同款 12 号 SF Symbol）
+        let systemImage: String
+        let iconTint: Color
         @State private var hovering = false
 
         var body: some View {
             HStack(spacing: 8) {
-                Text("显示交易")
-                    .font(AppTheme.dimFont)
-                    .foregroundColor(AppTheme.primary(scheme))
+                HStack(spacing: 6) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(iconTint)
+                    Text("显示交易")
+                        .font(AppTheme.dimFont)
+                        .foregroundColor(AppTheme.primary(scheme))
+                }
                 Toggle("", isOn: $isOn)
                     .labelsHidden()
                     .toggleStyle(.switch)

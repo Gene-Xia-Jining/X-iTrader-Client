@@ -96,35 +96,66 @@
                   Tag 与 mac 壳 SimEntryItem.rawValue 一致，存档顺序按 Tag 读写。
                 -->
                 <StackPanel x:Name="EntryRowPanel" Grid.Row="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Button x:Name="StartEntryButton" Tag="start" Content="快速开始" Click="OnStartDialogClick"
-                            CornerRadius="18" MinHeight="36" Padding="20,0" />
+                    <Button x:Name="StartEntryButton" Tag="start" Click="OnStartDialogClick"
+                            CornerRadius="18" MinHeight="36" Padding="20,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="StartEntryIcon" Glyph="&#xE768;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="StartEntryLabel" Text="快速开始" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <!-- 行情品种：与入口胶囊同高，文案随订阅品种刷新（随主题由 ApplyPalette 上色） -->
                     <Button x:Name="KlineSymbolEntryButton" Tag="symbol" Click="OnKlineSymbolChipClick"
                             Style="{StaticResource SymbolEntryButtonStyle}"
                             CornerRadius="18" MinHeight="36" Padding="20,0">
-                        <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12"
-                                   VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="KlineSymbolEntryIcon" Glyph="&#xE9D2;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
                     </Button>
                     <!-- 明细表收起按钮（仅内置显示器时显示）：紧随品种之后，同款样式，点击展开/收起明细表浮层 -->
-                    <Button x:Name="TradeDetailRevealButton" Tag="detail" Content="成交明细"
+                    <Button x:Name="TradeDetailRevealButton" Tag="detail"
                             Style="{StaticResource SymbolEntryButtonStyle}"
                             CornerRadius="18" MinHeight="36" Padding="20,0"
-                            Visibility="Collapsed" />
-                    <Button x:Name="AccountEntryButton" Tag="account" Content="账户信息" Click="OnAccountDialogClick"
-                            CornerRadius="18" MinHeight="36" Padding="20,0" />
-                    <Button x:Name="TradesEntryButton" Tag="trades" Content="历史成交" Click="OnTradesDialogClick"
-                            CornerRadius="18" MinHeight="36" Padding="20,0" />
+                            Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="TradeDetailRevealIcon" Glyph="&#xEA37;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TradeDetailRevealLabel" Text="成交明细" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="AccountEntryButton" Tag="account" Click="OnAccountDialogClick"
+                            CornerRadius="18" MinHeight="36" Padding="20,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="AccountEntryIcon" Glyph="&#xE77B;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="AccountEntryLabel" Text="账户信息" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="TradesEntryButton" Tag="trades" Click="OnTradesDialogClick"
+                            CornerRadius="18" MinHeight="36" Padding="20,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="TradesEntryIcon" Glyph="&#xE81C;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TradesEntryLabel" Text="历史成交" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <!-- 显示交易开关：描边胶囊（同快速开始），内部保留开关 -->
                     <Border x:Name="ShowTradeCapsule" Tag="showTrade" CornerRadius="18" MinHeight="36" Padding="20,0"
                             BorderThickness="1" VerticalAlignment="Center">
-                        <ToggleSwitch x:Name="ShowTradeToggle" Tag="showTrade"
-                                      OnContent="显示交易" OffContent="显示交易"
-                                      MinWidth="0" MinHeight="0" FontSize="12"
-                                      VerticalAlignment="Center"
-                                      Toggled="OnShowTradeToggled" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="ShowTradeIcon" Glyph="&#xE890;" FontSize="12" VerticalAlignment="Center" />
+                            <ToggleSwitch x:Name="ShowTradeToggle" Tag="showTrade"
+                                          OnContent="显示交易" OffContent="显示交易"
+                                          MinWidth="0" MinHeight="0" FontSize="12"
+                                          VerticalAlignment="Center"
+                                          Toggled="OnShowTradeToggled" />
+                        </StackPanel>
                     </Border>
-                    <Button x:Name="FaqEntryButton" Tag="faq" Content="常见问题" Click="OnFaqDialogClick"
-                            CornerRadius="18" MinHeight="36" Padding="20,0" />
+                    <Button x:Name="FaqEntryButton" Tag="faq" Click="OnFaqDialogClick"
+                            CornerRadius="18" MinHeight="36" Padding="20,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="FaqEntryIcon" Glyph="&#xE897;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="FaqEntryLabel" Text="常见问题" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
 
                 <!-- 实时行情 K 线图 -->
