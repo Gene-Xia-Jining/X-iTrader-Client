@@ -147,12 +147,16 @@ jobs:
       - name: Build backend (Windows)
         if: runner.os == 'Windows'
         run: |
-          # 与 macOS 同一条拼装链：嵌入式 Python 运行时 + uv 装依赖 + 源码外置。
-          # 拼装脚本只用标准库，用 uv 的解释器跑即可（CI 不建 .venv）。
-          # 产物 build/backend/{runtime,code}
+          # 与 macOS 同一条拼装链：源码外置 + 两份清单（运行时与依赖都在包外，
+          # 由壳首次启动时安装）。产物 build/backend/{code, runtime-plan.json,
+          # requirements.txt, requirements.lock}
           uv run --python 3.14 --no-project -- specs/build_backend.py --output build/backend
-          if (-not (Test-Path "build/backend/runtime/python.exe")) {
-            Write-Error "未找到后端运行时 build/backend/runtime/python.exe"
+          if (-not (Test-Path "build/backend/runtime-plan.json")) {
+            Write-Error "未找到运行时清单 build/backend/runtime-plan.json"
+            exit 1
+          }
+          if (-not (Test-Path "build/backend/requirements.txt")) {
+            Write-Error "未找到依赖清单 build/backend/requirements.txt"
             exit 1
           }
           if (-not (Test-Path "build/backend/code/backend_entry.py")) {
@@ -232,9 +236,9 @@ jobs:
       - name: Assemble package (Windows)
         if: runner.os == 'Windows'
         run: |
-          # 布局：根级壳 X-iTrader.exe + backend\（runtime\ 嵌入式 Python + code\ 源码）。
-          # 与 src/infrastructure/updater.py 的 Windows 假设一致：安装根靠根级
-          # X-iTrader.exe 定位（后端在 backend\runtime\ 下，不再与壳同级）。
+          # 布局：根级壳 X-iTrader.exe + backend\（code\ 源码 + 两份清单）。
+          # 运行时与依赖都在包外，由壳首次启动时安装。与 src/infrastructure/
+          # updater.py 的 Windows 假设一致：安装根靠根级 X-iTrader.exe 定位。
           $ver = "${{ needs.version.outputs.version }}"
           $stage = "build/pkg"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -246,8 +250,13 @@ jobs:
           # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-          # 自检：壳、后端解释器、入口脚本、图标资源齐备才算可发布
-          foreach ($p in @("X-iTrader.exe", "backend/runtime/python.exe", "backend/code/backend_entry.py")) {
+          # 自检：壳、后端源码、两份清单、图标资源齐备才算可发布
+          foreach ($p in @(
+              "X-iTrader.exe",
+              "backend/code/backend_entry.py",
+              "backend/runtime-plan.json",
+              "backend/requirements.txt",
+              "backend/requirements.lock")) {
             if (-not (Test-Path "$stage/$p")) { Write-Error "成果物缺少 $p"; exit 1 }
           }
           if (@(Get-ChildItem "$stage/Assets/app-icons" -Filter *.ico).Count -ne 20 -or

@@ -206,7 +206,8 @@ public struct RuntimeInventory: Sendable {
 
         // 运行时目录按解释器实际所在的版本取，这样动态装到 3.14.11 时体积统计
         // 也指向那个目录，而不是构建期锁定的 3.14.3。
-        let runtimeDirectory = python.map { runtimeDirectory(of: $0) }
+        // 变量不能叫 runtimeDirectory：会遮蔽同名静态方法，闭包里调用即编译失败。
+        let runtimeDir = python.map { runtimeDirectory(of: $0) }
             ?? RuntimeEnvironment.runtimeDirectory
 
         let (requirements, available) = loadRequirements()
@@ -235,7 +236,8 @@ public struct RuntimeInventory: Sendable {
             pythonURL: python,
             pythonVersion: RuntimeEnvironment.pythonVersion,
             pythonActualVersion: python.flatMap(probeInterpreterVersion),
-            runtimeBytes: python == nil ? nil : directorySize(runtimeDirectory),            sitePackagesURL: site,
+            runtimeBytes: python == nil ? nil : directorySize(runtimeDir),
+            sitePackagesURL: site,
             dependencies: dependencies,
             requirements: requirements,
             requirementsAvailable: available
