@@ -213,7 +213,7 @@ internal static class DocMarkdown
     private sealed class BlankBlock : Block
     {
         public override UIElement ToUI(Palette palette, bool isDark) =>
-            new Rectangle { Height = 6, Fill = new SolidColorBrush(Colors.Transparent) };
+            new Rectangle { Height = 6, Fill = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     }
 
     private sealed class CodeBlock : Block
@@ -286,7 +286,7 @@ internal static class DocMarkdown
             return scroll;
         }
 
-        private static UIElement MakeCell(string text, Palette palette, bool isHeader)
+        private static FrameworkElement MakeCell(string text, Palette palette, bool isHeader)
         {
             var block = new TextBlock
             {

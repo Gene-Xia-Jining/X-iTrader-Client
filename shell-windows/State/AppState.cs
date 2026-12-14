@@ -1210,7 +1210,8 @@ public sealed class AppState : INotifyPropertyChanged
         }
     }
 
-    private string _klineDuration = ShellPrefs.Get("kline.duration") ?? KlineDuration.Default;
+    // 同名实例属性会遮蔽 KlineDuration 配置类，这里必须写全限定名取默认值
+    private string _klineDuration = ShellPrefs.Get("kline.duration") ?? XTrader.Shell.State.KlineDuration.Default;
     public string KlineDuration
     {
         get => _klineDuration;
@@ -1342,7 +1343,7 @@ public sealed class AppState : INotifyPropertyChanged
                     ["kind"] = "sim",
                     ["date_range"] = "all",
                 });
-                var accounts = JsonHelpers.ObjectList(resp["accounts"]);
+                var accounts = JsonHelpers.ObjectList(resp["accounts"]).ToList();
                 var trades = accounts.Count > 0
                     ? JsonHelpers.ObjectList(accounts[0]["trades"]).Select(TradeRecord.From).OfType<TradeRecord>().ToList()
                     : [];
@@ -1350,9 +1351,7 @@ public sealed class AppState : INotifyPropertyChanged
                 // 同一响应里带账户快照，顺带取浮动盈亏，避免为标签再发一次 RPC
                 double? floatProfit = accounts.Count > 0
                     && accounts[0]["account"] is JsonObject account
-                    && account["float_profit"] is JsonNode fp
-                    && fp.GetValueKind() == JsonValueKind.Number
-                        ? fp.GetValue<double>()
+                        ? JsonHelpers.Double(account["float_profit"])
                         : null;
                 Post(() =>
                 {

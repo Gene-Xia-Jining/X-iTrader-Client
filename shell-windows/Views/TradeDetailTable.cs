@@ -294,14 +294,15 @@ internal sealed class TradeDetailTable : Grid
             {
                 Width = widths[i] is { } w ? new GridLength(w) : new GridLength(1, GridUnitType.Star),
             });
-            _header.Children.Add(new TextBlock
+            var cell = new TextBlock
             {
                 Text = Columns[i].Title,
                 FontSize = 12,
                 Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
                 Margin = new Thickness(0, 6, 0, 6),
-            });
-            Grid.SetColumn(_header.Children[^1], i);
+            };
+            _header.Children.Add(cell);
+            Grid.SetColumn(cell, i);
         }
         _header.Padding = new Thickness(12, 0, 12, 0);
         _header.Background = new SolidColorBrush(ChartPalette.HeaderFill(_dark));
@@ -339,8 +340,8 @@ internal sealed class TradeDetailTable : Grid
         0 => SourceFormatter?.Invoke(row.Trade.Source) ?? row.Trade.Source,
         1 => row.Trade.Symbol,
         2 => row.TypeText,
-        3 => ChartTool.SplitTradeTime(row.Trade.TradeTime).date,
-        4 => ChartTool.SplitTradeTime(row.Trade.TradeTime).time,
+        3 => ChartTool.SplitTradeTime(row.Trade.TradeTime).Date,
+        4 => ChartTool.SplitTradeTime(row.Trade.TradeTime).Time,
         5 => row.Trade.Price is { } price ? $"{price:0}" : "",
         6 => row.Trade.RealizedProfit is { } profit ? ChartTool.FormatProfit(profit) : "",
         7 => row.ProfitPercent is { } percent ? $"{percent:+0.00;-0.00}%" : "",

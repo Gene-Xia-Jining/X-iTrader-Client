@@ -1,4 +1,5 @@
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -450,8 +451,8 @@ public sealed partial class MainWindow : Window
             // 但要留痕，避免问题被静默掩盖（下一次启动会按偏好重试）
             try
             {
-                var log = Path.Combine(AppPaths.DataRoot, "data", "logs", "shell-crash.log");
-                Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+                var log = System.IO.Path.Combine(AppPaths.DataRoot, "data", "logs", "shell-crash.log");
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(log)!);
                 File.AppendAllText(log, $"[{DateTime.Now:O}] 应用图标切换失败 ({id}): {ex.Message}\n");
             }
             catch
@@ -1379,14 +1380,16 @@ public sealed partial class MainWindow : Window
     /// 按「主显示器 / 显示器 2、3…」编号；窗口当前所在那块在后面标注「当前」。</summary>
     private List<(string Title, DisplayArea DisplayArea)> DisplayDestinations()
     {
-        var currentId = AppWindow.CurrentDisplayArea()?.Id;
+        // DisplayArea 在 WASDK 2.x 已无公开 Id 属性：用窗口 Id 取当前显示器实例，
+        // 再与 FindAll() 的实例做相等比较来标注「当前」。
+        var current = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
         var result = new List<(string, DisplayArea)>();
         var index = 0;
         foreach (var display in DisplayArea.FindAll())
         {
             index += 1;
             var title = display.IsPrimary ? "主显示器" : $"显示器 {index}";
-            if (display.Id == currentId)
+            if (current is not null && display.Equals(current))
             {
                 title += "（当前）";
             }
@@ -1555,7 +1558,7 @@ public sealed partial class MainWindow : Window
                 }
                 catch (Exception ex)
                 {
-                    await ShowInfoAsync("打开下载页失败", ex.Message);
+                    await ShowHelpAsync("打开下载页失败", ex.Message);
                 }
             }
         }
@@ -2022,10 +2025,10 @@ public sealed partial class MainWindow : Window
         RootGrid.RequestedTheme = IsDark ? ElementTheme.Dark : ElementTheme.Light;
         // HUD 骨架层：半透明叠在 Acrylic 毛玻璃上，浓度对齐 mac HUDTheme
         // （background 0.30/0.66、titleBar 0.55/0.40、topBar 0.52/0.62）
-        RootGrid.Background = new SolidColorBrush(WithAlpha(palette.Canvas, IsDark ? 168 : 77));
+        RootGrid.Background = new SolidColorBrush(WithAlpha(palette.Canvas, (byte)(IsDark ? 168 : 77)));
         // 环境遮罩：不透明底，盖住主界面；主题切换时同步重设
-        EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.Canvas, IsDark ? 246 : 244));
-        TopBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, IsDark ? 102 : 140));
+        EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.Canvas, (byte)(IsDark ? 246 : 244)));
+        TopBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, (byte)(IsDark ? 102 : 140)));
         TopBar.BorderBrush = new SolidColorBrush(palette.Hairline);
         ServerPill.BorderBrush = new SolidColorBrush(palette.Hairline);
         ServerPill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -2066,7 +2069,7 @@ public sealed partial class MainWindow : Window
         }
 
         // 底部状态栏：底色用顶栏同档（server 的状态栏与顶栏同色）
-        StatusBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, IsDark ? 102 : 140));
+        StatusBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, (byte)(IsDark ? 102 : 140)));
         StatusBar.BorderBrush = new SolidColorBrush(palette.Hairline);
         // 弹窗开着时跟着换主题（页面内部由 ThemedPage 自己刷新）
         if (TopBarDialogOverlay.Visibility == Visibility.Visible)

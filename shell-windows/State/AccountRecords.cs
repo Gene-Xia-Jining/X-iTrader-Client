@@ -389,6 +389,9 @@ public static class ChartTool
                         && ParseTradeTime(t.TradeTime) is { } timeMs)
             .Select(t =>
             {
+                // Where 已保证二者非空；模式变量作用域不延续到本 lambda，这里重新取值
+                var price = t.Price ?? 0;
+                var timeMs = ParseTradeTime(t.TradeTime) ?? 0;
                 var (text, isLong) = TradeTypeText(t.DirectionText, t.OffsetText);
                 return new ChartTradeMark
                 {

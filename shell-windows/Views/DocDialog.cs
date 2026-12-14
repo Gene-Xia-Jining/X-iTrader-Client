@@ -196,14 +196,14 @@ internal sealed class DocDialog : IDisposable
                 Child = inner,
                 Padding = new Thickness(10, 6, 10, 6),
                 CornerRadius = new CornerRadius(7),
-                Background = new SolidColorBrush(Colors.Transparent),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             };
             var btn = new Button
             {
                 Content = bg,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Background = new SolidColorBrush(Colors.Transparent),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             };
             if (Application.Current?.Resources.TryGetValue("SidebarNavItemStyle", out var style) == true)
             {
@@ -226,11 +226,11 @@ internal sealed class DocDialog : IDisposable
             var row = _topicRows[i];
             var selected = i == index;
             row.Label.Foreground = new SolidColorBrush(selected ? _palette.Ink : _palette.Dim);
-            row.Label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Regular;
+            row.Label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
             row.Icon.Foreground = new SolidColorBrush(selected ? _palette.Ink : _palette.Dim);
             row.Background.Background = selected
                 ? new SolidColorBrush(_palette.Soft)
-                : new SolidColorBrush(Colors.Transparent);
+                : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }
         RebuildItems();
     }
@@ -301,7 +301,7 @@ internal sealed class DocDialog : IDisposable
             Padding = new Thickness(8, 0, 8, 0),
             Height = 26,
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Colors.Transparent),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
         ApplyItemSelection(label, bg, isSelected);
         var btn = new Button
@@ -309,7 +309,7 @@ internal sealed class DocDialog : IDisposable
             Content = bg,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Background = new SolidColorBrush(Colors.Transparent),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             Padding = new Thickness(0),
             BorderThickness = new Thickness(0),
         };
@@ -325,10 +325,10 @@ internal sealed class DocDialog : IDisposable
     private void ApplyItemSelection(TextBlock label, Border bg, bool selected)
     {
         label.Foreground = new SolidColorBrush(selected ? _palette.Ink : _palette.Dim);
-        label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Regular;
+        label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
         bg.Background = selected
             ? new SolidColorBrush(WithAlpha(_palette.Primary, 0.10))
-            : new SolidColorBrush(Colors.Transparent);
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
     private void ShowDetail(DocItem? item)
@@ -343,7 +343,7 @@ internal sealed class DocDialog : IDisposable
 
     // ---- 小工具 ----
 
-    private static void AddColumn(Grid grid, UIElement child, int column)
+    private static void AddColumn(Grid grid, FrameworkElement child, int column)
     {
         grid.Children.Add(child);
         Grid.SetColumn(child, column);

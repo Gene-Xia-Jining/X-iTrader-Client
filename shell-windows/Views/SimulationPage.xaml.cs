@@ -292,7 +292,7 @@ public sealed partial class SimulationPage : Page
         BuildSymbolDialog();
         BuildTokenRecordsDialog();
         BuildKlineSymbolDialog();
-        BuildMarketArea();
+        // 行情区依赖导航注入的 State，改在 OnNavigatedTo 里由 EnsureMarketArea 延迟构建
         RenderFaq();
 
         SetupCapsuleHover(DownloadCapsule);
@@ -537,7 +537,7 @@ public sealed partial class SimulationPage : Page
         }
         SetTestHint("", isError: false);
         // XamlRoot 在构造时还拿不到（页面尚未挂到窗口），打开时再补
-        dialog.XamlRoot = Root.XamlRoot;
+        dialog.XamlRoot = this.XamlRoot;
         _accountDialogOpen = true;
         try
         {
@@ -956,7 +956,7 @@ public sealed partial class SimulationPage : Page
         // 不再用 ContentDialog 的 Title / CloseButtonText，系统按钮行会另起一行
         var dialog = new ContentDialog { Content = content };
         _faqDialog = dialog;
-        dialog.XamlRoot = Root.XamlRoot;
+        dialog.XamlRoot = this.XamlRoot;
         _faqDialogOpen = true;
         try
         {
@@ -972,7 +972,7 @@ public sealed partial class SimulationPage : Page
     /// <summary>成交详情弹窗（明细表行双击）：字段与账户信息页「成交明细」一致</summary>
     private async void ShowTradeDetailDialog(TradeRecord trade)
     {
-        if (_tradeDetailDialog is not null || Root.XamlRoot is null) return;
+        if (_tradeDetailDialog is not null || this.XamlRoot is null) return;
 
         var panel = new StackPanel { Spacing = 10, MinWidth = 320 };
         void Row(string label, string value, Windows.UI.Color? color = null, bool bold = false)
@@ -1005,7 +1005,7 @@ public sealed partial class SimulationPage : Page
             Title = "成交明细",
             Content = panel,
             CloseButtonText = "关闭",
-            XamlRoot = Root.XamlRoot,
+            XamlRoot = this.XamlRoot,
         };
         _tradeDetailDialog = dialog;
         try
@@ -1581,7 +1581,7 @@ public sealed partial class SimulationPage : Page
     private void ApplyPalette()
     {
         // 先切主题再上色：RequestedTheme 会重算模板资源，后设颜色才不会被覆盖
-        Root.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
+        this.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
 
         // 页顶入口胶囊：透明底描边（无选中态，点开即弹窗）
         foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton, TradesEntryButton, FaqEntryButton })
@@ -2321,7 +2321,7 @@ public sealed partial class SimulationPage : Page
         // 打开时拉一次最新审批状态，记录随状态事件刷新
         State.RefreshTokenStatus();
         RenderTokenRecords();
-        dialog.XamlRoot = Root.XamlRoot;
+        dialog.XamlRoot = this.XamlRoot;
         _tokenRecordsDialogOpen = true;
         try
         {
@@ -2504,7 +2504,7 @@ public sealed partial class SimulationPage : Page
             return;
         }
         // XamlRoot 在构造时还拿不到（页面尚未挂到窗口），打开时再补
-        dialog.XamlRoot = Root.XamlRoot;
+        dialog.XamlRoot = this.XamlRoot;
         _downloadDialogOpen = true;
         try
         {
@@ -2946,7 +2946,7 @@ public sealed partial class SimulationPage : Page
     {
         var dialog = new ContentDialog
         {
-            XamlRoot = Root.XamlRoot,
+            XamlRoot = this.XamlRoot,
             Title = title,
             Content = new TextBlock
             {

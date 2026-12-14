@@ -264,7 +264,7 @@ internal sealed class SettingsDialog : IDisposable
             Content = border,
             HorizontalAlignment = HorizontalAlignment.Center,
             HorizontalContentAlignment = HorizontalAlignment.Center,
-            Background = new SolidColorBrush(Colors.Transparent),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
         if (Application.Current?.Resources.TryGetValue("SidebarNavItemStyle", out var style) == true)
         {
@@ -363,7 +363,7 @@ internal sealed class SettingsDialog : IDisposable
             Padding = new Thickness(10, 6, 10, 6),
             CornerRadius = new CornerRadius(7),
             Margin = new Thickness(8, 2, 8, 2),
-            Background = new SolidColorBrush(Colors.Transparent),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
         // 复用导航项样式：纯边框模板，不叠系统 PointerOver 灰底
         var btn = new Button
@@ -371,7 +371,7 @@ internal sealed class SettingsDialog : IDisposable
             Content = border,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Background = new SolidColorBrush(Colors.Transparent),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
         if (Application.Current?.Resources.TryGetValue("SidebarNavItemStyle", out var style) == true)
         {
@@ -398,10 +398,10 @@ internal sealed class SettingsDialog : IDisposable
         {
             bool selected = nav.Target == tab;
             nav.Label.Foreground = new SolidColorBrush(selected ? _palette.Ink : _palette.Dim);
-            nav.Label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Regular;
+            nav.Label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
             nav.Icon.Foreground = new SolidColorBrush(selected ? _palette.Ink : _palette.Dim);
             var border = (Border)nav.Btn.Content;
-            border.Background = new SolidColorBrush(selected ? _palette.Soft : Colors.Transparent);
+            border.Background = new SolidColorBrush(selected ? _palette.Soft : Microsoft.UI.Colors.Transparent);
         }
         _generalPanel.Visibility = tab == Tab.General ? Visibility.Visible : Visibility.Collapsed;
         _environmentPanel.Visibility = tab == Tab.Environment ? Visibility.Visible : Visibility.Collapsed;

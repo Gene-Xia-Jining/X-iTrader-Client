@@ -103,7 +103,7 @@ internal sealed class KlineChart : Grid
         _dark = dark;
         _overlayText.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
         // 透明底：透出页面背景；同时保证画布空白区参与指针命中（悬停 + 拖拽平移）
-        Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         // 键盘左右移动十字光标：本控件需可聚焦；点击画布时取得焦点
         IsTabStop = true;
         KeyDown += OnChartKeyDown;
@@ -190,7 +190,7 @@ internal sealed class KlineChart : Grid
         chartArea.Children.Add(_profitPill);
         chartArea.Children.Add(_zoomHost);
         // 透明画刷保证画布空白区也参与指针命中（悬停 + 拖拽平移）
-        _plot.Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
+        _plot.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         _plot.PointerPressed += OnPlotPointerPressed;
         _plot.PointerMoved += OnPlotPointerMoved;
         _plot.PointerReleased += OnPlotPointerReleased;
@@ -335,6 +335,8 @@ internal sealed class KlineChart : Grid
             return;
         }
         var bars = _state.KlineBars;
+        // 成交连线端点与开仓根定位都要按当前周期的秒数换算，周期档位由状态驱动
+        var duration = KlineDuration.FromCode(_state.KlineDuration);
         if (bars.Count == 0)
         {
             _overlayText.Text = _state.KlineLoading ? "正在连接天勤获取行情…" : "暂无行情数据";
@@ -597,8 +599,8 @@ internal sealed class KlineChart : Grid
         {
             foreach (var line in lines)
             {
-                var profit = line.IsLong ? line.ClosePrice - line.OpenPrice : line.OpenPrice - line.ClosePrice;
-                var fillBrush = new SolidColorBrush(profit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.12 };
+                var tradeProfit = line.IsLong ? line.ClosePrice - line.OpenPrice : line.OpenPrice - line.ClosePrice;
+                var fillBrush = new SolidColorBrush(tradeProfit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.12 };
                 var xO = XGlobal(line.OpenIdx);
                 var xC = XGlobal(line.CloseIdx);
                 var yO = PriceY(line.OpenPrice);
@@ -643,11 +645,11 @@ internal sealed class KlineChart : Grid
             // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出画布被裁剪，拖回跟随最新正好接上）
             var xLast = XGlobal(bars.Count - 1);
             // 图内段：开仓根可见才画，裁进绘图区（端点在视口外时不画进左右轴区）
-            if (FindOpenX() is { } startX)
+            if (FindOpenX() is { } openX)
             {
                 _plot.Children.Add(new Line
                 {
-                    X1 = startX,
+                    X1 = openX,
                     Y1 = y,
                     X2 = xLast,
                     Y2 = y,
@@ -680,13 +682,13 @@ internal sealed class KlineChart : Grid
             {
                 startX = 0;
             }
-            if (bars[^1].Close is { } lastClose && startX is { } sx)
+            if (bars[^1].Close is { } triLastClose && startX is { } sx)
             {
-                var yLast = PriceY(lastClose);
+                var yLast = PriceY(triLastClose);
                 // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），
                 // 透明度与历史三角形一致（0.12），避免同一张图里两个同色三角形深浅不一
-                var profit = lastOpen.IsLong ? lastClose - lastOpen.Price : lastOpen.Price - lastClose;
-                var fillBrush = new SolidColorBrush(profit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.12 };
+                var positionProfit = lastOpen.IsLong ? triLastClose - lastOpen.Price : lastOpen.Price - triLastClose;
+                var fillBrush = new SolidColorBrush(positionProfit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.12 };
                 var edgeBrush = new SolidColorBrush(openColor) { Opacity = 0.4 };
                 _plot.Children.Add(new Polygon
                 {
@@ -1243,7 +1245,7 @@ internal sealed class KlineChart : Grid
     {
         chip.Background = new SolidColorBrush(selected || hovering
             ? ChartPalette.ChipFill(_dark)
-            : Windows.UI.Colors.Transparent);
+            : Microsoft.UI.Colors.Transparent);
         chip.BorderThickness = new Thickness(0);
         chip.CornerRadius = new CornerRadius(16);
         chip.Padding = new Thickness(13, 0, 13, 0);
