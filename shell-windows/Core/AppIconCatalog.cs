@@ -19,33 +19,33 @@ internal static class AppIconCatalog
     internal const string PrefKey = "window.appIcon";
 
     /// <summary>默认图标 id（与 mac 壳 AppIconCandidate.fallback 一致）。</summary>
-    internal const string FallbackId = "gauge";
+    internal const string FallbackId = "candlestick";
 
     internal sealed record Candidate(string Id, string Title);
 
     /// <summary>20 枚候选，顺序与 mac 壳 AppIconCandidate.allCases 一致。</summary>
     internal static readonly IReadOnlyList<Candidate> All = new[]
     {
-        new Candidate("trend-up", "上升"),
-        new Candidate("bars", "柱状"),
-        new Candidate("bolt", "闪电"),
-        new Candidate("target", "靶心"),
-        new Candidate("gear", "齿轮"),
-        new Candidate("eye", "洞察"),
-        new Candidate("swap", "切换"),
-        new Candidate("clock", "时钟"),
-        new Candidate("gauge", "仪表"),
-        new Candidate("arrow-up", "上行"),
-        new Candidate("candles", "K线"),
-        new Candidate("pie", "占比"),
-        new Candidate("wave", "波动"),
-        new Candidate("shield", "稳健"),
-        new Candidate("star", "精选"),
-        new Candidate("doc", "文档"),
-        new Candidate("network", "连接"),
-        new Candidate("layers", "层级"),
-        new Candidate("compass", "导航"),
-        new Candidate("cube", "模块"),
+        new Candidate("candlestick", "K线"),
+        new Candidate("coins", "金币"),
+        new Candidate("balance", "天平"),
+        new Candidate("moneybag", "钱袋"),
+        new Candidate("rocket", "火箭"),
+        new Candidate("calculator", "计算"),
+        new Candidate("ledger", "账簿"),
+        new Candidate("passbook", "存折"),
+        new Candidate("trophy", "奖杯"),
+        new Candidate("key", "密钥"),
+        new Candidate("bulb", "灵感"),
+        new Candidate("hourglass", "沙漏"),
+        new Candidate("calendar", "日历"),
+        new Candidate("chartboard", "图表"),
+        new Candidate("creditcard", "银行卡"),
+        new Candidate("vault", "保险箱"),
+        new Candidate("gavel", "锤子"),
+        new Candidate("telescope", "望远镜"),
+        new Candidate("anchor", "锚"),
+        new Candidate("lighthouse", "灯塔"),
     };
 
     /// <summary>读取偏好；存档 id 不在候选列表内时回退默认。返回候选表里的规范 id。</summary>

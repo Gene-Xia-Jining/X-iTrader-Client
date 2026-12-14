@@ -8,55 +8,55 @@ import SwiftUI
 /// build.sh 拷进 `Contents/Resources/AppIcons/`，运行时经 `Bundle.main` 加载；
 /// 开发态（未打包）找不到资源时退回内置绘制，界面不至于开天窗。
 enum AppIconCandidate: String, CaseIterable, Identifiable {
-    case trendUp = "trend-up"
-    case bars
-    case bolt
-    case target
-    case gear
-    case eye
-    case swap
-    case clock
-    case gauge
-    case arrowUp = "arrow-up"
-    case candles
-    case pie
-    case wave
-    case shield
-    case star
-    case doc
-    case network
-    case layers
-    case compass
-    case cube
+    case candlestick
+    case coins
+    case balance
+    case moneybag
+    case rocket
+    case calculator
+    case ledger
+    case passbook
+    case trophy
+    case key
+    case bulb
+    case hourglass
+    case calendar
+    case chartboard
+    case creditcard
+    case vault
+    case gavel
+    case telescope
+    case anchor
+    case lighthouse
 
     var id: String { rawValue }
 
-    /// 默认图标：与历史内置图标（仪表盘指针）语义最接近的一枚。
-    static let fallback: AppIconCandidate = .gauge
+    /// 默认图标：K线，最能代表交易应用（与生成脚本 DEFAULT_ID 一致）。
+    static let fallback: AppIconCandidate = .candlestick
 
     /// 候选名称。双端文案必须逐字一致（Windows 侧见 `AppIconCatalog.cs`）。
     var title: String {
         switch self {
-        case .trendUp: return "上升"
-        case .bars: return "柱状"
-        case .bolt: return "闪电"
-        case .target: return "靶心"
-        case .gear: return "齿轮"
-        case .eye: return "洞察"
-        case .swap: return "切换"
-        case .clock: return "时钟"
-        case .gauge: return "仪表"
-        case .arrowUp: return "上行"
-        case .candles: return "K线"
-        case .pie: return "占比"
-        case .wave: return "波动"
-        case .shield: return "稳健"
-        case .star: return "精选"
-        case .doc: return "文档"
-        case .network: return "连接"
-        case .layers: return "层级"
-        case .compass: return "导航"
-        case .cube: return "模块"
+        case .candlestick: return "K线"
+        case .coins: return "金币"
+        case .balance: return "天平"
+        case .moneybag: return "钱袋"
+        case .rocket: return "火箭"
+        case .calculator: return "计算"
+        case .ledger: return "账簿"
+        case .passbook: return "存折"
+        case .trophy: return "奖杯"
+        case .key: return "密钥"
+        case .bulb: return "灵感"
+        case .hourglass: return "沙漏"
+        case .calendar: return "日历"
+        case .chartboard: return "图表"
+        case .creditcard: return "银行卡"
+        case .vault: return "保险箱"
+        case .gavel: return "锤子"
+        case .telescope: return "望远镜"
+        case .anchor: return "锚"
+        case .lighthouse: return "灯塔"
         }
     }
 

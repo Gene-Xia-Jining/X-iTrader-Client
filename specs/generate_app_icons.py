@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""生成 20 枚自绘几何应用图标：mac PNG（1024²）+ Windows 多尺寸 ICO。
+"""生成 20 枚自绘应用图标：mac PNG（1024²）+ Windows 多尺寸 ICO。
 
-图标为「深色圆角底 + 主题亮色几何符号」，全部由基础图元绘制，不使用任何
+图标为「深色圆角底 + 主题亮色具象交易图形」，全部由基础图元绘制，不使用任何
 字体或 SF Symbol 字形，规避 Apple 对 SF Symbol 作为应用图标的授权限制。
 
 生成物直接提交进仓库，运行时不依赖 Pillow：
-    assets/app-icons/<id>.png          mac 壳从 Bundle.main 的 Resources 加载
-    shell-windows/Assets/app-icons/<id>.ico   Win 壳 AppWindow.SetIcon / 托盘加载
+    shell/Resources/AppIcons/<id>.png          mac 壳从 Bundle.main 的 Resources 加载
+    shell-windows/Assets/app-icons/<id>.ico    Win 壳 AppWindow.SetIcon / 托盘加载
 
 用法：./.venv/bin/python specs/generate_app_icons.py
 """
@@ -43,29 +43,32 @@ BG_RADIUS = 224
 GF_X, GF_Y, GF_SIZE = 256, 256, 512  # 图形框：逻辑 0-100 映射到该正方形
 LW = 7                                # 逻辑线宽
 
-# (id, 双端一致的标题, 形状, 主色)
+# (id, 双端一致的标题, 形状, 主色) —— 全部为具象交易/财经图形，与上一版抽象几何完全不同
 ICONS = [
-    ("trend-up", "上升", "trend_up", BLUE),
-    ("bars", "柱状", "bars", GREEN),
-    ("bolt", "闪电", "bolt", ORANGE),
-    ("target", "靶心", "target", PURPLE),
-    ("gear", "齿轮", "gear", GOLD),
-    ("eye", "洞察", "eye", CYAN),
-    ("swap", "切换", "swap", INDIGO),
-    ("clock", "时钟", "clock", GRAY),
-    ("gauge", "仪表", "gauge", BLUE),
-    ("arrow-up", "上行", "arrow_up", GREEN),
-    ("candles", "K线", "candles", ORANGE),
-    ("pie", "占比", "pie", PURPLE),
-    ("wave", "波动", "wave", GOLD),
-    ("shield", "稳健", "shield", CYAN),
-    ("star", "精选", "star", INDIGO),
-    ("doc", "文档", "doc", GRAY),
-    ("network", "连接", "network", BLUE),
-    ("layers", "层级", "layers", GREEN),
-    ("compass", "导航", "compass", ORANGE),
-    ("cube", "模块", "cube", PURPLE),
+    ("candlestick", "K线", "candlestick", GREEN),
+    ("coins", "金币", "coins", GOLD),
+    ("balance", "天平", "balance", CYAN),
+    ("moneybag", "钱袋", "moneybag", GREEN),
+    ("rocket", "火箭", "rocket", ORANGE),
+    ("calculator", "计算", "calculator", BLUE),
+    ("ledger", "账簿", "ledger", PURPLE),
+    ("passbook", "存折", "passbook", INDIGO),
+    ("trophy", "奖杯", "trophy", GOLD),
+    ("key", "密钥", "key", GRAY),
+    ("bulb", "灵感", "bulb", GOLD),
+    ("hourglass", "沙漏", "hourglass", CYAN),
+    ("calendar", "日历", "calendar", BLUE),
+    ("chartboard", "图表", "chartboard", GREEN),
+    ("creditcard", "银行卡", "creditcard", INDIGO),
+    ("vault", "保险箱", "vault", GRAY),
+    ("gavel", "锤子", "gavel", ORANGE),
+    ("telescope", "望远镜", "telescope", PURPLE),
+    ("anchor", "锚", "anchor", CYAN),
+    ("lighthouse", "灯塔", "lighthouse", GOLD),
 ]
+
+# 默认图标（两端 fallback）：K线，最能代表交易应用
+DEFAULT_ID = "candlestick"
 
 
 def shade(hex_color: str, factor: float) -> str:
@@ -117,115 +120,186 @@ def render(size: int, shape: str, color: str, plate: bool = True) -> Image.Image
 
     w = max(1, int(LW / 100 * gf_size * scale))
 
-    if shape == "trend_up":
-        d.line(plist([(12, 72), (34, 54), (52, 62), (86, 20)]), fill=color, width=w,
-               joint="curve")
-        d.polygon(plist([(88, 12), (68, 18), (82, 32)]), fill=color)
-    elif shape == "bars":
-        for x1, y1, x2 in ((16, 48, 30), (43, 28, 57), (70, 40, 84)):
-            d.rounded_rectangle(box_of(x1, y1, x2, 82), radius=int(4 / 100 * gf_size * scale),
-                                fill=color)
-        d.line(plist([(10, 84), (90, 84)]), fill=shade(color, 0.7), width=max(1, w - 2))
-    elif shape == "bolt":
-        d.polygon(plist([(54, 8), (24, 54), (46, 54), (38, 92), (78, 42), (54, 42)]),
-                  fill=color)
-    elif shape == "target":
-        d.ellipse(box_of(14, 14, 86, 86), outline=color, width=w)
-        d.ellipse(box_of(30, 30, 70, 70), outline=color, width=w)
-        d.ellipse(box_of(44, 44, 56, 56), fill=color)
-    elif shape == "gear":
-        for i in range(8):
-            a = i * math.pi / 4
-            cx, cy = 50 + 33 * math.cos(a), 50 + 33 * math.sin(a)
-            corners = []
-            for dx, dy in ((-8, -8), (8, -8), (8, 8), (-8, 8)):
-                corners.append((cx + dx * math.cos(a) - dy * math.sin(a),
-                                cy + dx * math.sin(a) + dy * math.cos(a)))
-            d.polygon(plist(corners), fill=color)
-        d.ellipse(box_of(22, 22, 78, 78), fill=color)
-        d.ellipse(box_of(38, 38, 62, 62), fill=hole_color)
-    elif shape == "eye":
-        outline = []
-        for i in range(25):
-            t = math.pi * i / 24
-            outline.append((50 - 40 * math.cos(t), 50 - 26 * math.sin(t)))
-        for i in range(25):
-            t = math.pi * i / 24
-            outline.append((50 + 40 * math.cos(t), 50 + 26 * math.sin(t)))
-        d.line(plist(outline + [outline[0]]), fill=color, width=w, joint="curve")
-        d.ellipse(box_of(40, 40, 60, 60), fill=color)
-    elif shape == "swap":
-        d.line(plist([(32, 26), (32, 74)]), fill=color, width=w)
-        d.polygon(plist([(32, 16), (22, 32), (42, 32)]), fill=color)
-        d.line(plist([(68, 74), (68, 26)]), fill=color, width=w)
-        d.polygon(plist([(68, 84), (58, 68), (78, 68)]), fill=color)
-    elif shape == "clock":
-        d.ellipse(box_of(14, 14, 86, 86), outline=color, width=w)
-        d.line(plist([(50, 50), (50, 28)]), fill=color, width=w)
-        d.line(plist([(50, 50), (68, 58)]), fill=color, width=w)
-        d.ellipse(box_of(47, 47, 53, 53), fill=color)
-    elif shape == "gauge":
-        d.arc(box_of(12, 16, 88, 92), start=180, end=360, fill=color, width=w)
-        d.line(plist([(50, 58), (74, 34)]), fill=color, width=w)
-        d.ellipse(box_of(45, 53, 55, 63), fill=color)
-        d.line(plist([(10, 58), (20, 58)]), fill=shade(color, 0.7), width=w)
-        d.line(plist([(80, 58), (90, 58)]), fill=shade(color, 0.7), width=w)
-    elif shape == "arrow_up":
-        d.ellipse(box_of(12, 12, 88, 88), outline=color, width=w)
-        d.line(plist([(50, 70), (50, 32)]), fill=color, width=w)
-        d.polygon(plist([(50, 22), (36, 40), (64, 40)]), fill=color)
-    elif shape == "candles":
-        for cx, top, bot, up in ((28, 30, 70, True), (50, 22, 62, False), (72, 40, 76, True)):
-            d.line(plist([(cx, top - 8), (cx, bot + 8)]), fill=shade(color, 0.8), width=w)
-            c = color if up else shade(color, 0.75)
-            d.rounded_rectangle(box_of(cx - 10, top, cx + 10, bot),
+    dark = shade(color, 0.55)
+    if shape == "candlestick":
+        # 交易蜡烛台：三根蜡烛 + 上下影线 + 坐标轴
+        d.line(plist([(10, 20), (10, 84), (92, 84)]), fill=dark, width=max(1, w - 2))
+        for cx, top, bot, up in ((30, 34, 66, True), (52, 24, 58, False), (74, 40, 72, True)):
+            d.line(plist([(cx, top - 8), (cx, bot + 8)]), fill=dark, width=w)
+            c = color if up else shade(color, 0.8)
+            d.rounded_rectangle(box_of(cx - 9, top, cx + 9, bot),
                                 radius=int(3 / 100 * gf_size * scale), fill=c)
-    elif shape == "pie":
-        d.pieslice(box_of(14, 14, 86, 86), start=-90, end=170, fill=color)
-        d.pieslice(box_of(14, 14, 86, 86), start=170, end=270, fill=shade(color, 0.6))
-    elif shape == "wave":
-        pts = [(10 + i * 3, 50 - 26 * math.sin(i * 0.42)) for i in range(27)]
-        d.line(plist(pts), fill=color, width=w, joint="curve")
-    elif shape == "shield":
-        d.polygon(plist([(50, 8), (88, 22), (84, 60), (50, 92), (16, 60), (12, 22)]),
-                  outline=color, width=w)
-        d.line(plist([(50, 26), (50, 62)]), fill=color, width=w)
-        d.polygon(plist([(50, 68), (40, 58), (60, 58)]), fill=color)
-    elif shape == "star":
-        pts = []
-        for i in range(10):
-            a = -math.pi / 2 + i * math.pi / 5
-            r = 42 if i % 2 == 0 else 18
-            pts.append((50 + r * math.cos(a), 50 + r * math.sin(a)))
-        d.polygon(plist(pts), fill=color)
-    elif shape == "doc":
-        d.rounded_rectangle(box_of(22, 10, 78, 90), radius=int(5 / 100 * gf_size * scale),
+    elif shape == "coins":
+        # 金币堆：三摞错落的硬币
+        for cx, cy, r in ((34, 68, 13), (66, 68, 13), (50, 44, 14)):
+            d.ellipse(box_of(cx - r, cy - r // 2, cx + r, cy + r // 2), fill=dark)
+            d.ellipse(box_of(cx - r, cy - r // 2 - 4, cx + r, cy + r // 2 - 4),
+                      outline=color, width=w, fill=color)
+            d.line(plist([(cx - 4, cy - 6), (cx + 4, cy - 6)]), fill=dark, width=max(1, w - 3))
+    elif shape == "balance":
+        # 天平：立柱 + 底座 + 横梁 + 两侧吊盘（盘用开口梯形，不是半圆）
+        d.line(plist([(50, 16), (50, 76)]), fill=color, width=w)
+        d.polygon(plist([(50, 12), (44, 22), (56, 22)]), fill=color)
+        d.line(plist([(24, 76), (76, 76)]), fill=color, width=w)
+        d.line(plist([(18, 30), (82, 30)]), fill=color, width=w)
+        for cx in (18, 82):
+            # 吊线
+            d.line(plist([(cx, 30), (cx, 50)]), fill=dark, width=max(1, w - 2))
+            # 盘：上宽下窄的浅碗
+            d.line(plist([(cx - 15, 58), (cx + 15, 58)]), fill=color, width=w)
+            d.line(plist([(cx - 15, 58), (cx - 9, 66)]), fill=color, width=w)
+            d.line(plist([(cx + 15, 58), (cx + 9, 66)]), fill=color, width=w)
+            d.line(plist([(cx - 9, 66), (cx + 9, 66)]), fill=color, width=w)
+    elif shape == "moneybag":
+        # 钱袋：圆润袋身 + 收口褶皱 + 中间大大的 ¥ 符号
+        d.polygon(plist([(38, 28), (62, 28), (58, 20), (42, 20)]), fill=dark)
+        d.ellipse(box_of(18, 32, 82, 90), fill=color)
+        # 袋口收褶
+        d.polygon(plist([(32, 32), (68, 32), (58, 44), (50, 40), (42, 44)]), fill=shade(color, 1.12))
+        d.line(plist([(36, 30), (64, 30)]), fill=dark, width=w)
+        # ¥ 符号：两撇 + 竖 + 两横
+        d.line(plist([(42, 54), (50, 64)]), fill=dark, width=w)
+        d.line(plist([(58, 54), (50, 64)]), fill=dark, width=w)
+        d.line(plist([(50, 64), (50, 78)]), fill=dark, width=w)
+        d.line(plist([(43, 68), (57, 68)]), fill=dark, width=max(1, w - 2))
+        d.line(plist([(43, 73), (57, 73)]), fill=dark, width=max(1, w - 2))
+    elif shape == "rocket":
+        # 火箭：饱满箭体 + 三角尾翼 + 圆形舷窗 + 尾焰
+        # 箭体（上尖下宽）
+        d.polygon(plist([(50, 8), (62, 30), (62, 66), (38, 66), (38, 30)]), fill=color)
+        # 尖头高光
+        d.polygon(plist([(50, 8), (56, 26), (44, 26)]), fill=shade(color, 1.25))
+        # 两侧尾翼
+        d.polygon(plist([(38, 52), (24, 74), (38, 68)]), fill=dark)
+        d.polygon(plist([(62, 52), (76, 74), (62, 68)]), fill=dark)
+        # 舷窗
+        d.ellipse(box_of(43, 30, 57, 44), fill=dark)
+        d.ellipse(box_of(46, 33, 54, 41), fill=shade(color, 1.3))
+        # 尾焰
+        d.polygon(plist([(42, 68), (50, 92), (58, 68)]), fill=shade(color, 1.15))
+        d.polygon(plist([(46, 68), (50, 82), (54, 68)]), fill=shade(color, 1.45))
+    elif shape == "calculator":
+        # 计算器：机身 + 屏幕 + 按键
+        d.rounded_rectangle(box_of(22, 10, 78, 90), radius=int(6 / 100 * gf_size * scale),
+                            fill=color)
+        d.rounded_rectangle(box_of(30, 18, 70, 38), radius=int(2 / 100 * gf_size * scale),
+                            fill=dark)
+        for y in (48, 62, 76):
+            for x in (32, 50, 68):
+                d.ellipse(box_of(x - 5, y - 5, x + 5, y + 5), fill=dark)
+    elif shape == "ledger":
+        # 账簿：实心封面 + 左侧装订脊 + 内部横线（不再用封面外的线圈，避免锯齿感）
+        d.rounded_rectangle(box_of(22, 12, 78, 88), radius=int(5 / 100 * gf_size * scale),
+                            fill=color)
+        # 装订脊（左边缘一条深色竖条）
+        d.rounded_rectangle(box_of(22, 12, 34, 88), radius=int(5 / 100 * gf_size * scale),
+                            fill=dark)
+        # 内部横线（深色，模拟账目行）
+        for y in (34, 48, 62, 76):
+            d.line(plist([(42, y), (70, y)]), fill=dark, width=max(1, w - 2))
+    elif shape == "passbook":
+        # 存折：小册子 + 数字行 + 书签带
+        d.rounded_rectangle(box_of(20, 14, 80, 86), radius=int(5 / 100 * gf_size * scale),
+                            fill=color)
+        d.rectangle(box_of(20, 14, 80, 34), fill=dark)
+        d.polygon(plist([(60, 14), (72, 14), (72, 50), (66, 44), (60, 50)]), fill=shade(color, 1.15))
+        for y in (46, 60, 74):
+            d.line(plist([(30, y), (54, y)]), fill=dark, width=max(1, w - 2))
+    elif shape == "trophy":
+        # 奖杯：杯身（上宽下窄）+ 两侧耳环 + 杯脚 + 底座
+        d.polygon(plist([(30, 18), (70, 18), (62, 52), (50, 58), (38, 52)]), fill=color)
+        # 两侧耳（小圆环）
+        d.ellipse(box_of(18, 22, 34, 42), outline=color, width=w)
+        d.ellipse(box_of(66, 22, 82, 42), outline=color, width=w)
+        # 杯脚
+        d.line(plist([(50, 56), (50, 72)]), fill=color, width=w + 1)
+        d.polygon(plist([(42, 72), (58, 72), (64, 82), (36, 82)]), fill=color)
+        d.line(plist([(32, 84), (68, 84)]), fill=color, width=w)
+    elif shape == "key":
+        # 密钥：圆环 + 杆 + 齿
+        d.ellipse(box_of(18, 30, 50, 62), outline=color, width=w)
+        d.ellipse(box_of(29, 41, 39, 51), fill=color)
+        d.line(plist([(50, 46), (86, 46)]), fill=color, width=w)
+        d.line(plist([(76, 46), (76, 58)]), fill=color, width=w)
+        d.line(plist([(66, 46), (66, 56)]), fill=color, width=w)
+    elif shape == "bulb":
+        # 灯泡：球泡 + 灯丝 + 灯座
+        d.ellipse(box_of(24, 12, 76, 62), outline=color, width=w)
+        d.line(plist([(40, 58), (40, 68)]), fill=color, width=w)
+        d.line(plist([(60, 58), (60, 68)]), fill=color, width=w)
+        d.line(plist([(40, 68), (60, 68)]), fill=color, width=w)
+        d.line(plist([(43, 76), (57, 76)]), fill=color, width=w)
+        d.polygon(plist([(38, 44), (46, 54), (54, 40), (62, 52)]), fill=dark)
+    elif shape == "hourglass":
+        # 沙漏：外框 + 沙子
+        d.line(plist([(26, 12), (74, 12)]), fill=color, width=w)
+        d.line(plist([(26, 88), (74, 88)]), fill=color, width=w)
+        d.line(plist([(32, 12), (32, 30), (50, 50), (68, 30), (68, 12)]), fill=color, width=w)
+        d.line(plist([(32, 88), (32, 70), (50, 50), (68, 70), (68, 88)]), fill=color, width=w)
+        d.polygon(plist([(38, 66), (62, 66), (50, 50)]), fill=dark)
+        d.polygon(plist([(38, 28), (62, 28), (50, 42)]), fill=color)
+    elif shape == "calendar":
+        # 日历：翻页 + 装订环 + 日期格
+        d.rounded_rectangle(box_of(18, 22, 82, 88), radius=int(5 / 100 * gf_size * scale),
                             outline=color, width=w)
-        for y in (34, 50, 66):
-            d.line(plist([(34, y), (66, y)]), fill=color, width=max(1, w - 2))
-    elif shape == "network":
-        nodes = [(50, 14), (16, 76), (84, 76), (50, 52)]
-        for x, y in nodes[:3]:
-            d.line(plist([(50, 52), (x, y)]), fill=shade(color, 0.7), width=max(1, w - 2))
-        for x, y in nodes:
-            r = 11 if (x, y) == (50, 52) else 8
-            d.ellipse(box_of(x - r, y - r, x + r, y + r), fill=color)
-    elif shape == "layers":
-        for off in (0, 16, 32):
-            d.polygon(plist([(50, 16 + off), (88, 36 + off), (50, 56 + off), (12, 36 + off)]),
-                      outline=color, width=w)
-    elif shape == "compass":
-        d.ellipse(box_of(12, 12, 88, 88), outline=color, width=w)
-        d.polygon(plist([(50, 20), (60, 50), (50, 44), (40, 50)]), fill=color)
-        d.polygon(plist([(50, 80), (60, 50), (50, 56), (40, 50)]), fill=shade(color, 0.55))
-    elif shape == "cube":
-        top = [(50, 10), (88, 30), (50, 50), (12, 30)]
-        left = [(12, 30), (50, 50), (50, 88), (12, 68)]
-        right = [(88, 30), (50, 50), (50, 88), (88, 68)]
-        d.polygon(plist(top), fill=shade(color, 1.15))
-        d.polygon(plist(left), fill=shade(color, 0.7))
-        d.polygon(plist(right), fill=shade(color, 0.9))
-        d.line(plist(top + [top[0]]), fill=color, width=max(1, w - 3), joint="curve")
+        d.line(plist([(18, 38), (82, 38)]), fill=color, width=w)
+        for x in (34, 66):
+            d.line(plist([(x, 14), (x, 28)]), fill=color, width=w)
+        for y in (52, 68):
+            for x in (34, 50, 66):
+                d.rectangle(box_of(x - 5, y - 5, x + 5, y + 5), outline=dark, width=max(1, w - 3))
+    elif shape == "chartboard":
+        # 图表板：画板边框 + 上升折线 + 柱
+        d.rounded_rectangle(box_of(14, 14, 86, 86), radius=int(5 / 100 * gf_size * scale),
+                            outline=color, width=w)
+        for x in (30, 46, 62):
+            d.rectangle(box_of(x - 5, 62, x + 5, 74), fill=dark)
+        d.line(plist([(24, 56), (40, 44), (54, 50), (76, 26)]), fill=color, width=w, joint="curve")
+        d.polygon(plist([(76, 22), (68, 26), (74, 34)]), fill=color)
+    elif shape == "creditcard":
+        # 银行卡：卡身 + 磁条 + 芯片
+        d.rounded_rectangle(box_of(10, 28, 90, 72), radius=int(7 / 100 * gf_size * scale),
+                            fill=color)
+        d.rectangle(box_of(10, 40, 90, 50), fill=dark)
+        d.rounded_rectangle(box_of(20, 56, 38, 66), radius=int(2 / 100 * gf_size * scale),
+                            fill=dark)
+        d.line(plist([(50, 61), (76, 61)]), fill=dark, width=max(1, w - 3))
+    elif shape == "vault":
+        # 保险箱：箱体 + 圆形转盘 + 把手
+        d.rounded_rectangle(box_of(14, 16, 86, 86), radius=int(6 / 100 * gf_size * scale),
+                            outline=color, width=w)
+        d.ellipse(box_of(32, 32, 68, 68), outline=color, width=w)
+        d.ellipse(box_of(44, 44, 56, 56), fill=color)
+        d.line(plist([(50, 32), (50, 44)]), fill=color, width=w)
+        d.line(plist([(74, 48), (82, 48), (82, 64), (74, 64)]), fill=color, width=w)
+    elif shape == "gavel":
+        # 锤子：槌头 + 手柄
+        d.polygon(plist([(20, 34), (34, 22), (66, 30), (66, 46), (34, 46)]), fill=color)
+        d.line(plist([(46, 44), (78, 82)]), fill=dark, width=w + 2)
+        d.line(plist([(20, 34), (66, 34)]), fill=dark, width=max(1, w - 3))
+    elif shape == "telescope":
+        # 望远镜：斜筒 + 支架
+        d.polygon(plist([(16, 60), (24, 40), (78, 22), (84, 34), (30, 68)]), fill=color)
+        d.line(plist([(36, 62), (36, 84)]), fill=dark, width=w)
+        d.line(plist([(52, 56), (52, 84)]), fill=dark, width=w)
+        d.line(plist([(30, 84), (58, 84)]), fill=dark, width=w)
+        d.line(plist([(24, 44), (32, 48)]), fill=dark, width=max(1, w - 3))
+    elif shape == "anchor":
+        # 锚：顶环 + 竖杆 + 横杆 + 双爪
+        d.ellipse(box_of(44, 12, 56, 24), outline=color, width=w)
+        d.line(plist([(50, 24), (50, 82)]), fill=color, width=w)
+        d.line(plist([(30, 40), (70, 40)]), fill=color, width=w)
+        d.arc(box_of(20, 52, 80, 92), start=0, end=180, fill=color, width=w)
+        d.polygon(plist([(20, 64), (14, 76), (28, 74)]), fill=color)
+        d.polygon(plist([(80, 64), (86, 76), (72, 74)]), fill=color)
+    elif shape == "lighthouse":
+        # 灯塔：塔身 + 灯室 + 光束 + 基座
+        d.polygon(plist([(40, 36), (60, 36), (68, 82), (32, 82)]), fill=color)
+        d.polygon(plist([(34, 30), (66, 30), (62, 38), (38, 38)]), fill=dark)
+        d.polygon(plist([(38, 22), (62, 22), (66, 30), (34, 30)]), fill=shade(color, 1.2))
+        d.polygon(plist([(62, 22), (90, 14), (90, 32)]), fill=shade(color, 0.75))
+        d.polygon(plist([(38, 22), (10, 14), (10, 32)]), fill=shade(color, 0.75))
+        d.line(plist([(24, 84), (76, 84)]), fill=dark, width=w)
     else:
         raise ValueError(f"未知形状: {shape}")
 
@@ -260,12 +334,13 @@ def main() -> None:
         "\n".join("|".join(row) for row in ICONS) + "\n", encoding="utf-8"
     )
 
-    # 静态应用图标：两端各一份，与默认候选（gauge）同一张图，Finder / 启动台 /
+    # 静态应用图标：两端各一份，与默认候选（DEFAULT_ID）同一张图，Finder / 启动台 /
     # 资源管理器里的 App 图标不再空白。运行时切换只改 Dock/任务栏，不改磁盘图标。
+    default = next(row for row in ICONS if row[0] == DEFAULT_ID)
     write_icns(ROOT / "shell" / "Resources" / "AppIcon.icns",
-               render(CANVAS, "gauge", GRAY))
+               render(CANVAS, default[2], default[3]))
     # Windows 的 exe 图标：csproj 的 ApplicationIcon 指向它
-    render(256, "gauge", GRAY, plate=True).save(
+    render(256, default[2], default[3], plate=True).save(
         ROOT / "shell-windows" / "Assets" / "app.ico", format="ICO",
         sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     print(f"共 {len(ICONS)} 枚，清单: {manifest}")
