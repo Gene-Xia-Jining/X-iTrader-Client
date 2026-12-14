@@ -32,7 +32,7 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// 默认图标：K线，最能代表交易应用（与生成脚本 DEFAULT_ID 一致）。
-    static let fallback: AppIconCandidate = .candlestick
+    static let fallback: AppIconCandidate = .lighthouse
 
     /// 候选名称。双端文案必须逐字一致（Windows 侧见 `AppIconCatalog.cs`）。
     var title: String {
@@ -120,18 +120,31 @@ private enum FallbackIcon {
 /// 应用图标偏好：rawValue 存 `UserDefaults`，非法值回退默认。
 ///
 /// 与 `TopBarOrderStore` / `SimEntryOrderStore` 同一套约定：键带版本后缀、
-/// 字符串 rawValue 便于向后兼容，候选增删靠 `sanitized` 兜底。
+/// 字符串 rawValue 便于向后兼容，候选增删靠回退默认兜底。
 @MainActor
 final class AppIconStore: ObservableObject {
     static let shared = AppIconStore()
 
     /// v1：首个版本，键改名时升 v2 并保留旧键读取
     private let storageKey = "window.appIcon.v1"
+    /// 默认图标从 K线 改成灯塔的一次性迁移标记（0.9.32）。
+    /// 只有仍停在旧默认值的存档跟着改，用户手动选过的（含主动选 K线）不动。
+    private let defaultMovedKey = "window.appIcon.defaultMovedToLighthouse.v1"
+    /// 迁移前的旧默认值
+    private let legacyDefault = "candlestick"
 
     @Published private(set) var current: AppIconCandidate
 
     init(defaults: UserDefaults = .standard) {
-        let saved = defaults.string(forKey: storageKey)
+        var saved = defaults.string(forKey: storageKey)
+        // 一次性迁移：仍是旧默认 → 换成新默认；迁完落标记，避免用户手动选回 K线后又被覆盖
+        if !defaults.bool(forKey: defaultMovedKey) {
+            if saved == legacyDefault {
+                saved = AppIconCandidate.fallback.rawValue
+                defaults.set(saved, forKey: storageKey)
+            }
+            defaults.set(true, forKey: defaultMovedKey)
+        }
         current = saved.flatMap(AppIconCandidate.init(rawValue:)) ?? .fallback
     }
 

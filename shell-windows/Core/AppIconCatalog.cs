@@ -19,7 +19,7 @@ internal static class AppIconCatalog
     internal const string PrefKey = "window.appIcon";
 
     /// <summary>默认图标 id（与 mac 壳 AppIconCandidate.fallback 一致）。</summary>
-    internal const string FallbackId = "candlestick";
+    internal const string FallbackId = "lighthouse";
 
     internal sealed record Candidate(string Id, string Title);
 
@@ -48,8 +48,35 @@ internal static class AppIconCatalog
         new Candidate("lighthouse", "灯塔"),
     };
 
+    /// <summary>默认图标从 K线 改成灯塔的一次性迁移标记（0.9.32）。</summary>
+    private const string DefaultMovedKey = "window.appIcon.defaultMovedToLighthouse.v1";
+
+    /// <summary>迁移前的旧默认值。</summary>
+    private const string LegacyDefaultId = "candlestick";
+
     /// <summary>读取偏好；存档 id 不在候选列表内时回退默认。返回候选表里的规范 id。</summary>
-    internal static string CurrentId() => Find(ShellPrefs.Get(PrefKey))?.Id ?? FallbackId;
+    internal static string CurrentId()
+    {
+        MigrateLegacyDefaultIfNeeded();
+        return Find(ShellPrefs.Get(PrefKey))?.Id ?? FallbackId;
+    }
+
+    /// <summary>
+    /// 默认图标换成灯塔后的一次性迁移：只有仍停在旧默认（K线）的存档跟着改；
+    /// 迁完落标记，用户之后手动选回 K线 不会被再次覆盖。
+    /// </summary>
+    private static void MigrateLegacyDefaultIfNeeded()
+    {
+        if (ShellPrefs.Get(DefaultMovedKey) is not null)
+        {
+            return;
+        }
+        if (Find(ShellPrefs.Get(PrefKey))?.Id == LegacyDefaultId)
+        {
+            ShellPrefs.Set(PrefKey, FallbackId);
+        }
+        ShellPrefs.Set(DefaultMovedKey, "1");
+    }
 
     /// <summary>选中即落盘，返回是否真的变了（避免重复应用）。</summary>
     internal static bool Select(string id)

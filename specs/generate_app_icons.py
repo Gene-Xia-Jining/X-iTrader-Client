@@ -40,7 +40,9 @@ BG_LIGHT = "#2A303B"
 CANVAS = 1024
 BG_BOX = (48, 48, 976, 976)
 BG_RADIUS = 224
-GF_X, GF_Y, GF_SIZE = 256, 256, 512  # 图形框：逻辑 0-100 映射到该正方形
+# 图形框：逻辑 0-100 映射到该正方形。占画布 73%，比早期版本（50%）留白少，
+# 图形在 Dock/Finder 里更饱满；底板内边仍有安全距，不贴边溢出。
+GF_X, GF_Y, GF_SIZE = 140, 140, 744
 LW = 7                                # 逻辑线宽
 
 # (id, 双端一致的标题, 形状, 主色) —— 全部为具象交易/财经图形，与上一版抽象几何完全不同
@@ -68,7 +70,7 @@ ICONS = [
 ]
 
 # 默认图标（两端 fallback）：K线，最能代表交易应用
-DEFAULT_ID = "candlestick"
+DEFAULT_ID = "lighthouse"
 
 
 def shade(hex_color: str, factor: float) -> str:
