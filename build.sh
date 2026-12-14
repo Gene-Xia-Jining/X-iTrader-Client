@@ -63,6 +63,9 @@ rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR" "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$BIN_PATH" "$CONTENTS/MacOS/X-iTrader-Client"
 cp -R build/backend "$CONTENTS/Resources/backend"
+# 应用图标候选（设置 → 应用图标页）：由 specs/generate_app_icons.py 生成，
+# 运行时从 Bundle.main 的 AppIcons/ 子目录加载，用于 Dock 与菜单栏图标切换
+cp -R shell/Resources/AppIcons "$CONTENTS/Resources/AppIcons"
 # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
 cp LICENSE "$CONTENTS/Resources/LICENSE"
 

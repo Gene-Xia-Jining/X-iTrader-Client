@@ -35,6 +35,7 @@ internal sealed class SettingsDialog : IDisposable
     private readonly TextBox _proxyBox;
     private readonly StackPanel _generalPanel;
     private readonly Grid _environmentPanel;
+    private readonly ScrollViewer _appIconPanel;
     private readonly TextBlock _envTitle;
     private readonly TextBlock _envDetail;
     private readonly StackPanel _envStack;
@@ -50,6 +51,9 @@ internal sealed class SettingsDialog : IDisposable
     private Tab _tab;
 
     public ContentDialog Dialog { get; }
+
+    /// <summary>设置分类（与 mac 壳 SettingsSheet.Tab 一一对应）。</summary>
+    private enum Tab { General, Environment, AppIcon }
 
     /// <summary>导航按钮的可刷新外观引用。</summary>
     private sealed class NavButton
@@ -139,6 +143,9 @@ internal sealed class SettingsDialog : IDisposable
         _environmentPanel.Children.Add(envScroll);
         Grid.SetRow(envScroll, 2);
 
+        // ---- 应用图标：20 枚候选网格 ----
+        _appIconPanel = BuildAppIconPanel(palette);
+
         // ---- 左右布局 ----
         // 标题栏由 ContentDialog 的 Title 拉通整个弹窗；这里只有左导航 + 右内容两列。
         var body = new Grid();
@@ -171,6 +178,7 @@ internal sealed class SettingsDialog : IDisposable
         };
         panes.Children.Add(generalScroll);
         panes.Children.Add(_environmentPanel);
+        panes.Children.Add(_appIconPanel);
         contentCol.Children.Add(panes);
         Grid.SetRow(panes, 0);
 
@@ -199,7 +207,116 @@ internal sealed class SettingsDialog : IDisposable
         FillFromConfig();
     }
 
-    /// <summary>左栏导航：通用 / 运行环境。宽度随内容自适应，选中项实底高亮。</summary>
+    /// <summary>
+    /// 应用图标选择面板：说明文字 + WrapPanel 铺 20 枚候选。
+    /// 每张卡是「预览 PNG + 名称」，选中项用主色描边与浅底。点选即落偏好，
+    /// 并经 App 持有的主窗口应用（任务栏 + 托盘一起换）。
+    /// </summary>
+    private ScrollViewer BuildAppIconPanel(Palette palette)
+    {
+        return new ScrollViewer
+        {
+            Content = BuildAppIconPanelContent(palette),
+            Margin = new Thickness(20, 16, 20, 0),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+    }
+
+    /// <summary>单枚图标卡：预览 + 名称，复用 WrapPanel 的 CapsuleStyle 去掉默认按钮底。</summary>
+    private Button AppIconCard(AppIconCatalog.Candidate candidate, bool selected, Palette palette)
+    {
+        var image = new Image
+        {
+            Width = 52,
+            Height = 52,
+            Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
+            {
+                UriSource = new Uri(AppIconCatalog.PreviewUri(candidate.Id)),
+            },
+        };
+        var label = new TextBlock
+        {
+            Text = candidate.Title,
+            FontSize = 11,
+            Foreground = new SolidColorBrush(selected ? palette.Primary : palette.Ink),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var inner = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+        inner.Children.Add(image);
+        inner.Children.Add(label);
+
+        var border = new Border
+        {
+            Child = inner,
+            Width = 104,
+            Padding = new Thickness(0, 10, 0, 10),
+            CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(selected ? palette.Soft : palette.Card),
+            BorderThickness = new Thickness(selected ? 2 : 1),
+            BorderBrush = new SolidColorBrush(selected ? palette.Primary : palette.Hairline),
+        };
+        var btn = new Button
+        {
+            Content = border,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            Background = new SolidColorBrush(Colors.Transparent),
+        };
+        if (Application.Current?.Resources.TryGetValue("SidebarNavItemStyle", out var style) == true)
+        {
+            btn.Style = style as Style;
+        }
+        btn.Click += (_, _) => SelectAppIcon(candidate.Id, palette);
+        return btn;
+    }
+
+    /// <summary>选中图标：落偏好 + 应用到主窗口与托盘，并刷新卡片选中态。</summary>
+    private void SelectAppIcon(string id, Palette palette)
+    {
+        if (!AppIconCatalog.Select(id))
+        {
+            return;
+        }
+        if (Application.Current is App app)
+        {
+            app.ApplyAppIcon(id);
+        }
+        // 重建面板以刷新选中描边（20 张卡的轻量重建，切换不频繁）
+        _appIconPanel.Content = BuildAppIconPanelContent(palette);
+    }
+
+    /// <summary>与 BuildAppIconPanel 共用内容构建，供选中态刷新复用。</summary>
+    private StackPanel BuildAppIconPanelContent(Palette palette)
+    {
+        var hint = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 4) };
+        hint.Children.Add(new TextBlock
+        {
+            Text = "选择应用图标",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(palette.Ink),
+        });
+        hint.Children.Add(new TextBlock
+        {
+            Text = "选中后立即生效，影响任务栏图标与托盘图标，下次启动自动保持。图标为程序自绘几何图形，不使用系统字体符号。",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(palette.Dim),
+        });
+        var grid = new WrapPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 16) };
+        var current = AppIconCatalog.CurrentId();
+        foreach (var candidate in AppIconCatalog.All)
+        {
+            grid.Children.Add(AppIconCard(candidate, candidate.Id == current, palette));
+        }
+        var stack = new StackPanel { Spacing = 12 };
+        stack.Children.Add(hint);
+        stack.Children.Add(grid);
+        return stack;
+    }
+
+    /// <summary>左栏导航：通用 / 运行环境 / 应用图标。宽度随内容自适应，选中项实底高亮。</summary>
     private StackPanel BuildNav()
     {
         // 顶部留白对齐右列内容的起始位置（标题栏由 ContentDialog 拉通，这里不再重复「设置」）
@@ -207,6 +324,7 @@ internal sealed class SettingsDialog : IDisposable
 
         nav.Children.Add(MakeNavButton("通用", "\uE8A8", Tab.General));
         nav.Children.Add(MakeNavButton("运行环境", "\uE8B8", Tab.Environment));
+        nav.Children.Add(MakeNavButton("应用图标", "\uE8B7", Tab.AppIcon));
         return nav;
     }
 
@@ -284,6 +402,7 @@ internal sealed class SettingsDialog : IDisposable
         }
         _generalPanel.Visibility = tab == Tab.General ? Visibility.Visible : Visibility.Collapsed;
         _environmentPanel.Visibility = tab == Tab.Environment ? Visibility.Visible : Visibility.Collapsed;
+        _appIconPanel.Visibility = tab == Tab.AppIcon ? Visibility.Visible : Visibility.Collapsed;
         if (tab == Tab.Environment && !_envScanned)
         {
             StartEnvironmentScan();

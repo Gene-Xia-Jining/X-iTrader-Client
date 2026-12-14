@@ -75,6 +75,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
+        // 启动恢复应用图标偏好：Dock 大图标 + 菜单栏小图标一起应用。
+        // 必须在 setupStatusItem 之后——菜单栏图标要写到已创建的 statusItem 上。
+        applyAppIcon(AppIconStore.shared.current)
         scheduleMainMenuCustomization()
         setupPreferencesShortcut()
         NSAppleEventManager.shared().setEventHandler(
@@ -255,6 +258,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.target = self
         item.button?.action = #selector(statusItemClicked)
         statusItem = item
+    }
+
+    /// 应用图标切换：Dock 图标 + 菜单栏图标一起换。
+    /// 由启动恢复与设置页选中时调用；`@MainActor` 保证 AppKit 调用在 UI 线程。
+    func applyAppIcon(_ candidate: AppIconCandidate) {
+        // catalog 缓存的是原始实例，这里 copy 一份再改尺寸/模板标记，避免污染缓存
+        let dock = candidate.dockImage.copy() as! NSImage
+        // Dock 图标尺寸固定 512（系统自行缩放），避免 1024 原图在大尺寸下被二次采样
+        dock.size = NSSize(width: 512, height: 512)
+        NSApp.applicationIconImage = dock
+        let glyph = candidate.menuBarImage.copy() as! NSImage
+        glyph.size = NSSize(width: 18, height: 18)
+        glyph.isTemplate = true
+        statusItem?.button?.image = glyph
     }
 
     @objc private func statusItemClicked() {

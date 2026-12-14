@@ -414,6 +414,8 @@ public sealed partial class MainWindow : Window
             onShow: Restore,
             onQuitBackend: () => _state.QuitBackend(),
             onQuit: ExitApp);
+        // 启动恢复应用图标：在 Add 之前设好托盘图标，避免先闪一下系统默认图标
+        ApplyAppIcon(AppIconCatalog.CurrentId());
         _tray.Add();
 
         Closed += (_, _) =>
@@ -424,6 +426,40 @@ public sealed partial class MainWindow : Window
                 app.OnExiting();
             }
         };
+    }
+
+    /// <summary>
+    /// 应用图标切换：任务栏/标题栏/Alt-Tab（AppWindow.SetIcon）+ 托盘（NIM_MODIFY）。
+    /// 由启动恢复与设置页选中时调用；偏好由调用方（AppIconCatalog.Select）落盘。
+    /// </summary>
+    public void ApplyAppIcon(string id)
+    {
+        var ico = AppIconCatalog.IcoPath(id);
+        if (!File.Exists(ico))
+        {
+            return;
+        }
+        try
+        {
+            // unpackaged 下不走 ms-appx，直接给绝对路径（官方文档支持）
+            AppWindow.SetIcon(ico);
+            _tray.SetIcon(ico);
+        }
+        catch (Exception ex)
+        {
+            // 图标是纯外观，切换失败（文件占用/系统缓存）不该打断界面；
+            // 但要留痕，避免问题被静默掩盖（下一次启动会按偏好重试）
+            try
+            {
+                var log = Path.Combine(AppPaths.DataRoot, "data", "logs", "shell-crash.log");
+                Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+                File.AppendAllText(log, $"[{DateTime.Now:O}] 应用图标切换失败 ({id}): {ex.Message}\n");
+            }
+            catch
+            {
+                // 日志写不进去也不能打断界面，e 已被捕获
+            }
+        }
     }
 
     /// <summary>把窗口唤回前台（托盘左键 / 第二个实例启动时调用）。

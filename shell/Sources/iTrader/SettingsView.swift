@@ -17,7 +17,7 @@ struct SettingsSheet: View {
 
     /// 设置分类（声明顺序即左栏顺序）
     enum Tab: String, CaseIterable, Identifiable {
-        case general, environment
+        case general, environment, appIcon
 
         var id: String { rawValue }
 
@@ -25,6 +25,7 @@ struct SettingsSheet: View {
             switch self {
             case .general: return "通用"
             case .environment: return "运行环境"
+            case .appIcon: return "应用图标"
             }
         }
 
@@ -32,6 +33,7 @@ struct SettingsSheet: View {
             switch self {
             case .general: return "gearshape"
             case .environment: return "shippingbox"
+            case .appIcon: return "app.badge"
             }
         }
     }
@@ -142,6 +144,8 @@ struct SettingsSheet: View {
                 onScan: { scanInventory(force: false) },
                 onRepair: repairDependencies
             )
+        case .appIcon:
+            AppIconSettingsPane()
         }
     }
 
@@ -695,5 +699,81 @@ private struct MasonryLayout: Layout {
             index = i
         }
         return index
+    }
+}
+
+// MARK: - 应用图标：20 枚候选，选中即换 Dock 与菜单栏图标
+
+/// 应用图标选择页。候选图片来自 `AppIconCandidate`（构建期由
+/// specs/generate_app_icons.py 生成、build.sh 拷进包内），点击即落偏好并让
+/// AppDelegate 立刻应用；偏好在启动时恢复。
+private struct AppIconSettingsPane: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var store = AppIconStore.shared
+
+    /// 网格列宽：内容区约 720-148=572，5 列每列 ~106，图标 64 有余量。
+    private static let columns = [GridItem(.adaptive(minimum: 96), spacing: 12)]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                hint
+                LazyVGrid(columns: Self.columns, spacing: 12) {
+                    ForEach(AppIconCandidate.allCases) { candidate in
+                        cell(candidate)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var hint: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("选择应用图标")
+                .font(AppTheme.bodyFont.weight(.semibold))
+                .foregroundColor(AppTheme.ink(scheme))
+            Text("选中后立即生效，影响 Dock 图标与菜单栏图标，下次启动自动保持。图标为程序自绘几何图形，不使用系统字体符号。")
+                .font(AppTheme.smallFont)
+                .foregroundColor(AppTheme.dim(scheme))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func cell(_ candidate: AppIconCandidate) -> some View {
+        let selected = store.current == candidate
+        return Button {
+            guard store.select(candidate) else { return }
+            AppDelegate.current?.applyAppIcon(candidate)
+        } label: {
+            VStack(spacing: 6) {
+                Image(nsImage: candidate.dockImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 56, height: 56)
+                Text(candidate.title)
+                    .font(AppTheme.smallFont)
+                    .foregroundColor(selected ? AppTheme.primary(scheme) : AppTheme.ink(scheme))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(selected ? AppTheme.pearl(scheme) : AppTheme.card(scheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(selected ? AppTheme.primary(scheme) : AppTheme.border(scheme),
+                            lineWidth: selected ? 2 : 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+        .help(candidate.title)
     }
 }

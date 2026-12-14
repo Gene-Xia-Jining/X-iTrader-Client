@@ -22,10 +22,14 @@ internal sealed class TrayIcon : IDisposable
 
     private const int IDI_APPLICATION = 32512;
     private const uint NIM_ADD = 0x0;
+    private const uint NIM_MODIFY = 0x1;
     private const uint NIM_DELETE = 0x2;
     private const uint NIF_MESSAGE = 0x1;
     private const uint NIF_ICON = 0x2;
     private const uint NIF_TIP = 0x4;
+
+    private const int IMAGE_ICON = 1;
+    private const uint LR_LOADFROMFILE = 0x00000010;
 
     private const uint MF_STRING = 0x0;
     private const uint MF_SEPARATOR = 0x800;
@@ -41,6 +45,8 @@ internal sealed class TrayIcon : IDisposable
     private readonly Action _onQuitBackend;
     private readonly Action _onQuit;
     private bool _added;
+    /// <summary>当前由文件加载的图标句柄；系统默认图标（IDI_APPLICATION）不入此字段，不能 Destroy。</summary>
+    private IntPtr _loadedIcon;
 
     internal TrayIcon(Action onShow, Action onQuitBackend, Action onQuit)
     {
@@ -58,9 +64,39 @@ internal sealed class TrayIcon : IDisposable
         var data = NewData();
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = WM_TRAYICON;
-        data.hIcon = LoadIconW(IntPtr.Zero, (IntPtr)IDI_APPLICATION);
+        // 启动时若已选过图标，MainWindow 会先调 SetIcon 加载好 _loadedIcon，
+        // 这里直接用它，避免托盘先闪一下系统默认图标
+        data.hIcon = _loadedIcon != IntPtr.Zero
+            ? _loadedIcon
+            : LoadIconW(IntPtr.Zero, (IntPtr)IDI_APPLICATION);
         data.szTip = Tooltip;
         _added = Shell_NotifyIconW(NIM_ADD, ref data);
+    }
+
+    /// <summary>
+    /// 运行时替换托盘图标：从 .ico 加载 16×16 图标并 NIM_MODIFY。
+    /// HICON 生命周期：新图标加载成功才释放旧的，失败时保留现状。
+    /// </summary>
+    internal void SetIcon(string icoPath)
+    {
+        var hIcon = LoadImageW(IntPtr.Zero, icoPath, IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+        if (hIcon == IntPtr.Zero)
+        {
+            return;
+        }
+        var previous = _loadedIcon;
+        _loadedIcon = hIcon;
+        if (_added)
+        {
+            var data = NewData();
+            data.uFlags = NIF_ICON;
+            data.hIcon = hIcon;
+            Shell_NotifyIconW(NIM_MODIFY, ref data);
+        }
+        if (previous != IntPtr.Zero)
+        {
+            DestroyIcon(previous);
+        }
     }
 
     private NOTIFYICONDATA NewData() => new()
@@ -128,6 +164,11 @@ internal sealed class TrayIcon : IDisposable
             Shell_NotifyIconW(NIM_DELETE, ref data);
             _added = false;
         }
+        if (_loadedIcon != IntPtr.Zero)
+        {
+            DestroyIcon(_loadedIcon);
+            _loadedIcon = IntPtr.Zero;
+        }
         _window.Destroy();
     }
 
@@ -174,6 +215,13 @@ internal sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr lpIconName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr LoadImageW(
+        IntPtr hInstance, string name, int type, int cx, int cy, uint fuLoad);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr CreatePopupMenu();

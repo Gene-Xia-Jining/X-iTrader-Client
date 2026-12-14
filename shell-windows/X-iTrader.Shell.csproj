@@ -86,4 +86,16 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!--
+      应用图标候选（设置 → 应用图标页）：由 specs/generate_app_icons.py 生成。
+      ICO 供 AppWindow.SetIcon（任务栏/标题栏/Alt-Tab）与托盘 HICON，PNG 供
+      设置页预览；两者都作为 Content 拷到产物根级 Assets/app-icons/，
+      unpackaged 下用 AppContext.BaseDirectory 拼绝对路径读取。
+    -->
+    <Content Include="Assets\app-icons\*.ico;Assets\app-icons\*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>
