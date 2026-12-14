@@ -884,13 +884,13 @@ struct TopBar: View {
 
     /// 更新进度：整颗胶囊从左向右被平滑填充，宽度即 updateTarget。
     /// 从点击检查起、经下载与安装直到完成全程显示；宽度变化交给 .animation
-    /// 插值，视觉上连续移动。填充压低不透明度，让覆盖其上的文案保持可读。
+    /// 插值，视觉上连续移动。填充用蓝色并压低不透明度，让覆盖其上的文案保持可读。
     @ViewBuilder
     private var downloadProgressFill: some View {
         if let target = updateTarget, target > 0 {
             GeometryReader { geo in
                 Rectangle()
-                    .fill(AppTheme.primary(scheme).opacity(0.55))
+                    .fill(AppTheme.progressBlue(scheme).opacity(0.55))
                     .frame(width: geo.size.width * CGFloat(target) / 100)
                     .animation(.easeInOut(duration: 0.5), value: target)
             }

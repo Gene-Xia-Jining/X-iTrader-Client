@@ -1926,8 +1926,8 @@ public sealed partial class MainWindow : Window
         AutoTradeProgress.Fill = new SolidColorBrush(palette.Success);
         // 自动交易胶囊的三态配色按新色板重算（开绿/关红/检查中黄）
         ApplyAutoTradeAppearance();
-        // 版本胶囊的下载填充：与自动交易进度同为实色（半透明在 XAML 里固定为 0.55）
-        VersionProgressFill.Fill = new SolidColorBrush(palette.Primary);
+        // 版本胶囊的下载填充：蓝色实色（半透明在 XAML 里固定为 0.55）
+        VersionProgressFill.Fill = new SolidColorBrush(ThemeTokens.ProgressBlue(IsDark));
         // 顶栏普通按钮：默认态透明底 + 发丝描边，悬停中的保持悬停配色（换主题不丢态）
         foreach (var button in new[] { ThemeButton, QuitButton, MoreButton })
         {

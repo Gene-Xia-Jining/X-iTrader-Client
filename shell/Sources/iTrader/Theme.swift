@@ -79,6 +79,12 @@ enum AppTheme {
     static let statusGreen = Color(hex: 0x2ECC71)
     static let statusRed = Color(hex: 0xE74C3C)
 
+    /// 更新进度条填充色：蓝。与顶栏 dashboard 图标同一组蓝（深/浅两档），
+    /// 在暖米色顶栏与深色石板底上都够醒目。
+    static func progressBlue(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0x5B8DEF) : Color(hex: 0x2A6BC4)
+    }
+
     // 顶栏彩色图标：每枚药丸一个辨识色。深色档保持原高亮值（暗底上够亮）；
     // 浅色档换成同色相、明度更低的取值——原色（如 #F5C044 金、#2ECC71 绿）压在
     // 暖米色顶栏（实测 ≈#D5D0C6）上对比度只有 1.1~1.8:1，几乎糊成一片。

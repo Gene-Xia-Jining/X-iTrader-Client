@@ -104,6 +104,11 @@ internal static class ThemeTokens
     internal static Color StatusRed { get; } = Hex(0xE74C3C);
     internal static Color Link { get; } = Hex(0x007AFF);
 
+    /// <summary>更新进度条填充色：蓝（与 mac 壳 AppTheme.progressBlue 同值，
+    /// 也与顶栏 dashboard 图标的蓝色档一致；深色档亮蓝、浅色档深蓝，压在
+    /// 暖米色顶栏与深色石板底上都够醒目）。</summary>
+    internal static Color ProgressBlue(bool dark) => dark ? Hex(0x5B8DEF) : Hex(0x2A6BC4);
+
     /// <summary>顶栏彩色图标：与 mac 壳 AppTheme.icon* 同一组取值，每枚按钮一个辨识色。
     /// 深色档用高亮值（暗底上够亮）；浅色档换同色相、更低明度的值——原高亮色压在
     /// 暖米色顶栏（≈#D5D0C6）上对比度仅 1.1~1.8:1，浅色模式下几乎看不见。</summary>
