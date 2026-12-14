@@ -379,11 +379,13 @@ struct SimulationView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // 明细表浮层：点「成交明细」按钮展开，再点按钮收起；高度随内容自适应、最多到页面底部
+                // 明细表浮层：点「成交明细」按钮展开，再点按钮收起；高度随内容自适应、最多到页面底部。
+                // 顶部必须让出入口行（32 高 + 8 间距）：浮层压在按钮上会把收起入口一起盖住。
                 if detailRevealed {
+                    let entryRowHeight: CGFloat = 40
                     tradeDetailPanel
-                        .frame(maxHeight: geo.size.height)
-                        .padding(.top, 8)
+                        .frame(maxHeight: geo.size.height - entryRowHeight)
+                        .padding(.top, entryRowHeight)
                         .padding(.trailing, 8)
                         .transition(.opacity)
                         .zIndex(10)
