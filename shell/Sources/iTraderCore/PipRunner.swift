@@ -2,9 +2,13 @@ import Foundation
 
 /// 依赖检测与安装：把 pip 当子进程用，不自己解析依赖树。
 ///
-/// 版本约束采用区间（`pandas>=3.0.5,<4`），由 pip 判定「已满足 / 需安装」：
+/// 版本约束只设下界（`pandas>=3.0.5`），没有上界：用户机器上已有更高版本就复用，
+/// 需要安装时 pip 自己算满足要求的最新版。由 pip 判定「已满足 / 需安装」：
 /// - 检测：`pip install --dry-run --report <json>`，`install` 数组为空即齐全；
 /// - 安装：`pip install --user --break-system-packages`。
+///
+/// 没有上界意味着最新版可能与应用不兼容，因此安装后由调用方跑一次导入探针；
+/// 探针失败可回退到包内的 `requirements.lock`（构建期验证过的精确版本）。
 ///
 /// 两个必须知道的坑：
 /// 1. `--dry-run` 退出码恒为 0，不能据退出码判断，只能读报告；
@@ -30,6 +34,8 @@ public enum PipRunner {
         public let downloadBytes: Int64
         /// 「pandas, numpy 等 12 个包」
         public let summary: String
+        /// 需要安装的包名（全量，供界面逐项列出）
+        public let names: [String]
     }
 
     /// 检测：返回需要安装的包。
@@ -61,7 +67,7 @@ public enum PipRunner {
         let parsed = try JSONDecoder().decode(PipReport.self, from: data)
         let items = parsed.install
         guard !items.isEmpty else {
-            return Missing(count: 0, downloadBytes: 0, summary: "无")
+            return Missing(count: 0, downloadBytes: 0, summary: "无", names: [])
         }
         // 报告里没有文件大小（archive_info 只给 hash），体积从 pip 的下载提示行累加：
         //   "Downloading .../pandas-3.0.5-...whl (12.3 MB)"
@@ -75,7 +81,7 @@ public enum PipRunner {
         let summary = names.count <= 3
             ? preview
             : "\(preview) 等 \(names.count) 个包"
-        return Missing(count: items.count, downloadBytes: bytes, summary: summary)
+        return Missing(count: items.count, downloadBytes: bytes, summary: summary, names: names)
     }
 
     /// 从 pip 输出里累加 `(12.3 MB)` / `(140 kB)` 形式的体积。
@@ -103,20 +109,27 @@ public enum PipRunner {
     /// 安装：`--user` 落到解释器自己的 user site（`~/.local/lib/python3.14/...`），
     /// 同运行时家族的其他应用可直接复用。
     ///
+    /// - `upgrade`：`--upgrade`，把已装但低于下界的包升到满足要求的最新版；
+    ///   不带时 pip 只在缺包时安装（首次安装与回退到 lock 都用它）。
+    /// - `exact`：按 `==` 精确安装（回退到 `requirements.lock` 时用 true）。
+    ///
     /// `--no-deps` 与检测一致：requirement 清单已含全部传递依赖，跳过解析
     /// 可避免 pip 把 tqsdk 声明的 scipy（99M）装回来。
     public static func install(
-        python: URL, requirements: URL, upgrade: Bool = false,
+        python: URL, requirements: URL, upgrade: Bool = false, exact: Bool = false,
         progress: @escaping @Sendable (String) -> Void
     ) async throws {
         var arguments = [
-            "-m", "pip", "install", "--user", "--break-system-packages", "--no-deps",
+            "-m", "pip", "install",
+            "--user", "--break-system-packages", "--no-deps",
             "--disable-pip-version-check", "--progress-bar", "off",
             "--no-warn-script-location",
             "--index-url", AppSettings.pipIndexURL,
             "-r", requirements.path,
         ]
-        if upgrade { arguments.insert("--upgrade", at: 2) }
+        // 精确回退必须 force-reinstall：同版本已被 pip 视为满足，不会重装
+        if exact { arguments.insert("--force-reinstall", at: 3) }
+        if upgrade { arguments.insert("--upgrade", at: 3) }
 
         let process = Process()
         process.executableURL = python
@@ -163,6 +176,41 @@ public enum PipRunner {
             if line.hasPrefix("Successfully installed") { return "依赖安装完成" }
         }
         return nil
+    }
+
+    // MARK: - 导入探针
+
+    /// 探针结果：退出码与合并后的输出（stdout + stderr）。
+    public struct ProbeResult: Sendable {
+        public let ok: Bool
+        public let output: String
+    }
+
+    /// 用解释器跑一段导入脚本，验证依赖装完能否被后端导入。
+    ///
+    /// `code` 作为 `sys.argv[1]` 传给脚本（脚本自己 `sys.path.insert`），
+    /// 不走环境变量——运行时以 `-E` 启动时会忽略 `PYTHONPATH`。
+    public static func runProbe(
+        python: URL, code: URL, script: String
+    ) async throws -> ProbeResult {
+        let process = Process()
+        process.executableURL = python
+        process.arguments = ["-E", "-X", "utf8", "-c", script, code.path]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        // 探针最长等 120 秒：导入 pandas/tqsdk 在冷盘上可能较慢
+        let timeout = DispatchWorkItem {
+            if process.isRunning { process.terminate() }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 120, execute: timeout)
+        defer { timeout.cancel() }
+
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let output = String(decoding: data, as: UTF8.self)
+        return ProbeResult(ok: process.terminationStatus == 0, output: output)
     }
 
     // MARK: - 子进程

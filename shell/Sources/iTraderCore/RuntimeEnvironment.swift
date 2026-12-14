@@ -11,14 +11,19 @@ import Foundation
 /// 与服务端 `X-iTrader-Server` 的 RuntimeEnvironment 同构且共用同一套位置：
 /// 两边依赖版本已对齐，共享同一个 user site 不会互相触发重装。
 public enum RuntimeEnvironment {
-    /// 运行时版本：与 specs/build_backend.py 的 PYTHON_VERSION 必须一致。
-    /// 依赖 wheel 的 ABI tag 是 cp314，换 minor 版本要同时改这里与构建脚本。
+    /// 运行时最低要求：与 specs/build_backend.py 的 PYTHON_VERSION 一致。
+    ///
+    /// 只作为**下界**：同 minor 内任意更高的补丁版都算满足（`3.14.11` > `3.14.3`
+    /// 且 ABI tag 同为 cp314）。壳启动检查时会在线发现更新的补丁版并可选择安装。
+    /// 换 minor 要同时改这里与构建脚本。
     public static let pythonVersion = "3.14.3"
     public static let pythonMinor = "3.14"
 
     /// 打包清单文件名：构建期生成，记录下载地址与校验值。
     public static let manifestName = "runtime-plan.json"
     public static let requirementsName = "requirements.txt"
+    /// 精确锁定清单：开发态回退用（导入探针失败时回退到构建期验证过的组合）。
+    public static let lockName = "requirements.lock"
 
     /// uv 的 Python 目录。遵循 uv 自己的约定，uv 命令能直接看到这份运行时。
     public static var uvPythonRoot: URL {
@@ -28,7 +33,12 @@ public enum RuntimeEnvironment {
 
     /// 完整版本目录：uv 用 `cpython-<完整版本>-<平台>` 存放实体。
     public static var runtimeDirectory: URL {
-        uvPythonRoot.appendingPathComponent("cpython-\(pythonVersion)-macos-aarch64-none")
+        runtimeDirectory(for: pythonVersion)
+    }
+
+    /// 指定版本的运行时目录。动态发现装到新补丁版时用它的版本号建目录。
+    public static func runtimeDirectory(for version: String) -> URL {
+        uvPythonRoot.appendingPathComponent("cpython-\(version)-macos-aarch64-none")
     }
 
     /// uv 的浮动软链（`cpython-3.14-macos-aarch64-none` → 完整版本目录）。
@@ -40,11 +50,11 @@ public enum RuntimeEnvironment {
     ///
     /// 查找顺序（复用优先，符合 uv 的同目录约定）：
     /// 1. uv 的浮动软链 —— uv 可能已装过任意 3.14.x，直接用它，不重复下载；
-    /// 2. 本应用锁定版本的实体目录；
+    /// 2. 本应用清单里锁定的实体目录；
     /// 3. uv 目录下的其他 3.14.x 实体（软链被删时兜底）。
     ///
-    /// 只校验「是个能跑的 3.14 解释器」，不校验依赖——依赖是否齐全交给 pip 判断。
-    /// 刚装好运行时、依赖还没装的中间态必须能通过这里。
+    /// 只校验「是个能跑的、不低于最低要求的 3.14 解释器」，不校验依赖——
+    /// 依赖是否齐全交给 pip 判断。刚装好运行时、依赖还没装的中间态必须能通过这里。
     public static var pythonURL: URL? {
         for candidate in discoveryCandidates() {
             let exe = candidate.appendingPathComponent("bin/python\(pythonMinor)")
@@ -72,13 +82,19 @@ public enum RuntimeEnvironment {
         return list
     }
 
-    /// 解释器可用性检查：能启动、版本是 3.14。
+    /// 解释器可用性检查：能启动、minor 匹配、且不低于最低要求补丁号。
+    ///
+    /// 只设下界：`3.14.11` 可用，`3.14.0` 不行（低于清单里的 3.14.3）。
     static func verifyInterpreter(at executable: URL) -> Bool {
         let process = Process()
         process.executableURL = executable
+        // 逐段比较，避免在 shell 里拼语义解析：minor 相等且 (major, minor, patch) >= 最低要求
         process.arguments = [
             "-E", "-c",
-            "import sys; sys.exit(0 if sys.version_info[:2] == (\(pythonMinorMajor), \(pythonMinorMinor)) else 1)",
+            "import sys\n"
+                + "cur = sys.version_info[:3]\n"
+                + "lowest = (\(pythonMinorMajor), \(pythonMinorMinor), \(pythonPatch))\n"
+                + "sys.exit(0 if cur[:2] == lowest[:2] and cur >= lowest else 1)\n",
         ]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -107,6 +123,12 @@ public enum RuntimeEnvironment {
     static var pythonMinorMinor: Int {
         let parts = pythonMinor.split(separator: ".")
         return parts.count > 1 ? (Int(parts[1]) ?? 0) : 0
+    }
+
+    /// "3.14.3" -> 3（最低要求里的补丁号）
+    static var pythonPatch: Int {
+        let parts = pythonVersion.split(separator: ".")
+        return parts.count > 2 ? (Int(parts[2]) ?? 0) : 0
     }
 
     /// 依赖安装位置（该解释器的标准 user site）。

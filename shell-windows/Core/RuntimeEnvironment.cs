@@ -26,6 +26,8 @@ internal static class RuntimeEnvironment
 
     internal const string ManifestName = "runtime-plan.json";
     internal const string RequirementsName = "requirements.txt";
+    /// <summary>精确锁定清单：导入探针失败时回退到构建期验证过的组合。</summary>
+    internal const string LockName = "requirements.lock";
 
     /// <summary>uv 的 Python 目录（uv 的标准约定）。</summary>
     internal static string UvPythonRoot =>
@@ -34,8 +36,11 @@ internal static class RuntimeEnvironment
             "uv", "python");
 
     /// <summary>完整版本目录：uv 用 cpython-&lt;完整版本&gt;-&lt;平台&gt; 存放实体。</summary>
-    internal static string RuntimeDirectory =>
-        Path.Combine(UvPythonRoot, $"cpython-{PythonVersion}-windows-x86_64-none");
+    internal static string RuntimeDirectory => RuntimeDirectoryFor(PythonVersion);
+
+    /// <summary>指定版本的运行时目录。动态发现装到新补丁版时用它的版本号建目录。</summary>
+    internal static string RuntimeDirectoryFor(string version) =>
+        Path.Combine(UvPythonRoot, $"cpython-{version}-windows-x86_64-none");
 
     /// <summary>uv 的浮动软链（3.14 → 具体版本目录）。Windows 上可能是 junction。</summary>
     internal static string FloatingLink =>

@@ -33,9 +33,14 @@ public enum BundledPlan {
         return try? JSONDecoder().decode(RuntimePlan.self, from: data)
     }
 
-    /// 依赖需求文件（区间约束，构建期生成）。
+    /// 依赖需求文件（最小版本约束，构建期生成）。
     public static func requirements() -> URL? {
         locate(RuntimeEnvironment.requirementsName)
+    }
+
+    /// 精确锁定清单：构建期验证过的版本组合，导入探针失败时回退用。
+    public static func requirementsLock() -> URL? {
+        locate(RuntimeEnvironment.lockName)
     }
 
     private static func locate(_ name: String) -> URL? {

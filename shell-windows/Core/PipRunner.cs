@@ -13,9 +13,13 @@ namespace XTrader.Shell.Core;
 /// <summary>
 /// 依赖检测与安装：把 pip 当子进程用，不自己解析依赖树。
 ///
-/// 版本约束是区间（pandas&gt;=3.0.5,&lt;4），由 pip 判定「已满足 / 需安装」：
+/// 版本约束只设下界（pandas&gt;=3.0.5），没有上界：用户机器上已有更高版本就复用，
+/// 需要安装时 pip 自己算满足要求的最新版。由 pip 判定「已满足 / 需安装」：
 /// - 检测：pip install --dry-run --report &lt;json&gt;，install 数组为空即齐全；
 /// - 安装：pip install --user --break-system-packages --no-deps。
+///
+/// 没有上界意味着最新版可能与应用不兼容，因此安装后由调用方跑一次导入探针；
+/// 探针失败可回退到包内的 requirements.lock（构建期验证过的精确版本）。
 ///
 /// 两个必须知道的坑：
 /// 1. --dry-run 退出码恒为 0，不能据退出码判断，只能读报告；
@@ -79,18 +83,31 @@ internal static class PipRunner
         }
     }
 
+    /// <summary>安装：--user 落到解释器的 user site，同运行时家族的应用可直接复用。</summary>
+    /// <param name="upgrade">--upgrade：把已装但低于下界的包升到满足要求的最新版。</param>
+    /// <param name="exact">精确回退到 requirements.lock 时用 true（配 --force-reinstall）。</param>
     internal static async Task InstallAsync(
-        string python, string requirements,
+        string python, string requirements, bool upgrade, bool exact,
         Action<string> progress, CancellationToken ct)
     {
         var args = new List<string>
         {
-            "-m", "pip", "install", "--user", "--break-system-packages", "--no-deps",
+            "-m", "pip", "install",
+            "--user", "--break-system-packages", "--no-deps",
             "--disable-pip-version-check", "--progress-bar", "off",
             "--no-warn-script-location",
             "--index-url", IndexUrl,
             "-r", requirements,
         };
+        // 精确回退必须 force-reinstall：同版本已被 pip 视为满足，不会重装
+        if (exact)
+        {
+            args.Insert(3, "--force-reinstall");
+        }
+        if (upgrade)
+        {
+            args.Insert(3, "--upgrade");
+        }
 
         var psi = new ProcessStartInfo
         {
@@ -199,6 +216,53 @@ internal static class PipRunner
             };
         }
         return (long)total;
+    }
+
+    /// <summary>用解释器跑一段导入脚本，验证依赖装完能否被后端导入。</summary>
+    /// <remarks>
+    /// <paramref name="code"/> 作为 argv[1] 传给脚本（脚本自己 sys.path.insert），
+    /// 不走环境变量——运行时以 -E 启动时忽略 PYTHONPATH。
+    /// </remarks>
+    internal static async Task<(bool Ok, string Output)> RunProbeAsync(
+        string python, string code, string script, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = python,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (var a in new[] { "-E", "-X", "utf8", "-c", script, code })
+        {
+            psi.ArgumentList.Add(a);
+        }
+        using var proc = new Process { StartInfo = psi };
+        var output = new StringBuilder();
+        proc.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
+        proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
+        proc.Start();
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+        // 探针最长等 120 秒：导入 pandas/tqsdk 在冷盘上可能较慢
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(120));
+        try
+        {
+            await proc.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { /* 已退出 */ }
+            return (false, "导入探针超时");
+        }
+        lock (output)
+        {
+            return (proc.ExitCode == 0, output.ToString());
+        }
     }
 
     private static async Task<(int code, string stderr)> RunAsync(

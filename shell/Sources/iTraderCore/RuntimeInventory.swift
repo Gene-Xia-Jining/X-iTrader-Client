@@ -35,8 +35,8 @@ public struct RuntimeInventory: Sendable {
 
         /// 给定已装版本是否满足本要求。
         ///
-        /// 只支持构建期实际生成的两种形式（`>=x,<y` 与兜底的 `==z`）；
-        /// 其它操作符在解析时已折算或忽略，这里不重复处理。
+        /// 构建期清单只设下界（`>=x`），没有上界：同 minor 的更高版本都算满足。
+        /// 仍保留 `<=` / `<` 的解析，是为了兼容可能出现的显式上界写法。
         public func isSatisfied(by version: String) -> Bool {
             if let exact {
                 return Self.compareVersions(version, exact) == 0
@@ -129,23 +129,24 @@ public struct RuntimeInventory: Sendable {
 
     public var installed: Bool { pythonURL != nil }
 
-    /// 运行时要求：只锁 minor（3.14），同 minor 的补丁版本 ABI 兼容（cp314），
-    /// 换 minor 才需要重装。展示成 `3.14.x` 避免把 3.14.5 误判为不符。
+    /// 运行时要求：只设下界（3.14.3）。同 minor 的更高补丁版 ABI 兼容（cp314），
+    /// 换成满足下界的任意版本都算满足；换 minor 才需要重装。
     public var pythonRequirementSpecifier: String {
-        "\(RuntimeEnvironment.pythonMinor).x"
+        ">=\(pythonVersion)"
     }
 
-    /// 运行时现状：真实解析到的版本；探测失败时退回锁定版本
+    /// 运行时现状：真实解析到的版本；探测失败时退回最低要求版本
     public var pythonCurrentVersion: String? {
         guard pythonURL != nil else { return nil }
         return pythonActualVersion ?? pythonVersion
     }
 
-    /// 运行时相对要求的结论：未装 / minor 不符 / 满足
+    /// 运行时相对要求的结论：未装 / 低于下界或 minor 不符 / 满足
     public var pythonStatus: Status {
         guard pythonURL != nil else { return .missing }
         let current = pythonActualVersion ?? pythonVersion
-        return Self.minor(of: current) == RuntimeEnvironment.pythonMinor
+        guard Self.minor(of: current) == RuntimeEnvironment.pythonMinor else { return .outOfRange }
+        return Requirement.compareVersions(current, pythonVersion) >= 0
             ? .satisfied : .outOfRange
     }
 
@@ -203,9 +204,10 @@ public struct RuntimeInventory: Sendable {
         let python = RuntimeEnvironment.pythonURL
         let site = RuntimeEnvironment.userSiteRoot()
 
-        // 运行时目录取锁定版本的实体目录（与版本展示一致）。解释器若由浮动链接
-        // 指向其他 3.14.x，其实际目录可能与这里不同，但展示用锁定目录更稳定。
-        let runtimeDirectory = RuntimeEnvironment.runtimeDirectory
+        // 运行时目录按解释器实际所在的版本取，这样动态装到 3.14.11 时体积统计
+        // 也指向那个目录，而不是构建期锁定的 3.14.3。
+        let runtimeDirectory = python.map { runtimeDirectory(of: $0) }
+            ?? RuntimeEnvironment.runtimeDirectory
 
         let (requirements, available) = loadRequirements()
         let installed = scanDependencies(sitePackages: site)
@@ -233,12 +235,18 @@ public struct RuntimeInventory: Sendable {
             pythonURL: python,
             pythonVersion: RuntimeEnvironment.pythonVersion,
             pythonActualVersion: python.flatMap(probeInterpreterVersion),
-            runtimeBytes: python == nil ? nil : directorySize(runtimeDirectory),
-            sitePackagesURL: site,
+            runtimeBytes: python == nil ? nil : directorySize(runtimeDirectory),            sitePackagesURL: site,
             dependencies: dependencies,
             requirements: requirements,
             requirementsAvailable: available
         )
+    }
+
+    /// 解释器所在运行时目录（`<root>/cpython-<版本>-<平台>`），用于统计体积。
+    /// 路径形如 `<uv>/python/cpython-3.14.11-macos-aarch64-none/bin/python3.14`。
+    static func runtimeDirectory(of python: URL) -> URL {
+        // bin/ 的上一级就是运行时根
+        python.deletingLastPathComponent().deletingLastPathComponent()
     }
 
     /// 让解释器自报版本（`sys.version_info` → `3.14.5`），失败返回 nil。

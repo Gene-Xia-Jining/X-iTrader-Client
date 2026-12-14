@@ -64,7 +64,9 @@ public enum RuntimeDownloader {
         }
 
         // ---- 落到最终位置：同卷 mv 才原子；目标已存在则先清掉（重装场景）----
-        let target = RuntimeEnvironment.runtimeDirectory
+        // 按清单里的版本号建目录：动态发现装的是新补丁版（如 3.14.11），
+        // 不能写死成构建期锁定的 3.14.3。
+        let target = RuntimeEnvironment.runtimeDirectory(for: plan.version)
         try? fm.removeItem(at: target)
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.moveItem(at: unpacked, to: target)

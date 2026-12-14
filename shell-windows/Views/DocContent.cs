@@ -176,7 +176,7 @@ internal static class DocContent
     private static readonly DocItem[] DesignRelease =
     {
         new("更新与打包", null, "更新与打包",
-            "后端不冻结，改由 build.sh 拼装：源码外置 + 两份声明文件（运行时下载清单、依赖区间约束），产物为 backend/{code, runtime-plan.json, requirements.txt}。运行时与依赖都不在包内。macOS 打包成 .app，Windows 自包含发布。\n\n启动顺序是先壳后后端：壳启动后先做环境自检（探测共享 Python 运行时，再用 pip --dry-run 判断依赖），就绪后才拉起后端；未就绪时主界面被遮罩覆盖，用户确认后一键安装到标准共享位置。因此全量更新只替换 .app 或程序目录，运行时与依赖天然不变。\n\n客户端自动更新支持 GitHub Releases 与本地目录双源。macOS 本地源只认 .app 目录（不扫 dmg，避免历史 dmg 遮住新版本），Windows 用 zip。替换采用 rename→move→启动新进程→旧进程退出的模式。"),
+            "后端不冻结，改由 build.sh 拼装：源码外置 + 三份声明文件（运行时下载清单、依赖最小约束、精确锁定清单），产物为 backend/{code, runtime-plan.json, requirements.txt, requirements.lock}。运行时与依赖都不在包内。macOS 打包成 .app，Windows 自包含发布。\n\n启动顺序是先壳后后端：壳启动后先做环境自检（探测共享 Python 运行时，再用 pip --dry-run 判断依赖），就绪后才拉起后端；未就绪时主界面被遮罩覆盖，逐项列出不满足的运行时与依赖（最低 / 当前 / 最新），用户可选「安装最新版本」（运行时在线发现同 minor 最新补丁版、依赖由 pip 在只设下界的约束下解析最新兼容组合）或「安装已验证版本」（运行时用包内清单、依赖用 requirements.lock 的精确版本）。安装后跑一次导入探针，失败时提示回退到已验证版本。因此全量更新只替换 .app 或程序目录，运行时与依赖天然不变。\n\n客户端自动更新支持 GitHub Releases 与本地目录双源。macOS 本地源只认 .app 目录（不扫 dmg，避免历史 dmg 遮住新版本），Windows 用 zip。替换采用 rename→move→启动新进程→旧进程退出的模式。"),
     };
 
     private static readonly DocItem[] DesignBoundary =

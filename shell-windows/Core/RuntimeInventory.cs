@@ -140,8 +140,13 @@ internal static class RuntimeInventory
         var python = RuntimeEnvironment.PythonPath;
         var site = RuntimeEnvironment.UserSiteRoot;
 
-        // 运行时目录取锁定版本的实体目录（与版本展示一致）。
-        var runtimeDir = RuntimeEnvironment.RuntimeDirectory;
+        var actualVersion = python is null ? null : ProbeInterpreterVersion(python);
+
+        // 运行时目录按解释器实际所在的版本取，这样动态装到 3.14.11 时体积统计
+        // 也指向那个目录，而不是构建期锁定的 3.14.3。
+        var runtimeDir = python is null
+            ? RuntimeEnvironment.RuntimeDirectory
+            : RuntimeEnvironment.RuntimeDirectoryFor(actualVersion ?? RuntimeEnvironment.PythonVersion);
 
         var (requirements, available) = LoadRequirements();
         var installed = ScanPackages(site);
@@ -170,7 +175,7 @@ internal static class RuntimeInventory
         return new Inventory(
             PythonPath: python,
             PythonVersion: RuntimeEnvironment.PythonVersion,
-            PythonActualVersion: python is null ? null : ProbeInterpreterVersion(python),
+            PythonActualVersion: actualVersion,
             RuntimeBytes: python is null ? null : DirectorySize(runtimeDir),
             SitePackagesPath: site,
             Packages: packages,
@@ -224,16 +229,16 @@ internal static class RuntimeInventory
         internal long PackagesBytes => Packages.Sum(p => p.Bytes);
 
         /// <summary>
-        /// 运行时要求：只锁 minor（3.14），同 minor 的补丁版本 ABI 兼容（cp314），
-        /// 换 minor 才需要重装。展示成 `3.14.x` 避免把 3.14.5 误判为不符。
+        /// 运行时要求：只设下界（3.14.3）。同 minor 的更高补丁版 ABI 兼容（cp314），
+        /// 低于下界才算不符；换 minor 才需要重装。
         /// </summary>
-        internal string PythonRequirementSpecifier => $"{RuntimeEnvironment.PythonMinor}.x";
+        internal string PythonRequirementSpecifier => $">={RuntimeEnvironment.PythonVersion}";
 
-        /// <summary>运行时现状：真实解析到的版本；探测失败时退回锁定版本</summary>
+        /// <summary>运行时现状：真实解析到的版本；探测失败时退回最低要求版本</summary>
         internal string? PythonCurrentVersion =>
             PythonPath is null ? null : (PythonActualVersion ?? PythonVersion);
 
-        /// <summary>运行时相对要求的结论：未装 / minor 不符 / 满足</summary>
+        /// <summary>运行时相对要求的结论：未装 / 低于下界或 minor 不符 / 满足</summary>
         internal PackageStatus PythonStatus
         {
             get
@@ -243,7 +248,11 @@ internal static class RuntimeInventory
                     return PackageStatus.Missing;
                 }
                 var current = PythonActualVersion ?? PythonVersion;
-                return MinorOf(current) == RuntimeEnvironment.PythonMinor
+                if (MinorOf(current) != RuntimeEnvironment.PythonMinor)
+                {
+                    return PackageStatus.OutOfRange;
+                }
+                return PackageRequirement.CompareVersions(current, RuntimeEnvironment.PythonVersion) >= 0
                     ? PackageStatus.Satisfied
                     : PackageStatus.OutOfRange;
             }

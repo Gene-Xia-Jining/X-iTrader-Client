@@ -161,4 +161,24 @@ final class RuntimeInventoryTests: XCTestCase {
         XCTAssertEqual(RuntimeInventory.minor(of: "3.14"), "3.14")
         XCTAssertEqual(RuntimeInventory.minor(of: "4"), "4")
     }
+
+    // MARK: 只设下界的口径
+
+    /// 构建期不再给上界：更高的版本（含跨主版本）都算满足。
+    func testRequirementLowerBoundOnlyAcceptsAnyHigherVersion() {
+        let req = RuntimeInventory.Requirement(
+            name: "pandas", specifier: ">=3.0.5", lower: "3.0.5", upper: nil, exact: nil)
+        XCTAssertTrue(req.isSatisfied(by: "3.0.5"))
+        XCTAssertTrue(req.isSatisfied(by: "3.9.0"))
+        XCTAssertTrue(req.isSatisfied(by: "4.2.1"))
+        XCTAssertFalse(req.isSatisfied(by: "3.0.4"))
+    }
+
+    /// 显式上界仍生效（解析保留 `<=` / `<`，兼容以后可能写死的上界）。
+    func testRequirementUpperBoundStillEnforced() {
+        let req = RuntimeInventory.Requirement(
+            name: "x", specifier: ">=1,<2", lower: "1", upper: "2", exact: nil)
+        XCTAssertTrue(req.isSatisfied(by: "1.9"))
+        XCTAssertFalse(req.isSatisfied(by: "2.0"))
+    }
 }

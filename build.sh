@@ -39,8 +39,8 @@ else
 fi
 "$PY_BUILD" specs/build_backend.py --output build/backend
 [ -d build/backend/code ] && [ -f build/backend/runtime-plan.json ] \
-    && [ -f build/backend/requirements.txt ] || {
-    echo "错误: 后端产物不完整（需 code/ + runtime-plan.json + requirements.txt）"; exit 1
+    && [ -f build/backend/requirements.txt ] && [ -f build/backend/requirements.lock ] || {
+    echo "错误: 后端产物不完整（需 code/ + runtime-plan.json + requirements.txt + requirements.lock）"; exit 1
 }
 
 VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/__init__.py)"

@@ -1774,6 +1774,9 @@ public sealed partial class MainWindow : Window
 
         EnvProgressBar.Visibility = Visibility.Collapsed;
         EnvActionButton.Visibility = Visibility.Collapsed;
+        EnvExactButton.Visibility = Visibility.Collapsed;
+        EnvUnmetScroll.Visibility = Visibility.Collapsed;
+        EnvUnmetList.Children.Clear();
         EnvTitleText.Text = "";
         EnvDetailText.Text = env.Detail;
 
@@ -1802,9 +1805,12 @@ public sealed partial class MainWindow : Window
                         : "";
                     parts.Add($"{deps}{size}");
                 }
-                EnvDetailText.Text = $"缺少 {string.Join("，以及 ", parts)}。"
+                var what = parts.Count == 0 ? "运行依赖" : string.Join("，以及 ", parts);
+                EnvDetailText.Text = $"共 {env.UnmetItems.Count} 项不满足。缺少 {what}，"
                     + "安装到 Python 的标准共享位置，其他使用同一运行时的应用可直接复用。";
+                FillUnmetList(env.UnmetItems);
                 EnvActionButton.Visibility = Visibility.Visible;
+                EnvExactButton.Visibility = Visibility.Visible;
                 break;
 
             case EnvPhase.Installing:
@@ -1826,28 +1832,98 @@ public sealed partial class MainWindow : Window
                 EnvDetailText.Text = failed.Message;
                 EnvActionButton.Content = "重试";
                 EnvActionButton.Visibility = Visibility.Visible;
+                EnvExactButton.Visibility = Visibility.Visible;
                 break;
         }
     }
 
-    private void OnEnvActionClick(object sender, RoutedEventArgs e)
+    /// <summary>填充不满足项列表：每行给出「名称 / 最低 / 当前 / 最新」。</summary>
+    private void FillUnmetList(IReadOnlyList<UnmetItem> items)
+    {
+        var palette = ThemeTokens.For(IsDark);
+        foreach (var item in items)
+        {
+            var row = new Grid { Padding = new Thickness(4, 4, 4, 4) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var name = new TextBlock
+            {
+                Text = item.Name,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(palette.Ink),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            Grid.SetColumn(name, 0);
+            row.Children.Add(name);
+
+            // 顺序固定为「最低 → 当前 → 最新」：先看门槛，再看现状
+            var minimum = new TextBlock
+            {
+                Text = $"最低 {item.Minimum}",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(palette.Dim),
+                Margin = new Thickness(0, 0, 10, 0),
+            };
+            Grid.SetColumn(minimum, 1);
+            row.Children.Add(minimum);
+
+            var current = new TextBlock
+            {
+                Text = $"当前 {item.Current ?? "未安装"}",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(ThemeTokens.StatusRed),
+                Margin = new Thickness(0, 0, 10, 0),
+            };
+            Grid.SetColumn(current, 2);
+            row.Children.Add(current);
+
+            if (item.Note is not null)
+            {
+                var note = new TextBlock
+                {
+                    Text = item.Note,
+                    FontSize = 11,
+                    Foreground = new SolidColorBrush(ThemeTokens.StatusGreen),
+                };
+                Grid.SetColumn(note, 3);
+                row.Children.Add(note);
+            }
+            EnvUnmetList.Children.Add(row);
+        }
+        EnvUnmetScroll.Visibility = Visibility.Visible;
+    }
+
+    private void OnEnvActionClick(object sender, RoutedEventArgs e) =>
+        RunEnvInstall(exact: false, retryIfFailed: true);
+
+    private void OnEnvExactClick(object sender, RoutedEventArgs e) =>
+        RunEnvInstall(exact: true, retryIfFailed: false);
+
+    /// <summary>环境遮罩上的安装/重试按钮：按 exact 选「装最新」或「装已验证版本」。</summary>
+    private void RunEnvInstall(bool exact, bool retryIfFailed)
     {
         EnvActionButton.IsEnabled = false;
+        EnvExactButton.IsEnabled = false;
         _ = Task.Run(async () =>
         {
             var env = _state.Environment;
-            if (env.Phase is EnvPhase.Failed)
+            if (retryIfFailed && env.Phase is EnvPhase.Failed)
             {
                 await env.CheckAsync();
             }
             else
             {
-                await env.InstallAllAsync();
+                await env.InstallAllAsync(exact: exact);
             }
             DispatcherQueue.TryEnqueue(() =>
             {
                 EnvActionButton.IsEnabled = true;
-                EnvActionButton.Content = "一键安装";
+                EnvExactButton.IsEnabled = true;
+                EnvActionButton.Content = "安装最新版本";
                 // 安装成功后启动连接循环
                 if (env.Phase is EnvPhase.Ready)
                 {

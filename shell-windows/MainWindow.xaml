@@ -303,15 +303,24 @@
         <!-- 运行环境准备遮罩：首次启动要下载 Python 运行时并装依赖。
              这期间后端还不存在，直接露出主界面只会是一堆「未连接」。 -->
         <Grid x:Name="EnvironmentOverlay" Grid.RowSpan="3">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="460">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="520">
                 <TextBlock Text="X-iTrader-Client" FontSize="17" FontWeight="SemiBold"
                            HorizontalAlignment="Center" />
                 <TextBlock x:Name="EnvTitleText" FontSize="13" HorizontalAlignment="Center" />
                 <ProgressBar x:Name="EnvProgressBar" Width="320" Minimum="0" Maximum="1" />
                 <TextBlock x:Name="EnvDetailText" FontSize="12" TextWrapping="Wrap"
                            HorizontalAlignment="Center" TextAlignment="Center" />
-                <Button x:Name="EnvActionButton" Content="一键安装" HorizontalAlignment="Center"
-                        Click="OnEnvActionClick" Visibility="Collapsed" />
+                <!-- 不满足项列表：逐条给出名称 / 最低 / 当前 / 最新，超出固定高度可滚 -->
+                <ScrollViewer x:Name="EnvUnmetScroll" Height="190" Visibility="Collapsed"
+                              VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="EnvUnmetList" Spacing="0" />
+                </ScrollViewer>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
+                    <Button x:Name="EnvActionButton" Content="安装最新版本" HorizontalAlignment="Center"
+                            Click="OnEnvActionClick" Visibility="Collapsed" />
+                    <Button x:Name="EnvExactButton" Content="安装已验证版本" HorizontalAlignment="Center"
+                            Click="OnEnvExactClick" Visibility="Collapsed" />
+                </StackPanel>
             </StackPanel>
         </Grid>
     </Grid>

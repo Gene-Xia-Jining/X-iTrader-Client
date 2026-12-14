@@ -5,7 +5,8 @@
     backend/
       code/       backend_entry.py + src/ + sitecustomize.py
       runtime-plan.json   运行时下载地址 + sha256 + 体积
-      requirements.txt    依赖的区间约束（壳交给 pip 解析与安装）
+      requirements.txt    依赖的最小版本约束（壳交给 pip 解析与安装）
+      requirements.lock   依赖的精确锁定版本（导入探针失败时的回退基准）
 
 运行时与依赖都不在包内，由壳在首次启动时安装到标准共享位置：
 - 解释器：uv 的标准位置（macOS `~/.local/share/uv/python/`，Windows `%APPDATA%/uv/python/`）
@@ -232,33 +233,37 @@ def generate_runtime_plan(output: Path, runtime_cache: Path) -> None:
 
 
 def generate_requirements(output: Path) -> None:
-    """由锁定版本生成区间约束的依赖清单。
+    """生成两份依赖清单：最小约束（主用）与精确锁定（回退基准）。
 
-    下界 = 已验证版本；上界 = 下一主版本（0.x 收紧到次版本）。这样用户机器上
-    已有满足区间的版本就不重装，上界挡住破坏性变更。
+    - `requirements.txt`：只设下界 `>=已验证版本`，**不设上界**。用户机器上已有
+      更高版本就不再重装，pip 的 `--upgrade` 也能装到满足要求的最新版。
+    - `requirements.lock`：构建期锁定版本的 `==` 清单。去掉上界后最新版可能与
+      应用不兼容，import 冒烟探针失败时壳用这份清单回退到已验证组合。
 
     scipy 显式排除：tqsdk 声明了它，pip 会当传递依赖装上（实测 99M），
     而 sitecustomize 已提供等价 stub。
     """
     skip = {"scipy"}
-    out: list[str] = []
+    floors: list[str] = []
+    locks: list[str] = []
     for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         m = re.match(r"^([A-Za-z0-9_.\-]+)==([0-9][^;]*)$", line)
         if not m:
-            out.append(line)
+            # 非 `==` 行原样进两份清单（当前清单全是锁定行，这里只是兜底）
+            floors.append(line)
+            locks.append(line)
             continue
         name, version = m.group(1), m.group(2)
         if name.lower() in skip:
             continue
-        parts = version.split(".")
-        major = int(parts[0])
-        upper = f"<0.{int(parts[1]) + 1}" if (major == 0 and len(parts) > 1) else f"<{major + 1}"
-        out.append(f"{name}>={version},{upper}")
-    (output / "requirements.txt").write_text("\n".join(out) + "\n", encoding="utf-8")
-    log(f"依赖清单 {len(out)} 项（已排除 scipy）")
+        floors.append(f"{name}>={version}")
+        locks.append(f"{name}=={version}")
+    (output / "requirements.txt").write_text("\n".join(floors) + "\n", encoding="utf-8")
+    (output / "requirements.lock").write_text("\n".join(locks) + "\n", encoding="utf-8")
+    log(f"依赖清单 {len(floors)} 项（最小约束 + 精确锁定，已排除 scipy）")
 
 
 def clean_pycache(path: Path) -> None:
