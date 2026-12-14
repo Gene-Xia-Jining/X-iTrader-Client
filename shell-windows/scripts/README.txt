@@ -5,7 +5,7 @@ iTrader 智能交易系统 —— Windows 客户端
 ----------------------------------------
 1. 解压本压缩包到任意目录（不要放在 C:\Program Files 等受保护目录，
    否则自动更新可能因权限失败）。
-2. 双击【启动 X-iTrader.cmd】即可运行。
+2. 双击【Start-X-iTrader.cmd】即可运行。
 
 首次启动会检测系统是否已有可运行的 .NET 与 Windows App SDK 运行时：
 已有就直接用；缺少时会下载并安装，可能弹出一次 Windows 用户账户控制
@@ -19,7 +19,7 @@ iTrader 智能交易系统 —— Windows 客户端
 
 三、目录说明
 ----------------------------------------
-  启动 X-iTrader.cmd      推荐入口（先检测运行环境，再启动壳）
+  Start-X-iTrader.cmd      推荐入口（先检测运行环境，再启动壳）
   X-iTrader.exe            主程序（壳），运行环境就绪后可直接双击
   bootstrap\               运行环境引导器（检测/安装 .NET 与 Windows App SDK）
   backend\code\            本地后端源码（交易逻辑与行情连接）

@@ -169,7 +169,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           # 全框架依赖发布：.NET 运行时与 Windows App SDK 原生库都不进产物，
-          # 由包根「启动 X-iTrader.cmd」的 PowerShell 引导器按需检测安装。
+          # 由包根「Start-X-iTrader.cmd」的 PowerShell 引导器按需检测安装。
           # 开关由 csproj 的 SelfContained=false 决定，命令行不再覆盖。
           dotnet publish shell-windows/X-iTrader.Shell.csproj `
             -c Release -r win-x64 -p:Platform=x64 `
@@ -245,7 +245,7 @@ jobs:
           Copy-Item "build/backend" "$stage/backend" -Recurse -Force
           # 全框架依赖：分发运行时引导器（检测/提权安装 .NET 与 WASDK）
           Copy-Item "shell-windows/bootstrap" "$stage/bootstrap" -Recurse -Force
-          Copy-Item "shell-windows/启动 X-iTrader.cmd" $stage -Force
+          Copy-Item "shell-windows/Start-X-iTrader.cmd" $stage -Force
           Copy-Item "shell-windows/scripts/README.txt" $stage -Force
           # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
@@ -253,7 +253,7 @@ jobs:
           # 自检：壳、启动器、引导器、后端源码与清单、图标资源齐备才算可发布
           foreach ($p in @(
               "X-iTrader.exe",
-              "启动 X-iTrader.cmd",
+              "Start-X-iTrader.cmd",
               "bootstrap/bootstrap.ps1",
               "bootstrap/install-runtimes.ps1",
               "bootstrap/shell-runtime-plan.json",
