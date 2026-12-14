@@ -421,10 +421,9 @@ struct RootView: View {
     @State private var showServerInfo = false
     /// 设置弹窗（顶栏「⋯」菜单「设置…」/ ⌘,）
     @State private var showPreferences = false
-    /// 「发现新版本」确认框；非空即弹出
-    @State private var updatePrompt: UpdatePrompt?
-    /// GitHub 限流提示弹窗；非空即弹出，附下载页地址供手动下载
-    @State private var rateLimitPrompt: RateLimitPrompt?
+    /// 更新相关弹窗（发现新版本 / GitHub 限流）；非空即弹出。
+    /// 合并成一个：同一视图挂多个 alert(item:) 时 SwiftUI 只响应最后一个。
+    @State private var updateDialog: UpdateDialog?
     /// 本次点击触发的检查是否还在等结果：只有用户主动点出来的新版本才弹确认框，
     /// 启动时的静默检查只亮红点
     @State private var awaitingUpdatePrompt = false
@@ -443,8 +442,7 @@ struct RootView: View {
                     showServerInfo: $showServerInfo,
                     versionHint: $versionHint,
                     awaitingUpdatePrompt: $awaitingUpdatePrompt,
-                    updatePrompt: $updatePrompt,
-                    rateLimitPrompt: $rateLimitPrompt,
+                    updateDialog: $updateDialog,
                     onNavigate: switchRoute,
                     onOpenDoc: { topBarSheet = $0 },
                     onOpenSettings: { showPreferences = true },
@@ -485,38 +483,40 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openPreferences)) { _ in
             showPreferences = true
         }
-        .alert(item: $updatePrompt) { prompt in
-            Alert(
-                title: Text("发现新版本 \(prompt.version)"),
-                message: Text(
-                    "完整更新包。"
-                    + "确认后自动下载并安装，完成后客户端会自动重启。"
-                ),
-                primaryButton: .default(Text("更新")) { appState.confirmUpdate() },
-                secondaryButton: .cancel(Text("取消"))
-            )
-        }
-        .alert(item: $rateLimitPrompt) { prompt in
-            Alert(
-                title: Text("更新受限"),
-                message: Text(prompt.message),
-                primaryButton: .default(Text("打开下载页")) {
-                    if let url = URL(string: prompt.downloadURL) {
-                        NSWorkspace.shared.open(url)
-                    }
-                },
-                secondaryButton: .cancel(Text("稍后重试"))
-            )
+        .alert(item: $updateDialog) { dialog in
+            switch dialog {
+            case .available(let version):
+                Alert(
+                    title: Text("发现新版本 \(version)"),
+                    message: Text(
+                        "完整更新包。"
+                        + "确认后自动下载并安装，完成后客户端会自动重启。"
+                    ),
+                    primaryButton: .default(Text("更新")) { appState.confirmUpdate() },
+                    secondaryButton: .cancel(Text("取消"))
+                )
+            case .rateLimited(let message, let url):
+                Alert(
+                    title: Text("更新受限"),
+                    message: Text(message),
+                    primaryButton: .default(Text("打开下载页")) {
+                        if let url = URL(string: url) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    },
+                    secondaryButton: .cancel(Text("稍后重试"))
+                )
+            }
         }
         .onChange(of: appState.updatePhase) { phase in
             switch phase {
             case .available(let version):
                 guard awaitingUpdatePrompt else { break }
                 awaitingUpdatePrompt = false
-                updatePrompt = UpdatePrompt(version: version)
+                updateDialog = .available(version: version)
             case .rateLimited(let message, let url):
                 awaitingUpdatePrompt = false
-                rateLimitPrompt = RateLimitPrompt(message: message, downloadURL: url)
+                updateDialog = .rateLimited(message: message, downloadURL: url)
             case .latest:
                 awaitingUpdatePrompt = false
                 showVersionHint("已是最新")
@@ -608,8 +608,7 @@ struct TopBar: View {
     @Binding var showServerInfo: Bool
     @Binding var versionHint: String?
     @Binding var awaitingUpdatePrompt: Bool
-    @Binding var updatePrompt: UpdatePrompt?
-    @Binding var rateLimitPrompt: RateLimitPrompt?
+    @Binding var updateDialog: UpdateDialog?
     /// 导航药丸点击回调：RootView 的 switchRoute（含切页拉取品种的副作用）
     let onNavigate: (AppRoute) -> Void
     /// 「⋯」菜单打开应用内文档：RootView 据此设置 topBarSheet
@@ -912,10 +911,10 @@ struct TopBar: View {
         case .checking:
             return  // 检查进行中，忽略点击
         case .available(let version):
-            updatePrompt = UpdatePrompt(version: version)
+            updateDialog = .available(version: version)
         case .rateLimited(let message, let url):
             // 已限流时再点胶囊：重弹下载提示，不必重复请求接口
-            rateLimitPrompt = RateLimitPrompt(message: message, downloadURL: url)
+            updateDialog = .rateLimited(message: message, downloadURL: url)
         default:
             if appState.updateInstalling { return }
             versionHint = nil
@@ -1398,16 +1397,19 @@ private struct StartBlockedSheet: View {
 
 // MARK: - 更新确认框
 
-/// 「发现新版本」确认框的数据。`id` 让 SwiftUI 在内容变化时重建弹窗。
-struct UpdatePrompt: Identifiable {
-    let id = UUID()
-    let version: String
+/// 更新相关弹窗（发现新版本 / GitHub 限流）共用同一个 alert。
+/// SwiftUI 在同一视图上挂两个 `.alert(item:)` 时只会响应最后一个，必须合并。
+/// `id` 让 SwiftUI 在内容变化时重建弹窗。
+enum UpdateDialog: Identifiable {
+    /// 发现新版本：确认后自动下载并安装
+    case available(version: String)
+    /// GitHub 更新接口受限：提供下载页地址
+    case rateLimited(message: String, downloadURL: String)
 
-}
-
-/// GitHub 限流提示弹窗的数据：携带完整说明与下载页地址。
-struct RateLimitPrompt: Identifiable {
-    let id = UUID()
-    let message: String
-    let downloadURL: String
+    var id: String {
+        switch self {
+        case .available(let version): return "available-\(version)"
+        case .rateLimited(let message, _): return "rateLimited-\(message)"
+        }
+    }
 }
