@@ -1097,13 +1097,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    func quitBackend() {
-        periodicUpdateCheckTask?.cancel()
-        periodicUpdateCheckTask = nil
-        connState = .stopped
-        Task { await runAction(method: "app.quit") }
-    }
-
     // ---- 成交来源展示（历史成交表 / 行情明细双击弹窗共用）----
 
     /// 策略别名：服务器策略目录匹配 id/name/alias 后取 alias，兜底 supertrend → 1003

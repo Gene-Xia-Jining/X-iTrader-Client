@@ -409,10 +409,9 @@ public sealed partial class MainWindow : Window
         // 初始页面：恢复上次打开的页面（存档无效或为隐藏路由时回退模拟页）
         NavigateTo(LastRouteTag());
 
-        // 系统托盘：左键唤窗，右键菜单（设置已收进顶栏「⋯」）
+        // 系统托盘：左键唤窗，右键菜单只有「退出」（设置已收进顶栏「⋯」）
         _tray = new TrayIcon(
             onShow: Restore,
-            onQuitBackend: () => _state.QuitBackend(),
             onQuit: ExitApp);
         // 启动恢复应用图标：在 Add 之前设好托盘图标，避免先闪一下系统默认图标
         ApplyAppIcon(AppIconCatalog.CurrentId());

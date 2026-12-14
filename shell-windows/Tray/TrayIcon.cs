@@ -8,7 +8,7 @@ namespace XTrader.Shell.Tray;
 /// 用 Shell_NotifyIcon + CreatePopupMenu 直接 P/Invoke，不引入第三方托盘库
 /// （WinForms 的 NotifyIcon 会把 WinForms 整套依赖带进来）。
 ///
-/// 交互：左键单击唤回主窗口；右键弹出菜单「显示窗口 / 退出后端 / 退出」。
+/// 交互：左键单击唤回主窗口；右键弹出菜单只有「退出」。
 /// 需要一个隐藏窗口接收托盘回调消息，用 <see cref="MessageWindow"/> 注册一个
 /// 仅消息窗口（HWND_MESSAGE）承载。
 /// </summary>
@@ -32,26 +32,21 @@ internal sealed class TrayIcon : IDisposable
     private const uint LR_LOADFROMFILE = 0x00000010;
 
     private const uint MF_STRING = 0x0;
-    private const uint MF_SEPARATOR = 0x800;
     private const uint TPM_RIGHTBUTTON = 0x2;
     private const uint TPM_RETURNCMD = 0x100;
 
-    private const int CmdShow = 1;
-    private const int CmdQuitBackend = 2;
     private const int CmdQuit = 3;
 
     private readonly MessageWindow _window;
     private readonly Action _onShow;
-    private readonly Action _onQuitBackend;
     private readonly Action _onQuit;
     private bool _added;
     /// <summary>当前由文件加载的图标句柄；系统默认图标（IDI_APPLICATION）不入此字段，不能 Destroy。</summary>
     private IntPtr _loadedIcon;
 
-    internal TrayIcon(Action onShow, Action onQuitBackend, Action onQuit)
+    internal TrayIcon(Action onShow, Action onQuit)
     {
         _onShow = onShow;
-        _onQuitBackend = onQuitBackend;
         _onQuit = onQuit;
         _window = new MessageWindow(WindowTitle, OnMessage);
     }
@@ -122,11 +117,9 @@ internal sealed class TrayIcon : IDisposable
                 }
                 break;
             case WM_COMMAND:
-                switch ((int)wParam)
+                if ((int)wParam == CmdQuit)
                 {
-                    case CmdShow: _onShow(); break;
-                    case CmdQuitBackend: _onQuitBackend(); break;
-                    case CmdQuit: _onQuit(); break;
+                    _onQuit();
                 }
                 break;
         }
@@ -135,10 +128,6 @@ internal sealed class TrayIcon : IDisposable
     private void ShowMenu()
     {
         var menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, CmdShow, "显示窗口");
-        AppendMenuW(menu, MF_SEPARATOR, 0, null);
-        // 设置已收进顶栏「⋯」菜单（与 mac 壳一致），托盘不再留第二入口
-        AppendMenuW(menu, MF_STRING, CmdQuitBackend, "退出后端");
         AppendMenuW(menu, MF_STRING, CmdQuit, "退出");
 
         GetCursorPos(out var pt);
@@ -148,11 +137,9 @@ internal sealed class TrayIcon : IDisposable
             menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.X, pt.Y, 0, _window.Handle, IntPtr.Zero);
         DestroyMenu(menu);
 
-        switch (cmd)
+        if (cmd == CmdQuit)
         {
-            case CmdShow: _onShow(); break;
-            case CmdQuitBackend: _onQuitBackend(); break;
-            case CmdQuit: _onQuit(); break;
+            _onQuit();
         }
     }
 

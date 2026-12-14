@@ -17,7 +17,6 @@ struct iTraderApp: App {
                 .windowChrome(.main)
                 .onAppear {
                     appState.start()
-                    appDelegate.appState = appState
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -55,9 +54,6 @@ private func postOpenPreferences() {
 
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
-
-    // RootView.onAppear 注入，"退出后端"菜单项复用 AppState 的 RPC 退出
-    weak var appState: AppState?
 
     /// 自己留一份可达引用：@NSApplicationDelegateAdaptor 不保证
     /// NSApp.delegate 就是这个实例，标题行跨层调用一律走这里。
@@ -291,23 +287,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMenu() -> NSMenu {
         let menu = NSMenu()
-        let show = NSMenuItem(title: "显示窗口", action: #selector(showMainWindowAction), keyEquivalent: "f")
-        show.keyEquivalentModifierMask = [.command]
-        let quitBackend = NSMenuItem(title: "退出后端", action: #selector(quitBackendAction), keyEquivalent: "q")
-        quitBackend.keyEquivalentModifierMask = [.command, .option]
         let quit = NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.keyEquivalentModifierMask = [.command]
-        menu.addItem(show)
-        menu.addItem(.separator())
-        menu.addItem(quitBackend)
         menu.addItem(quit)
         return menu
-    }
-
-    @objc private func showMainWindowAction() { showMainWindow() }
-
-    @objc private func quitBackendAction() {
-        appState?.quitBackend()
     }
 
     /// 唤回主窗口：最小化则还原，并置前激活。
