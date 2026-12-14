@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 2,
+  "notes": "检测门槛用可运行的最低版本，尽量复用系统已装运行时；只有必须下载时才下载。.NET 有官方 metadata 提供 SHA512，动态装最新稳定补丁版；WASDK 无可编程的可信哈希，固定用已核实 sha256 的 2.5.1（真机不兼容时改此 URL+sha256 即可回退）。",
+
+  "dotnet": {
+    "minimumVersion": "8.0.0",
+    "channel": "8.0",
+    "discover": {
+      "enabled": true,
+      "releasesIndexUrl": "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json"
+    },
+    "fallbackInstaller": {
+      "version": "8.0.20",
+      "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.20/windowsdesktop-runtime-8.0.20-win-x64.exe",
+      "sha256": "713e77616f7af4adc3e76eb6daa1ac97ced643ecb36bae474c7e2dd79b81dfff",
+      "bytes": 58466840,
+      "arguments": "/install /quiet /norestart"
+    }
+  },
+
+  "wasdk": {
+    "frameworkPackagePrefix": "Microsoft.WindowsAppRuntime.2",
+    "minimumFrameworkVersion": "2.5.1.0",
+    "_note": "Get-AppxPackage 的 .Name 不含 publisher 后缀，Framework 包名是 Microsoft.WindowsAppRuntime.2（PackageFamilyName 才是 ..._8wekyb3d8bbwe）。WASDK auto-initializer 用 MddBootstrapInitialize2 按编译时的 major.minor（2.5）精确匹配框架包，不是任意 2.x 都行，所以这里要求 2.5.1.0 及以上；系统只有 2.3/2.4/2.6/2.7 时都要装本清单的 2.5.1。",
+    "installer": {
+      "version": "2.5.1",
+      "url": "https://download.microsoft.com/download/de664922-b046-432f-bb2a-54aec3c5f1f6/WindowsAppRuntimeInstall-x64.exe",
+      "sha256": "931a421e8dc3e6e67724806cb67fecdbb88dfe323f0170842eb4a4b4b149f1e2",
+      "bytes": 120199480,
+      "arguments": "--quiet"
+    }
+  },
+
+  "shell": {
+    "executable": "X-iTrader.exe"
+  }
+}

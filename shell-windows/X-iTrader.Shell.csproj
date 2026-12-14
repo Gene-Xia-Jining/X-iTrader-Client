@@ -3,12 +3,14 @@
   <!--
     iTrader Windows 壳（WinUI 3 / .NET 8）。
 
-    部署形态：unpackaged（WindowsPackageType=None）+ 自包含
-    （SelfContained=true、WindowsAppSDKSelfContained=true）。
-    产物自带 .NET 运行时与 Windows App SDK 原生库，目标机无需安装任何
-    运行环境，解压即可运行；不再需要 安装运行环境.cmd 与 bootstrapper。
+    部署形态：unpackaged（WindowsPackageType=None）+ 全框架依赖
+    （SelfContained=false、WindowsAppSDKSelfContained=false）。
+    包体只带壳程序与引导器，不带 .NET / Windows App SDK 运行时；由包根的
+    「启动 X-iTrader.cmd」先跑 PowerShell 引导器，检测系统已有则复用，缺则
+    提权安装，就绪后再启动本壳。产物目录与 mac 一样保持极小。
 
-    Publish 命令（CI 使用；本地 macOS 无法构建本工程）：
+    Publish 命令（CI 使用；本地 macOS 无法构建本工程；框架依赖由 csproj 的
+    SelfContained=false 决定，命令行不覆盖）：
       dotnet publish -c Release -r win-x64 -p:Platform=x64
 
     产物根级文件名必须是 X-iTrader.exe：src/infrastructure/updater.py 的
@@ -29,34 +31,34 @@
     <Platforms>x64</Platforms>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <!--
-      SelfContained=true 要求必须指定 RID，否则 dotnet build 会报 NETSDK1031。
-      显式设置后本地 dotnet build 也能直接产出可运行目录，不必再传 runtime 参数。
+      框架依赖仍需指定 RID：publish 命令用 -r win-x64，本地 dotnet build 也靠它
+      解析正确的运行时目标，避免 NETSDK1031。
     -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
 
-    <!-- unpackaged：不生成 MSIX 包，无需包标识 -->
+    <!-- unpackaged：不生成 MSIX 包，无需包标识；框架依赖下自动启用 WASDK bootstrapper -->
     <WindowsPackageType>None</WindowsPackageType>
 
     <!--
-      自包含：两个开关必须同时为 true 才是完全自包含——WindowsAppSDKSelfContained
-      只负责 Windows App SDK 原生库，.NET 运行时仍由 SelfContained 决定。
-      WindowsAppSDKSelfContained=true 时 SDK 会自动关闭 bootstrapper 并启用
-      UndockedRegFreeWinRT（unpackaged 自包含所需的免注册激活），无需额外配置。
+      全框架依赖：两个开关同时为 false——.NET 运行时与 Windows App SDK 原生库
+      都不进包，由外层 PowerShell 引导器按需安装（见 bootstrap/）。
+      WindowsPackageType=None 会自动启用 WASDK bootstrapper 的 auto-initializer，
+      把已安装的 Framework 包加进进程包图。
+      RuntimeFrameworkVersion 设最低 8.0.0 + RollForward=Major，让任意 8.x 及更高
+      主版本的桌面运行时都能运行，尽量复用系统已有版本、减少下载。
     -->
-    <SelfContained>true</SelfContained>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>false</SelfContained>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <RuntimeFrameworkVersion>8.0.0</RuntimeFrameworkVersion>
+    <RollForward>Major</RollForward>
 
     <!--
-      体积控制（自包含的硬成本是 .NET 运行时约 70MB + WASDK 原生库约 52MB，
-      配置层面只能压附属资源，压不动运行时本体）：
+      体积控制：框架依赖下运行时不进包，壳本身只有 apphost + 引导器。
       - SatelliteResourceLanguages：只保留中英文附属程序集，裁掉其余语言
-      - 不开 PublishReadyToRun：R2R 会显著增大体积，壳的启动开销不值得换
-      - 不开 PublishSingleFile：WinUI 单文件只是首启解压到 temp，体积不变且更慢
-      - 不开 PublishTrimmed：WinUI 3 官方不支持裁剪（WindowsAppSDK#2478）
-      WinUI 原生库自带的 86 种语言 .mui 资源约 3.4MB，由 CI 在 publish 后
-      按产物目录直接裁剪，见 .github/workflows/build.yml 的 Trim step。
+      - 不开 PublishReadyToRun / PublishSingleFile / PublishTrimmed（同前）
+      CI 不再需要 Trim mui 步骤——WASDK 原生库随系统框架包走，不在产物内。
     -->
     <SatelliteResourceLanguages>zh-Hans;zh-Hant;en</SatelliteResourceLanguages>
 
@@ -68,20 +70,20 @@
   <ItemGroup>
     <!--
       Windows App SDK 2.5.1，按组件引用而非元包 Microsoft.WindowsAppSDK。
-      元包会把 AI / ML / Search / Widgets / DWrite 一并拖进产物（实测多出
-      19MB，其中 DirectML.dll 单个 17.8MB），本壳只用 WinUI 3，用不到这些。
+      元包会把 AI / ML / Search / Widgets / DWrite 一并拖进来（DirectML 单个
+      17.8MB），本壳只用 WinUI 3，用不到这些。
 
-      不引用 Microsoft.WindowsAppSDK.Runtime：该包只用于框架依赖部署（提供
-      Framework 包的 MSIX 安装件），自包含时由 Base 包直接从各组件包拷贝原生库。
-      微软维护者在 WindowsAppSDK#5969 中明确说明「Runtime 只在需要框架包部署时
-      才引用，自包含应移除」，移除后还能避免把 onnxruntime / DirectML 带进产物。
-
-      WinUI / Foundation / InteractiveExperiences 三个组件版本须与该 SDK 版本线
-      配套（2.3.9 / 2.3.12 / 2.1.9），升级时一并调整。
+      全框架依赖必须引用 Microsoft.WindowsAppSDK.Runtime：它提供 Framework 包的
+      MSIX 引用与 bootstrapper 需要的框架版本常量。其 NuGet 包约 169MB，但 MSIX
+      文件只在 tools/MSIX/ 下供 AppxPackageRegistration 使用，unpackaged 的
+      dotnet publish 不会把它们拷进产物（不进 zip），只是 NuGet 缓存占用。
+      三个组件版本须与 Runtime 包期望的完全匹配（ComponentReference.targets 会
+      校验），否则报版本不符错误；升级时一并调整。
     -->
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.3.9" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.3.12" />
     <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="2.1.9" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.5.1" />
     <!--
       不可低于 10.0.26100.4654：WindowsAppSDK.Base 2.0.4 传递依赖这个下限，
       写更低的版本会触发 NuGet 降级错误（NU1605）导致还原失败。

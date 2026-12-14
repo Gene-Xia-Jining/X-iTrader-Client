@@ -168,15 +168,36 @@ jobs:
       - name: Publish shell (Windows)
         if: runner.os == 'Windows'
         run: |
-          # 自包含发布：.NET 运行时与 Windows App SDK 原生库都进产物，
-          # 目标机无需安装任何运行环境（自包含由 csproj 的 SelfContained=true
-          # 决定，命令行不再覆盖）
+          # 全框架依赖发布：.NET 运行时与 Windows App SDK 原生库都不进产物，
+          # 由包根「启动 X-iTrader.cmd」的 PowerShell 引导器按需检测安装。
+          # 开关由 csproj 的 SelfContained=false 决定，命令行不再覆盖。
           dotnet publish shell-windows/X-iTrader.Shell.csproj `
             -c Release -r win-x64 -p:Platform=x64 `
             -o build/shell
           if (-not (Test-Path "build/shell/X-iTrader.exe")) {
             Write-Error "未找到壳产物 build/shell/X-iTrader.exe"
             exit 1
+          }
+        shell: pwsh
+
+      - name: Validate bootstrap scripts syntax (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          # 本机 macOS 无 pwsh，引导器脚本的语法只能在这里用解析器门禁拦住：
+          # ParseFile 只做语法解析、不执行，避免误触发 UAC/下载。
+          $scripts = @(
+            "shell-windows/bootstrap/bootstrap.ps1",
+            "shell-windows/bootstrap/install-runtimes.ps1"
+          )
+          foreach ($s in $scripts) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $s), [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$s 语法错误: $($_.Message)" }
+              exit 1
+            }
+            Write-Host "$s 语法检查通过"
           }
         shell: pwsh
 
@@ -201,43 +222,20 @@ jobs:
             Write-Error "缺少默认图标 lighthouse.ico"
             exit 1
           }
-          # exe 体积下限兜底：极小的裸 apphost（<50KB）通常意味着 ApplicationIcon
-          # 没生效；正常自包含 exe 远大于此。不用更高阈值以免不同 SDK 版本误报。
+          # 框架依赖下 X-iTrader.exe 只是 apphost（几十 KB），不能用体积兜底
+          # 判断图标是否嵌入；图标候选文件齐全 + csproj 的 ApplicationIcon 已保证。
           $exeBytes = (Get-Item "build/shell/X-iTrader.exe").Length
-          if ($exeBytes -lt 50KB) {
-            Write-Error "X-iTrader.exe 仅 $exeBytes 字节，疑似未嵌入图标（检查 ApplicationIcon）"
-            exit 1
-          }
           Write-Host "图标候选: $($icos.Count) ICO + $($pngs.Count) PNG，默认 lighthouse.ico 存在"
-          Write-Host "X-iTrader.exe: $([math]::Round($exeBytes/1KB,1)) KB"
+          Write-Host "X-iTrader.exe（框架依赖 apphost）: $([math]::Round($exeBytes/1KB,1)) KB"
           Write-Host "应用图标冒烟检查通过"
-        shell: pwsh
-
-      - name: Trim shell language resources (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          # 裁掉 WinUI 原生库的 86 种语言 .mui（保留 zh-CN / zh-TW / en-us），
-          # 约省 3MB。放在发布之后按产物目录裁剪，比在 MSBuild 里做路径匹配可靠：
-          # 自包含的拷贝源路径含 build\..\，字符串判定容易静默失效。
-          $keep = @('zh-CN','zh-TW','en-us')
-          $removed = 0
-          Get-ChildItem "build/shell" -Recurse -Filter *.mui | ForEach-Object {
-            if ($keep -notcontains $_.Directory.Name) {
-              Remove-Item $_.FullName -Force
-              $removed++
-            }
-          }
-          Write-Host "已裁剪 $removed 个语言资源文件"
-
-          $shellMb = [math]::Round(((Get-ChildItem "build/shell" -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
-          Write-Host "壳产物体积: $shellMb MB"
         shell: pwsh
 
       - name: Assemble package (Windows)
         if: runner.os == 'Windows'
         run: |
-          # 布局：根级壳 X-iTrader.exe + backend\（code\ 源码 + 两份清单）。
-          # 运行时与依赖都在包外，由壳首次启动时安装。与 src/infrastructure/
+          # 布局：根级壳 X-iTrader.exe + 启动器 cmd + bootstrap\（运行时引导器）
+          # + backend\（code\ 源码 + 清单）。.NET/WASDK 运行时与 Python 运行时/依赖
+          # 都在包外，由 PowerShell 引导器 / 壳内安装器按需装。与 src/infrastructure/
           # updater.py 的 Windows 假设一致：安装根靠根级 X-iTrader.exe 定位。
           $ver = "${{ needs.version.outputs.version }}"
           $stage = "build/pkg"
@@ -245,14 +243,20 @@ jobs:
 
           Copy-Item "build/shell/*" $stage -Recurse -Force
           Copy-Item "build/backend" "$stage/backend" -Recurse -Force
-          # 壳已自包含，不再分发运行环境安装脚本
+          # 全框架依赖：分发运行时引导器（检测/提权安装 .NET 与 WASDK）
+          Copy-Item "shell-windows/bootstrap" "$stage/bootstrap" -Recurse -Force
+          Copy-Item "shell-windows/启动 X-iTrader.cmd" $stage -Force
           Copy-Item "shell-windows/scripts/README.txt" $stage -Force
           # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-          # 自检：壳、后端源码、两份清单、图标资源齐备才算可发布
+          # 自检：壳、启动器、引导器、后端源码与清单、图标资源齐备才算可发布
           foreach ($p in @(
               "X-iTrader.exe",
+              "启动 X-iTrader.cmd",
+              "bootstrap/bootstrap.ps1",
+              "bootstrap/install-runtimes.ps1",
+              "bootstrap/shell-runtime-plan.json",
               "backend/code/backend_entry.py",
               "backend/runtime-plan.json",
               "backend/requirements.txt",

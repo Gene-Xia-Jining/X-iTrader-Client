@@ -73,8 +73,8 @@ TqSdk 的实际职责
 > * 后端不再用 PyInstaller 冻结，改由 `specs/build_backend.py` 拼装：源码外置 + 两份声明文件。产物为 `build/backend/{code/, runtime-plan.json, requirements.txt}`——**运行时与依赖都不在包内**，只带「下载地址 + sha256 + 体积」与「依赖区间约束」两份清单。构建期 `uv python install` 下载的运行时缓存在 `build/py-runtime`，只用于装依赖做导入链校验，不拷进产物。
 > * 壳的启动命令是 `<共享运行时>/bin/python3.X -E -X pycache_prefix=<数据根>/pycache code/backend_entry.py`（Windows 为 `python.exe -E code\backend_entry.py`），解释器按版本号探测、不硬编码。**不带 `-s`**：依赖装在解释器的标准 user site 里，`-s` 会关掉用户级 site-packages 导致后端 import 失败。macOS 带 `-X pycache_prefix` 是为了把字节码缓存引到包外：Python 默认把 `.pyc` 写回源码旁的 `__pycache__`，等于往签过名的包里加文件，装好一运行签名校验就不过。这一项只能放在解释器启动参数上（`-E` 会忽略 `PYTHONPYCACHEPREFIX` 环境变量）。Windows 没有代码签名封印，因此不需要该项。
 > * `./build_dmg.sh` 把该 `.app` 封装成可分发的 `../X-iTrader-Client-{version}-Mac.dmg`（拖拽安装布局，需先跑 `build.sh`）。本地验证更新不需要它。
-> * CI（`.github/workflows/build.yml`）在 push main 时自动构建并发布 Release：macOS 发 `X-iTrader-Client-{version}-Mac.dmg`，Windows 发 `X-iTrader-Client-{version}-Windows.zip`，另在仅 src 变化时发全平台共用的 `x-itrader-client-{version}-src.zip` 补丁包。
-> * 客户端自动更新（`src/infrastructure/updater.py`）：GitHub 源 macOS 走 dmg（hdiutil 挂载 + ditto 提取）、Windows 走 zip；**本地源 macOS 只认 `.app` 目录（ditto 复制），不扫 dmg**（历史 dmg 会遮住刚打包的新版本）。补丁包恒为 zip，替换的是 `backend/code/src`。
+> * CI（`.github/workflows/build.yml`）在 push main 时自动构建并发布 Release：macOS 发 `X-iTrader-Client-{version}-Mac.dmg`，Windows 发 `X-iTrader-Client-{version}-Windows.zip`。CI 仍保留「仅 src 变化时发 `x-itrader-client-{version}-src.zip` 补丁包」的步骤，但**客户端已不消费补丁包**（`service.py` 的 `has_patch` 恒 False），所有更新都走全量包——该步骤是历史遗留，可后续清理。
+> * 客户端自动更新（`src/infrastructure/updater.py`）：GitHub 源 macOS 走 dmg（hdiutil 挂载 + ditto 提取）、Windows 走 zip；**本地源 macOS 只认 `.app` 目录（ditto 复制），不扫 dmg**（历史 dmg 会遮住刚打包的新版本）。
 > * 打包态判定统一用 `paths.is_packaged()`（环境标记 `ITRADER_PACKAGED=1`，由 `backend_entry.py` 设置），**不要再用 `sys.frozen` / `sys._MEIPASS`**——嵌入运行时下两者都不存在。
 
 ## 启动与验证顺序（本地排查 / 验收）
@@ -109,10 +109,10 @@ TqSdk 的实际职责
 ## Windows 壳（WinUI 3）
 
 > * 源码在 `shell-windows/`（C# / .NET 8 的 WinUI 3 工程 `X-iTrader.Shell.csproj`），与 mac 的 SwiftUI 壳平级，同样只做「后端进程管理 + RPC 通信 + 界面」，不含交易逻辑。
-> * 发布形态为 **unpackaged + 自包含**（`SelfContained=true` + `WindowsAppSDKSelfContained=true`）：.NET 8 运行时与 Windows App SDK 原生库都打进产物，目标机**无需安装任何运行环境**，解压双击即用；不再随包分发 `安装运行环境.cmd`，根目录 `README.txt` 是面向用户的说明。
-> * 自包含模式下 SDK 会自动关闭 bootstrapper 并启用 UndockedRegFreeWinUI，因此不再存在 Windows App Runtime 版本线精确匹配的问题。`Microsoft.WindowsAppSDK.Runtime` 只用于框架依赖部署，自包含时**不引用**（引用它会带进 onnxruntime / DirectML 等无关大文件）。
-> * 体积控制：自包含的硬成本是 .NET 运行时（约 70MB）+ WASDK 原生库（约 52MB）。配置层面只做了两件事——用 `SatelliteResourceLanguages` 裁掉非中英文附属程序集，以及在自包含拷贝前排除 WinUI 的 86 种语言 `.mui` 资源（保留 zh-CN / zh-TW / en-us）。`PublishReadyToRun` / `PublishSingleFile` / `PublishTrimmed` 均未开启：前两者不减小体积，后者 WinUI 3 官方不支持。
-> * 分发包布局：根级 `X-iTrader.exe`（壳）+ `backend\code\`（源码）+ `backend\` 下两份清单（`runtime-plan.json` / `requirements.txt`），壳的运行时文件散落在根级与子目录。**Python 运行时与依赖都在包外**（`%APPDATA%\uv\python\` 与解释器的标准 user site），由壳首次启动时安装。**安装根靠根级 `X-iTrader.exe` 定位**（`updater.py` 的 `app_install_root()`），不是靠后端入口脚本的父目录——后端已在 `backend\code\` 下。
-> * 本地 macOS 无法构建 `net8.0-windows`，Windows 壳的编译与运行只能靠 CI（`windows-latest`）验证。
-> * 已知限制：Windows 的**全量**自更新会因目录被占用（壳与后端都在安装目录内且正在运行）而失败，`src` 差量更新不受影响；后续需改为延迟替换或壳侧更新。
+> * 发布形态为 **unpackaged + 全框架依赖**（`SelfContained=false` + `WindowsAppSDKSelfContained=false`）：包体只带壳与启动引导器，不带 .NET / WASDK 运行时，体积从 ~66MB 降到约 1MB。用户入口是根级 `启动 X-iTrader.cmd`——它跑 `bootstrap/bootstrap.ps1`（PowerShell 系统自带、不依赖 .NET），先检测系统已有可运行的 .NET/WASDK 则复用、缺则提权下载安装（弹一次 UAC），就绪后再以非管理员身份启动 `X-iTrader.exe`。壳起来后仍按原链路检测/安装后端 Python 运行时。
+> * 框架依赖必须引用 `Microsoft.WindowsAppSDK.Runtime`（NuGet 包约 169MB，但 MSIX 只在 `tools/MSIX/` 供 `AppxPackageRegistration` 用，unpackaged publish **不会**拷进产物，只是 NuGet 缓存占用）。它强制校验三个组件版本与 2.5.1 版本线精确匹配（WinUI 2.3.9 / Foundation 2.3.12 / InteractiveExperiences 2.1.9），升级须一并调整。`<WindowsPackageType>None</WindowsPackageType>` 会自动启用 WASDK bootstrapper auto-initializer。`RuntimeFrameworkVersion=8.0.0` + `RollForward=Major` 让 8.x 及更高主版本都能运行，尽量复用系统已有运行时。
+> * 运行时引导器在 `shell-windows/bootstrap/`：`shell-runtime-plan.json` 是清单——**检测门槛用可运行最低版本**（.NET ≥8.0.0、WASDK 任意 2.x Framework），必须下载时 .NET 读官方 release metadata 动态装最新稳定补丁版（SHA512 校验，失败回退清单固定版），WASDK 因微软无可编程可信哈希而固定 2.5.1（sha256 已核实；真机不兼容改清单 URL+sha256 即可上下退）。`install-runtimes.ps1` 由 `bootstrap.ps1` 以 `-Verb RunAs` 提权执行，校验后静默安装并写结果文件；两脚本均带 UTF-8 BOM 供 Windows PowerShell 5.1 正确读中文注释。CI 已删除原 Trim mui 步骤（框架依赖产物无 `.mui`）。
+> * 分发包布局：根级 `X-iTrader.exe`（壳）+ `启动 X-iTrader.cmd`（入口）+ `bootstrap\`（引导器）+ `backend\code\`（源码）+ `backend\` 下清单。**安装根仍靠根级 `X-iTrader.exe` 定位**（`updater.py` 的 `app_install_root()`）。全量更新后直接拉 `X-iTrader.exe`（运行时此时已就绪，无需再走引导器）。Python 运行时与依赖仍在包外，由壳首次启动时安装。
+> * 本地 macOS 无法构建 `net8.0-windows`，Windows 壳的编译与运行只能靠 CI（`windows-latest`）验证；PowerShell 引导器的语法/提权/安装流程也只能靠 CI + 真机验证。
+> * 已知限制：Windows 的**全量**自更新会因目录被占用（壳与后端都在安装目录内且正在运行）而失败；客户端已移除 `src` 差量更新（`service.py` 的 `has_patch` 恒 False），所有更新都走全量包；后续需改为延迟替换或壳侧更新。
 

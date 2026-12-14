@@ -164,7 +164,7 @@ enum HelpContent {
 
         DocItem("软件更新",
                 title: "软件更新",
-                detail: "顶栏版本胶囊显示当前版本号，点击即检查更新。发现新版本先弹确认框，确认后才下载安装，完成后客户端自动重启。\n\n更新源分两种：GitHub Releases（线上）与本地安装包目录（开发态常用）。macOS 本地源只认 .app 目录，Windows 用 zip。运行时与依赖不在包内，由壳首次启动时按需安装，全量更新只替换安装物。\n\n若 GitHub 线上更新接口匿名额度用尽（每隔一段时间会重置），检查更新时会弹窗说明恢复时间，并提供「打开下载页」按钮到浏览器手动下载安装；也可以等额度恢复后再点版本胶囊重试。"),
+                detail: "顶栏版本胶囊显示当前版本号，点击即检查更新。发现新版本先弹确认框，确认后才下载安装，完成后客户端自动重启。\n\n更新源分两种：GitHub Releases（线上）与本地安装包目录（开发态常用）。macOS 本地源只认 .app 目录，Windows 用 zip。运行时与依赖不在包内：Python 运行时与依赖由壳首次启动时按需安装；Windows 首次从「启动 X-iTrader.cmd」进入时由引导器检测系统运行环境，缺才提权安装（可能弹一次 UAC）。全量更新只替换安装物。\n\n若 GitHub 线上更新接口匿名额度用尽（每隔一段时间会重置），检查更新时会弹窗说明恢复时间，并提供「打开下载页」按钮到浏览器手动下载安装；也可以等额度恢复后再点版本胶囊重试。"),
 
         DocItem("顶栏布局",
                 title: "顶栏布局",
@@ -619,7 +619,7 @@ enum DesignContent {
     private static let release: [DocItem] = [
         DocItem("更新与打包",
                 title: "更新与打包",
-                detail: "后端不冻结，改由 build.sh 拼装：源码外置 + 三份声明文件（运行时下载清单、依赖最小约束、精确锁定清单），产物为 backend/{code, runtime-plan.json, requirements.txt, requirements.lock}。运行时与依赖都不在包内。macOS 打包成 .app，Windows 自包含发布。\n\n启动顺序是先壳后后端：壳启动后先做环境自检（探测共享 Python 运行时，再用 pip --dry-run 判断依赖），就绪后才拉起后端；未就绪时主界面被遮罩覆盖，逐项列出不满足的运行时与依赖（最低 / 当前 / 最新），用户可选「安装最新版本」（运行时在线发现同 minor 最新补丁版、依赖由 pip 在只设下界的约束下解析最新兼容组合）或「安装已验证版本」（运行时用包内清单、依赖用 requirements.lock 的精确版本）。安装后跑一次导入探针，失败时提示回退到已验证版本。因此全量更新只替换 .app 或程序目录，运行时与依赖天然不变。\n\n客户端自动更新支持 GitHub Releases 与本地目录双源。macOS 本地源只认 .app 目录（不扫 dmg，避免历史 dmg 遮住新版本），Windows 用 zip。替换采用 rename→move→启动新进程→旧进程退出的模式。"),
+                detail: "后端不冻结，改由 build.sh 拼装：源码外置 + 三份声明文件（运行时下载清单、依赖最小约束、精确锁定清单），产物为 backend/{code, runtime-plan.json, requirements.txt, requirements.lock}。运行时与依赖都不在包内。macOS 打包成 .app；Windows 用全框架依赖发布——包体只带壳与启动引导器，不带 .NET 与 Windows App SDK 运行时。\n\n启动顺序是先环境、后壳、再后端：Windows 从「启动 X-iTrader.cmd」进入，PowerShell 引导器先检测系统是否已有可运行的 .NET 与 Windows App SDK 运行时，有就直接用，缺才提权下载安装（可能弹一次 UAC），就绪后再启动壳；macOS 由壳内环境自检探测共享 Python 运行时并用 pip --dry-run 判断依赖。壳起来后才拉起后端；未就绪时主界面被遮罩覆盖，逐项列出不满足的运行时与依赖（最低 / 当前 / 最新），用户可选「安装最新版本」（运行时在线发现同 minor 最新补丁版、依赖由 pip 在只设下界的约束下解析最新兼容组合）或「安装已验证版本」（运行时用包内清单、依赖用 requirements.lock 的精确版本）。安装后跑一次导入探针，失败时提示回退到已验证版本。因此全量更新只替换 .app 或程序目录，运行时与依赖天然不变。\n\n客户端自动更新支持 GitHub Releases 与本地目录双源。macOS 本地源只认 .app 目录（不扫 dmg，避免历史 dmg 遮住新版本），Windows 用 zip。替换采用 rename→move→启动新进程→旧进程退出的模式。"),
     ]
 
     private static let boundary: [DocItem] = [
