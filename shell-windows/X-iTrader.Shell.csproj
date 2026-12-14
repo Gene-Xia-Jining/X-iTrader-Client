@@ -46,12 +46,12 @@
       都不进包，由外层 PowerShell 引导器按需安装（见 bootstrap/）。
       WindowsPackageType=None 会自动启用 WASDK bootstrapper 的 auto-initializer，
       把已安装的 Framework 包加进进程包图。
-      RuntimeFrameworkVersion 设最低 8.0.0 + RollForward=Major，让任意 8.x 及更高
-      主版本的桌面运行时都能运行，尽量复用系统已有版本、减少下载。
+      RollForward=Major 让 8.x 及更高主版本的桌面运行时都能运行，尽量复用系统已有
+      版本、减少下载。不要显式设 RuntimeFrameworkVersion——在带 Windows SDK 版本的
+      TFM 下它会让 Microsoft.Windows.SDK.NET.Ref 解析到不存在的版本（NU1102）。
     -->
     <SelfContained>false</SelfContained>
     <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
-    <RuntimeFrameworkVersion>8.0.0</RuntimeFrameworkVersion>
     <RollForward>Major</RollForward>
 
     <!--
