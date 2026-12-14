@@ -97,7 +97,10 @@
       unpackaged 下用 AppContext.BaseDirectory 拼绝对路径读取。
     -->
     <Content Include="Assets\app-icons\*.ico;Assets\app-icons\*.png">
+      <!-- 两者都要：build 输出给本地调试，publish 输出给 CI 产物（缺 CopyToPublishDirectory
+           时 dotnet publish 不会带这些文件，运行时 SetIcon 找不到 .ico 会静默失败） -->
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
 

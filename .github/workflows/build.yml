@@ -176,6 +176,39 @@ jobs:
           }
         shell: pwsh
 
+      - name: Smoke test app icons (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          # 应用图标资源自检：设置页 20 枚候选（ICO + PNG 预览）必须随 publish
+          # 落到 Assets\app-icons\。缺了运行时不会报错，只会静默退回系统默认图标
+          # （设置页预览空白 / 任务栏不换），而本地 mac 无法编译 Windows 壳，
+          # 只能在这里拦住。
+          $icoDir = "build/shell/Assets/app-icons"
+          if (-not (Test-Path $icoDir)) {
+            Write-Error "未找到图标目录 $icoDir（检查 csproj 的 CopyToPublishDirectory）"
+            exit 1
+          }
+          $icos = @(Get-ChildItem $icoDir -Filter *.ico)
+          $pngs = @(Get-ChildItem $icoDir -Filter *.png)
+          if ($icos.Count -ne 20) { Write-Error "ICO 数量应为 20，实际 $($icos.Count)"; exit 1 }
+          if ($pngs.Count -ne 20) { Write-Error "PNG 数量应为 20，实际 $($pngs.Count)"; exit 1 }
+          # 默认图标（灯塔）必须在——候选缺项时 CurrentId 会回退到它
+          if (-not (Test-Path "$icoDir/lighthouse.ico")) {
+            Write-Error "缺少默认图标 lighthouse.ico"
+            exit 1
+          }
+          # exe 体积下限兜底：极小的裸 apphost（<50KB）通常意味着 ApplicationIcon
+          # 没生效；正常自包含 exe 远大于此。不用更高阈值以免不同 SDK 版本误报。
+          $exeBytes = (Get-Item "build/shell/X-iTrader.exe").Length
+          if ($exeBytes -lt 50KB) {
+            Write-Error "X-iTrader.exe 仅 $exeBytes 字节，疑似未嵌入图标（检查 ApplicationIcon）"
+            exit 1
+          }
+          Write-Host "图标候选: $($icos.Count) ICO + $($pngs.Count) PNG，默认 lighthouse.ico 存在"
+          Write-Host "X-iTrader.exe: $([math]::Round($exeBytes/1KB,1)) KB"
+          Write-Host "应用图标冒烟检查通过"
+        shell: pwsh
+
       - name: Trim shell language resources (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -213,9 +246,13 @@ jobs:
           # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-          # 自检：壳、后端解释器、入口脚本三者齐备才算可发布
+          # 自检：壳、后端解释器、入口脚本、图标资源齐备才算可发布
           foreach ($p in @("X-iTrader.exe", "backend/runtime/python.exe", "backend/code/backend_entry.py")) {
             if (-not (Test-Path "$stage/$p")) { Write-Error "成果物缺少 $p"; exit 1 }
+          }
+          if (@(Get-ChildItem "$stage/Assets/app-icons" -Filter *.ico).Count -ne 20 -or
+              @(Get-ChildItem "$stage/Assets/app-icons" -Filter *.png).Count -ne 20) {
+            Write-Error "成果物缺少完整图标候选（应为 20 ICO + 20 PNG）"; exit 1
           }
           $mb = [math]::Round(((Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
           Write-Host "程序目录体积: $mb MB"
