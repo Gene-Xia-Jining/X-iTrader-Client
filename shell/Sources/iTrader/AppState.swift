@@ -583,19 +583,25 @@ final class AppState: ObservableObject {
                 // 但绝大多数 tick 的成交 id 集合不变——此时不递增 simTradesRevision，
                 // 壳就不会为此发 trading.records RPC（后端要查 SQLite 全历史 + 深拷贝）
                 if kind == "sim" {
+                    // 基线必须取「推送快照里的成交 id」（当日），不能取 simTradeHistory
+                    // （全历史含跨日）：两者口径不同会永远不相等，退化成每个 tick 都拉全历史。
+                    // nil 表示还没收到过推送：首份快照到达即触发一次初始加载。
                     let incomingIds = Set(newRecord.trades.map(\.id))
-                    if incomingIds != _lastPushedTradeIds {
-                        _lastPushedTradeIds = incomingIds
-                        simTradesRevision += 1
-                    }
+                    let changed = incomingIds != _lastPushedTradeIds
+                    _lastPushedTradeIds = incomingIds
                     // 推送快照的 trades 可能只含当日（历史缓存未就绪时），直接覆盖会丢
-                    // 全历史明细，故按 id 增量合并，保留已加载的成交
-                    var byId: [String: TradeRecord] = [:]
-                    for t in simTradeHistory { byId[t.id] = t }
-                    for t in newRecord.trades { byId[t.id] = t }
-                    let merged = byId.values.sorted { $0.tradeTime < $1.tradeTime }
-                    if merged.map(\.id) != simTradeHistory.map(\.id) {
-                        simTradeHistory = merged
+                    // 全历史明细，故按 id 增量合并，保留已加载的成交。
+                    // 只在成交集合变化时做：资金 tick 占绝大多数，不该每次重建字典排序
+                    if changed {
+                        var byId: [String: TradeRecord] = [:]
+                        for t in simTradeHistory { byId[t.id] = t }
+                        for t in newRecord.trades { byId[t.id] = t }
+                        let merged = byId.values.sorted { $0.tradeTime < $1.tradeTime }
+                        if merged.map(\.id) != simTradeHistory.map(\.id) {
+                            simTradeHistory = merged
+                        }
+                        // 成交变了才让图表/明细重拉全历史
+                        simTradesRevision += 1
                     }
                     let profit = newRecord.account.floatProfit
                     if simFloatProfit != profit { simFloatProfit = profit }
@@ -822,9 +828,11 @@ final class AppState: ObservableObject {
     /// 模拟账户当前浮动盈亏（TqSdk float_profit，与账户信息页同源）；未就绪为 nil。
     /// 行情图跳转标签右侧显示用。
     @Published var simFloatProfit: Double?
-    /// 最近一次推送快照里的成交 id 集合：只在成交变化时递增 simTradesRevision，
-    /// 避免每个资金 tick 都触发一次全历史 RPC
-    private var _lastPushedTradeIds: Set<String> = []
+    /// 最近一次推送快照里的成交 id 集合（当日口径，仅用于判断「成交是否变化」）。
+    /// nil = 还没收到过任何推送：首份快照到达时必定视为变化，触发一次初始加载。
+    /// 注意不能拿 simTradeHistory（全历史）来更新它——口径不同会永不相等，
+    /// 导致每个资金 tick 都误判为成交变化、狂发全历史 RPC。
+    private var _lastPushedTradeIds: Set<String>?
     /// 成交集合变化计数：仅模拟账户成交真正变化时递增（区别于 recordsRevision
     /// 每个资金 tick 都递增，供账户信息页实时刷新）
     @Published var simTradesRevision = 0
@@ -844,9 +852,6 @@ final class AppState: ObservableObject {
                 // 同一响应里带账户快照，顺带取浮动盈亏，避免为标签再发一次 RPC
                 let account = first?["account"] as? [String: Any] ?? [:]
                 simFloatProfit = (account["float_profit"] as? NSNumber)?.doubleValue
-                // 拉回的是全历史，同步推送基准：否则下一次当日快照的 id 集合
-                // 与它不等会再误触发一次全历史拉取
-                _lastPushedTradeIds = Set(simTradeHistory.map(\.id))
             } catch {
                 // RPC 偶发失败不该把已加载的明细抹掉
                 simFloatProfit = nil

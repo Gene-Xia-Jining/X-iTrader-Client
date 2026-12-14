@@ -478,9 +478,12 @@ struct MarketChartView: View {
                 if appState.simTradeHistory.isEmpty { appState.fetchSimTradeHistory() }
                 refreshMarks()
             }
-            // 连接就绪 / 成交变动时的补拉
+            // 连接就绪时的补拉：onAppear 可能早于后端连接建立（此时 call 会失败，
+            // 明细与三角形会一直空着），连上后补一次；K 线同理
             .onChange(of: appState.connState) { state in
-                if state == .connected && klineStore.bars.isEmpty { appState.subscribeKlines() }
+                guard state == .connected else { return }
+                if klineStore.bars.isEmpty { appState.subscribeKlines() }
+                if appState.simTradeHistory.isEmpty { appState.fetchSimTradeHistory() }
             }
             // 成交集合变化时补拉全历史；AppState 只在推送快照的成交 id 变化时
             // 递增 simTradesRevision，资金 tick 不触发，故不会每个 tick 都查全历史
