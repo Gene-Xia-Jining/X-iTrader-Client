@@ -346,16 +346,16 @@ final class AppState: ObservableObject {
     @Published var recordsRevision: Int = 0
     /// 本地内存中各类别账户的交易记录缓存（kind -> [AccountRecords]）
     @Published var cachedRecords: [String: [AccountRecords]] = [:]
-    // K 线行情（模拟页行情区，直连天勤）：订阅状态与最新序列
+    // K 线行情（模拟页行情区，直连天勤）：品种 / 周期是用户主动切换的低频状态，
+    // 留在 AppState 供页面过滤明细表；高频的序列 / 错误 / 加载态放独立 store，
+    // 由 ChartView 单独订阅，tick 不再触发顶栏 / 状态栏 / 模拟页表单重建。
     @Published var klineSymbol: String = KlineBarDefaults.symbol {
         didSet { UserDefaults.standard.set(klineSymbol, forKey: "kline.symbol") }
     }
     @Published var klineDuration: String = KlineBarDefaults.duration {
         didSet { UserDefaults.standard.set(klineDuration, forKey: "kline.duration") }
     }
-    @Published var klineBars: [KlineBar] = []
-    @Published var klineError = ""
-    @Published var klineLoading = false
+    let klineStore = KlineStore()
 
     private var backend: BackendProcess?
     private var client: RpcClient?
@@ -554,27 +554,18 @@ final class AppState: ObservableObject {
             }
         case "trade_executed":
             appendLog(level: "SUCCESS", message: "交易已执行: \(data["symbol"] ?? "?") 仓位 \(data["target_position"] ?? "?")")
-            recordsRevision += 1
+            simTradesRevision += 1
         case "trade_failed":
             appendLog(level: "ERROR", message: "交易失败: \(data["symbol"] ?? "?") \(data["error"] ?? "")")
         case "klines":
-            // K 线推送：只接受与当前订阅一致的迟到事件（切换请求后的旧增量丢弃）。
-            // 后端会把裸品种码规范化为主连符号（SA → KQ.m@CZCE.SA），按品种码对齐即可
-            let symbol = data["symbol"] as? String ?? ""
-            let duration = data["duration"] as? String ?? ""
-            guard ChartTool.variety(symbol) == ChartTool.variety(klineSymbol), duration == klineDuration else { break }
-            let bars = (data["bars"] as? [[String: Any]] ?? []).compactMap(KlineBar.from)
-            if data["full"] as? Bool == true {
-                klineBars = bars
-            } else if !bars.isEmpty {
-                // 增量只带尾部几根且按时间递增：直接替换末尾，不再每轮全量去重排序
-                let start = bars[0].datetime
-                var idx = klineBars.count
-                while idx > 0 && klineBars[idx - 1].datetime >= start { idx -= 1 }
-                // 滚动窗口上限与后端 KLINE_COUNT（4000）一致：保证跳转能回看成交历史区间
-                klineBars = Array((klineBars.prefix(idx) + bars).suffix(4000))
-            }
-            klineError = ""
+            // K 线推送：迟到事件过滤与增量合并都下沉到 KlineStore，
+            // 只有订阅它的 ChartView 会重建，顶栏/状态栏/模拟页表单不受影响
+            klineStore.apply(
+                symbol: data["symbol"] as? String ?? "",
+                duration: data["duration"] as? String ?? "",
+                bars: data["bars"] as? [[String: Any]] ?? [],
+                full: data["full"] as? Bool == true
+            )
         case "trading_records_updated":
             if let kind = data["kind"] as? String,
                let recordDict = data["record"] as? [String: Any],
@@ -586,7 +577,29 @@ final class AppState: ObservableObject {
                     current.append(newRecord)
                 }
                 cachedRecords[kind] = current
+                // recordsRevision 供账户信息页跟随资金/持仓变化实时刷新
                 recordsRevision += 1
+                // 行情区逐笔明细只随「成交」变化刷新：资金快照每个 tick 都会到，
+                // 但绝大多数 tick 的成交 id 集合不变——此时不递增 simTradesRevision，
+                // 壳就不会为此发 trading.records RPC（后端要查 SQLite 全历史 + 深拷贝）
+                if kind == "sim" {
+                    let incomingIds = Set(newRecord.trades.map(\.id))
+                    if incomingIds != _lastPushedTradeIds {
+                        _lastPushedTradeIds = incomingIds
+                        simTradesRevision += 1
+                    }
+                    // 推送快照的 trades 可能只含当日（历史缓存未就绪时），直接覆盖会丢
+                    // 全历史明细，故按 id 增量合并，保留已加载的成交
+                    var byId: [String: TradeRecord] = [:]
+                    for t in simTradeHistory { byId[t.id] = t }
+                    for t in newRecord.trades { byId[t.id] = t }
+                    let merged = byId.values.sorted { $0.tradeTime < $1.tradeTime }
+                    if merged.map(\.id) != simTradeHistory.map(\.id) {
+                        simTradeHistory = merged
+                    }
+                    let profit = newRecord.account.floatProfit
+                    if simFloatProfit != profit { simFloatProfit = profit }
+                }
             }
         case "update_progress":
             updateProgress = data["pct"] as? Int ?? -1
@@ -768,24 +781,28 @@ final class AppState: ObservableObject {
     /// 订阅 K 线：品种 / 周期变化时调用；重复调用同请求等价于重新拉取快照
     func subscribeKlines() {
         guard !klineSymbol.isEmpty, connState == .connected else { return }
-        klineLoading = true
+        klineStore.loading = true
+        let requestedSymbol = klineSymbol
+        let requestedDuration = klineDuration
         Task {
-            defer { klineLoading = false }
+            defer { klineStore.loading = false }
             do {
                 let resp = try await call(
                     method: "klines.subscribe",
-                    params: ["symbol": klineSymbol, "duration": klineDuration]
+                    params: ["symbol": requestedSymbol, "duration": requestedDuration]
                 )
-                // 期间请求可能又切换了：只接受与当前请求一致的响应（品种码对齐，
-                // 后端会把裸品种码规范化为主连符号）
-                let symbol = resp["symbol"] as? String ?? ""
-                let duration = resp["duration"] as? String ?? ""
-                guard ChartTool.variety(symbol) == ChartTool.variety(klineSymbol), duration == klineDuration else { return }
-                klineBars = (resp["bars"] as? [[String: Any]] ?? []).compactMap(KlineBar.from)
-                klineError = resp["error"] as? String ?? ""
+                // 期间请求可能又切换了：apply 内部按 store 的当前基准过滤迟到响应
+                // （品种码对齐，后端会把裸品种码规范化为主连符号）
+                klineStore.apply(
+                    symbol: resp["symbol"] as? String ?? "",
+                    duration: resp["duration"] as? String ?? "",
+                    bars: resp["bars"] as? [[String: Any]] ?? [],
+                    full: true
+                )
+                klineStore.error = resp["error"] as? String ?? ""
             } catch {
-                klineBars = []
-                klineError = error.localizedDescription
+                klineStore.bars = []
+                klineStore.error = error.localizedDescription
             }
         }
     }
@@ -795,8 +812,7 @@ final class AppState: ObservableObject {
         if let symbol, !symbol.isEmpty { klineSymbol = symbol }
         if let duration { klineDuration = duration }
         // 切换即清空旧数据：旧品种 K 线不该继续显示，图表立即转加载态
-        klineBars = []
-        klineError = ""
+        klineStore.setRequest(symbol: klineSymbol, duration: klineDuration)
         subscribeKlines()
     }
 
@@ -806,6 +822,12 @@ final class AppState: ObservableObject {
     /// 模拟账户当前浮动盈亏（TqSdk float_profit，与账户信息页同源）；未就绪为 nil。
     /// 行情图跳转标签右侧显示用。
     @Published var simFloatProfit: Double?
+    /// 最近一次推送快照里的成交 id 集合：只在成交变化时递增 simTradesRevision，
+    /// 避免每个资金 tick 都触发一次全历史 RPC
+    private var _lastPushedTradeIds: Set<String> = []
+    /// 成交集合变化计数：仅模拟账户成交真正变化时递增（区别于 recordsRevision
+    /// 每个资金 tick 都递增，供账户信息页实时刷新）
+    @Published var simTradesRevision = 0
 
     func fetchSimTradeHistory() {
         Task {
@@ -822,8 +844,11 @@ final class AppState: ObservableObject {
                 // 同一响应里带账户快照，顺带取浮动盈亏，避免为标签再发一次 RPC
                 let account = first?["account"] as? [String: Any] ?? [:]
                 simFloatProfit = (account["float_profit"] as? NSNumber)?.doubleValue
+                // 拉回的是全历史，同步推送基准：否则下一次当日快照的 id 集合
+                // 与它不等会再误触发一次全历史拉取
+                _lastPushedTradeIds = Set(simTradeHistory.map(\.id))
             } catch {
-                simTradeHistory = []
+                // RPC 偶发失败不该把已加载的明细抹掉
                 simFloatProfit = nil
             }
         }

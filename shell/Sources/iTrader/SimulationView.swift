@@ -402,7 +402,7 @@ struct SimulationView: View {
                 VStack(spacing: 0) {
                     entryRow
                         .padding(.bottom, 8)
-                    MarketChartView(appState: appState, jumpRequest: chartJumpRequest)
+                    MarketChartView(appState: appState, klineStore: appState.klineStore, jumpRequest: chartJumpRequest)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -442,6 +442,7 @@ struct SimulationView: View {
                     .padding(.bottom, 8)
                 MarketChartView(
                     appState: appState,
+                    klineStore: appState.klineStore,
                     jumpRequest: chartJumpRequest
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -116,6 +116,35 @@ class TradingRecordsTest(unittest.TestCase):
         self.assertEqual(data["account_id"], "s1")
         self.assertEqual(data["record"]["account"]["balance"], 100000.0)
 
+    def test_records_broadcast_dedup(self):
+        """相同快照只广播一次：资金 tick 大量重复，壳会因此无谓重建整页视图。"""
+        broadcasts = []
+        self.service.attach_broadcast(lambda ev, data: broadcasts.append((ev, data)))
+
+        snapshot = {
+            "account_id": "s1",
+            "kind": "sim",
+            "label": "模拟",
+            "account": {"balance": 100000.0},
+            "positions": [],
+            "orders": [],
+            "trades": [],
+        }
+        self.service._on_records_updated("s1", "sim", snapshot)
+        self.service._on_records_updated("s1", "sim", dict(snapshot))
+        self.assertEqual(len(broadcasts), 1)
+
+        # 内容变化仍要广播
+        changed = dict(snapshot)
+        changed["account"] = {"balance": 100100.0}
+        self.service._on_records_updated("s1", "sim", changed)
+        self.assertEqual(len(broadcasts), 2)
+
+        # 账户重建后必须重新广播同一份快照，否则新会话拿不到初始数据
+        self.service._last_broadcast_records.clear()
+        self.service._on_records_updated("s1", "sim", snapshot)
+        self.assertEqual(len(broadcasts), 3)
+
     def test_trade_history_repository_and_date_range(self):
         """测试 SQLiteTradeHistoryRepository 的落盘与时间范围筛选。"""
         from datetime import datetime, timedelta, timezone

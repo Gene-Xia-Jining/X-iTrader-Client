@@ -264,6 +264,10 @@ class BackendService:
             on_update=self._on_records_updated,
             history_repo=self._trade_history_repo,
         )
+        # 各账户最近一次已广播的记录快照：完全相同的快照不重复广播。
+        # watcher 层已做过一次快照比较，这里再挡一层：广播是多条路径的汇聚点
+        # （推送 / 补拉 / 账户重建），重复广播会让壳无谓重建整页视图。
+        self._last_broadcast_records: dict[str, dict] = {}
         # K 线行情常驻会话（模拟页行情区）：纯行情 TqAuth 会话，凭据取自模拟账户，
         # 按需懒启动；账户凭据变化时停掉旧会话，下次订阅重建
         self._kline_watcher: Optional[KlineWatcher] = None
@@ -883,6 +887,9 @@ class BackendService:
 
     async def _on_accounts_changed(self) -> None:
         """配置或账户变更后的状态同步。引擎运行中不重建（下次启动生效）。"""
+        # 账户可能被重建为新的 watcher 会话：旧的广播快照不再代表当前会话，
+        # 不清掉的话新会话首份快照若与旧的一致会被去重挡掉，壳就收不到初始数据
+        self._last_broadcast_records.clear()
         self._records_manager.sync_accounts(self.bootstrap.accounts)
         self._stop_kline_watcher_if_credentials_changed()
         self.event_bus.publish(ConfigChangedEvent())
@@ -1599,6 +1606,12 @@ class BackendService:
 
     def _on_records_updated(self, account_id: str, kind: str, record: dict) -> None:
         """常驻 Watcher 监听到快期柜台推送并生成新快照时，向客户端广播更新。"""
+        # 完全相同的快照不重复广播：常驻监听在资金/持仓每次跳动时都会生成快照，
+        # 其中大量快照内容与上一次一致（watcher 已比较过，这里是汇聚点的兜底）
+        key = f"{kind}:{account_id}"
+        if self._last_broadcast_records.get(key) == record:
+            return
+        self._last_broadcast_records[key] = record
         self._broadcast("trading_records_updated", {
             "kind": kind,
             "account_id": account_id,
