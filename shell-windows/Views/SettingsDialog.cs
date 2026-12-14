@@ -43,6 +43,9 @@ internal sealed class SettingsDialog : IDisposable
     private readonly DispatcherQueue _dispatcher;
 
     private bool _filling;
+    /// <summary>代理模式：0.9.1 从 PreferencesDialog 迁来时漏带枚举定义，补回</summary>
+    private enum ProxyMode { Direct, System, Custom }
+
     /// <summary>表单当前展示值对应的已落库值：既用于「未改动才回填」，也用于避免重复提交</summary>
     private string _savedProxy = "";
     private bool _envScanned;

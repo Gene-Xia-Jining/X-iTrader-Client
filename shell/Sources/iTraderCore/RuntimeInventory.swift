@@ -230,7 +230,9 @@ public struct RuntimeInventory: Sendable {
                 requirement: req,
                 status: status
             )
-        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }.sorted { (lhs: Dependency, rhs: Dependency) in
+            lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
 
         return RuntimeInventory(
             pythonURL: python,

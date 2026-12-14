@@ -23,7 +23,6 @@ namespace XTrader.Shell.Views;
 /// </summary>
 internal sealed class KlineChart : Grid
 {
-    private readonly AppState _state;
     private bool _dark;
     // 比例：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
     private const double AxisWidth = 58;
