@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import io
 import math
 from pathlib import Path
 
@@ -258,7 +259,41 @@ def main() -> None:
     manifest.write_text(
         "\n".join("|".join(row) for row in ICONS) + "\n", encoding="utf-8"
     )
+
+    # 静态应用图标：两端各一份，与默认候选（gauge）同一张图，Finder / 启动台 /
+    # 资源管理器里的 App 图标不再空白。运行时切换只改 Dock/任务栏，不改磁盘图标。
+    write_icns(ROOT / "shell" / "Resources" / "AppIcon.icns",
+               render(CANVAS, "gauge", GRAY))
+    # Windows 的 exe 图标：csproj 的 ApplicationIcon 指向它
+    render(256, "gauge", GRAY, plate=True).save(
+        ROOT / "shell-windows" / "Assets" / "app.ico", format="ICO",
+        sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     print(f"共 {len(ICONS)} 枚，清单: {manifest}")
+
+
+def write_icns(path: Path, master: Image.Image) -> None:
+    """把 1024² 主图写成 macOS .icns（ICNS 容器 + PNG 编码的多种尺寸）。
+
+    ICNS 支持的尺寸/类型码：ic07=128、ic08=256、ic09=512、ic10=1024、
+    ic11=32(@2x of 16)、ic12=64、ic13=256、ic14=512、icp4=16、icp5=32。
+    每个块是 4 字节类型 + 4 字节大端长度（含头）+ PNG 数据。
+    """
+    import struct
+
+    entries = [
+        (b"icp4", 16), (b"icp5", 32), (b"ic11", 32), (b"ic12", 64),
+        (b"ic07", 128), (b"ic08", 256), (b"ic13", 256), (b"ic09", 512),
+        (b"ic14", 512), (b"ic10", 1024),
+    ]
+    blocks = bytearray()
+    for code, px in entries:
+        buf = io.BytesIO()
+        master.resize((px, px), Image.LANCZOS).save(buf, format="PNG")
+        payload = buf.getvalue()
+        blocks += code + struct.pack(">I", len(payload) + 8) + payload
+    # ICNS 容器：'icns' + 总长度（含 8 字节头）+ 各图标块
+    path.write_bytes(b"icns" + struct.pack(">I", len(blocks) + 8) + bytes(blocks))
+    print(f"生成 icns: {path}")
 
 
 if __name__ == "__main__":

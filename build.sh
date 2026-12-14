@@ -66,6 +66,9 @@ cp -R build/backend "$CONTENTS/Resources/backend"
 # 应用图标候选（设置 → 应用图标页）：由 specs/generate_app_icons.py 生成，
 # 运行时从 Bundle.main 的 AppIcons/ 子目录加载，用于 Dock 与菜单栏图标切换
 cp -R shell/Resources/AppIcons "$CONTENTS/Resources/AppIcons"
+# 静态应用图标：Finder / 启动台里显示的固定图标。运行时改 Dock 图标只作用于
+# 运行中的 Dock，不改磁盘上的 App 图标，缺这份 .icns 时 Finder 显示空白占位图。
+cp shell/Resources/AppIcon.icns "$CONTENTS/Resources/AppIcon.icns"
 # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
 cp LICENSE "$CONTENTS/Resources/LICENSE"
 
@@ -81,6 +84,8 @@ cat > "$CONTENTS/Info.plist" <<PLIST
          声明开发区域为中文后即使系统首选语言是英文也显示中文 -->
     <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
     <key>CFBundleExecutable</key><string>X-iTrader-Client</string>
+    <!-- Finder / 启动台 / 右键「显示简介」里的固定图标（与 Contents/Resources/AppIcon.icns 对应） -->
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key><string>$VERSION</string>

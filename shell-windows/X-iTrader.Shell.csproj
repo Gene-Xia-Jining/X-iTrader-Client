@@ -22,6 +22,9 @@
     <RootNamespace>XTrader.Shell</RootNamespace>
     <!-- AssemblyName 决定 apphost 文件名（X-iTrader.exe）与其查找的同名托管 dll（X-iTrader.dll） -->
     <AssemblyName>X-iTrader</AssemblyName>
+    <!-- exe 图标（资源管理器 / 快捷方式里显示）。由 specs/generate_app_icons.py 生成，
+         与 mac 的 AppIcon.icns 同一张图（默认 gauge 候选），两端一致 -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64</Platforms>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
