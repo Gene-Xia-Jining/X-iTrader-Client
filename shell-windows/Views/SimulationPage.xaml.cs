@@ -1127,6 +1127,11 @@ public sealed partial class SimulationPage : Page
         TradeDetailRevealButton.PointerEntered += (_, _) => RefreshRevealButtonChrome(hovering: true);
         TradeDetailRevealButton.PointerExited += (_, _) => RefreshRevealButtonChrome(hovering: false);
         TradeDetailRevealButton.Click += (_, _) => ToggleRevealPanel();
+        // 点浮层外的 K 线区空白 → 收起浮层（捕获层只在展开时显示，见 SyncDismissLayer）
+        TradeDetailDismissLayer.Tapped += (_, _) =>
+        {
+            if (_revealPanelShown) ToggleRevealPanel();
+        };
         ApplyDisplayLayout();
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += (ms, price) => _klineChart?.JumpTo(ms, price);
@@ -1237,7 +1242,10 @@ public sealed partial class SimulationPage : Page
             TradeDetailColumn.Background = Brush(Palette.Card);
             TradeDetailColumn.BorderBrush = Brush(Palette.Hairline);
             TradeDetailColumn.Visibility = _revealPanelShown ? Visibility.Visible : Visibility.Collapsed;
+            // 浮层要盖在 K 线区的点击捕获层之上，否则点浮层会被捕获层吃掉
+            Canvas.SetZIndex(TradeDetailColumn, 10);
             TradeDetailRevealButton.Visibility = Visibility.Visible;
+            SyncDismissLayer();
             RefreshRevealButtonChrome(hovering: false);
         }
         else
@@ -1256,8 +1264,10 @@ public sealed partial class SimulationPage : Page
             TradeDetailColumn.MaxHeight = double.PositiveInfinity;
             TradeDetailColumn.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             TradeDetailColumn.Visibility = Visibility.Visible;
+            Canvas.SetZIndex(TradeDetailColumn, 0);
             TradeDetailRevealButton.Visibility = Visibility.Collapsed;
             _revealPanelShown = false;
+            SyncDismissLayer();
         }
     }
 
@@ -1265,7 +1275,7 @@ public sealed partial class SimulationPage : Page
     private FrameworkElement KlineAreaGridOwner() =>
         (FrameworkElement)VisualTreeHelper.GetParent(KlineAreaGrid);
 
-    /// <summary>点「成交明细」按钮：展开/收起浮层，并同步按钮淡底指示当前态。</summary>
+    /// <summary>点「成交明细」按钮：展开/收起浮层，并同步按钮淡底与点击捕获层。</summary>
     private void ToggleRevealPanel()
     {
         if (!_builtInOnly) return;
@@ -1281,7 +1291,16 @@ public sealed partial class SimulationPage : Page
             }
             PushTradeDetailAvailableHeight();
         }
+        SyncDismissLayer();
         RefreshRevealButtonChrome(hovering: false);
+    }
+
+    /// <summary>点击捕获层只在「内置态 + 浮层展开」时出现，盖住 K 线区接收外部点击。
+    /// 浮层的 ZIndex 更高（ApplyDisplayLayout 里设），点浮层本体不会命中捕获层。</summary>
+    private void SyncDismissLayer()
+    {
+        TradeDetailDismissLayer.Visibility =
+            _builtInOnly && _revealPanelShown ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>「成交明细」按钮底色/描边：hover 或展开态时淡底加深描边。</summary>

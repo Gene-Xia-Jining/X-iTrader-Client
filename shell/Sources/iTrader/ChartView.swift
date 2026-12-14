@@ -1325,6 +1325,15 @@ private struct TradeDetailSectionHeightKey: PreferenceKey {
     }
 }
 
+/// 明细表整体自然所需高度（过滤条 + 间距 + 表格本体），供浮层容器定高。
+/// 表格内部是 GeometryReader（贪婪），浮层若只给 maxHeight 会被撑满，故由表格上报所需高度。
+struct TradeDetailNaturalHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 把自身高度以 key 上报，供 TradeDetailTable 计算表格总高
 private extension View {
     func measuringSectionHeight(_ key: String) -> some View {
@@ -1438,6 +1447,8 @@ struct TradeDetailTable: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        // 浮层按内容定高：上报自然高度（过滤条 + 间距 + 表格本体），封顶交给外层
+        .preference(key: TradeDetailNaturalHeightKey.self, value: naturalHeight)
         .onPreferenceChange(TradeDetailSectionHeightKey.self) { sectionHeights = $0 }
         .onChange(of: clearSelectionToken) { _ in clearSelection() }
         .sheet(item: $detailTrade) { trade in
@@ -1462,6 +1473,16 @@ struct TradeDetailTable: View {
         let contentHeight = headerHeight + CGFloat(rowCount) * rowHeight + summaryHeight
         let cap = max(headerHeight, available - filterHeight - 16)   // 16 = 过滤条与表格间距
         return min(contentHeight, cap)
+    }
+
+    /// 按内容算出的自然高度（不封顶），供浮层容器按内容定高。
+    /// VStack 的 spacing 16 + 过滤条 + 表格本体；行多时浮层自己封顶，表格内部再滚动。
+    private var naturalHeight: CGFloat {
+        let filterHeight = sectionHeights["filter"] ?? 32
+        let headerHeight = sectionHeights["header"] ?? 30
+        let summaryHeight = rows.isEmpty ? 0 : (sectionHeights["summary"] ?? 33)
+        let rowCount = rows.isEmpty ? emptyRowCount : rows.count
+        return 16 + filterHeight + headerHeight + CGFloat(rowCount) * rowHeight + summaryHeight
     }
 
     /// 无数据时的空态行：占满保留的 3 行高度，居中提示

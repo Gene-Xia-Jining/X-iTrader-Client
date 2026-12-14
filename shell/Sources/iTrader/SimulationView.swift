@@ -264,6 +264,8 @@ struct SimulationView: View {
     @State private var builtInOnly = true
     // 明细表浮层（内置显示器收起态）：点「成交明细」按钮 toggle
     @State private var detailRevealed = false
+    /// 明细表按内容算出的自然高度，浮层据此定高（避免表格内部的 GeometryReader 把卡片撑满）
+    @State private var detailNaturalHeight: CGFloat = 260
     /// 「成交明细」按钮 hover 淡底（不再驱动展开）
     @State private var hoveringDetailButton = false
 
@@ -295,6 +297,8 @@ struct SimulationView: View {
         .onTapGesture { clearSelectionToken += 1 }
         .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
         .onPreferenceChange(FaqPickerAnchorKey.self) { faqPickerAnchor = $0 }
+        // 明细表上报的自然高度：浮层按内容定高（表格内部 GeometryReader 贪婪，不由它撑高卡片）
+        .onPreferenceChange(TradeDetailNaturalHeightKey.self) { detailNaturalHeight = $0 }
         .onAppear {
             fillFromAccount()
             fillServerUrl()
@@ -379,12 +383,25 @@ struct SimulationView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // 明细表浮层：点「成交明细」按钮展开，再点按钮收起；高度随内容自适应、最多到页面底部。
+                // 点浮层外的空白处收起浮层：透明捕获层只盖 K 线区（用 padding 让出顶部入口行，
+                // padding 本身不参与命中测试，不会挡住「成交明细」等按钮）；
+                // 浮层 zIndex 更高仍可正常交互，点它不会关。
+                if detailRevealed {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { toggleDetail() }
+                        .padding(.top, 40)
+                        .zIndex(1)
+                }
+                // 明细表浮层：点「成交明细」按钮展开，再点按钮收起；高度按内容自适应，最多到页面底部。
                 // 顶部必须让出入口行（32 高 + 8 间距）：浮层压在按钮上会把收起入口一起盖住。
                 if detailRevealed {
                     let entryRowHeight: CGFloat = 40
+                    let available = max(160, geo.size.height - entryRowHeight)
+                    // 表格上报的自然高度 + 卡片上下内边距 24 = 浮层实际高度；超可用高度则封顶、表内滚动
+                    let panelHeight = min(detailNaturalHeight + 24, available)
                     tradeDetailPanel
-                        .frame(maxHeight: geo.size.height - entryRowHeight)
+                        .frame(height: panelHeight)
                         .padding(.top, entryRowHeight)
                         .padding(.trailing, 8)
                         .transition(.opacity)

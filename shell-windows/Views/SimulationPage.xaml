@@ -130,6 +130,10 @@
                 <!-- 实时行情 K 线图 -->
                 <Grid x:Name="KlineAreaGrid" Grid.Row="1">
                     <Border x:Name="KlineChartHost" BorderThickness="1" CornerRadius="14" />
+                    <!-- 明细表浮层展开时盖在 K 线区上的点击捕获层：点浮层外空白收起浮层。
+                         Background=Transparent 才可命中；浮层(zIndex 更高)在它之上，点浮层不受影响。 -->
+                    <Border x:Name="TradeDetailDismissLayer" Background="Transparent"
+                            Visibility="Collapsed" />
                 </Grid>
             </Grid>
 
