@@ -295,10 +295,8 @@ def render(size: int, shape: str, color: str, plate: bool = True) -> Image.Image
         d.polygon(plist([(20, 64), (14, 76), (28, 74)]), fill=color)
         d.polygon(plist([(80, 64), (86, 76), (72, 74)]), fill=color)
     elif shape == "lighthouse":
-        # 灯塔（写实向）：收腰塔身 + 红白横纹 + 玻璃灯室 + 锥形屋顶 + 双侧光束 + 礁石基座
-        # 基座礁石
-        d.ellipse(box_of(22, 80, 78, 96), fill=dark)
-        # 塔身：从底向上收窄的圆锥段（加宽，让主体在小尺寸下更醒目）
+        # 灯塔：收窄塔身 + 金白横纹 + 玻璃灯室 + 锥形屋顶 + 双侧光束
+        # 塔身：从底向上收窄的圆锥段
         body = [(32, 32), (68, 32), (76, 84), (24, 84)]
         d.polygon(plist(body), fill=color)
         # 横纹：两道浅色环（红白涂装里的白带），在深金塔身上对比明显
@@ -308,17 +306,13 @@ def render(size: int, shape: str, color: str, plate: bool = True) -> Image.Image
             l0 = 32 - 8 * t0; r0 = 68 + 8 * t0
             l1 = 32 - 8 * t1; r1 = 68 + 8 * t1
             d.polygon(plist([(l0, y0), (r0, y0), (r1, y1), (l1, y1)]), fill="#FFF4D6")
-        # 塔身左侧受光高光
-        d.polygon(plist([(32, 32), (41, 32), (36, 84), (24, 84)]),
-                  fill=shade(color, 1.18))
         # 灯室外挑的平台（比塔身顶部更宽，形成挑檐）
         d.polygon(plist([(28, 32), (72, 32), (66, 29), (34, 29)]), fill=shade(color, 0.8))
         # 灯室：梯形外框 + 明亮玻璃
         d.polygon(plist([(37, 29), (63, 29), (61, 19), (39, 19)]), fill=shade(color, 0.85))
         d.polygon(plist([(41, 28), (59, 28), (58, 21), (42, 21)]), fill="#FFF7C2")
-        # 锥形屋顶 + 塔尖
-        d.polygon(plist([(35, 19), (65, 19), (50, 9)]), fill=dark)
-        d.line(plist([(50, 9), (50, 5)]), fill=dark, width=max(1, w - 1))
+        # 锥形屋顶（无塔尖）
+        d.polygon(plist([(35, 19), (65, 19), (50, 10)]), fill=dark)
         # 双侧光束：从灯室两侧射出，不遮住灯室本身
         glow = shade(color, 1.42)
         d.polygon(plist([(62, 23), (95, 17), (95, 31), (62, 27)]), fill=glow)
