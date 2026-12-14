@@ -303,7 +303,29 @@ def render(size: int, shape: str, color: str, plate: bool = True) -> Image.Image
     else:
         raise ValueError(f"未知形状: {shape}")
 
+    # 菜单栏/托盘用的无底板 glyph：按 alpha 包围盒裁掉空白后等比放大填满画布。
+    # 否则竖长图形（灯塔、火箭、沙漏）在正方形画布里宽度只占三成，渲染到 18pt
+    # 菜单栏后可见宽度只剩 5~6pt，明显偏小。带底板的版本保持原始构图不动。
+    if not plate:
+        img = fit_to_canvas(img, ratio=0.86)
     return img
+
+
+def fit_to_canvas(img: Image.Image, ratio: float = 0.86) -> Image.Image:
+    """把图形按实际绘制范围裁切后等比缩放居中（四周留 (1-ratio)/2 边距）。"""
+    bbox = img.getbbox()
+    if not bbox:
+        return img
+    cropped = img.crop(bbox)
+    size = img.width
+    longest = max(cropped.width, cropped.height)
+    target = int(size * ratio)
+    scale = target / longest
+    new_size = (max(1, int(cropped.width * scale)), max(1, int(cropped.height * scale)))
+    resized = cropped.resize(new_size, Image.LANCZOS)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.paste(resized, ((size - resized.width) // 2, (size - resized.height) // 2))
+    return canvas
 
 
 def main() -> None:
