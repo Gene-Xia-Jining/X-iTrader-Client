@@ -508,6 +508,13 @@ class ServerStreamClient(StrategyStreamClient):
         self.token_service = token_service
         self.strategy = strategy
 
+    # 服务器 SSE 每 15 秒发一行 ": keepalive" 注释；超过这个倍数没收到任何
+    # 字节就判定连接已死。服务器重启 / 隧道中断时会留下半开连接——TCP 没收到
+    # FIN，aiter_lines() 既不返回也不抛异常，引擎的 5 秒重连循环因此永远不触发，
+    # 界面却因引擎「乐观置位」显示已连接。读超时把半开连接变成 TimeoutError，
+    # 由引擎的异常分支关闭旧连接并重连。取 3 倍心跳留足网络抖动余量。
+    SSE_READ_TIMEOUT = 45.0
+
     async def stream(self):
         symbols = ",".join(self.symbols)
         url = f"{self.server_url}/api/stream?symbols={symbols}"
@@ -523,7 +530,15 @@ class ServerStreamClient(StrategyStreamClient):
                 response.raise_for_status()
                 event = None
                 data = None
-                async for line in response.aiter_lines():
+                lines = response.aiter_lines()
+                while True:
+                    # 逐行超时：正常时每 15 秒至少有一行 keepalive；服务器
+                    # 重启后半开连接无任何字节，超时抛错交给引擎重连。
+                    try:
+                        async with asyncio.timeout(self.SSE_READ_TIMEOUT):
+                            line = await lines.__anext__()
+                    except StopAsyncIteration:
+                        break
                     if line.startswith("event:"):
                         event = line[6:].strip()
                     elif line.startswith("data:"):
