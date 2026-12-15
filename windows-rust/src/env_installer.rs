@@ -94,16 +94,20 @@ impl EnvironmentInstaller {
             s.python_path = python.clone();
         }
         let Some(python) = python else {
+            // 注意：必须在持锁前取齐 latest_runtime 的衍生值。
+            // 同一个 Mutex 不可重入——曾在持有 lock 时二次 lock 造成死锁，
+            // 表现就是首启永远停在「正在检查运行环境…」。
+            let latest = self.state.lock().unwrap().latest_runtime.clone();
+            let runtime_bytes = latest.as_ref().map(|r| r.bytes).or(Some(plan.python.bytes));
+            let note = latest.as_ref().map(|r| format!("最新 {}", r.version)).unwrap_or_default();
             let mut s = self.state.lock().unwrap();
             s.phase = EnvPhase::NeedsSetup {
                 detail: "未安装 Python 运行时".into(),
-                runtime_bytes: self.state.lock().unwrap().latest_runtime.as_ref()
-                    .map(|r| r.bytes).or(Some(plan.python.bytes)),
+                runtime_bytes,
                 unmet: vec![UnmetItem {
                     id: "python".into(), kind: "runtime".into(), name: "Python".into(),
                     minimum: runtime_env::PYTHON_VERSION.into(), current: "".into(),
-                    note: self.state.lock().unwrap().latest_runtime.as_ref()
-                        .map(|r| format!("最新 {}", r.version)).unwrap_or_default(),
+                    note,
                 }],
             };
             return;
