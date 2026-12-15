@@ -177,6 +177,9 @@ impl AppState {
         let state = self.clone();
         tokio::spawn(async move {
             state.environment.check().await;
+            // 环境检查会更新 EnvironmentInstaller.phase，但不经过 AppState；
+            // 这里 bump 一次让 UI 从「正在检查」切到就绪/安装遮罩。
+            state.bump();
             loop {
                 match state.environment.phase() {
                     EnvPhase::Ready => break,

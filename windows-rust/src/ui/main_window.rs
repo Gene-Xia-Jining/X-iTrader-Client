@@ -67,7 +67,25 @@ impl MainWindow {
                 ..Default::default()
             },
             cx,
-            move |window, cx| cx.new(|cx| MainWindow::new(state.clone(), window, cx)),
+            move |window, cx| {
+                let entity = cx.new(|cx| MainWindow::new(state.clone(), window, cx));
+                // AppState/环境安装的变更发生在 GPUI 事件循环之外，render 不会自动重跑。
+                // 每 250ms 比对 revision，变化就 notify 触发重绘。
+                let view = entity.clone();
+                let observed_rev = view.read(cx).state.revision();
+                window.spawn(cx, async move |cx| {
+                    let mut last = observed_rev;
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        let rev = view.update(cx, |v, _cx| v.state.revision());
+                        if rev != last {
+                            last = rev;
+                            view.update(cx, |_, cx| cx.notify());
+                        }
+                    }
+                }).detach();
+                entity
+            },
         ).detach_and_log_err(cx);
     }
 
