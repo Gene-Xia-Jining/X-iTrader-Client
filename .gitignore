@@ -9,7 +9,7 @@ __pycache__/
 .venv/
 
 # 构建产物（backend 为后端拼装产物，py-runtime 为 uv 运行时缓存，
-# shell/pkg 为 Windows 壳发布与打包暂存，根级 zip/dmg 为 CI 待上传安装包）
+# build/pkg 为 Windows 壳发布与打包暂存，根级 zip/dmg 为 CI 待上传安装包）
 build/
 
 # 系统文件
@@ -27,12 +27,15 @@ data/
 .skills/
 
 # Swift 壳构建产物
-shell/.build/
+mac-swift/.build/
 .build/
 
 # Windows 壳构建产物
 shell-windows/bin/
 shell-windows/obj/
+
+# Rust 壳（GPUI）构建产物
+windows-rust/target/
 
 # 本地备份
 *.bak

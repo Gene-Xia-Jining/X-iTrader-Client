@@ -3,7 +3,7 @@
 产物布局（macOS / Windows 同构，只是相对 .app 或程序目录的位置不同）：
 
     backend/
-      code/       backend_entry.py + src/ + sitecustomize.py
+      code/       backend_entry.py + src/(源码从 backend-python/src 拷来) + sitecustomize.py
       runtime-plan.json   运行时下载地址 + sha256 + 体积
       requirements.txt    依赖的最小版本约束（壳交给 pip 解析与安装）
       requirements.lock   依赖的精确锁定版本（导入探针失败时的回退基准）
@@ -188,11 +188,14 @@ def copy_code(output: Path) -> None:
     code = output / "code"
     code.mkdir(parents=True, exist_ok=True)
     shutil.copytree(
-        ROOT / "src",
+        ROOT / "backend-python" / "src",
         code / "src",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
     )
     shutil.copy2(SPECS / "backend_entry.py", code / "backend_entry.py")
+    # VERSION 随源码走：src/__init__.py 在运行时从上一级找 VERSION 作为版本真源；
+    # 打包态 code/VERSION 与 code/src/ 同级，正好命中 here.parent.parent/VERSION。
+    shutil.copy2(ROOT / "VERSION", code / "VERSION")
     # sitecustomize 随源码走：依赖外置后它不在 site-packages 里，由 backend_entry.py
     # 在导入 tqsdk 之前显式导入（见其 install_scipy_stub）。
     shutil.copy2(SPECS / "sitecustomize.py", code / "sitecustomize.py")

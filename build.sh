@@ -26,8 +26,8 @@ cd "$(dirname "$0")"
 rm -rf dist
 
 echo "==> swift build -c release"
-(cd shell && swift build -c release)
-BIN_PATH="$(cd shell && swift build -c release --show-bin-path)/iTrader"
+(cd mac-swift && swift build -c release)
+BIN_PATH="$(cd mac-swift && swift build -c release --show-bin-path)/iTrader"
 [ -x "$BIN_PATH" ] || { echo "错误: 未找到编译产物 $BIN_PATH"; exit 1; }
 
 echo "==> 拼装后端（嵌入式运行时 + uv 装依赖）"
@@ -43,7 +43,7 @@ fi
     echo "错误: 后端产物不完整（需 code/ + runtime-plan.json + requirements.txt + requirements.lock）"; exit 1
 }
 
-VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/__init__.py)"
+VERSION="$(cat VERSION 2>/dev/null || sed -n 's/^__version__ = "\(.*\)"/\1/p' backend-python/src/__init__.py)"
 # 最终 .app 落到仓库上一级（X-iTrader/，与 X-iTrader-Server 等并列）便于分发；
 # 拼装中间产物 build/backend 留在仓库内（已被 .gitignore 忽略）。
 # 发布位置就是自动更新源：包先在隐藏的暂存目录里组装、签名、校验，通过后才移
@@ -65,10 +65,10 @@ cp "$BIN_PATH" "$CONTENTS/MacOS/X-iTrader-Client"
 cp -R build/backend "$CONTENTS/Resources/backend"
 # 应用图标候选（设置 → 应用图标页）：由 specs/generate_app_icons.py 生成，
 # 运行时从 Bundle.main 的 AppIcons/ 子目录加载，用于 Dock 与菜单栏图标切换
-cp -R shell/Resources/AppIcons "$CONTENTS/Resources/AppIcons"
+cp -R mac-swift/Resources/AppIcons "$CONTENTS/Resources/AppIcons"
 # 静态应用图标：Finder / 启动台里显示的固定图标。运行时改 Dock 图标只作用于
 # 运行中的 Dock，不改磁盘上的 App 图标，缺这份 .icns 时 Finder 显示空白占位图。
-cp shell/Resources/AppIcon.icns "$CONTENTS/Resources/AppIcon.icns"
+cp mac-swift/Resources/AppIcon.icns "$CONTENTS/Resources/AppIcon.icns"
 # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
 cp LICENSE "$CONTENTS/Resources/LICENSE"
 

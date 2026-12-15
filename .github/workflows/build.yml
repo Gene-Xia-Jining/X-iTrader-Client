@@ -21,10 +21,10 @@ jobs:
           # 差量判定需要与上一版本 tag 做 git diff，拉取完整历史与 tags
           fetch-depth: 0
 
-      - name: Read version from src/__init__.py
+      - name: Read version from VERSION
         id: ver
         run: |
-          VER=$(grep -m1 '^__version__' src/__init__.py | sed 's/.*"\(.*\)"/\1/')
+          VER=$(cat VERSION)
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "tag=$VER" >> "$GITHUB_OUTPUT"
 
@@ -35,7 +35,7 @@ jobs:
           message: "Release ${{ steps.ver.outputs.version }}"
           force_push_tag: true
 
-      # 差量更新：仅当相对上一版本 tag 只有 src/ 下文件变化时，发布全平台共用的
+      # 差量更新：仅当相对上一版本 tag 只有 backend-python/src/ 下文件变化时，发布全平台共用的
       # src 补丁包（客户端打包时已把 src 外置，替换该目录即完成更新）。
       # 判定为否时不发布补丁包，客户端自动回退下载全量包。
       - name: Build src patch if patch-only change
@@ -45,11 +45,11 @@ jobs:
           if [ -z "$PREV" ]; then
             echo "No previous tag; skip patch"
             echo "built=false" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$PREV" HEAD -- . ':(exclude)src/**' | grep -q .; then
+          elif git diff --name-only "$PREV" HEAD -- . ':(exclude)backend-python/src/**' | grep -q .; then
             echo "Non-src files changed since $PREV; skip patch"
             echo "built=false" >> "$GITHUB_OUTPUT"
           else
-            zip -r "x-itrader-client-${{ steps.ver.outputs.version }}-src.zip" src \
+            zip -r "x-itrader-client-${{ steps.ver.outputs.version }}-src.zip" backend-python/src \
               -x '*/__pycache__/*' '*.pyc'
             echo "built=true" >> "$GITHUB_OUTPUT"
           fi
@@ -108,13 +108,13 @@ jobs:
         run: |
           # 工具链升级会改变目标文件，纳入 key 避免复用不兼容的旧产物
           VER=$(swift --version 2>&1 | sed -n 's/.*Swift version \([0-9.]*\).*/\1/p' | head -1)
-          echo "key=swift-${VER:-unknown}-${{ hashFiles('shell/Package.swift', 'shell/Package.resolved') }}" >> "$GITHUB_OUTPUT"
+          echo "key=swift-${VER:-unknown}-${{ hashFiles('mac-swift/Package.swift', 'mac-swift/Package.resolved') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore Swift build cache (macOS)
         if: runner.os == 'macOS'
         uses: actions/cache@v4
         with:
-          path: shell/.build
+          path: mac-swift/.build
           # 带 run_id：每次运行保存一份新缓存（源码变化后增量重建的产物得以留存）；
           # restore-keys 前缀匹配，取同一工具链/依赖定义下最近的一份
           key: ${{ steps.swift-cache.outputs.key }}-${{ github.run_id }}
@@ -138,11 +138,19 @@ jobs:
 
       # ---------- Windows ----------
 
-      - name: Setup .NET (Windows)
+      - name: Setup Rust (Windows)
         if: runner.os == 'Windows'
-        uses: actions/setup-dotnet@v4
+        uses: dtolnay/rust-toolchain@master
         with:
-          dotnet-version: "8.0.x"
+          toolchain: "1.100.1"
+          targets: x86_64-pc-windows-msvc
+
+      # Rust 构建缓存：target/ 与 Cargo registry 跨运行复用，冷启动全量编译较慢。
+      - name: Restore Rust cache (Windows)
+        if: runner.os == 'Windows'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows-rust -> target
 
       - name: Build backend (Windows)
         if: runner.os == 'Windows'
@@ -165,98 +173,45 @@ jobs:
           }
         shell: pwsh
 
-      - name: Publish shell (Windows)
+      - name: Build shell (Windows)
         if: runner.os == 'Windows'
         run: |
-          # 全框架依赖发布：.NET 运行时与 Windows App SDK 原生库都不进产物，
-          # 由包根「Start-X-iTrader.cmd」的 PowerShell 引导器按需检测安装。
-          # 开关由 csproj 的 SelfContained=false 决定，命令行不再覆盖。
-          dotnet publish shell-windows/X-iTrader.Shell.csproj `
-            -c Release -r win-x64 -p:Platform=x64 `
-            -o build/shell
+          # Rust 壳：静态链接 CRT（不依赖用户装 VC++ 运行库），单 exe 免运行时。
+          # RUSTFLAGS 的 crt-static 让 MSVC target 把 CRT 静态链进产物。
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          cargo build --manifest-path windows-rust/Cargo.toml --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path build/shell | Out-Null
+          Copy-Item "windows-rust/target/x86_64-pc-windows-msvc/release/X-iTrader.exe" "build/shell/X-iTrader.exe" -Force
           if (-not (Test-Path "build/shell/X-iTrader.exe")) {
             Write-Error "未找到壳产物 build/shell/X-iTrader.exe"
             exit 1
           }
-        shell: pwsh
-
-      - name: Validate bootstrap scripts syntax (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          # 本机 macOS 无 pwsh，引导器脚本的语法只能在这里用解析器门禁拦住：
-          # ParseFile 只做语法解析、不执行，避免误触发 UAC/下载。
-          $scripts = @(
-            "shell-windows/bootstrap/bootstrap.ps1",
-            "shell-windows/bootstrap/install-runtimes.ps1"
-          )
-          foreach ($s in $scripts) {
-            $tokens = $null; $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile(
-              (Resolve-Path $s), [ref]$tokens, [ref]$errors)
-            if ($errors.Count -gt 0) {
-              $errors | ForEach-Object { Write-Error "$s 语法错误: $($_.Message)" }
-              exit 1
-            }
-            Write-Host "$s 语法检查通过"
-          }
-        shell: pwsh
-
-      - name: Smoke test app icons (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          # 应用图标资源自检：设置页 20 枚候选（ICO + PNG 预览）必须随 publish
-          # 落到 Assets\app-icons\。缺了运行时不会报错，只会静默退回系统默认图标
-          # （设置页预览空白 / 任务栏不换），而本地 mac 无法编译 Windows 壳，
-          # 只能在这里拦住。
-          $icoDir = "build/shell/Assets/app-icons"
-          if (-not (Test-Path $icoDir)) {
-            Write-Error "未找到图标目录 $icoDir（检查 csproj 的 CopyToPublishDirectory）"
-            exit 1
-          }
-          $icos = @(Get-ChildItem $icoDir -Filter *.ico)
-          $pngs = @(Get-ChildItem $icoDir -Filter *.png)
-          if ($icos.Count -ne 20) { Write-Error "ICO 数量应为 20，实际 $($icos.Count)"; exit 1 }
-          if ($pngs.Count -ne 20) { Write-Error "PNG 数量应为 20，实际 $($pngs.Count)"; exit 1 }
-          # 默认图标（灯塔）必须在——候选缺项时 CurrentId 会回退到它
-          if (-not (Test-Path "$icoDir/lighthouse.ico")) {
-            Write-Error "缺少默认图标 lighthouse.ico"
-            exit 1
-          }
-          # 框架依赖下 X-iTrader.exe 只是 apphost（几十 KB），不能用体积兜底
-          # 判断图标是否嵌入；图标候选文件齐全 + csproj 的 ApplicationIcon 已保证。
-          $exeBytes = (Get-Item "build/shell/X-iTrader.exe").Length
-          Write-Host "图标候选: $($icos.Count) ICO + $($pngs.Count) PNG，默认 lighthouse.ico 存在"
-          Write-Host "X-iTrader.exe（框架依赖 apphost）: $([math]::Round($exeBytes/1KB,1)) KB"
-          Write-Host "应用图标冒烟检查通过"
+          $mb = [math]::Round((Get-Item "build/shell/X-iTrader.exe").Length / 1MB, 1)
+          Write-Host "X-iTrader.exe（Rust 单 exe）: $mb MB"
         shell: pwsh
 
       - name: Assemble package (Windows)
         if: runner.os == 'Windows'
         run: |
-          # 布局：根级壳 X-iTrader.exe + 启动器 cmd + bootstrap\（运行时引导器）
-          # + backend\（code\ 源码 + 清单）。.NET/WASDK 运行时与 Python 运行时/依赖
-          # 都在包外，由 PowerShell 引导器 / 壳内安装器按需装。与 src/infrastructure/
-          # updater.py 的 Windows 假设一致：安装根靠根级 X-iTrader.exe 定位。
+          # 布局：根级壳 X-iTrader.exe（Rust 单 exe，静态 CRT，免装运行时）
+          # + backend\（code\ 源码 + 清单）。Python 运行时与依赖在包外，由壳内安装器
+          # 首次启动时装。与 backend-python/src/infrastructure/updater.py 的 Windows 假设一致：
+          # 安装根靠根级 X-iTrader.exe 定位。
           $ver = "${{ needs.version.outputs.version }}"
           $stage = "build/pkg"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
           Copy-Item "build/shell/*" $stage -Recurse -Force
           Copy-Item "build/backend" "$stage/backend" -Recurse -Force
-          # 全框架依赖：分发运行时引导器（检测/提权安装 .NET 与 WASDK）
-          Copy-Item "shell-windows/bootstrap" "$stage/bootstrap" -Recurse -Force
-          Copy-Item "shell-windows/Start-X-iTrader.cmd" $stage -Force
-          Copy-Item "shell-windows/scripts/README.txt" $stage -Force
+          # 应用图标候选（设置页 20 枚 + 托盘/任务栏切换用）
+          Copy-Item "shell-windows/Assets" "$stage/Assets" -Recurse -Force
           # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-          # 自检：壳、启动器、引导器、后端源码与清单、图标资源齐备才算可发布
+          # 自检：壳、后端源码与清单、图标资源齐备才算可发布
           foreach ($p in @(
               "X-iTrader.exe",
-              "Start-X-iTrader.cmd",
-              "bootstrap/bootstrap.ps1",
-              "bootstrap/install-runtimes.ps1",
-              "bootstrap/shell-runtime-plan.json",
               "backend/code/backend_entry.py",
               "backend/runtime-plan.json",
               "backend/requirements.txt",

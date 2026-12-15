@@ -17,7 +17,7 @@ APP="$OUT_DIR/X-iTrader-Client.app"
     exit 1
 }
 
-VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/__init__.py)"
+VERSION="$(cat VERSION 2>/dev/null || sed -n 's/^__version__ = "\(.*\)"/\1/p' backend-python/src/__init__.py)"
 # 文件名与 CI Release asset 一致（updater 按 "mac" + ".dmg" 匹配全量包）
 DMG="$OUT_DIR/X-iTrader-Client-$VERSION-Mac.dmg"
 

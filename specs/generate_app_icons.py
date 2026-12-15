@@ -5,7 +5,7 @@
 字体或 SF Symbol 字形，规避 Apple 对 SF Symbol 作为应用图标的授权限制。
 
 生成物直接提交进仓库，运行时不依赖 Pillow：
-    shell/Resources/AppIcons/<id>.png          mac 壳从 Bundle.main 的 Resources 加载
+    mac-swift/Resources/AppIcons/<id>.png          mac 壳从 Bundle.main 的 Resources 加载
     shell-windows/Assets/app-icons/<id>.ico    Win 壳 AppWindow.SetIcon / 托盘加载
 
 用法：./.venv/bin/python specs/generate_app_icons.py

@@ -5,15 +5,12 @@ __version__ 打 tag 并发布）：
 
 - X-iTrader-Client-{version}-Mac.dmg      全量包（内含 X-iTrader-Client.app，拖拽安装）
 - X-iTrader-Client-{version}-Windows.zip  全量包（内含程序目录，根级 X-iTrader.exe 壳
-                                          + 启动器 cmd + bootstrap/ + backend/code/ 源码；
-                                          运行时与依赖在包外）
+                                          + backend/code/ 源码；运行时与依赖在包外）
 
 运行时与依赖都不在包内：Python 运行时与依赖由壳在首次启动时按需装到标准共享位置
-（见 specs/build_backend.py 与壳的 RuntimeEnvironment）；Windows 的 .NET / Windows
-App SDK 运行时由包根的 PowerShell 引导器（bootstrap/）检测系统已有则复用、缺则
-提权安装。因此全量更新只替换 .app 或程序目录，运行时与依赖天然不变。
-全量更新后 Windows 拉起 bootstrap 引导器（已就绪则瞬时透传、直接启动壳），而非裸 exe，
-以覆盖「从自包含旧版升级、系统尚无运行时」的场景。
+（见 specs/build_backend.py 与壳的 RuntimeEnvironment）。Windows 壳是 Rust 静态 CRT
+单 exe，不依赖 .NET / Windows App SDK，双击即跑。因此全量更新只替换 .app 或程序目录，
+运行时与依赖天然不变；更新后 Windows 直接拉起根级 X-iTrader.exe。
 
 本地源是同名安装包所在的目录（默认 DEFAULT_LOCAL_SOURCE，可用
 ITRADER_UPDATE_SOURCE 覆盖）。检查更新时先看本地目录，命中就直接返回、不查 GitHub；
@@ -63,12 +60,8 @@ _FULL_ASSET_KEYWORDS = {"darwin": ("mac", ".dmg"), "win32": ("windows", ".zip")}
 
 # Windows 全量包根级的壳可执行文件名：程序目录（安装根）即它的父目录。
 # 后端在 backend\ 下（含 code/ 子树），不再与壳同级。
+# Rust 壳是静态 CRT 单 exe，不依赖 .NET/WASDK，全量更新后直接拉起它即可。
 _WIN_SHELL_EXE = "X-iTrader.exe"
-# 全框架依赖后，全量更新重启走 PowerShell 引导器（检测 .NET/WASDK，缺则装，再拉壳），
-# 而非直接拉 exe——保证从自包含旧版升级上来、系统尚无运行时时也能启动。
-# 用 ASCII 相对路径 bootstrap\bootstrap.ps1（引导器靠 $PSScriptRoot 定位包根），
-# 不使用中文名的启动器 cmd，避开 cmd 代码页下中文文件名乱码的风险。
-_WIN_SHELL_BOOTSTRAP = r"bootstrap\bootstrap.ps1"
 
 # macOS 本地打包产物目录：build.sh 直接产出的 .app 可当全量包用
 _APP_SUFFIX = ".app"
@@ -524,11 +517,8 @@ def _launch_binary_of(install_root: Path) -> Path:
     if sys.platform == "darwin":
         binary = install_root / "Contents" / "MacOS" / "X-iTrader-Client"
     else:
-        # Windows 扁平布局：全框架依赖下壳 X-iTrader.exe 需要系统 .NET/WASDK 才能起。
-        # 更新后重启走 PowerShell 引导器（检测运行时、缺则装），再由它拉起壳——
-        # 这样即便从旧版（自包含）升级上来、系统还没运行时也能启动；
-        # 运行时已就绪时引导器直接透传，无额外开销。
-        binary = install_root / _WIN_SHELL_BOOTSTRAP
+        # Windows 扁平布局：Rust 壳是静态 CRT 单 exe，免装运行时，直接拉起。
+        binary = install_root / _WIN_SHELL_EXE
     if not binary.is_file():
         raise RuntimeError(f"更新包中未找到可执行文件: {binary}")
     return binary
@@ -544,10 +534,9 @@ def _relaunch_full_app(target: Path, binary: Path) -> None:
     必须使用 start_new_session=True 脱离当前进程组与 session，避免被 launchd
     销毁旧 App service 时连坐清理。
 
-    Windows: target 是程序根目录，binary 是 bootstrap\bootstrap.ps1 引导器。
-    使用 cmd.exe 延时 2 秒、经 powershell.exe -File 拉起引导器并脱离当前进程树；
-    引导器检测 .NET/WASDK 后拉起真正的壳（运行时已就绪时是瞬时透传）。
-    -ExecutionPolicy Bypass 保证受限机器上也能执行我们的脚本。
+    Windows: target 是程序根目录，binary 是根级 X-iTrader.exe（Rust 静态单 exe）。
+    使用 cmd.exe 延时 2 秒后 start 拉起壳并脱离当前进程树（不需要 PowerShell 引导器，
+    也不需要 .NET/WASDK 运行时）。
     """
     if sys.platform == "darwin":
         cmd = f"sleep 2 && /usr/bin/open -n {shlex.quote(str(target))}"
@@ -559,8 +548,7 @@ def _relaunch_full_app(target: Path, binary: Path) -> None:
     elif sys.platform == "win32":
         cmd = (
             f'ping 127.0.0.1 -n 3 >nul & '
-            f'start "" powershell.exe -NoProfile -ExecutionPolicy Bypass '
-            f'-WindowStyle Hidden -File "{binary}"'
+            f'start "" "{binary}"'
         )
         creationflags = (
             getattr(subprocess, "DETACHED_PROCESS", 0)
