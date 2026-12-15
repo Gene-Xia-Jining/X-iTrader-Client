@@ -226,6 +226,7 @@ async fn discover_latest_runtime(minimum: &str) -> Option<RuntimePlanEntrySafe> 
     // 简化版：查询 python-build-standalone 的 latest release 302 重定向拿 tag
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(1))
+        .timeout(std::time::Duration::from_secs(10))
         .build().ok()?;
     let resp = client.get("https://github.com/astral-sh/python-build-standalone/releases/latest").send().await.ok()?;
     let location = resp.headers().get("location")?.to_str().ok()?;
@@ -256,7 +257,9 @@ async fn discover_latest_runtime(minimum: &str) -> Option<RuntimePlanEntrySafe> 
     let (version, sha, asset) = best?;
     if cmp_version(&version, minimum) < 0 { return None; }
     let url = format!("https://github.com/astral-sh/python-build-standalone/releases/download/{tag}/{asset}");
-    let bytes = reqwest::Client::builder().build().ok()?
+    let bytes = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build().ok()?
         .head(&url).send().await.ok()?
         .headers().get(reqwest::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
