@@ -35,32 +35,6 @@ jobs:
           message: "Release ${{ steps.ver.outputs.version }}"
           force_push_tag: true
 
-      # 差量更新：仅当相对上一版本 tag 只有 backend-python/src/ 下文件变化时，发布全平台共用的
-      # src 补丁包（客户端打包时已把 src 外置，替换该目录即完成更新）。
-      # 判定为否时不发布补丁包，客户端自动回退下载全量包。
-      - name: Build src patch if patch-only change
-        id: patch
-        run: |
-          PREV=$(git tag --sort=-creatordate | grep -vxF "${{ steps.ver.outputs.tag }}" | head -1 || true)
-          if [ -z "$PREV" ]; then
-            echo "No previous tag; skip patch"
-            echo "built=false" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$PREV" HEAD -- . ':(exclude)backend-python/src/**' | grep -q .; then
-            echo "Non-src files changed since $PREV; skip patch"
-            echo "built=false" >> "$GITHUB_OUTPUT"
-          else
-            zip -r "x-itrader-client-${{ steps.ver.outputs.version }}-src.zip" backend-python/src \
-              -x '*/__pycache__/*' '*.pyc'
-            echo "built=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Upload patch artifact
-        if: steps.patch.outputs.built == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: x-itrader-client-src-patch
-          path: x-itrader-client-*-src.zip
-
   build:
     needs: version
     runs-on: ${{ matrix.os }}
@@ -124,17 +98,26 @@ jobs:
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
-          # build.sh 产出 .app（含嵌入式 Python 后端），build_dmg.sh 再封装成
-          # dmg；两者都落在仓库上一级。
+          # build.sh 产出 .app（含嵌入式 Python 后端），产物落在仓库上一级。
           ./build.sh
-          ./build_dmg.sh
 
       - name: Package macOS
         if: runner.os == 'macOS'
         run: |
-          # dmg 已在仓库上一级生成，移入仓库 build/ 供 upload-artifact 收集
+          # 在 CI 内封装 dmg（拖拽安装布局）：.app + /Applications 快捷方式。
+          # 用 ditto 保留符号链接与扩展属性，UDZO 压缩只读镜像。
+          VERSION="$(cat VERSION)"
+          OUT_DIR="$(cd .. && pwd)"
+          APP="$OUT_DIR/X-iTrader-Client.app"
+          DMG="$OUT_DIR/X-iTrader-Client-$VERSION-Mac.dmg"
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+          ditto "$APP" "$STAGE/X-iTrader-Client.app"
+          ln -s /Applications "$STAGE/Applications"
+          rm -f "$DMG"
+          hdiutil create -volname "X-iTrader-Client" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
           mkdir -p "$GITHUB_WORKSPACE/build"
-          mv ../X-iTrader-Client-${{ needs.version.outputs.version }}-Mac.dmg "$GITHUB_WORKSPACE/build/"
+          mv "$DMG" "$GITHUB_WORKSPACE/build/"
 
       # ---------- Windows ----------
 
@@ -255,6 +238,5 @@ jobs:
           files: |
             artifacts/x-itrader-client-macOS/*.dmg
             artifacts/x-itrader-client-Windows/*.zip
-            artifacts/x-itrader-client-src-patch/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -72,8 +72,8 @@ TqSdk 的实际职责
 > * `./build.sh` 执行 macOS `.app` 打包（SwiftUI 壳 + 嵌入式 Python 后端组装），产物位于仓库上一级：`../X-iTrader-Client.app`。打包在同级隐藏目录 `.X-iTrader-Client.staging` 里完成，签名校验通过后才移到发布位置——发布位置就是更新源，而更新流程不校验签名，打包中途出现的半成品会被原样装走（与服务端同一处理）。
 > * 后端不再用 PyInstaller 冻结，改由 `specs/build_backend.py` 拼装：源码外置 + 两份声明文件。产物为 `build/backend/{code/, runtime-plan.json, requirements.txt}`——**运行时与依赖都不在包内**，只带「下载地址 + sha256 + 体积」与「依赖区间约束」两份清单。构建期 `uv python install` 下载的运行时缓存在 `build/py-runtime`，只用于装依赖做导入链校验，不拷进产物。
 > * 壳的启动命令是 `<共享运行时>/bin/python3.X -E -X pycache_prefix=<数据根>/pycache code/backend_entry.py`（Windows 为 `python.exe -E code\backend_entry.py`），解释器按版本号探测、不硬编码。**不带 `-s`**：依赖装在解释器的标准 user site 里，`-s` 会关掉用户级 site-packages 导致后端 import 失败。macOS 带 `-X pycache_prefix` 是为了把字节码缓存引到包外：Python 默认把 `.pyc` 写回源码旁的 `__pycache__`，等于往签过名的包里加文件，装好一运行签名校验就不过。这一项只能放在解释器启动参数上（`-E` 会忽略 `PYTHONPYCACHEPREFIX` 环境变量）。Windows 没有代码签名封印，因此不需要该项。
-> * `./build_dmg.sh` 把该 `.app` 封装成可分发的 `../X-iTrader-Client-{version}-Mac.dmg`（拖拽安装布局，需先跑 `build.sh`）。本地验证更新不需要它。
-> * CI（`.github/workflows/build.yml`）在 push main 时自动构建并发布 Release：macOS 发 `X-iTrader-Client-{version}-Mac.dmg`，Windows 发 `X-iTrader-Client-{version}-Windows.zip`。CI 仍保留「仅 src 变化时发 `x-itrader-client-{version}-src.zip` 补丁包」的步骤，但**客户端已不消费补丁包**（`service.py` 的 `has_patch` 恒 False），所有更新都走全量包——该步骤是历史遗留，可后续清理。
+> * 本地只出 `.app`，**不产 dmg**：dmg 由 CI 在 `Package macOS` 步骤内直接封装（ditto + hdiutil，拖拽安装布局）。仓库里没有 `build_dmg.sh`，本地验证更新也不需要 dmg。
+> * CI（`.github/workflows/build.yml`）在 push main 时自动构建并发布 Release：macOS 发 `X-iTrader-Client-{version}-Mac.dmg`，Windows 发 `X-iTrader-Client-{version}-Windows.zip`。**不产 src 补丁包**——客户端已不消费（`service.py` 的 `has_patch` 恒 False），所有更新都走全量包。
 > * 客户端自动更新（`src/infrastructure/updater.py`）：GitHub 源 macOS 走 dmg（hdiutil 挂载 + ditto 提取）、Windows 走 zip；**本地源 macOS 只认 `.app` 目录（ditto 复制），不扫 dmg**（历史 dmg 会遮住刚打包的新版本）。
 > * 打包态判定统一用 `paths.is_packaged()`（环境标记 `ITRADER_PACKAGED=1`，由 `backend_entry.py` 设置），**不要再用 `sys.frozen` / `sys._MEIPASS`**——嵌入运行时下两者都不存在。
 
@@ -102,8 +102,8 @@ TqSdk 的实际职责
 
 ## 收尾流程
 
-> * 完成代码改动后默认自动收尾：升 `src/__init__.py` 的 `__version__`（补丁位 +1，0→99 后进位）→ `git commit` → `./build.sh`。
-> * 本地只跑 `./build.sh`；不跑 `build_dmg.sh`、不推送、不打 tag、不发 Release（这些需用户明确要求）。
+> * 完成代码改动后默认自动收尾：升根级 `VERSION`（补丁位 +1，0→99 后进位；壳与后端都从这里读版本）→ `git commit` → `./build.sh`。
+> * 本地只跑 `./build.sh`（只出 `.app`，不出 dmg）；不推送、不打 tag、不发 Release（这些需用户明确要求）。
 > * 纯问答 / 纯调研未改代码时不提交、不打包。
 
 ## Windows 壳（WinUI 3）
