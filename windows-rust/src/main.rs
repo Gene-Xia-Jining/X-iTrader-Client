@@ -19,6 +19,17 @@ mod ui;
 mod ui_state;
 
 fn main() {
+    // GPUI 在 Windows 默认走 D3D11 + DirectComposition 呈现，在虚拟 GPU（如
+    // Parallels VM）等场景偶发设备丢失，GPUI 内部直接 panic 导致进程 abort
+    // （0xc000009a，崩溃落盘 shell-crash.log 记为 "Device lost"）。这里在
+    // GPUI 初始化前强制关掉 DirectComposition、改走传统 swap chain，规避该
+    // 崩溃；对本项目纯色 GPUI 控件界面无视觉影响。需在 application() 之前设，
+    // GPUI 在 WindowsPlatform::new() 时才读取该变量。
+    #[cfg(windows)]
+    unsafe {
+        std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
+    }
+
     // GUI 子系统下没有控制台，panic 默认写到 stderr 会直接消失；
     // 落到数据根日志，便于闪退时定位（原 WinUI 壳同样有 shell-crash.log）。
     #[cfg(windows)]
