@@ -589,8 +589,12 @@ async fn run_python(python: &PathBuf, args: &[String], capture: bool) -> (i32, S
                 tokio::spawn(async move { let _ = read_lines(out, tx); });
             }
             if let Some(err) = err_handle {
+                let tx = tx.clone();
                 tokio::spawn(async move { let _ = read_lines(err, tx); });
             }
+            // 必须 drop 原始 tx：否则 rx.recv() 在读取任务结束后仍等不到 None，
+            // capture 分支会永久挂起，界面停在旧的错误信息。
+            drop(tx);
             let mut output = String::new();
             while let Some(line) = rx.recv().await {
                 output.push_str(&line);
