@@ -60,7 +60,8 @@ impl MainWindow {
     pub fn open(state: AppState, cx: &mut App) {
         gpui_kit::open_window(
             WindowOptions {
-                window_bounds: Some(gpui_kit::WindowBounds::Windowed(Bounds::centered(
+                // 默认最大化打开；Bounds 作为用户手动还原时的尺寸。
+                window_bounds: Some(gpui_kit::WindowBounds::Maximized(Bounds::centered(
                     None, gpui_kit::size(px(1080.), px(780.)), cx,
                 ))),
                 window_min_size: Some(gpui_kit::Size { width: px(900.), height: px(600.) }),

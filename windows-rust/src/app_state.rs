@@ -148,7 +148,7 @@ impl AppState {
         data.verified_tq_credentials = VerifiedTqCredentials::load();
         data.ui_page = "sim".into();
         data.is_dark = crate::prefs::get("window.theme")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(true);
         let environment = EnvironmentInstaller::new();
         // 环境安装的进度/阶段变化也驱动 UI 重绘：共用同一个 revision 计数。
         let revision = environment.revision_handle();
