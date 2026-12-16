@@ -456,9 +456,10 @@ async fn install_deps(
         "--no-deps".to_string(), "--disable-pip-version-check".to_string(), "--progress-bar".to_string(), "off".to_string(),
         "--no-warn-script-location".to_string(), "--index-url".to_string(), PYPI_INDEX.to_string(),
         "-r".to_string(), requirements.to_str().unwrap().to_string()];
-    if exact {
-        args.insert(1, "--force-reinstall".to_string());
-    }
+    // 注意：不要用 --force-reinstall。Windows 上 site-packages 里的 DLL
+    // （如 numpy.libs/libscipy_openblas*.dll）常被已运行的 Python 进程占用，
+    // 强制重装会 WinError 5 拒绝访问。精确版清单里已装且版本匹配的包 pip 会
+    // 自然跳过；只需 --upgrade 补齐全新的即可。
     args.insert(1, "--upgrade".to_string());
     // pip 输出逐行解析：用「Collecting / Installing / Successfully」推进进度（95%→99%）
     let total_hint = 48.0f32;
@@ -540,7 +541,9 @@ async fn verify_imports(python: &PathBuf) -> Result<(), String> {
     if !code.exists() {
         return Err("包内缺少后端源码（backend\\code）".into());
     }
-    let script = "import sys\nsys.path.insert(0, sys.argv[1])\nimport backend_entry\nbackend_entry.install_scipy_stub()\nimport src.backend.__main__\nimport tqsdk\nassert 'scipy' in sys.modules\nprint('ok')";
+    // 关键：验证完立即 os._exit(0)。tqsdk 会启动后台线程，普通 return 会让进程
+    // 滞留数秒甚至不退，占用 numpy/*.pyd，导致随后 pip 安装/重装 WinError 5。
+    let script = "import sys, os\nsys.path.insert(0, sys.argv[1])\nimport backend_entry\nbackend_entry.install_scipy_stub()\nimport src.backend.__main__\nimport tqsdk\nassert 'scipy' in sys.modules\nprint('ok', flush=True)\nos._exit(0)";
     let (code, output) = run_python_probe(python, &code, script).await;
     if code != 0 {
         return Err(format!("依赖安装完成但后端无法导入，最新版可能与当前应用不兼容。建议改用「安装已验证版本」。\n{}", truncate(&output, 600)));
