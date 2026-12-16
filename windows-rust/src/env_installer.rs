@@ -164,6 +164,11 @@ impl EnvironmentInstaller {
 
     /// 一键安装：运行时（若缺）→ 依赖（若缺）→ 导入探针。
     pub async fn install_all(&self, exact: bool) {
+        // 先切到 Installing 状态，让点击后立即有视觉反馈（否则下载期间界面仍显示 NeedsSetup）。
+        {
+            let mut s = self.state.lock().unwrap();
+            s.phase = EnvPhase::Installing { detail: "正在准备安装…".into(), progress: Some(0.0) };
+        }
         let plan = match runtime_env::load_plan() {
             Some(p) => p,
             None => {
