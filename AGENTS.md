@@ -69,11 +69,12 @@ TqSdk 的实际职责
 
 ## 构建
 
-> * `./build.sh` 执行 macOS `.app` 打包（SwiftUI 壳 + 嵌入式 Python 后端组装），产物位于仓库上一级：`../X-iTrader-Client.app`。打包在同级隐藏目录 `.X-iTrader-Client.staging` 里完成，签名校验通过后才移到发布位置——发布位置就是更新源，而更新流程不校验签名，打包中途出现的半成品会被原样装走（与服务端同一处理）。
+> * 构建按平台拆成两份脚本，各出各的产物、互不交叉：mac 执行 `./build-mac.sh`，**只出** macOS `.app`（SwiftUI 壳 + 嵌入式 Python 后端组装），产物位于仓库上一级：`../X-iTrader-Client.app`。打包在同级隐藏目录 `.X-iTrader-Client.staging` 里完成，签名校验通过后才移到发布位置——发布位置就是更新源，而更新流程不校验签名，打包中途出现的半成品会被原样装走（与服务端同一处理）。
 > * 后端不再用 PyInstaller 冻结，改由 `specs/build_backend.py` 拼装：源码外置 + 两份声明文件。产物为 `build/backend/{code/, runtime-plan.json, requirements.txt}`——**运行时与依赖都不在包内**，只带「下载地址 + sha256 + 体积」与「依赖区间约束」两份清单。构建期 `uv python install` 下载的运行时缓存在 `build/py-runtime`，只用于装依赖做导入链校验，不拷进产物。
 > * 壳的启动命令是 `<共享运行时>/bin/python3.X -E -X pycache_prefix=<数据根>/pycache code/backend_entry.py`（Windows 为 `python.exe -E code\backend_entry.py`），解释器按版本号探测、不硬编码。**不带 `-s`**：依赖装在解释器的标准 user site 里，`-s` 会关掉用户级 site-packages 导致后端 import 失败。macOS 带 `-X pycache_prefix` 是为了把字节码缓存引到包外：Python 默认把 `.pyc` 写回源码旁的 `__pycache__`，等于往签过名的包里加文件，装好一运行签名校验就不过。这一项只能放在解释器启动参数上（`-E` 会忽略 `PYTHONPYCACHEPREFIX` 环境变量）。Windows 没有代码签名封印，因此不需要该项。
+> * 本机（Windows，主要开发机）执行 `build-windows.ps1`（或双击 `build-windows.cmd`），**只出** Windows 全量包：拼装后端 → 编译 `windows-rust` 壳（静态 CRT 单 exe）→ 组装程序目录（根级 `X-iTrader.exe` + `backend/` + `Assets/` + `LICENSE.txt`）→ `../X-iTrader-Client-{version}-Windows.zip`，与 `.app` 同位置——本地更新源目录就是安装包所在目录，Windows 侧本地源认 zip。本机没装 VS/MSVC 构建工具时脚本自动走 `cargo-xwin`（`%USERPROFILE%\.cargo\bin\cargo-xwin.exe`，下载 MSVC CRT/SDK 导入库；它动态依赖 `VCRUNTIME140.dll`，无 VC 运行库的机器把 `vcruntime140.dll` 放同目录即可）+ LLVM 便携包（`C:\tools\llvm\bin` 提供 `clang-cl`/`lld-link`/`llvm-lib`/`llvm-rc`，须在 PATH）。CI 的 Windows 任务复用同一份脚本。
+> * 仓库在共享盘（Parallels 的 Z: 映射）上时有两个坑已在脚本里绕开：`specs/build_backend.py` 用 `os.path.abspath` 而非 `Path.resolve()`（后者把映射盘解析成 `\\Mac\Home\...` UNC，Python `sys.path` 不支持 UNC、uv 在 UNC 上装依赖也报错）；构建期运行时缓存放本机 NTFS `%LOCALAPPDATA%\X-iTrader-Client\py-runtime`（uv 在 SMB 上硬链接/删目录失败），仓库在本地盘则仍是 `build/py-runtime`。另外 `verify` 探针里设了 `OPENBLAS_NUM_THREADS=1`，避免 6G 内存的 Windows 虚拟机导入 numpy/scipy 时 OpenBLAS 申请内存失败。
 > * 本地 macOS 侧只出 `.app`，**不产 dmg**：dmg 由 CI 在 `Package macOS` 步骤内直接封装（ditto + hdiutil，拖拽安装布局）。仓库里没有 `build_dmg.sh`，本地验证更新也不需要 dmg。
-> * 本地同时出 Rust 壳的 Windows 全量包：`build.sh` 在组装 `.app` 前编译 `windows-rust` 并按 CI 同一布局打包，产物 `../X-iTrader-Client-{version}-Windows.zip` 与 `.app` 并列——本地更新源目录就是安装包所在目录，Windows 侧本地源认 zip。macOS 上交叉编译需 `cargo-xwin`（`cargo install cargo-xwin`，依赖 LLVM：`brew install llvm`，脚本会自动把 Homebrew 的 llvm bin 补进 PATH）；Windows 本机直接 `cargo build`。
 > * CI（`.github/workflows/build.yml`）在 push main 时自动构建并发布 Release：macOS 发 `X-iTrader-Client-{version}-Mac.dmg`，Windows 发 `X-iTrader-Client-{version}-Windows.zip`。**不产 src 补丁包**——客户端已不消费（`service.py` 的 `has_patch` 恒 False），所有更新都走全量包。
 > * 客户端自动更新（`src/infrastructure/updater.py`）：GitHub 源 macOS 走 dmg（hdiutil 挂载 + ditto 提取）、Windows 走 zip；**本地源 macOS 只认 `.app` 目录（ditto 复制），不扫 dmg**（历史 dmg 会遮住刚打包的新版本）。
 > * 打包态判定统一用 `paths.is_packaged()`（环境标记 `ITRADER_PACKAGED=1`，由 `backend_entry.py` 设置），**不要再用 `sys.frozen` / `sys._MEIPASS`**——嵌入运行时下两者都不存在。
@@ -103,8 +104,8 @@ TqSdk 的实际职责
 
 ## 收尾流程
 
-> * 完成代码改动后默认自动收尾：升根级 `VERSION`（补丁位 +1，0→99 后进位；壳与后端都从这里读版本）→ `git commit` → `./build.sh`。
-> * 本地只跑 `./build.sh`（只出 `.app`，不出 dmg）；不推送、不打 tag、不发 Release（这些需用户明确要求）。
+> * 完成代码改动后默认自动收尾：升根级 `VERSION`（补丁位 +1，0→99 后进位；壳与后端都从这里读版本）→ `git commit` → 在本机（Windows）执行 `build-windows.ps1` 出 Windows zip（mac 改动则在 mac 执行 `./build-mac.sh` 出 `.app`）。
+> * 本机 Windows 只跑 `build-windows.ps1`（只出 Windows zip），mac 只跑 `./build-mac.sh`（只出 `.app`，不出 dmg）；不推送、不打 tag、不发 Release（这些需用户明确要求）。
 > * 纯问答 / 纯调研未改代码时不提交、不打包。
 
 ## Windows 壳（WinUI 3）

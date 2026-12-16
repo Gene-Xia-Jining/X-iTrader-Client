@@ -553,7 +553,7 @@ class LocalSourceTest(unittest.TestCase):
         self.assertIsNone(updater.find_latest_in_folder(self.dir / "missing"))
 
     def test_find_latest_accepts_app_bundle(self):
-        # build.sh 直接产出的 .app 可当全量包，版本取自 Info.plist
+        # build-mac.sh 直接产出的 .app 可当全量包，版本取自 Info.plist
         app = self._make_app(self.dir, "X-iTrader-Client.app", "0.7.0")
         with mock.patch.object(sys, "platform", "darwin"):
             release = updater.find_latest_in_folder(self.dir)

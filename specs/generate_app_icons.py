@@ -19,7 +19,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
-# mac 壳：PNG 作为普通资源由 build.sh 拷进 Contents/Resources/AppIcons，
+# mac 壳：PNG 作为普通资源由 build-mac.sh 拷进 Contents/Resources/AppIcons，
 # 运行时用 Bundle.main 加载（不走 SPM 资源，免去 Bundle.module 与包体拷贝的耦合）
 PNG_DIR = ROOT / "shell" / "Resources" / "AppIcons"
 # Win 壳：多尺寸 ICO 作为 Content 随 dotnet publish 进产物

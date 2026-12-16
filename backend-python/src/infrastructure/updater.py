@@ -17,7 +17,7 @@ ITRADER_UPDATE_SOURCE 覆盖）。检查更新时先看本地目录，命中就�
 本地没有才回退 GitHub Releases。显式指定 source 时只查该源。
 这样本地验证时检查更新是瞬时的，不会被 GitHub 接口的慢响应或匿名限流拖住。
 
-macOS 的本地源只认 build.sh 直接产出的 X-iTrader-Client.app 目录（版本取自其
+macOS 的本地源只认 build-mac.sh 直接产出的 X-iTrader-Client.app 目录（版本取自其
 Info.plist），**不扫 dmg**：dmg 是分发物，目录里留着的历史 dmg 会遮住刚打包的
 新版本，导致检查更新误报「已是最新」。Windows 本地源仍为 zip。
 
@@ -63,7 +63,7 @@ _FULL_ASSET_KEYWORDS = {"darwin": ("mac", ".dmg"), "win32": ("windows", ".zip")}
 # Rust 壳是静态 CRT 单 exe，不依赖 .NET/WASDK，全量更新后直接拉起它即可。
 _WIN_SHELL_EXE = "X-iTrader.exe"
 
-# macOS 本地打包产物目录：build.sh 直接产出的 .app 可当全量包用
+# macOS 本地打包产物目录：build-mac.sh 直接产出的 .app 可当全量包用
 _APP_SUFFIX = ".app"
 
 
@@ -175,7 +175,7 @@ def _app_bundle_version(app: Path) -> str:
 def find_latest_in_folder(folder: Path) -> ReleaseInfo | None:
     """从本地目录中扫描最新的客户端更新包。
 
-    全量包：macOS 只认 build.sh 直接产出的 .app 目录（版本取自其 Info.plist），
+    全量包：macOS 只认 build-mac.sh 直接产出的 .app 目录（版本取自其 Info.plist），
     不扫 dmg——目录里的历史 dmg 会遮住刚打包的新版本；Windows 匹配 .zip。
     """
     if not folder.exists() or not folder.is_dir():

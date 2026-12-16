@@ -47,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 后端拼装脚本与 build.sh 都调 uv（下载 python-build-standalone、装依赖），
+      # 后端拼装脚本与 build-mac.sh 都调 uv（下载 python-build-standalone、装依赖），
       # 不再需要 setup-python 与 pip：构建期运行时由 uv 钉在 build/py-runtime 下。
       - name: Setup uv
         uses: astral-sh/setup-uv@v6
@@ -98,8 +98,8 @@ jobs:
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
-          # build.sh 产出 .app（含嵌入式 Python 后端），产物落在仓库上一级。
-          ./build.sh
+          # build-mac.sh 产出 .app（含嵌入式 Python 后端），产物落在仓库上一级。
+          ./build-mac.sh
 
       - name: Package macOS
         if: runner.os == 'macOS'
@@ -135,80 +135,19 @@ jobs:
         with:
           workspaces: windows-rust -> target
 
-      - name: Build backend (Windows)
+      - name: Build (Windows)
         if: runner.os == 'Windows'
         run: |
-          # 与 macOS 同一条拼装链：源码外置 + 两份清单（运行时与依赖都在包外，
-          # 由壳首次启动时安装）。产物 build/backend/{code, runtime-plan.json,
-          # requirements.txt, requirements.lock}
-          uv run --python 3.14 --no-project -- specs/build_backend.py --output build/backend
-          if (-not (Test-Path "build/backend/runtime-plan.json")) {
-            Write-Error "未找到运行时清单 build/backend/runtime-plan.json"
-            exit 1
-          }
-          if (-not (Test-Path "build/backend/requirements.txt")) {
-            Write-Error "未找到依赖清单 build/backend/requirements.txt"
-            exit 1
-          }
-          if (-not (Test-Path "build/backend/code/backend_entry.py")) {
-            Write-Error "未找到后端入口 build/backend/code/backend_entry.py"
-            exit 1
-          }
-        shell: pwsh
-
-      - name: Build shell (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          # Rust 壳：静态链接 CRT（不依赖用户装 VC++ 运行库），单 exe 免运行时。
-          # RUSTFLAGS 的 crt-static 让 MSVC target 把 CRT 静态链进产物。
-          $env:RUSTFLAGS = "-C target-feature=+crt-static"
-          cargo build --manifest-path windows-rust/Cargo.toml --release --target x86_64-pc-windows-msvc
+          # 与本地同一份脚本：拼装后端 → 编译 Rust 壳（静态 CRT）→ 组装程序目录 →
+          # 在仓库上一级生成 X-iTrader-Client-{version}-Windows.zip（与 mac 的 .app 同位置）。
+          # 布局：根级壳 X-iTrader.exe + backend\（code\ 源码 + 清单）+ Assets\ + LICENSE.txt；
+          # Python 运行时与依赖在包外，由壳内安装器首次启动时装。与 updater.py 的
+          # Windows 假设一致：安装根靠根级 X-iTrader.exe 定位。
+          pwsh -NoProfile -File build-windows.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory -Force -Path build/shell | Out-Null
-          Copy-Item "windows-rust/target/x86_64-pc-windows-msvc/release/X-iTrader.exe" "build/shell/X-iTrader.exe" -Force
-          if (-not (Test-Path "build/shell/X-iTrader.exe")) {
-            Write-Error "未找到壳产物 build/shell/X-iTrader.exe"
-            exit 1
-          }
-          $mb = [math]::Round((Get-Item "build/shell/X-iTrader.exe").Length / 1MB, 1)
-          Write-Host "X-iTrader.exe（Rust 单 exe）: $mb MB"
-        shell: pwsh
-
-      - name: Assemble package (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          # 布局：根级壳 X-iTrader.exe（Rust 单 exe，静态 CRT，免装运行时）
-          # + backend\（code\ 源码 + 清单）。Python 运行时与依赖在包外，由壳内安装器
-          # 首次启动时装。与 backend-python/src/infrastructure/updater.py 的 Windows 假设一致：
-          # 安装根靠根级 X-iTrader.exe 定位。
+          # 上传 artifact 只收 build/ 下的路径，从上一级拷回来
           $ver = "${{ needs.version.outputs.version }}"
-          $stage = "build/pkg"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-
-          Copy-Item "build/shell/*" $stage -Recurse -Force
-          Copy-Item "build/backend" "$stage/backend" -Recurse -Force
-          # 应用图标候选（设置页 20 枚 + 托盘/任务栏切换用）
-          Copy-Item "shell-windows/Assets" "$stage/Assets" -Recurse -Force
-          # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
-          Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
-
-          # 自检：壳、后端源码与清单、图标资源齐备才算可发布
-          foreach ($p in @(
-              "X-iTrader.exe",
-              "backend/code/backend_entry.py",
-              "backend/runtime-plan.json",
-              "backend/requirements.txt",
-              "backend/requirements.lock")) {
-            if (-not (Test-Path "$stage/$p")) { Write-Error "成果物缺少 $p"; exit 1 }
-          }
-          if (@(Get-ChildItem "$stage/Assets/app-icons" -Filter *.ico).Count -ne 20 -or
-              @(Get-ChildItem "$stage/Assets/app-icons" -Filter *.png).Count -ne 20) {
-            Write-Error "成果物缺少完整图标候选（应为 20 ICO + 20 PNG）"; exit 1
-          }
-          $mb = [math]::Round(((Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
-          Write-Host "程序目录体积: $mb MB"
-
-          Compress-Archive -Path "$stage/*" -DestinationPath "build/X-iTrader-Client-$ver-Windows.zip" -Force
+          Copy-Item "../X-iTrader-Client-$ver-Windows.zip" "build/" -Force
         shell: pwsh
 
       - name: Upload artifact

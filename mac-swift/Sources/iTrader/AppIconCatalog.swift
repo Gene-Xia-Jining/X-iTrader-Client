@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// 图标素材由 `specs/generate_app_icons.py` 生成（自绘几何图形，不使用 SF Symbol
 /// 或字体字形——Apple 不允许把 SF Symbol 用作应用图标/品牌标识）。mac 侧图片由
-/// build.sh 拷进 `Contents/Resources/AppIcons/`，运行时经 `Bundle.main` 加载；
+/// build-mac.sh 拷进 `Contents/Resources/AppIcons/`，运行时经 `Bundle.main` 加载；
 /// 开发态（未打包）找不到资源时退回内置绘制，界面不至于开天窗。
 enum AppIconCandidate: String, CaseIterable, Identifiable {
     case candlestick
@@ -84,7 +84,7 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
                                      subdirectory: "AppIcons") {
             image = NSImage(contentsOf: url)
         }
-        // 顶层再试一次：build.sh 若把图标直接铺在 Resources/ 下也能命中
+        // 顶层再试一次：build-mac.sh 若把图标直接铺在 Resources/ 下也能命中
         if image == nil, let url = Bundle.main.url(forResource: resource, withExtension: "png") {
             image = NSImage(contentsOf: url)
         }

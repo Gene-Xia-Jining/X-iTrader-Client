@@ -17,7 +17,9 @@
 # 壳在首次启动时安装到标准共享位置（uv 的 python 目录 + 其 user site），因此
 # 全量更新只替换本 .app，运行时与依赖天然不变。
 #
-# 用法: ./build.sh
+# Windows 侧打包见 build-windows.ps1（只出 Windows 全量包 zip，与 .app 同位置）。
+#
+# 用法: ./build-mac.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -57,54 +59,6 @@ APP="$STAGE_DIR/X-iTrader-Client.app"
 CONTENTS="$APP/Contents"
 # 中途失败时不把半成品留在暂存目录里占空间
 trap 'rm -rf "$STAGE_DIR"' EXIT
-
-echo "==> 构建 Rust 壳并封装 Windows 全量包 ($VERSION)"
-# Rust 壳（windows-rust/）是 Windows 分发物，和 .app 并列落到仓库上一级：
-# 包名与 CI 产物一致（X-iTrader-Client-{version}-Windows.zip），本地更新源目录
-# 就是安装包所在目录，Windows 侧检查更新时直接命中它（见 updater.py）。
-RUST_TARGET="x86_64-pc-windows-msvc"
-WIN_EXE="windows-rust/target/$RUST_TARGET/release/X-iTrader.exe"
-if [ "$(uname -s)" = "Darwin" ]; then
-    # macOS 交叉编译 Windows MSVC 需要 cargo-xwin：它下载 MSVC CRT/SDK 头文件与
-    # 导入库，并调用 LLVM 的 clang-cl / lld-link / llvm-lib / llvm-rc 链接。
-    # Homebrew 的 llvm 默认不在 PATH，这里补上（不存在则忽略）。
-    for llvm_bin in /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin; do
-        [ -d "$llvm_bin" ] && PATH="$llvm_bin:$PATH"
-    done
-    if ! cargo xwin --version >/dev/null 2>&1; then
-        echo "错误: macOS 上交叉编译 Windows 壳需要 cargo-xwin" >&2
-        echo "      安装: cargo install cargo-xwin（依赖 LLVM: brew install llvm）" >&2
-        exit 1
-    fi
-    CARGO_WIN=(cargo xwin)
-else
-    CARGO_WIN=(cargo)
-fi
-# 与 CI 一致：crt-static 让 MSVC target 静态链接 CRT，单 exe 不依赖 VC++ 运行库。
-# cargo-xwin 会在既有 RUSTFLAGS 上追加自己的链接参数，这里设置不会丢。
-RUSTFLAGS="-C target-feature=+crt-static" "${CARGO_WIN[@]}" build \
-    --manifest-path windows-rust/Cargo.toml --release --target "$RUST_TARGET"
-[ -f "$WIN_EXE" ] || { echo "错误: 未找到 Rust 壳产物 $WIN_EXE"; exit 1; }
-
-# 组装包目录：根级 X-iTrader.exe（壳）+ backend/（code/ 源码与清单）+ Assets/ +
-# LICENSE.txt，与 CI 的 Assemble package 步骤保持同一布局。
-WIN_STAGE="build/pkg"
-rm -rf "$WIN_STAGE"
-mkdir -p "$WIN_STAGE"
-cp "$WIN_EXE" "$WIN_STAGE/X-iTrader.exe"
-cp -R build/backend "$WIN_STAGE/backend"
-cp -R shell-windows/Assets "$WIN_STAGE/Assets"
-# AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
-cp LICENSE "$WIN_STAGE/LICENSE.txt"
-for p in X-iTrader.exe backend/code/backend_entry.py backend/runtime-plan.json \
-         backend/requirements.txt backend/requirements.lock; do
-    [ -e "$WIN_STAGE/$p" ] || { echo "错误: Windows 包缺少 $p"; exit 1; }
-done
-WIN_ZIP_NAME="X-iTrader-Client-$VERSION-Windows.zip"
-WIN_ZIP="$STAGE_DIR/$WIN_ZIP_NAME"
-# 逐个列出顶层条目（不写 .）：zip 根下直接是程序目录内容，解压即安装根；
-# 若带 ./ 前缀，updater 的 X-iTrader.exe 根级校验会认不出来。
-(cd "$WIN_STAGE" && zip -rq "$WIN_ZIP" X-iTrader.exe backend Assets LICENSE.txt)
 
 echo "==> 组装 $APP ($VERSION)"
 rm -rf "$STAGE_DIR"
@@ -183,11 +137,7 @@ if ! mv "$APP" "$FINAL_APP"; then
     echo "错误: 无法把新包移到 $FINAL_APP" >&2
     exit 1
 fi
-# Windows 全量包与 .app 并列发布；mv -f 同卷原子替换旧 zip，更新检查不会读到
-# 写了一半的包
-mv -f "$WIN_ZIP" "$OUT_DIR/$WIN_ZIP_NAME"
 rm -rf "$STAGE_DIR"
 APP="$FINAL_APP"
 
 echo "完成: $APP"
-echo "完成: $OUT_DIR/$WIN_ZIP_NAME"

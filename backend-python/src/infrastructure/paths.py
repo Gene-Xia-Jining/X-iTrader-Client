@@ -6,7 +6,7 @@
     ~/.X-iTrader-Client/data/update/        自动更新暂存
 
 后端不再单独下载到 runtime/：它是 .app（macOS）或程序目录（Windows）的一部分，
-由 build.sh 用嵌入运行时拼装，随包分发（见 specs/build_backend.py）。
+由构建脚本用嵌入运行时拼装（build-mac.sh / build-windows.ps1），随包分发（见 specs/build_backend.py）。
 
 历史：旧版本数据根是 ~/.iTrader，升级后由 migrate_legacy_data_root() 一次性
 迁入新根，避免 token / client_id / 数据库静默失联。

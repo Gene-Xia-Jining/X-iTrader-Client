@@ -22,6 +22,7 @@ data/
 # AI 工具配置与计划文件
 .zcodeignore
 .zcode/
+.workbuddy-ai/
 
 # AI 技能包（本地参考文档）
 .skills/

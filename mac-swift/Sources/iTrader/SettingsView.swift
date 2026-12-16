@@ -705,7 +705,7 @@ private struct MasonryLayout: Layout {
 // MARK: - 应用图标：20 枚候选，选中即换 Dock 与菜单栏图标
 
 /// 应用图标选择页。候选图片来自 `AppIconCandidate`（构建期由
-/// specs/generate_app_icons.py 生成、build.sh 拷进包内），点击即落偏好并让
+/// specs/generate_app_icons.py 生成、build-mac.sh 拷进包内），点击即落偏好并让
 /// AppDelegate 立刻应用；偏好在启动时恢复。
 private struct AppIconSettingsPane: View {
     @Environment(\.colorScheme) private var scheme

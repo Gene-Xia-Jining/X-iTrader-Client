@@ -271,6 +271,6 @@ private final class LogCollector: @unchecked Sendable {
 
 /// 运行期可调的设置（索引源）。与后端同源，方便国内网络。
 public enum AppSettings {
-    /// 依赖安装索引。与 build.sh 构建期一致（清华镜像），避免运行时慢到超时。
+    /// 依赖安装索引。与 build-mac.sh 构建期一致（清华镜像），避免运行时慢到超时。
     public static let pipIndexURL = "https://pypi.tuna.tsinghua.edu.cn/simple"
 }

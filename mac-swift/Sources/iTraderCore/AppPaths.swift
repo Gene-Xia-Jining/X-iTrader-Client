@@ -7,7 +7,7 @@ import Foundation
 ///   ~/.X-iTrader-Client/data/              业务数据（后端 workdir、SQLite、token）
 ///
 /// 后端不再是独立下载的运行时，而是 .app 的一部分（Contents/Resources/backend/），
-/// 由 build.sh 用嵌入式 Python 拼装（见 specs/build_backend.py）。
+/// 由 build-mac.sh 用嵌入式 Python 拼装（见 specs/build_backend.py）。
 public enum AppPaths {
     /// 数据根目录名（位于用户主目录下）
     public static let appDirName = ".X-iTrader-Client"

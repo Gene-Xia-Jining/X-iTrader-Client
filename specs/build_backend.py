@@ -37,7 +37,10 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-ROOT = Path(__file__).resolve().parent.parent
+# 不用 Path.resolve()：Windows 上它会把映射的网络盘（如 Parallels 的 Z:）解析成
+# \\Mac\Home\... 的 UNC 路径，而 Python 的 sys.path 不支持 UNC（导入直接失败），
+# uv 在 UNC 上解包/装依赖也会报错。os.path.abspath 只做字面规范化，保留盘符。
+ROOT = Path(os.path.abspath(__file__)).parent.parent
 SPECS = ROOT / "specs"
 
 # Windows 上 stdout/stderr 默认按控制台代码页（cp1252）编码，本脚本的日志是中文，
@@ -293,6 +296,9 @@ def verify(output: Path, runtime: Path) -> None:
     if python is None:
         fail(f"构建期运行时中找不到解释器: {runtime}")
     probe = (
+        # 内存吃紧的机器（如 6G 的 Windows 开发虚拟机）上 OpenBLAS 默认按核数开线程会
+        # 申请失败（Memory allocation still failed），验证阶段单线程即可。
+        "import os;os.environ.setdefault('OPENBLAS_NUM_THREADS','1');"
         "import sys;"
         "sys.path.insert(0, sys.argv[1]);"
         "sys.path.insert(0, sys.argv[2]);"
@@ -326,12 +332,12 @@ def main() -> None:
     parser.add_argument("--skip-verify", action="store_true")
     args = parser.parse_args()
 
-    output = Path(args.output).resolve()
+    output = Path(os.path.abspath(args.output))
     if output.exists():
         shutil.rmtree(output)
     output.mkdir(parents=True)
 
-    runtime_cache = Path(args.runtime_cache).resolve()
+    runtime_cache = Path(os.path.abspath(args.runtime_cache))
     runtime = ensure_runtime(runtime_cache)
     site_packages = site_packages_of(runtime)
     install_deps(runtime, site_packages)
