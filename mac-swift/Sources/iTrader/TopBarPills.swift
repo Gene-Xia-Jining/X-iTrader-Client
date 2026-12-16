@@ -34,20 +34,32 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
 
     /// 默认三区：窗控贴左、页面导航居中、服务器与动作贴右。
     /// 服务器状态胶囊并入右区：导航进驻中区后顶部宽度不够再放它。
-    /// 窗控顺序照系统红绿灯：退出(红) · 最小化(黄) · 全屏(绿) · 更多(⋯)，
-    /// 色值见 HUDTheme.trafficRed/Yellow/Green。⋯ 紧跟全屏：窗口级低频入口
-    /// （移到显示器 / 设置 / 日志 / 两份文档）与窗控同族，不挤右侧动作区。
+    /// 窗控顺序照系统红绿灯：退出(红) · 最小化(黄) · 全屏(绿)，色值见
+    /// HUDTheme.trafficRed/Yellow/Green；版本紧贴全屏，构建号一眼可见，点它查更新。
+    /// 「⋯」跟在导航之后：窗口级低频入口（移到显示器 / 设置 / 日志 / 两份文档）
+    /// 与导航同排，不挤右侧动作区。
     /// 仪表盘药丸（navDashboard）已移除，默认中区不再含它。
     /// 系统日志（navLog）已收进「⋯」菜单，默认中区不再含它，case 保留兼容旧存档。
-    static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom, .more]
-    static let defaultCenter: [TopBarPill] = [.navSim, .navLive]
-    /// 右区按「操作 → 状态 → 主题 → 版本」排：自动交易是高频动作放最前，
-    /// 服务器状态紧随，主题与版本是低频的窗口级入口靠右。
-    static let defaultTrailing: [TopBarPill] = [.autoTrade, .server, .theme, .version]
-    /// 右区上一次的默认序：老存档迁移时用来判定「用户没动过」。
+    static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom, .version]
+    static let defaultCenter: [TopBarPill] = [.navSim, .navLive, .more]
+    /// 右区按「操作 → 状态 → 主题」排：自动交易是高频动作放最前，
+    /// 服务器状态紧随，主题是低频的窗口级入口靠右。
+    static let defaultTrailing: [TopBarPill] = [.autoTrade, .server, .theme]
+    /// 右区更早的默认序：旧迁移只归一还停在这段的存档，用户拖过的排列不动。
     static let legacyDefaultTrailing: [TopBarPill] = [.server, .autoTrade, .version, .theme]
+    /// 本次改序前的完整默认（版本在右区末尾、⋯ 在左区末尾）：整体快照仍等于
+    /// 它时跟随新默认，用户拖过的排列原样保留。
+    static var previousArrangement: (order: [TopBarPill], leadEnd: Int, centerEnd: Int) {
+        let lead: [TopBarPill] = [.quit, .minimize, .zoom, .more]
+        let center: [TopBarPill] = [.navSim, .navLive]
+        let trailing: [TopBarPill] = [.autoTrade, .server, .theme, .version]
+        return (lead + center + trailing, lead.count, lead.count + center.count)
+    }
     /// 换存档键时按新语义重新归位的项（只有窗控三枚；⋯ 不参与，
     /// 它有自己的位置迁移，见 TopBarOrderStore.init）
+    /// 旧存档遗留、不再显示的项：仍占存档位（兼容旧档解码），但不参与
+    /// 「排列是否仍是默认序」的判定，见 TopBarLayout.projecting。
+    static let hiddenLegacy: [TopBarPill] = [.navDashboard, .navLog, .refresh]
     static let controls: [TopBarPill] = [.quit, .minimize, .zoom]
     static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
 
@@ -89,6 +101,9 @@ final class TopBarOrderStore: ObservableObject {
     /// 右区默认序一次性迁移标记：右区从「服务器·自动交易·版本·主题」
     /// 改为「自动交易·服务器·主题·版本」那次，只归一还停在旧默认序的存档。
     private let retunedTrailingKey = "window.topBarPillOrder.v3.didRetuneTrailing"
+    /// 左/中区默认序一次性迁移标记：版本移进左区、⋯ 移进中区那次，
+    /// 只迁整体仍等于上一版默认值的存档，用户拖过的排列不动。
+    private let retunedLeadCenterKey = "window.topBarPillOrder.v3.didRetuneLeadCenter"
 
     static let shared = TopBarOrderStore()
 
@@ -120,10 +135,13 @@ final class TopBarOrderStore: ObservableObject {
         )
         // ⋯ 的默认位置改过：从自动交易之前挪到全屏之后。只迁一次，迁完落标记，
         // 否则用户之后把它拖到别处，每次启动又会被拽回全屏后面。
+        // 全新存档（无当前档也无旧档）已经是含 ⋯ 新默认序，别再搬。
+        let freshInstall = current == nil && legacy == nil
         let moved: TopBarLayout.Snapshot<TopBarPill>
         let didMove = defaults.bool(forKey: movedMoreKey)
-        if didMove {
+        if didMove || freshInstall {
             moved = anchored
+            defaults.set(true, forKey: movedMoreKey)
         } else {
             moved = TopBarLayout.move(.more, after: .zoom, in: anchored)
             defaults.set(true, forKey: movedMoreKey)
@@ -148,6 +166,28 @@ final class TopBarOrderStore: ObservableObject {
                 order = retuned.order
                 leadEnd = retuned.leadEnd
                 centerEnd = retuned.centerEnd
+                needsSave = true
+            }
+        }
+        // 三区默认序改过（版本进左区、⋯ 进中区、右区只剩自动交易/服务器/主题）：
+        // 可见排列仍等于上一版默认时换成新默认；用户拖过的排列不动。只迁一次，
+        // 迁完落标记，避免用户之后刻意拖回旧序每次启动又被改回去。
+        if !defaults.bool(forKey: retunedLeadCenterKey) {
+            defaults.set(true, forKey: retunedLeadCenterKey)
+            let current = TopBarLayout.projecting(
+                TopBarLayout.Snapshot(order: order, leadEnd: leadEnd, centerEnd: centerEnd),
+                dropping: TopBarPill.hiddenLegacy
+            )
+            let prev = TopBarPill.previousArrangement
+            let prevVisible = TopBarLayout.projecting(
+                TopBarLayout.Snapshot(order: prev.order, leadEnd: prev.leadEnd, centerEnd: prev.centerEnd),
+                dropping: TopBarPill.hiddenLegacy
+            )
+            if TopBarLayout.isDefault(current, default: prevVisible) {
+                let next = TopBarPill.defaultArrangement
+                order = TopBarPill.sanitized(next.order)
+                leadEnd = next.leadEnd
+                centerEnd = next.centerEnd
                 needsSave = true
             }
         }

@@ -114,6 +114,23 @@ public enum TopBarLayout {
         return Snapshot(order: order, leadEnd: snapshot.leadEnd, centerEnd: snapshot.centerEnd)
     }
 
+    /// 去掉不显示的旧项后的可见排列（分区边界按各区内可见项数重算）。
+    ///
+    /// 用途：判定「用户是否仍停在默认序」时隐藏项不参与比较——旧存档里
+    /// 遗留着已不显示的项（如顶栏的 navDashboard / navLog / refresh），
+    /// 它们的位置与数量会干扰与当前默认排列的直接比对。
+    public static func projecting<Item: Equatable>(
+        _ snapshot: Snapshot<Item>, dropping hidden: [Item]
+    ) -> Snapshot<Item> {
+        let end = min(snapshot.order.count, max(0, snapshot.centerEnd))
+        let leadEndClamped = min(snapshot.leadEnd, end)
+        let lead = snapshot.order.prefix(leadEndClamped).filter { !hidden.contains($0) }
+        let center = snapshot.order[leadEndClamped..<end].filter { !hidden.contains($0) }
+        let trailing = snapshot.order[end...].filter { !hidden.contains($0) }
+        let order = Array(lead) + Array(center) + Array(trailing)
+        return Snapshot(order: order, leadEnd: lead.count, centerEnd: lead.count + center.count)
+    }
+
     /// 存档恢复决策（纯函数，便于覆盖各种历史存档组合）。
     ///
     /// - Parameters:

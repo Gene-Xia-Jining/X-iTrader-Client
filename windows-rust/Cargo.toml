@@ -38,3 +38,9 @@ windows = { version = "0.62", features = [
 opt-level = "s"
 lto = "thin"
 strip = true
+
+# 关掉 dev profile 的调试符号：全量 DWARF 让 gpui 等 crate 的 rlib 单文件膨胀到
+# 300MB+，debug 产物一度占 target/ 的 5.9G。壳只做界面与进程管理，排查靠日志
+# 与 eprintln 已足够，真需要回溯再临时把 debug 调到 1。
+[profile.dev]
+debug = 0

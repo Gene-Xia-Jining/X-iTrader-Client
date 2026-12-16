@@ -29,6 +29,7 @@ pub fn render(state: &AppState, dark: bool) -> impl IntoElement {
     let ui_manual = ui.clone();
     let ui_design = ui.clone();
     let ui_log = ui.clone();
+    let st_log = state.clone();
     let ui_close = ui.clone();
 
     let card = div().w(px(240.)).mt(px(8.))
@@ -40,7 +41,8 @@ pub fn render(state: &AppState, dark: bool) -> impl IntoElement {
             }))
         .child(menu_row("more-log", gpui_kit::assets::IconName::List,
             "系统日志", icon_log(dark), move |_w, _cx| {
-                ui_log.update(|s| s.dialog = Dialog::None);
+                ui_log.update(|s| { s.dialog = Dialog::None; s.more_menu_open = false; });
+                st_log.set_page("log");
             }))
         .child(div().w_full().h(px(1.)).bg(p.divider))
         .child(menu_row("more-manual", gpui_kit::assets::IconName::BookOpen,

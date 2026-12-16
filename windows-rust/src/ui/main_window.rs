@@ -162,7 +162,9 @@ impl MainWindow {
             }
             "sim" => self.nav_pill(Page::Simulation, p).into_any_element(),
             "live" => self.nav_pill(Page::Live, p).into_any_element(),
-            "log" => self.nav_pill(Page::Log, p).into_any_element(),
+            // 系统日志已收进「⋯」菜单，不再显示药丸（旧档遗留的隐藏键，
+            // 保留 case 以免旧存档解码失败）
+            "log" => div().into_any_element(),
             "autoTrade" => {
                 let (label, fg) = self.auto_trade_info(p);
                 let st = state.clone();
@@ -368,6 +370,7 @@ impl Render for MainWindow {
         let mut trailing = div().flex().items_center().gap(px_v(TOPBAR_GAP));
         let this = cx.entity();
         for key in self.order.order.clone() {
+            if crate::top_bar_order::LEGACY_KEYS.contains(&key.as_str()) { continue; }
             let k = key.clone();
             let item = div().id(format!("drag-{key}"))
                 .on_mouse_down(

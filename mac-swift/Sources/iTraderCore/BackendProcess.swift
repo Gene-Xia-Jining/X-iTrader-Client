@@ -12,7 +12,7 @@ public struct BackendInfo: Codable {
 ///
 /// 运行时与依赖都在包外（见 `RuntimeEnvironment`），`.app` 只带源码：
 /// - 生产态：解释器取自共享运行时（uv 的 python 目录），入口脚本在
-///   `Contents/Resources/backend/code/backend_entry.py`，workdir 为数据根
+///   `Contents/Resources/backend/code/src/entry.py`，workdir 为数据根
 ///   ~/.X-iTrader-Client（后端自行 chdir 到同一路径，data/ 与 app 位置无关）。
 /// - 源码开发态：从本文件编译位置向上查找 src/backend/__main__.py 所在仓库根，
 ///   为 python 模式：.venv/bin/python -m src.backend。
@@ -190,7 +190,7 @@ public final class BackendProcess {
     }
 
     private static func detectPlan() throws -> LaunchPlan {
-        // 生产态：包内有 backend/code/backend_entry.py；解释器在包外的共享运行时
+        // 生产态：包内有 backend/code/src/entry.py；解释器在包外的共享运行时
         if let backend = Bundle.main.url(
             forResource: "backend", withExtension: nil, subdirectory: nil
         ), let plan = packagedPlan(backendRoot: backend) {
@@ -214,7 +214,7 @@ public final class BackendProcess {
     /// 运行时未装时仍返回 plan（entry 就位即可），真正启动前由环境检测拦截。
     private static func packagedPlan(backendRoot: URL) -> LaunchPlan? {
         let fm = FileManager.default
-        let entry = backendRoot.appendingPathComponent("code/backend_entry.py")
+        let entry = backendRoot.appendingPathComponent("code/src/entry.py")
         guard fm.fileExists(atPath: entry.path) else { return nil }
 
         let python = RuntimeEnvironment.pythonURL

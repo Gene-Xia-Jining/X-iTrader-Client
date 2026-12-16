@@ -42,7 +42,7 @@ public enum PipRunner {
     ///
     /// 用 `--no-deps`：包内 requirements 是**完整的锁定清单**（含全部传递依赖），
     /// 不需要 pip 再解析依赖树。这不只是提速——tqsdk 声明了 `Requires-Dist: scipy`，
-    /// 不带 `--no-deps` 时 pip 会把 99M 的 scipy 装进来，既遮蔽 code/sitecustomize.py
+    /// 不带 `--no-deps` 时 pip 会把 99M 的 scipy 装进来，既遮蔽 code/src/sitecustomize.py
     /// 的 stub，又让包体白涨一倍。
     public static func missingPackages(python: URL, requirements: URL) async throws -> Missing {
         let report = FileManager.default.temporaryDirectory

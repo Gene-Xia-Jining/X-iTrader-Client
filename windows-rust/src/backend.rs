@@ -166,11 +166,11 @@ fn capture(line: String, inner: &Arc<Mutex<Inner>>) {
     }
 }
 
-/// 探测启动方式：发布包（backend/code/backend_entry.py + 包外运行时）或开发态。
+/// 探测启动方式：发布包（backend/code/src/entry.py + 包外运行时）或开发态。
 fn launch_plan() -> Result<(PathBuf, Vec<String>), BackendError> {
     // 1) 发布包
     let backend_root = paths::backend_root();
-    let entry = backend_root.join("code").join("backend_entry.py");
+    let entry = backend_root.join("code").join("src").join("entry.py");
     if entry.exists() {
         // Windows 上解释器是 python.exe；非 Windows 交叉开发时兼容 python3。
         let python = runtime_env::python_path()

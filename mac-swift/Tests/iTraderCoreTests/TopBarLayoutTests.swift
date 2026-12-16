@@ -279,4 +279,62 @@ final class TopBarLayoutTests: XCTestCase {
             snapshot.order
         )
     }
+
+    // MARK: - projecting：隐藏旧项不参与默认序判定
+
+    func testProjectingDropsHiddenItemsAndRebuildsBounds() {
+        // 存档里混着已不显示的旧项（navDashboard / navLog / refresh）：
+        // 可见排列应还原成默认序，边界按可见项数重算
+        let snapshot = Snapshot(
+            order: ["quit", "minimize", "zoom", "more", "navDashboard",
+                    "sim", "live", "refresh", "autoTrade", "server", "theme", "version", "navLog"],
+            leadEnd: 4, centerEnd: 8
+        )
+        let visible = TopBarLayout.projecting(
+            snapshot, dropping: ["navDashboard", "navLog", "refresh"]
+        )
+        XCTAssertEqual(
+            visible.order,
+            ["quit", "minimize", "zoom", "more", "sim", "live",
+             "autoTrade", "server", "theme", "version"]
+        )
+        XCTAssertEqual(visible.leadEnd, 4)
+        XCTAssertEqual(visible.centerEnd, 6)
+    }
+
+    func testProjectingMatchesPreviousDefaultEvenWithHiddenItems() {
+        let prev = Snapshot(
+            order: ["quit", "minimize", "zoom", "more", "sim", "live",
+                    "autoTrade", "server", "theme", "version"],
+            leadEnd: 4, centerEnd: 6
+        )
+        let stored = Snapshot(
+            order: ["quit", "minimize", "zoom", "more", "navDashboard",
+                    "sim", "live", "refresh", "autoTrade", "server", "theme", "version", "navLog"],
+            leadEnd: 4, centerEnd: 8
+        )
+        let hidden = ["navDashboard", "navLog", "refresh"]
+        XCTAssertTrue(TopBarLayout.isDefault(
+            TopBarLayout.projecting(stored, dropping: hidden),
+            default: TopBarLayout.projecting(prev, dropping: hidden)
+        ))
+    }
+
+    func testProjectingDetectsUserArrangedOrder() {
+        // 用户拖过的排列（⋯ 在模拟交易之前）投影后不应等于旧默认
+        let stored = Snapshot(
+            order: ["quit", "minimize", "zoom", "sim", "more", "live",
+                    "autoTrade", "server", "theme", "version"],
+            leadEnd: 3, centerEnd: 6
+        )
+        let prev = Snapshot(
+            order: ["quit", "minimize", "zoom", "more", "sim", "live",
+                    "autoTrade", "server", "theme", "version"],
+            leadEnd: 4, centerEnd: 6
+        )
+        XCTAssertFalse(TopBarLayout.isDefault(
+            TopBarLayout.projecting(stored, dropping: []),
+            default: TopBarLayout.projecting(prev, dropping: [])
+        ))
+    }
 }

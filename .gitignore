@@ -31,9 +31,9 @@ data/
 mac-swift/.build/
 .build/
 
-# Windows 壳构建产物
-shell-windows/bin/
-shell-windows/obj/
+# WinUI 壳构建产物
+windows-winui/bin/
+windows-winui/obj/
 
 # Rust 壳（GPUI）构建产物
 windows-rust/target/

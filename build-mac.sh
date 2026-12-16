@@ -9,7 +9,7 @@
 # 非 Mach-O 可执行位文件）误判为未签名嵌套代码导致无法签名；Resources 只做
 # 资源封印，可整体通过 ad-hoc 签名。
 #
-# 后端由 specs/build_backend.py 拼装，不再用 PyInstaller：src 需要以普通目录
+# 后端由 backend-python/build.py 拼装，不再用 PyInstaller：src 需要以普通目录
 # 外置，打包器的静态分析猜依赖历史上漏收过标准库模块。启动时后端 chdir 到数据根
 # ~/.X-iTrader-Client（ITRADER_PACKAGED 分支），data/ 独立于 app 位置。
 #
@@ -39,7 +39,7 @@ if [ -x ./.venv/bin/python ]; then
 else
     PY_BUILD=python3
 fi
-"$PY_BUILD" specs/build_backend.py --output build/backend
+"$PY_BUILD" backend-python/build.py --output build/backend
 [ -d build/backend/code ] && [ -f build/backend/runtime-plan.json ] \
     && [ -f build/backend/requirements.txt ] && [ -f build/backend/requirements.lock ] || {
     echo "错误: 后端产物不完整（需 code/ + runtime-plan.json + requirements.txt + requirements.lock）"; exit 1
@@ -65,7 +65,7 @@ rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR" "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$BIN_PATH" "$CONTENTS/MacOS/X-iTrader-Client"
 cp -R build/backend "$CONTENTS/Resources/backend"
-# 应用图标候选（设置 → 应用图标页）：由 specs/generate_app_icons.py 生成，
+# 应用图标候选（设置 → 应用图标页）：由 mac-swift/tools/generate_app_icons.swift 生成，
 # 运行时从 Bundle.main 的 AppIcons/ 子目录加载，用于 Dock 与菜单栏图标切换
 cp -R mac-swift/Resources/AppIcons "$CONTENTS/Resources/AppIcons"
 # 静态应用图标：Finder / 启动台里显示的固定图标。运行时改 Dock 图标只作用于

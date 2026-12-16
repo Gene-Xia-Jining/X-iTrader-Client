@@ -543,7 +543,7 @@ async fn verify_imports(python: &PathBuf) -> Result<(), String> {
     }
     // 关键：验证完立即 os._exit(0)。tqsdk 会启动后台线程，普通 return 会让进程
     // 滞留数秒甚至不退，占用 numpy/*.pyd，导致随后 pip 安装/重装 WinError 5。
-    let script = "import sys, os\nsys.path.insert(0, sys.argv[1])\nimport backend_entry\nbackend_entry.install_scipy_stub()\nimport src.backend.__main__\nimport tqsdk\nassert 'scipy' in sys.modules\nprint('ok', flush=True)\nos._exit(0)";
+    let script = "import sys, os\nsys.path.insert(0, sys.argv[1])\nfrom src import entry as app_entry\napp_entry.install_scipy_stub()\nimport src.backend.__main__\nimport tqsdk\nassert 'scipy' in sys.modules\nprint('ok', flush=True)\nos._exit(0)";
     let (code, output) = run_python_probe(python, &code, script).await;
     if code != 0 {
         return Err(format!("依赖安装完成但后端无法导入，最新版可能与当前应用不兼容。建议改用「安装已验证版本」。\n{}", truncate(&output, 600)));

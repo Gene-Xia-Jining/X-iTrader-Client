@@ -28,7 +28,7 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 
 $version = (Get-Content VERSION -Raw).Trim()
 
-Write-Host "==> 拼装后端（specs/build_backend.py）"
+Write-Host "==> 拼装后端（backend-python/build.py）"
 # 构建期运行时缓存：仓库在本地磁盘时沿用 build/py-runtime（CI 走同一路径做缓存）；
 # 仓库在共享盘（Parallels 的 Z: 映射等 SMB 共享）上时，uv 在 SMB 上装依赖会因
 # 硬链接/删除目录不支持而失败，改放本机 NTFS 目录。
@@ -41,16 +41,16 @@ try {
     }
 } catch { }
 if (Get-Command uv -ErrorAction SilentlyContinue) {
-    uv run --python 3.14 --no-project -- specs/build_backend.py --output build/backend --runtime-cache $runtimeCache
+    uv run --python 3.14 --no-project -- backend-python/build.py --output build/backend --runtime-cache $runtimeCache
 } elseif (Get-Command python -ErrorAction SilentlyContinue) {
-    python specs/build_backend.py --output build/backend --runtime-cache $runtimeCache
+    python backend-python/build.py --output build/backend --runtime-cache $runtimeCache
 } else {
     Write-Error "未找到 uv 或 python，无法拼装后端"
     exit 1
 }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 foreach ($p in @(
-        "build/backend/code/backend_entry.py",
+        "build/backend/code/src/entry.py",
         "build/backend/runtime-plan.json",
         "build/backend/requirements.txt",
         "build/backend/requirements.lock")) {
@@ -58,8 +58,9 @@ foreach ($p in @(
 }
 
 Write-Host "==> 编译 Rust 壳（windows-rust）"
-# 与 CI 一致：crt-static 让 MSVC target 静态链接 CRT，单 exe 不依赖 VC++ 运行库。
-$env:RUSTFLAGS = "-C target-feature=+crt-static"
+# 默认编译目标与 crt-static 统一写在 windows-rust/.cargo/config.toml（所有 cargo
+# 调用共用，避免 IDE 与脚本的 RUSTFLAGS 不一致各存一份产物）；crt-static 让
+# MSVC target 静态链接 CRT，单 exe 不依赖 VC++ 运行库。
 # 进 windows-rust 目录再编译：rust-toolchain.toml 按当前目录向上查找来钉工具链版本。
 Push-Location "windows-rust"
 try {
@@ -87,14 +88,14 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item $exe "$stage/X-iTrader.exe" -Force
 Copy-Item "build/backend" "$stage/backend" -Recurse -Force
 # 应用图标候选（设置页 20 枚 + 托盘/任务栏切换用）
-Copy-Item "shell-windows/Assets" "$stage/Assets" -Recurse -Force
+Copy-Item "windows-winui/Assets" "$stage/Assets" -Recurse -Force
 # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
 Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
 # 自检：壳、后端源码与清单、图标资源齐备才算可发布
 foreach ($p in @(
         "X-iTrader.exe",
-        "backend/code/backend_entry.py",
+        "backend/code/src/entry.py",
         "backend/runtime-plan.json",
         "backend/requirements.txt",
         "backend/requirements.lock")) {

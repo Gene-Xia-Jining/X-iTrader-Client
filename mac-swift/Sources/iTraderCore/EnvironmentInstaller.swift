@@ -271,7 +271,7 @@ public final class EnvironmentInstaller: ObservableObject {
         return requirements
     }
 
-    /// 导入链验证：与 `specs/build_backend.py` 的 verify() 同款探针。
+    /// 导入链验证：与 `backend-python/build.py` 的 verify() 同款探针。
     ///
     /// 只验证 import 链（后端入口 → tqsdk → scipy stub），不启动 RPC 服务。
     /// 这是「最新版依赖是否还能跑」的最低成本判据；失败时提示用户回退到精确版本。
@@ -282,8 +282,8 @@ public final class EnvironmentInstaller: ObservableObject {
         let probe = """
         import sys
         sys.path.insert(0, sys.argv[1])
-        import backend_entry
-        backend_entry.install_scipy_stub()
+        from src import entry as app_entry
+        app_entry.install_scipy_stub()
         import src.backend.__main__
         import tqsdk
         assert 'scipy' in sys.modules

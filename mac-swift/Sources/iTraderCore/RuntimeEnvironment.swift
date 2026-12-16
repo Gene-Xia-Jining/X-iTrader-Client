@@ -11,7 +11,7 @@ import Foundation
 /// 与服务端 `X-iTrader-Server` 的 RuntimeEnvironment 同构且共用同一套位置：
 /// 两边依赖版本已对齐，共享同一个 user site 不会互相触发重装。
 public enum RuntimeEnvironment {
-    /// 运行时最低要求：与 specs/build_backend.py 的 PYTHON_VERSION 一致。
+    /// 运行时最低要求：与 backend-python/build.py 的 PYTHON_VERSION 一致。
     ///
     /// 只作为**下界**：同 minor 内任意更高的补丁版都算满足（`3.14.11` > `3.14.3`
     /// 且 ABI tag 同为 cp314）。壳启动检查时会在线发现更新的补丁版并可选择安装。

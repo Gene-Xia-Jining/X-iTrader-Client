@@ -10,7 +10,7 @@ final class BackendProcessTests: XCTestCase {
     // `-s` 会关掉用户级 site-packages，后端一启动就 import 失败。
     func testPackagedArgumentsKeepBytecodeCacheOutOfBundle() {
         let workdir = URL(fileURLWithPath: "/Users/u/.X-iTrader-Client", isDirectory: true)
-        let entry = "/Apps/X-iTrader-Client.app/Contents/Resources/backend/code/backend_entry.py"
+        let entry = "/Apps/X-iTrader-Client.app/Contents/Resources/backend/code/src/entry.py"
         XCTAssertEqual(
             BackendProcess.packagedArguments(entry: entry, workdir: workdir),
             ["-E", "-X", "pycache_prefix=/Users/u/.X-iTrader-Client/pycache", entry]

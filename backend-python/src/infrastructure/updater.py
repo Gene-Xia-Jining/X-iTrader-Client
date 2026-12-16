@@ -8,7 +8,7 @@ __version__ 打 tag 并发布）：
                                           + backend/code/ 源码；运行时与依赖在包外）
 
 运行时与依赖都不在包内：Python 运行时与依赖由壳在首次启动时按需装到标准共享位置
-（见 specs/build_backend.py 与壳的 RuntimeEnvironment）。Windows 壳是 Rust 静态 CRT
+（见 backend-python/build.py 与壳的 RuntimeEnvironment）。Windows 壳是 Rust 静态 CRT
 单 exe，不依赖 .NET / Windows App SDK，双击即跑。因此全量更新只替换 .app 或程序目录，
 运行时与依赖天然不变；更新后 Windows 直接拉起根级 X-iTrader.exe。
 
@@ -452,7 +452,7 @@ def backend_root() -> Path | None:
 
     运行时与依赖外置后包内只剩源码，布局是：
 
-        backend/code/backend_entry.py
+        backend/code/src/entry.py           生产入口
         backend/code/src/infrastructure/updater.py   ← 本文件
 
     不能用 sys.executable：它是包外的共享运行时（~/.local/share/uv/python/...），
@@ -464,7 +464,7 @@ def backend_root() -> Path | None:
     here = Path(__file__).resolve()   # .../backend/code/src/infrastructure/updater.py
     # parents[3] = .../backend（parents[0]=infrastructure, [1]=src, [2]=code）
     candidate = here.parents[3]
-    if (candidate / "code" / "backend_entry.py").is_file():
+    if (candidate / "code" / "src" / "entry.py").is_file():
         return candidate
     return None
 
@@ -473,8 +473,8 @@ def app_install_root() -> Path | None:
     """当前安装物的根路径（全量更新的替换对象）：mac=X-iTrader-Client.app，win=程序目录。
 
     运行时外置后 `sys.executable` 指向共享运行时、不在 .app 内，不能再从解释器
-    位置向上找。改为从**入口脚本**位置推导：backend_entry.py 在
-    `<安装根>/Contents/Resources/backend/code/`（mac）或 `<安装根>/backend/code/`（win）。
+    位置向上找。改为从**入口脚本**位置推导：src/entry.py 在
+    `<安装根>/Contents/Resources/backend/code/src/`（mac）或 `<安装根>/backend/code/src/`（win）。
     """
     if not is_packaged():
         return None

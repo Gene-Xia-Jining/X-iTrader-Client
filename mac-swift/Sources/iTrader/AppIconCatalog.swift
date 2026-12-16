@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 应用图标候选：Dock 大图标与菜单栏小图标。
 ///
-/// 图标素材由 `specs/generate_app_icons.py` 生成（自绘几何图形，不使用 SF Symbol
+/// 图标素材由 `mac-swift/tools/generate_app_icons.swift` 生成（自绘几何图形，不使用 SF Symbol
 /// 或字体字形——Apple 不允许把 SF Symbol 用作应用图标/品牌标识）。mac 侧图片由
 /// build-mac.sh 拷进 `Contents/Resources/AppIcons/`，运行时经 `Bundle.main` 加载；
 /// 开发态（未打包）找不到资源时退回内置绘制，界面不至于开天窗。

@@ -1,0 +1,12 @@
+# 把默认编译目标固定为 Windows，避免在 macOS 开发机上跑 cargo 时产出
+# 宿主（arm64）平台的 gpui/objc2 中间产物（target/debug、target/release 两套）。
+# Rust 壳只服务 Windows，mac 壳是 Swift，宿主产物没人使用。
+#
+# crt-static 原本只在 build-windows.ps1 里通过 RUSTFLAGS 设置，IDE/手动 cargo
+# check 不带该环境变量，导致同一 crate 指纹不同、各存一份。统一写在这里，
+# 所有 cargo 调用（含 rust-analyzer、cargo xwin）都取到同一组 flags。
+[build]
+target = "x86_64-pc-windows-msvc"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

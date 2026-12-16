@@ -6,7 +6,7 @@
     ~/.X-iTrader-Client/data/update/        自动更新暂存
 
 后端不再单独下载到 runtime/：它是 .app（macOS）或程序目录（Windows）的一部分，
-由构建脚本用嵌入运行时拼装（build-mac.sh / build-windows.ps1），随包分发（见 specs/build_backend.py）。
+由构建脚本用嵌入运行时拼装（build-mac.sh / build-windows.ps1），随包分发（见 backend-python/build.py）。
 
 历史：旧版本数据根是 ~/.iTrader，升级后由 migrate_legacy_data_root() 一次性
 迁入新根，避免 token / client_id / 数据库静默失联。
@@ -21,7 +21,7 @@ APP_DIR_NAME = ".X-iTrader-Client"
 # 旧版本数据根目录名（一次性迁移的来源）
 LEGACY_DIR_NAME = ".iTrader"
 
-# 打包标记：由 backend_entry.py 在进入生产路径前设置。后端现在跑在嵌入的
+# 打包标记：由 src/entry.py 在进入生产路径前设置。后端现在跑在嵌入的
 # 官方 CPython 上（不是 PyInstaller frozen 进程），sys.frozen 恒为 False，
 # 因此打包态判定统一走这个环境变量。
 PACKAGED_ENV = "ITRADER_PACKAGED"

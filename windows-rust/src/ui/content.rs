@@ -1,5 +1,5 @@
 //! 文案内容：与原壳逐字一致（用户手册、FAQ、7步引导）。
-//! 来源：shell-windows/Views/SimulationPage.xaml.cs 与 DocContent.cs。
+//! 来源：windows-winui/Views/SimulationPage.xaml.cs 与 DocContent.cs。
 
 /// 7 步引导正文（Intro）。
 pub const INTRO: &str = "在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：";
