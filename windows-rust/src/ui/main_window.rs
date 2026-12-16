@@ -271,14 +271,34 @@ impl MainWindow {
                     EnvPhase::Failed(msg) => (msg.clone(), String::new(), true),
                     _ => (String::new(), String::new(), false),
                 };
+                let st_latest = self.state.clone();
+                let st_exact = self.state.clone();
                 Some(div().absolute().inset_0().bg(p.canvas).flex().items_center().justify_center()
                     .child(div().w(px(520.)).flex().flex_col().items_center().gap(px(14.))
                         .child(div().text_size(px_v(FS_17)).font_weight(gpui_kit::FontWeight::SEMIBOLD).text_color(p.ink).child("X-iTrader-Client"))
                         .child(div().text_size(px_v(FS_13)).text_color(p.ink).child(title))
                         .child(div().text_size(px_v(FS_12)).text_color(p.dim).child(detail))
                         .when(show_actions, |el| el.child(div().flex().gap(px(10.))
-                            .child(div().px(px(16.)).h(px(32.)).rounded_full().border_1().border_color(p.hairline).text_sm().text_color(p.ink).child("安装最新版本"))
-                            .child(div().px(px(16.)).h(px(32.)).rounded_full().border_1().border_color(p.hairline).text_sm().text_color(p.ink).child("安装已验证版本"))))
+                            .child(div().id("env-install-latest").px(px(16.)).h(px(32.)).rounded_full().border_1().border_color(p.hairline).text_sm().text_color(p.ink)
+                                .on_click(move |_e, w, _c| {
+                                    let st = st_latest.clone();
+                                    tokio::spawn(async move {
+                                        st.environment.install_all(false).await;
+                                        st.bump();
+                                    });
+                                    w.refresh();
+                                })
+                                .child("安装最新版本"))
+                            .child(div().id("env-install-exact").px(px(16.)).h(px(32.)).rounded_full().border_1().border_color(p.hairline).text_sm().text_color(p.ink)
+                                .on_click(move |_e, w, _c| {
+                                    let st = st_exact.clone();
+                                    tokio::spawn(async move {
+                                        st.environment.install_all(true).await;
+                                        st.bump();
+                                    });
+                                    w.refresh();
+                                })
+                                .child("安装已验证版本"))))
                     ))
             }
         }
