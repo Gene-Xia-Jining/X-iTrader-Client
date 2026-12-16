@@ -99,6 +99,12 @@ impl Palette {
     }
 }
 
+/// 窗控三枚药丸的灯色，与 mac HUDTheme.trafficRed/Yellow/Green 同值，
+/// 深浅色下固定不变（顶栏「退出·最小化·全屏」）。
+pub fn traffic_red() -> Hsla { hex(0xFF5F57) }
+pub fn traffic_yellow() -> Hsla { hex(0xFEBC2E) }
+pub fn traffic_green() -> Hsla { hex(0x28C840) }
+
 /// 固定语义色与彩色图标。
 pub fn status_green() -> Hsla { hex(0x2ECC71) }
 pub fn status_red() -> Hsla { hex(0xE74C3C) }

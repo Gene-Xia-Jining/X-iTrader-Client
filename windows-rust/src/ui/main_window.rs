@@ -4,7 +4,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::assets::IconName;
-use gpui_kit::{div, px, App, Bounds, Context, Hsla, IntoElement, SharedString, StatefulInteractiveElement, Window, WindowOptions};
+use gpui_kit::{div, px, App, Bounds, Context, Hsla, IntoElement, SharedString, StatefulInteractiveElement, Window, WindowControlArea, WindowOptions};
 
 use crate::app_state::{AppState, ConnState, UpdatePhase};
 use crate::env_installer::EnvPhase;
@@ -65,6 +65,12 @@ impl MainWindow {
                     None, gpui_kit::size(px(1080.), px(780.)), cx,
                 ))),
                 window_min_size: Some(gpui_kit::Size { width: px(900.), height: px(600.) }),
+                // 隐藏系统标题栏：窗控改成自绘的「退出·最小化·全屏」三枚药丸，
+                // 与 mac 壳一致。窗口拖动/边缘缩放由 GPUI 的命中测试接管。
+                titlebar: Some(gpui_kit::TitlebarOptions {
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             cx,
@@ -104,6 +110,21 @@ impl MainWindow {
             .child(ic::topbar(icon, fg)).child(text)
     }
 
+    /// 窗控药丸（对应 mac BarPill：实心圆点 + 文字，高32，圆点取红黄绿灯色）。
+    /// 不设 window_control_area：三个动作由 GPUI 窗口 API 完成，避免被系统当成拖窗命中。
+    fn window_pill(&self, id: &'static str, text: &'static str, color: Hsla,
+                   on_click: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+        div().id(id)
+            .min_h(px_v(TOPBAR_BUTTON_MIN_H)).px(px(13.)).py(px_v(TOPBAR_BUTTON_PAD_Y))
+            .rounded_full()
+            .flex().items_center().gap(px(6.))
+            .text_size(px_v(FS_12))
+            .on_click(move |_e, w, cx| on_click(w, cx))
+            // mac 用 systemImage circle.fill；lucide 的 Circle 是空心的，这里直接画实心圆点。
+            .child(div().w(px(10.)).h(px(10.)).rounded_full().bg(color))
+            .child(div().text_color(self.palette().ink).child(text))
+    }
+
     /// 胶囊（高36 圆角18 描边1 发丝），可点。
     fn pill(&self, id: &'static str, child: impl IntoElement, border: Hsla, bg: Hsla,
             on_click: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
@@ -120,10 +141,14 @@ impl MainWindow {
         match key {
             "quit" => {
                 let st = state.clone();
-                self.top_button("tb-quit", ic::IC_QUIT, "退出".into(), p.danger,
-                    move |w, cx| { st.shutdown(); w.remove_window(); let _ = cx; })
+                self.window_pill("tb-quit", "退出", crate::theme::traffic_red(),
+                    move |w, _cx| { st.shutdown(); w.remove_window(); })
                     .into_any_element()
             }
+            "minimize" => self.window_pill("tb-minimize", "最小化", crate::theme::traffic_yellow(),
+                |w, _cx| w.minimize_window()).into_any_element(),
+            "zoom" => self.window_pill("tb-zoom", "全屏", crate::theme::traffic_green(),
+                |w, _cx| w.zoom_window()).into_any_element(),
             "more" => {
                 let dim = p.dim;
                 let st = state.clone();
@@ -370,11 +395,14 @@ impl Render for MainWindow {
         })).on_mouse_up(gpui_kit::MouseButton::Left, window.listener_for(&this, |v: &mut Self, _e, w, _c| v.finish_topbar_drag_and_refresh(w)));
 
         let body = pages::render(self.page(), &self.state, &self.inputs, self.state.is_dark());
+        // 系统标题栏已隐藏，顶栏空白承担拖窗：Drag 只标在两枚不含按钮的 spacer 上，
+        // 不标在 lead/center/trailing 容器上，否则其 hitbox 覆盖子按钮会把点击判成拖窗。
+        let drag_gap = || div().flex_1().h(px_v(TOPBAR_BUTTON_MIN_H)).window_control_area(WindowControlArea::Drag);
         div().size_full().flex().flex_col().bg(p.canvas).text_color(p.ink)
             .child(div().w_full().px(px_v(TOPBAR_PAD_X)).py(px_v(TOPBAR_PAD_Y)).bg(p.title_bar)
                 .border_b_1().border_color(p.divider)
-                .flex().items_center().justify_between()
-                .child(lead).child(center).child(trailing))
+                .flex().items_center()
+                .child(lead).child(drag_gap()).child(center).child(drag_gap()).child(trailing))
             .child(div().flex_1().min_h(px(0.)).w_full().child(body))
             .child(self.status_bar(&p))
             .children(self.environment_overlay(&p))

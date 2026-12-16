@@ -13,9 +13,9 @@ fn encode(order: &[String], lead_end: usize, center_end: usize) -> String {
     format!("{lead_end},{center_end},{}", order.join(","))
 }
 
-/// 已知键（默认序）。左区：退出、更多；中区：导航；右区：自动交易、服务器、主题、版本。
+/// 已知键（默认序）。左区：退出、最小化、全屏、更多；中区：导航；右区：自动交易、服务器、主题、版本。
 pub fn default_keys() -> Vec<String> {
-    ["quit", "more", "sim", "live", "log", "autoTrade", "server", "theme", "version"]
+    ["quit", "minimize", "zoom", "more", "sim", "live", "log", "autoTrade", "server", "theme", "version"]
         .iter().map(|s| s.to_string()).collect()
 }
 
@@ -65,14 +65,49 @@ pub struct TopBarOrder {
 impl TopBarOrder {
     pub fn load() -> Self {
         let known = default_keys();
-        if let Some((order, lead_end, center_end)) = decode(prefs::get(&STORE_KEY).as_deref(), &known) {
-            Self { order, lead_end, center_end, known }
-        } else {
-            let order = known.clone();
-            let lead_end = 2; // quit, more
-            let center_end = 5; // + sim, live, log
-            Self { order, lead_end, center_end, known }
+        let raw = prefs::get(&STORE_KEY);
+
+        // 窗控两枚（退出之外的「最小化」「全屏」）是后加的键。
+        // decode 会把缺失键补到尾部，所以老档判断必须看迁移前的原始存档串，
+        // 不能看 decode 结果（那时两枚已被补齐，永远「存在」）。
+        // 老档把它们从尾部摘出、插到退出之后，保留用户既有整体排列；只迁
+        // 一次，否则用户主动把窗控拖走后每次启动都会被重新插回退出旁。
+        let migrated_key = "window.topBarOrder.windowControls";
+        let already_migrated = prefs::get(migrated_key).is_some();
+        let is_legacy = raw.as_deref().is_some_and(|s| !s.contains("zoom"));
+        let need_migrate = !already_migrated && is_legacy;
+
+        let (mut order, mut lead_end, mut center_end) =
+            if let Some(parsed) = decode(raw.as_deref(), &known) {
+                parsed
+            } else {
+                // 全新默认：quit, minimize, zoom, more | sim, live, log | 右区
+                (known.clone(), 4, 7)
+            };
+
+        if need_migrate {
+            // 摘掉 decode 补到尾部的两枚，再插到退出之后。
+            order.retain(|k| k != "minimize" && k != "zoom");
+            if let Some(quit_pos) = order.iter().position(|k| k == "quit") {
+                let at = quit_pos + 1;
+                order.insert(at, "minimize".into());
+                order.insert(at + 1, "zoom".into());
+                // quit 落在哪个区，两枚新窗控就跟着进哪个区；原先在尾部的
+                // 补齐项已经越过了所有分界，这里按插回位置整体后移两格。
+                if at <= lead_end {
+                    lead_end += 2;
+                    center_end += 2;
+                } else if at <= center_end {
+                    center_end += 2;
+                }
+                lead_end = lead_end.min(order.len());
+                center_end = center_end.max(lead_end).min(order.len());
+            }
         }
+        if !already_migrated {
+            prefs::set(migrated_key, "1");
+        }
+        Self { order, lead_end, center_end, known }
     }
 
     pub fn save(&self) {
