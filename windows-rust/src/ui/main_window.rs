@@ -303,6 +303,10 @@ impl MainWindow {
                                     tokio::spawn(async move {
                                         st.environment.install_all(false).await;
                                         st.bump();
+                                        // 安装完成且环境就绪：启动后端连接（否则界面永远停在未连接/遮罩）
+                                        if matches!(st.environment.phase(), EnvPhase::Ready) {
+                                            st.start_after_environment_ready();
+                                        }
                                     });
                                     w.refresh();
                                 })
@@ -313,6 +317,10 @@ impl MainWindow {
                                     tokio::spawn(async move {
                                         st.environment.install_all(true).await;
                                         st.bump();
+                                        // 安装完成且环境就绪：启动后端连接（否则界面永远停在未连接/遮罩）
+                                        if matches!(st.environment.phase(), EnvPhase::Ready) {
+                                            st.start_after_environment_ready();
+                                        }
                                     });
                                     w.refresh();
                                 })

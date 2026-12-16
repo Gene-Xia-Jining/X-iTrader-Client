@@ -136,6 +136,8 @@ pub struct AppState {
     revision: Arc<std::sync::atomic::AtomicU64>,
     lifetime: Arc<tokio::sync::Notify>,
     shutdown: Arc<std::sync::atomic::AtomicBool>,
+    /// 连接循环是否已启动（环境就绪后只触发一次）
+    connect_started: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AppState {
@@ -159,6 +161,7 @@ impl AppState {
             revision,
             lifetime: Arc::new(tokio::sync::Notify::new()),
             shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            connect_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -193,11 +196,16 @@ impl AppState {
                     _ => tokio::time::sleep(Duration::from_millis(200)).await,
                 }
             }
-            state.start_reconnect();
+            state.start_after_environment_ready();
         });
     }
 
+    /// 环境就绪后触发后端连接（首启装完运行环境后由 UI 调用）。
+    /// 幂等：连接循环只起一个（用 atomic 标志占坑），重复调用直接忽略。
     pub fn start_after_environment_ready(&self) {
+        if self.connect_started.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         self.start_reconnect();
     }
 
