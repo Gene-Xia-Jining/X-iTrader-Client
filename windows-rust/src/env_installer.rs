@@ -34,6 +34,8 @@ pub struct UnmetItem {
 #[derive(Clone)]
 pub struct EnvironmentInstaller {
     state: Arc<Mutex<State>>,
+    /// 与 AppState 共享的 UI 重绘计数：进度/阶段变化时自增，UI 轮询它触发重绘。
+    revision: Arc<std::sync::atomic::AtomicU64>,
 }
 
 struct State {
@@ -59,7 +61,17 @@ impl EnvironmentInstaller {
                 python_path: None,
                 latest_runtime: None,
             })),
+            revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
+    }
+
+    /// 与 AppState 共享 revision（AppState::new 里绑定同一个 AtomicU64）。
+    pub fn revision_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        self.revision.clone()
+    }
+
+    fn bump(&self) {
+        self.revision.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn phase(&self) -> EnvPhase {
@@ -72,6 +84,7 @@ impl EnvironmentInstaller {
             let mut s = self.state.lock().unwrap();
             s.phase = EnvPhase::Checking("正在检查运行环境…".into());
         }
+        self.bump();
         let plan = match runtime_env::load_plan() {
             Some(p) => p,
             None => {
@@ -169,6 +182,7 @@ impl EnvironmentInstaller {
             let mut s = self.state.lock().unwrap();
             s.phase = EnvPhase::Installing { detail: "正在准备安装…".into(), progress: Some(0.0) };
         }
+        self.bump();
         let plan = match runtime_env::load_plan() {
             Some(p) => p,
             None => {
@@ -191,7 +205,17 @@ impl EnvironmentInstaller {
                         top_level: plan.python.top_level.clone(),
                     })
             };
-            if let Err(e) = download_runtime(&entry).await {
+            let st_cb = self.clone();
+            let on_progress = move |pct: f32, detail: &str| {
+                {
+                    let mut s = st_cb.state.lock().unwrap();
+                    s.phase = EnvPhase::Installing {
+                        detail: detail.to_string(), progress: Some(pct),
+                    };
+                }
+                st_cb.bump();
+            };
+            if let Err(e) = download_runtime(&entry, on_progress).await {
                 let mut s = self.state.lock().unwrap();
                 s.phase = EnvPhase::Failed(format!("运行环境安装失败：{e}"));
                 return;
@@ -208,7 +232,20 @@ impl EnvironmentInstaller {
             return;
         }
         let req = paths::backend_root().join(req_file);
-        if let Err(e) = install_deps(&python, &req, exact).await {
+        {
+            let mut s = self.state.lock().unwrap();
+            s.phase = EnvPhase::Installing { detail: "正在安装依赖…".into(), progress: Some(0.95) };
+        }
+        self.bump();
+        let st_deps = self.clone();
+        let deps_cb = move |pct: f32, detail: &str| {
+            {
+                let mut s = st_deps.state.lock().unwrap();
+                s.phase = EnvPhase::Installing { detail: detail.to_string(), progress: Some(pct) };
+            }
+            st_deps.bump();
+        };
+        if let Err(e) = install_deps(&python, &req, exact, deps_cb).await {
             let mut s = self.state.lock().unwrap();
             s.phase = EnvPhase::Failed(format!("运行环境安装失败：{e}"));
             return;
@@ -217,8 +254,9 @@ impl EnvironmentInstaller {
         // 导入探针
         {
             let mut s = self.state.lock().unwrap();
-            s.phase = EnvPhase::Installing { detail: "正在验证依赖…".into(), progress: None };
+            s.phase = EnvPhase::Installing { detail: "正在验证依赖…".into(), progress: Some(0.99) };
         }
+        self.bump();
         if let Err(e) = verify_imports(&python).await {
             let mut s = self.state.lock().unwrap();
             s.phase = EnvPhase::Failed(format!("运行环境安装失败：{e}"));
@@ -277,14 +315,15 @@ async fn discover_latest_runtime(minimum: &str) -> Option<RuntimePlanEntrySafe> 
     Some(RuntimePlanEntrySafe { version, url, sha256: sha, bytes, top_level: "python".into() })
 }
 
-async fn download_runtime(entry: &RuntimePlanEntrySafe) -> Result<(), String> {
+async fn download_runtime(
+    entry: &RuntimePlanEntrySafe,
+    on_progress: impl Fn(f32, &str) + Send + Sync,
+) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     let client = reqwest::Client::builder().build().map_err(|e| e.to_string())?;
     let tmp = std::env::temp_dir().join(format!("xtrader-runtime-{}", uuid_ish()));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let archive = tmp.join("runtime.zip");
-
-    let progress = tmp.clone();
     let mut resp = client.get(&entry.url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("下载运行时失败，HTTP {}", resp.status()));
@@ -294,13 +333,19 @@ async fn download_runtime(entry: &RuntimePlanEntrySafe) -> Result<(), String> {
     use futures::StreamExt;
     let mut stream = resp.bytes_stream();
     let mut received = 0u64;
+    let mut last_pct = -1.0f32;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| e.to_string())?;
         std::io::Write::write_all(&mut file, &chunk).map_err(|e| e.to_string())?;
         received += chunk.len() as u64;
         if total > 0.0 {
-            // 更新进度（简化：不暴露细粒度）
-            let _ = (&received, &progress);
+            // 下载阶段占 0-85%；每次约 1% 上报一次，更新平滑但不刷爆。
+            let pct = ((received as f64 / total as f64) * 85.0).min(85.0) as f32;
+            if pct - last_pct >= 1.0 {
+                last_pct = pct;
+                on_progress(pct / 100.0, &format!("正在下载运行时（{:.1} / {:.1} MB）",
+                    received as f64 / 1_048_576.0, total as f64 / 1_048_576.0));
+            }
         }
     }
     use std::io::Write;
@@ -316,13 +361,22 @@ async fn download_runtime(entry: &RuntimePlanEntrySafe) -> Result<(), String> {
         return Err("下载文件校验失败（sha256 不匹配），请重试或检查网络".into());
     }
 
-    // install_only 包是 tar.gz，顶层是 python/；解压到目标后目录即解释器的家目录。
-    let unpacked = tmp.join("unpacked");
-    std::fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
+    on_progress(0.88, "正在解压运行时…");
+    // install_only 包是 tar.gz，顶层是 python/；直接解压到最终目录（不经过
+    // tmp→rename：Windows 上把目录 rename 到另一个已存在目录旁容易只留下一部分，
+    // 曾导致解压后 DLLs 少了 20 多个文件、pip 报 ModuleNotFoundError）。
+    let target = runtime_env::runtime_directory_for(&entry.version);
+    if target.exists() {
+        std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+    }
+    std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
     {
         let file = std::fs::File::open(&archive).map_err(|e| e.to_string())?;
         let decoder = flate2::read::GzDecoder::new(file);
         let mut archive_tar = tar::Archive::new(decoder);
+        let mut count = 0usize;
+        const EXTRACT_START: f32 = 0.85;
+        const EXTRACT_SPAN: f32 = 0.10;
         // 只解出 python/ 子树，避免 tar 里的绝对路径/越界路径。
         for entry in archive_tar.entries().map_err(|e| e.to_string())? {
             let mut entry = entry.map_err(|e| e.to_string())?;
@@ -334,22 +388,23 @@ async fn download_runtime(entry: &RuntimePlanEntrySafe) -> Result<(), String> {
             if relative.as_os_str().is_empty() {
                 continue;
             }
-            let out = unpacked.join(&relative);
+            let out = target.join(&relative);
             if let Some(parent) = out.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
             entry.unpack(&out).map_err(|e| e.to_string())?;
+            count += 1;
+            if count % 200 == 0 {
+                // 解压总条目约 3000+，用 4000 作预估分母，平滑推进到 95%
+                let frac = (count as f32 / 4000.0).min(1.0);
+                on_progress(EXTRACT_START + EXTRACT_SPAN * frac, "正在解压运行时…");
+            }
+        }
+        if count < 100 {
+            return Err(format!("解压运行时失败：只解出 {count} 个文件，安装包可能损坏"));
         }
     }
-    let from = unpacked;
-    let target = runtime_env::runtime_directory_for(&entry.version);
-    if target.exists() {
-        std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
-    }
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&from, &target).map_err(|e| e.to_string())?;
+    on_progress(0.95, "正在整理运行时…");
 
     // 浮动链接：仅在不存在时补建（Windows 目录 junction / Unix 符号链接）。
     let link = runtime_env::floating_link();
@@ -391,7 +446,12 @@ async fn missing_packages(python: &PathBuf, requirements: &std::path::Path) -> R
     Ok(names)
 }
 
-async fn install_deps(python: &PathBuf, requirements: &std::path::Path, exact: bool) -> Result<(), String> {
+async fn install_deps(
+    python: &PathBuf,
+    requirements: &std::path::Path,
+    exact: bool,
+    on_progress: impl Fn(f32, &str) + Send + Sync + 'static,
+) -> Result<(), String> {
     let mut args = vec!["install".to_string(), "--user".to_string(), "--break-system-packages".to_string(),
         "--no-deps".to_string(), "--disable-pip-version-check".to_string(), "--progress-bar".to_string(), "off".to_string(),
         "--no-warn-script-location".to_string(), "--index-url".to_string(), PYPI_INDEX.to_string(),
@@ -400,11 +460,79 @@ async fn install_deps(python: &PathBuf, requirements: &std::path::Path, exact: b
         args.insert(1, "--force-reinstall".to_string());
     }
     args.insert(1, "--upgrade".to_string());
-    let (code, stderr) = run_pip(python, &args).await;
+    // pip 输出逐行解析：用「Collecting / Installing / Successfully」推进进度（95%→99%）
+    let total_hint = 48.0f32;
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let on_progress = std::sync::Arc::new(on_progress);
+    let cb = on_progress.clone();
+    let (code, stderr) = run_pip_stream(python, &args, move |line| {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Collecting ") {
+            let name = trimmed.trim_start_matches("Collecting ").split_whitespace().next().unwrap_or("");
+            let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let pct = 0.95 + (n as f32 / total_hint).min(1.0) * 0.04;
+            cb(pct.min(0.99), &format!("正在安装依赖：{name}"));
+        } else if trimmed.contains("Installing collected packages") {
+            cb(0.98, "正在安装依赖…");
+        } else if trimmed.starts_with("Successfully installed") {
+            cb(0.99, "依赖安装完成");
+        }
+    }).await;
     if code != 0 {
         return Err(format!("pip 退出码 {code}\n{stderr}"));
     }
     Ok(())
+}
+
+/// 逐行读取 pip 输出的版本（stdout+stderr 合并流向回调），返回 (退出码, stderr 全文)。
+async fn run_pip_stream(
+    python: &PathBuf,
+    args: &[String],
+    mut on_line: impl FnMut(&str) + Send + 'static,
+) -> (i32, String) {
+    let mut full = vec!["-m".to_string(), "pip".to_string()];
+    full.extend_from_slice(args);
+    let mut cmd = tokio::process::Command::new(python);
+    cmd.args(&full).stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = match cmd.spawn() {
+        Err(e) => return (-1, format!("启动解释器失败: {e}")),
+        Ok(c) => c,
+    };
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(128);
+    if let Some(out) = stdout {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await { let _ = tx.send(line).await; }
+        });
+    }
+    let mut stderr_buf = String::new();
+    if let Some(err) = stderr {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await { let _ = tx.send(line).await; }
+        });
+    }
+    drop(tx);
+    while let Some(line) = rx.recv().await {
+        on_line(&line);
+        stderr_buf.push_str(&line);
+        stderr_buf.push('\n');
+    }
+    let code = child.wait().await.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+    (code, stderr_buf)
 }
 
 async fn verify_imports(python: &PathBuf) -> Result<(), String> {

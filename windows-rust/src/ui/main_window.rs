@@ -271,12 +271,30 @@ impl MainWindow {
                     EnvPhase::Failed(msg) => (msg.clone(), String::new(), true),
                     _ => (String::new(), String::new(), false),
                 };
+                // 安装阶段带进度百分比时画进度条（对齐原 WinUI 壳的 ProgressBar）
+                let progress = match &other {
+                    EnvPhase::Installing { progress, .. } => *progress,
+                    _ => None,
+                };
                 let st_latest = self.state.clone();
                 let st_exact = self.state.clone();
                 Some(div().absolute().inset_0().bg(p.canvas).flex().items_center().justify_center()
                     .child(div().w(px(520.)).flex().flex_col().items_center().gap(px(14.))
                         .child(div().text_size(px_v(FS_17)).font_weight(gpui_kit::FontWeight::SEMIBOLD).text_color(p.ink).child("X-iTrader-Client"))
                         .child(div().text_size(px_v(FS_13)).text_color(p.ink).child(title))
+                        .when(progress.is_some(), |el| {
+                            let pct = progress.unwrap_or(0.0).clamp(0.0, 1.0);
+                            el.child(
+                                div().w(px(320.)).h(px(6.)).rounded(px(3.)).bg(p.hairline)
+                                    .flex().items_start().justify_start().overflow_hidden()
+                                    .when(pct > 0.0, |bar| bar.child(
+                                        div().h(px(6.)).rounded(px(3.)).bg(crate::theme::progress_blue(self.state.is_dark()))
+                                            .w(px(320.0 * pct))
+                                    ))
+                            )
+                            .child(div().text_size(px_v(FS_11)).text_color(p.dim)
+                                .child(format!("{}%", (pct * 100.0).round() as i32)))
+                        })
                         .child(div().text_size(px_v(FS_12)).text_color(p.dim).child(detail))
                         .when(show_actions, |el| el.child(div().flex().gap(px(10.))
                             .child(div().id("env-install-latest").px(px(16.)).h(px(32.)).rounded_full().border_1().border_color(p.hairline).text_sm().text_color(p.ink)

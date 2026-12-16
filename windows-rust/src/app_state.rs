@@ -147,13 +147,16 @@ impl AppState {
         data.ui_page = "sim".into();
         data.is_dark = crate::prefs::get("window.theme")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+        let environment = EnvironmentInstaller::new();
+        // 环境安装的进度/阶段变化也驱动 UI 重绘：共用同一个 revision 计数。
+        let revision = environment.revision_handle();
         Self {
             data: Arc::new(Mutex::new(data)),
             rpc: Arc::new(Mutex::new(None)),
             backend: Arc::new(BackendProcess::new()),
-            environment: EnvironmentInstaller::new(),
+            environment,
             ui: crate::ui_state::UiState::new(),
-            revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            revision,
             lifetime: Arc::new(tokio::sync::Notify::new()),
             shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
