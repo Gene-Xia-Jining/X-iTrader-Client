@@ -55,8 +55,9 @@ pub fn render(state: &AppState, inputs: &super::inputs::Inputs, dark: bool) -> i
         .child(div().h(px(500.)).flex().child(nav).border_r_1().border_color(p.hairline)
             .child(div().flex_1().min_h(px(0.)).p(px(20.)).overflow_hidden().child(content)));
 
-    div().id("settings-overlay").absolute().inset_0().bg(gpui_kit::rgb(0x000000))
-        .opacity(DIALOG_OVERLAY_BG).flex().items_center().justify_center().child(card)
+    div().id("settings-overlay").absolute().inset_0()
+        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .flex().items_center().justify_center().child(card)
 }
 
 /// 通用：代理表单（Radio 直连/系统代理/自定义 + 服务器输入 + 说明）。

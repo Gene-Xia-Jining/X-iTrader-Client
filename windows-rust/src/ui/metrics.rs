@@ -54,7 +54,6 @@ pub const ACCOUNT_CARD_PAD_Y: f32 = 14.;
 pub const ACCOUNT_CARD_SPACING: f32 = 10.;
 
 // ---- 弹窗（SimulationPage DialogOverlay）----
-pub const DIALOG_OVERLAY_BG: f32 = 0.2; // #33000000 → alpha 0x33/0xFF
 pub const DIALOG_W: f32 = 860.;
 pub const DIALOG_MAX_H: f32 = 700.;
 pub const DIALOG_MARGIN_TOP: f32 = 24.;

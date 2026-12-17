@@ -97,8 +97,9 @@ pub fn render(state: &AppState, ui: &UiState, inputs: &Inputs, dark: bool) -> im
                 .text_size(px_v(FS_12)).text_color(p.ink)
                 .on_click(move |_e, _w, _c| ui_close.close_dialog()).child("关闭")));
 
-    div().id("account-editor-overlay").absolute().inset_0().bg(gpui_kit::rgb(0x000000))
-        .opacity(DIALOG_OVERLAY_BG).flex().items_center().justify_center().child(card)
+    div().id("account-editor-overlay").absolute().inset_0()
+        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .flex().items_center().justify_center().child(card)
 }
 
 fn transparent() -> Hsla { let mut c = crate::theme::hex(0x000000); c.a = 0.0; c }

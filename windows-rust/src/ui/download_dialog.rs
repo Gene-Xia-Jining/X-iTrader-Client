@@ -37,6 +37,7 @@ pub fn render(ui: &UiState, dark: bool) -> impl IntoElement {
             .child(link("dl-appstore", "    App Store：快期小Q", URL_APPSTORE))
             .child(link("dl-windows", "Windows：https://www.shinnytech.com/products/q73", URL_WINDOWS)));
 
-    div().id("download-overlay").absolute().inset_0().bg(gpui_kit::rgb(0x000000))
-        .opacity(DIALOG_OVERLAY_BG).flex().items_center().justify_center().child(card)
+    div().id("download-overlay").absolute().inset_0()
+        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .flex().items_center().justify_center().child(card)
 }

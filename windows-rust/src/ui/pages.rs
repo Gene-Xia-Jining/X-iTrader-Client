@@ -92,8 +92,9 @@ fn faq_dialog(state: &AppState, ui: &crate::ui_state::UiState, dark: bool) -> im
                 .on_click(move |_e, _w, _c| ui2.close_dialog()).child("关闭")))
         .child(crate::ui::common::divider(p.divider))
         .child(div().max_h(px(540.)).overflow_hidden().child(body));
-    div().id("faq-overlay").absolute().inset_0().bg(gpui_kit::rgb(0x000000))
-        .opacity(DIALOG_OVERLAY_BG).flex().items_center().justify_center().child(card)
+    div().id("faq-overlay").absolute().inset_0()
+        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .flex().items_center().justify_center().child(card)
 }
 
 /// FAQ 详情弹窗（问题 + 答案，LineHeight=26）。
@@ -112,8 +113,9 @@ fn faq_detail(ui: &crate::ui_state::UiState, dark: bool, i: usize) -> impl IntoE
                 .on_click(move |_e, _w, _c| ui2.close_dialog()).child("关闭")))
         .child(crate::ui::common::divider(p.divider))
         .child(div().text_size(px_v(FS_12)).text_color(p.ink).line_height(px(26.)).child(item.answer));
-    div().id("faqd-overlay").absolute().inset_0().bg(gpui_kit::rgb(0x000000))
-        .opacity(DIALOG_OVERLAY_BG).flex().items_center().justify_center().child(card)
+    div().id("faqd-overlay").absolute().inset_0()
+        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .flex().items_center().justify_center().child(card)
 }
 
 /// 实盘页（对齐 LiveAccountPage.xaml：Padding 24 Spacing 16，标题16 SemiBold + 副标题 + tab + 卡片）。

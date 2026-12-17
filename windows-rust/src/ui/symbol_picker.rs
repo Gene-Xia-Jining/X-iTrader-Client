@@ -78,8 +78,9 @@ pub fn render(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElement {
         .child(div().h(px(1.)).bg(p.divider))
         .child(list);
 
-    div().id("symbol-overlay").absolute().inset_0().bg(gpui_kit::rgb(0x000000))
-        .opacity(DIALOG_OVERLAY_BG).flex().items_center().justify_center().child(card)
+    div().id("symbol-overlay").absolute().inset_0()
+        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .flex().items_center().justify_center().child(card)
 }
 
 /// 渲染 K线品种弹层（订阅切换）。
@@ -127,6 +128,7 @@ pub fn render_kline(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElem
                 .on_click(move |_e, _w, _c| ui_close.close_dialog()).child("关闭")))
         .child(div().h(px(1.)).bg(p.divider))
         .child(list);
-    div().id("kline-symbol-overlay").absolute().inset_0().bg(gpui_kit::rgb(0x000000))
-        .opacity(DIALOG_OVERLAY_BG).flex().items_start().justify_start().child(card)
+    div().id("kline-symbol-overlay").absolute().inset_0()
+        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .flex().items_start().justify_start().child(card)
 }

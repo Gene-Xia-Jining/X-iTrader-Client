@@ -98,6 +98,7 @@ pub fn render(ui: &UiState, dark: bool) -> impl IntoElement {
             .child(item_col)
             .child(detail));
 
-    div().id("doc-overlay").absolute().inset_0().bg(gpui_kit::rgb(0x000000))
-        .opacity(DIALOG_OVERLAY_BG).flex().items_center().justify_center().child(card)
+    div().id("doc-overlay").absolute().inset_0()
+        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .flex().items_center().justify_center().child(card)
 }
