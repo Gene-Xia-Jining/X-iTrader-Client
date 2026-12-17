@@ -3,7 +3,7 @@
 # 产物只出 Windows：../X-iTrader-Client-{version}-Windows.zip（与 mac 的 .app 同位置，
 # 本地更新源目录就是安装包所在目录，Windows 侧本地源认 zip）。
 # 包内布局：根级 X-iTrader.exe + X-iTrader.dll + 依赖 DLL + Setup.exe（一次性运行环境安装器）
-# + shell-runtime-plan.json（C++ 安装器读取的清单）+ backend\（code\ 源码 + 清单）+ Assets\ + LICENSE.txt。
+# + shell-runtime-plan.json（C++ 安装器读取的清单）+ Backend-Python\（code\ 源码 + 清单）+ Assets\ + LICENSE.txt。
 # 壳是全框架依赖：包内不带 .NET / Windows App SDK 运行时。用户解压后先手动运行一次
 # Setup.exe 检测、缺则提权安装运行时；之后日常直接双击 X-iTrader.exe，不再经任何脚本。
 # 与 CI 的 Windows 构建步骤保持同一布局（见 .github/workflows/build.yml）。
@@ -175,7 +175,7 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 # 壳的整个 publish 输出（exe + dll + 依赖 + Assets 图标等）
 Copy-Item "$shellOut/*" $stage -Recurse -Force
-Copy-Item "build/backend" "$stage/backend" -Recurse -Force
+Copy-Item "build/backend" "$stage/Backend-Python" -Recurse -Force
 # 一次性运行环境安装器：用户解压后先手动跑 Setup.exe（检测/装 .NET/WASDK），
 # 之后日常直接双击 X-iTrader.exe。清单只拷 JSON（C++ 安装器读取）。
 Copy-Item $setupExe "$stage/Setup.exe" -Force
@@ -190,10 +190,10 @@ foreach ($p in @(
         "X-iTrader.dll",
         "Setup.exe",
         "shell-runtime-plan.json",
-        "backend/code/src/entry.py",
-        "backend/runtime-plan.json",
-        "backend/requirements.txt",
-        "backend/requirements.lock")) {
+        "Backend-Python/code/src/entry.py",
+        "Backend-Python/runtime-plan.json",
+        "Backend-Python/requirements.txt",
+        "Backend-Python/requirements.lock")) {
     if (-not (Test-Path "$stage/$p")) { Write-Error "成果物缺少 $p"; exit 1 }
 }
 if (@(Get-ChildItem "$stage/Assets/app-icons" -Filter *.ico).Count -ne 20 -or

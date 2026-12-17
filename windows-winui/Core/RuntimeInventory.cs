@@ -319,7 +319,7 @@ internal static class RuntimeInventory
     /// <summary>读取包内 requirements.txt 并解析成约束清单。读不到返回空清单。</summary>
     internal static (List<PackageRequirement> Requirements, bool Available) LoadRequirements()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "backend", RuntimeEnvironment.RequirementsName);
+        var path = Path.Combine(AppContext.BaseDirectory, AppPaths.BackendDirName, RuntimeEnvironment.RequirementsName);
         if (!File.Exists(path))
         {
             return ([], false);

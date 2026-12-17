@@ -291,8 +291,8 @@ internal sealed class BackendProcess : IDisposable
     /// <summary>按序探测可用的启动方式，返回 (类型, 解释器路径, 入口脚本)。</summary>
     private static (LaunchPlanKind, string, string) DetectPlan()
     {
-        // 1) 发布包：与壳同级的 backend\code\src\；解释器在包外的共享运行时
-        var backendRoot = Path.Combine(AppContext.BaseDirectory, "backend");
+        // 1) 发布包：与壳同级的 Backend-Python\code\src\；解释器在包外的共享运行时
+        var backendRoot = Path.Combine(AppContext.BaseDirectory, AppPaths.BackendDirName);
         if (PackagedPlan(backendRoot) is { } packaged)
         {
             return (LaunchPlanKind.Packaged, packaged.python, packaged.entry);

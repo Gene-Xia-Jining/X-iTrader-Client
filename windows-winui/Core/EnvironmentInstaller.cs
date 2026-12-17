@@ -70,7 +70,7 @@ internal sealed class EnvironmentInstaller
     /// <summary>状态变化回调（在调用方线程上触发，UI 负责切回 UI 线程）</summary>
     internal event Action? Changed;
 
-    private static string BackendRoot => Path.Combine(AppContext.BaseDirectory, "backend");
+    private static string BackendRoot => Path.Combine(AppContext.BaseDirectory, AppPaths.BackendDirName);
 
     private void Set(EnvPhase phase, string? detail = null, double? progress = null)
     {
@@ -88,7 +88,7 @@ internal sealed class EnvironmentInstaller
         var plan = LoadPlan();
         if (plan is null)
         {
-            Set(new EnvPhase.Failed($"包内缺少运行时清单（backend\\{RuntimeEnvironment.ManifestName}），安装包可能不完整。"));
+            Set(new EnvPhase.Failed($"包内缺少运行时清单（{AppPaths.BackendDirName}\\{RuntimeEnvironment.ManifestName}），安装包可能不完整。"));
             return;
         }
 
@@ -114,7 +114,7 @@ internal sealed class EnvironmentInstaller
         var requirements = Path.Combine(BackendRoot, RuntimeEnvironment.RequirementsName);
         if (!File.Exists(requirements))
         {
-            Set(new EnvPhase.Failed($"包内缺少依赖清单（backend\\{RuntimeEnvironment.RequirementsName}），安装包可能不完整。"));
+            Set(new EnvPhase.Failed($"包内缺少依赖清单（{AppPaths.BackendDirName}\\{RuntimeEnvironment.RequirementsName}），安装包可能不完整。"));
             return;
         }
         Set(new EnvPhase.Checking(), "正在检查依赖…");
@@ -185,7 +185,7 @@ internal sealed class EnvironmentInstaller
         var plan = LoadPlan();
         if (plan is null)
         {
-            Set(new EnvPhase.Failed($"包内缺少运行时清单（backend\\{RuntimeEnvironment.ManifestName}），安装包可能不完整。"));
+            Set(new EnvPhase.Failed($"包内缺少运行时清单（{AppPaths.BackendDirName}\\{RuntimeEnvironment.ManifestName}），安装包可能不完整。"));
             return;
         }
         Set(new EnvPhase.Installing(), "正在下载运行时…", 0);
@@ -209,8 +209,8 @@ internal sealed class EnvironmentInstaller
             if (!File.Exists(requirements))
             {
                 throw new FileNotFoundException(exact
-                    ? $"包内缺少精确依赖清单（backend\\{RuntimeEnvironment.LockName}）"
-                    : $"包内缺少依赖清单（backend\\{RuntimeEnvironment.RequirementsName}）");
+                    ? $"包内缺少精确依赖清单（{AppPaths.BackendDirName}\\{RuntimeEnvironment.LockName}）"
+                    : $"包内缺少依赖清单（{AppPaths.BackendDirName}\\{RuntimeEnvironment.RequirementsName}）");
             }
             Set(new EnvPhase.Installing(), "正在安装依赖…", null);
             await PipRunner.InstallAsync(PythonPath!, requirements, upgrade: true, exact: exact, text =>
@@ -240,7 +240,7 @@ internal sealed class EnvironmentInstaller
         var code = Path.Combine(BackendRoot, "code");
         if (!Directory.Exists(code))
         {
-            throw new InvalidOperationException("包内缺少后端源码（backend\\code）");
+            throw new InvalidOperationException($"包内缺少后端源码（{AppPaths.BackendDirName}\\code）");
         }
         const string script = """
             import sys

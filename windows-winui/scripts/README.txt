@@ -23,8 +23,8 @@ Windows App SDK。
   Setup.exe                一次性运行环境安装器（首次运行一次即可）
   X-iTrader.exe            主程序（壳），日常双击入口
   shell-runtime-plan.json  运行环境清单（Setup.exe 读取）
-  backend\code\            本地后端源码（交易逻辑与行情连接）
-  backend\*.json / *.txt   后端运行时清单与依赖约束
+  Backend-Python\code\      本地后端源码（交易逻辑与行情连接）
+  Backend-Python\*.json / *.txt  后端运行时清单与依赖约束
   Assets\app-icons\        应用图标候选
   README.txt               本文件
   LICENSE.txt              开源许可证（AGPL-3.0）
