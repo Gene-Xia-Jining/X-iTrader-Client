@@ -86,14 +86,18 @@ Write-Host "==> 编译 C++ Setup.exe（MSVC，静态 CRT）"
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 $vsDir = ""
 if (Test-Path $vswhere) {
-    # 只取第一条输出并 Trim：vswhere 可能多行/带尾随空白，拼接成 bat 的 call 行时
-    # 多余字符会破坏引号（cmd 报 '"' / 'C:\Program' is not recognized）。
-    $vsDir = (@(& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-        -property installationPath 2>$null) | Select-Object -First 1)
-    if ($null -ne $vsDir) { $vsDir = $vsDir.ToString().Trim() } else { $vsDir = "" }
+    # 取第一条非空输出并强制转成单行字符串：vswhere 输出是字符串数组，
+    # 若保留成数组，后续 'call "' + $vcvars + '"' 在 PowerShell 里会做数组拼接
+    # （A + 数组 = 数组），把 bat 的 call 行拆成多行（cmd 报 '"' / 'C:\Program' is not recognized）。
+    $first = @(& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+        -property installationPath 2>$null) |
+        ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" } | Select-Object -First 1
+    if ($first) { $vsDir = [string]$first }
 }
-$vcvars = if ($vsDir) { Join-Path $vsDir "VC\Auxiliary\Build\vcvars64.bat" } else { "" }
-if (-not $vcvars -or -not (Test-Path $vcvars)) {
+$vcvars = if ($vsDir) { [string](Join-Path $vsDir "VC\Auxiliary\Build\vcvars64.bat") } else { "" }
+# 再兜一层：保证 vcvars 是单行字符串（不含 CR/LF）
+$vcvars = ("$vcvars" -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" } | Select-Object -First 1)
+if (-not $vcvars -or $vcvars -match "[\r\n]" -or -not (Test-Path $vcvars)) {
     Write-Error "未找到 MSVC vcvars64.bat（需 VS2022 + C++ 桌面开发工作负载）"; exit 1
 }
 $setupOut = "build/setup"
