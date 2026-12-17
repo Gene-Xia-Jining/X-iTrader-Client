@@ -112,9 +112,14 @@ $batLines = @(
     'exit /b %errorlevel%'
 )
 [System.IO.File]::WriteAllText($buildBat, ($batLines -join "`r`n") + "`r`n", [System.Text.Encoding]::ASCII)
-cmd /c "`"$buildBat`""
+# 用 & 直接调用 .bat：PowerShell 会把带空格的路径正确加引号传给 cmd，并把批处理的
+# 退出码写入 $LASTEXITCODE。不要用 cmd /c "`"$buildBat`"" —— 那会双层引号包裹，
+# cmd 把首引号当命令、并把 bat 里 call "C:\Program Files\..." 的引号打乱，报
+# '"' / 'C:\Program' is not recognized。
+& $buildBat
+$setupExit = $LASTEXITCODE
 Remove-Item -Force $buildBat -ErrorAction SilentlyContinue
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $setupExe)) {
+if ($setupExit -ne 0 -or -not (Test-Path $setupExe)) {
     Write-Error "Setup.exe 编译失败"; exit 1
 }
 Write-Host "Setup.exe 编译完成: $([math]::Round((Get-Item $setupExe).Length / 1KB, 1)) KB"
