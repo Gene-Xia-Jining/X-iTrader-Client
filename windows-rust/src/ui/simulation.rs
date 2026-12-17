@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::{div, px, App, Hsla, IntoElement, SharedString, StatefulInteractiveElement, Window, ClickEvent};
 
 use crate::app_state::AppState;
-use crate::theme::{ChartPalette, Palette};
+use crate::theme::{self, ChartPalette, Palette};
 use crate::ui::icons as ic;
 use crate::ui::metrics::*;
 use crate::ui_state::{Dialog, UiState};
@@ -35,7 +35,7 @@ pub fn render(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElement {
     let left = div().flex().flex_col().gap(px(8.)).w_full()
         .child(
             div().id("entry-row").flex().flex_wrap().gap(px_v(ENTRY_ROW_GAP))
-                .child(build_entry_row(state, ui, &p)),
+                .child(build_entry_row(state, ui, &p, dark)),
         )
         .child(
             div().id("kline-host").flex_1().min_h(px(0.)).w_full()
@@ -65,9 +65,23 @@ pub fn render(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElement {
         .child(right)
 }
 
+/// 入口胶囊图标辨识色，与 mac SimEntryItem.tint / AppTheme.icon* 一一对应。
+fn entry_icon_tint(key: &str, dark: bool) -> Hsla {
+    match key {
+        "start" => theme::icon_sim(dark),          // 绿
+        "faq" => theme::icon_theme(dark),          // 金
+        "account" => theme::icon_live(dark),       // 橙
+        "trades" => theme::icon_log(dark),         // 紫
+        "showTrade" => theme::icon_manual(dark),   // 青
+        "symbol" => theme::icon_dashboard(dark),   // 蓝
+        "detail" => theme::icon_design(dark),      // 靛
+        _ => theme::icon_settings(dark),
+    }
+}
+
 /// 入口工具条（CornerRadius=18 MinHeight=36 Padding=20,0，图标12+文字12，间距6）。
 /// 对齐 mac PillStrip 的 lead/center/trailing 三区：左靠左、中居中、右靠右。
-fn build_entry_row(state: &AppState, ui: &UiState, p: &Palette) -> impl IntoElement {
+fn build_entry_row(state: &AppState, ui: &UiState, p: &Palette, dark: bool) -> impl IntoElement {
     let symbol = state.with_data(|d| d.kline_symbol.clone());
     let ui = ui.clone();
     // gpui 的 div 默认 display 非 flex；每组必须显式 flex，否则子胶囊会块级纵向堆叠。
@@ -75,21 +89,24 @@ fn build_entry_row(state: &AppState, ui: &UiState, p: &Palette) -> impl IntoElem
     let mut center = div().flex().gap(px_v(ENTRY_ROW_GAP));
     let mut trailing = div().flex().gap(px_v(ENTRY_ROW_GAP));
     for (key, icon, label) in ENTRIES {
+        // 彩色图标：对齐 mac SimEntryItem.tint —— 每项一个辨识色。
+        let tint = entry_icon_tint(key, dark);
         let inner = if key == "symbol" {
             let text: SharedString = SharedString::from(symbol.clone());
             div().flex().items_center().gap(px(6.))
                 .text_size(px_v(FS_12)).text_color(p.ink)
-                .child(ic::entry(icon, p.ink)).child(text)
+                .child(ic::entry(icon, tint)).child(text)
         } else if key == "showTrade" {
+            // 显示交易开关：图标保持辨识色，文字随开关状态变色（照 mac ShowTradeCapsule）。
             let on = ui.with(|s| s.show_trade_marks);
             let fg = if on { p.primary } else { p.dim };
             div().flex().items_center().gap(px(6.))
                 .text_size(px_v(FS_12)).text_color(fg)
-                .child(ic::entry(icon, fg)).child(SharedString::from("显示交易"))
+                .child(ic::entry(icon, tint)).child(SharedString::from("显示交易"))
         } else {
             div().flex().items_center().gap(px(6.))
                 .text_size(px_v(FS_12)).text_color(p.ink)
-                .child(ic::entry(icon, p.ink)).child(SharedString::from(label))
+                .child(ic::entry(icon, tint)).child(SharedString::from(label))
         };
         let action: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)> = match key {
             "start" => Box::new({ let ui = ui.clone(); move |_e, _w, _c| ui.set_dialog(Dialog::QuickStart) }),
