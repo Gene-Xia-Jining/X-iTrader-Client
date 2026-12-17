@@ -97,6 +97,9 @@ if (Test-Path $vswhere) {
 $vcvars = if ($vsDir) { [string](Join-Path $vsDir "VC\Auxiliary\Build\vcvars64.bat") } else { "" }
 # 再兜一层：保证 vcvars 是单行字符串（不含 CR/LF）
 $vcvars = ("$vcvars" -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" } | Select-Object -First 1)
+# 强制转成 .NET string：若上面结果为数组（PowerShell 常见陷阱），后面的字符串拼接会
+# 把它拆成多行写进 bat（见下方 $callVcvarsLine 的说明）
+$vcvars = [string]"$vcvars"
 if (-not $vcvars -or $vcvars -match "[\r\n]" -or -not (Test-Path $vcvars)) {
     Write-Error "未找到 MSVC vcvars64.bat（需 VS2022 + C++ 桌面开发工作负载）"; exit 1
 }
@@ -108,19 +111,29 @@ $buildBat = Join-Path $PWD "$setupOut\build.bat"
 # C++/WinRT 头在 Windows SDK 的 cppwinrt 子目录下（vcvars 默认 INCLUDE 不含它），
 # 必须显式加 /I。%WindowsSdkDir%/WindowsSDKVersion 由 vcvars 设置，必须写成独立
 # 一行（与 call vcvars 分开），cmd 才会在 call 之后才展开它们。
-$clLine = 'cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /bigobj /DUNICODE /D_UNICODE /SUBSYSTEM:WINDOWS ' +
-          '/I "%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" ' +
-          '/Fe:"' + $setupExe + '" "' + $src + '" ' +
-          'shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib ole32.lib windowsapp.lib'
+# 注意：一律用字符串插值（"..."），不要用 '...' + $var 拼接——PowerShell 里
+# 「字符串 + 数组」得到的是数组，会把一整行拆成多行写进 bat（曾把 call 行拆成
+# call " / 路径 / " 三行，cmd 报 '"' / 'C:\Program' is not recognized）。
+$callVcvarsLine = "call `"$vcvars`""
+$clLine = "cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /bigobj /DUNICODE /D_UNICODE /SUBSYSTEM:WINDOWS " +
+          "/I `"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt`" " +
+          "/Fe:`"$setupExe`" `"$src`" " +
+          "shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib ole32.lib windowsapp.lib"
 $batLines = @(
     '@echo off',
-    'call "' + $vcvars + '"',
+    $callVcvarsLine,
     'if errorlevel 1 (echo [bat] vcvars failed & exit /b 1)',
     'echo [bat] WindowsSdkDir=%WindowsSdkDir%',
     'echo [bat] WindowsSDKVersion=%WindowsSDKVersion%',
     $clLine,
     'exit /b %errorlevel%'
 )
+# 断言每行都是单个字符串（不是被拆开的数组），否则直接把问题暴露在构建日志里
+foreach ($ln in $batLines) {
+    if ($ln -is [array]) {
+        Write-Error "build.bat 行被拼接成数组（PowerShell 字符串+数组陷阱）：$($ln -join ' | ')"; exit 1
+    }
+}
 $batText = ($batLines -join "`r`n") + "`r`n"
 [System.IO.File]::WriteAllText($buildBat, $batText, [System.Text.Encoding]::ASCII)
 Write-Host "--- build.bat ---"
