@@ -168,6 +168,7 @@ pub fn quick_start_dialog(state: &AppState, ui: &UiState, inputs: &super::inputs
     let card = div().w(px_v(DIALOG_W)).max_h(px_v(DIALOG_MAX_H))
         .mt(px_v(DIALOG_MARGIN_TOP)).mb(px_v(DIALOG_MARGIN_BOTTOM))
         .border_1().border_color(p.hairline).rounded(px_v(DIALOG_CORNER))
+        .bg(p.canvas)
         .p(px_v(DIALOG_PAD))
         .flex().flex_col().gap(px_v(DIALOG_SPACING))
         .child(
@@ -183,7 +184,8 @@ pub fn quick_start_dialog(state: &AppState, ui: &UiState, inputs: &super::inputs
         )
         .child(crate::ui::common::divider(p.divider))
         .child(quick_start_card(state, &ui, inputs, &p));
-    overlay_scrim(card)
+    // 遮罩 alpha 对齐 mac：深色 0.45、浅色 0.2。卡片自带实色背景，不受遮罩透明度影响。
+    overlay_scrim(card, crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
 }
 
 /// 7 步卡片（Border CornerRadius=18 Padding=20，内层 StackPanel Spacing=12）。
@@ -316,9 +318,10 @@ fn strategy_chips(state: &AppState, p: &Palette) -> impl IntoElement {
 }
 
 /// 遮罩 + 卡片（点击空白关闭）。
-fn overlay_scrim(card: impl IntoElement) -> impl IntoElement {
-    div().id("dialog-overlay").absolute().inset_0().bg(gpui_kit::rgb(0x000000))
-        .opacity(DIALOG_OVERLAY_BG)
+/// 注意：alpha 必须设在遮罩背景色上，不能用容器 .opacity()——后者会把卡片连同
+/// 文字一起整体半透明化，导致弹窗发灰、透出后面的 K 线而看不清。
+fn overlay_scrim(card: impl IntoElement, scrim: Hsla) -> impl IntoElement {
+    div().id("dialog-overlay").absolute().inset_0().bg(scrim)
         .flex().items_center().justify_center()
         .child(card)
 }
