@@ -5,30 +5,31 @@ iTrader 智能交易系统 —— Windows 客户端
 ----------------------------------------
 1. 解压本压缩包到任意目录（不要放在 C:\Program Files 等受保护目录，
    否则自动更新可能因权限失败）。
-2. 双击【Start-X-iTrader.cmd】即可运行。
+2. 先双击【Setup.exe】运行一次：它会检测系统是否已有可运行的 .NET 与
+   Windows App SDK 运行时，缺少时会下载并安装，可能弹出一次 Windows
+   用户账户控制（UAC）窗口，请点「是」允许；装好会提示「运行环境已就绪」。
+3. 之后日常直接双击【X-iTrader.exe】即可启动客户端，无需再运行 Setup.exe。
 
-首次启动会检测系统是否已有可运行的 .NET 与 Windows App SDK 运行时：
-已有就直接用；缺少时会下载并安装，可能弹出一次 Windows 用户账户控制
-（UAC）窗口，请点「是」允许。安装只需一次，之后可直接双击该 cmd 启动。
+首次运行 Setup.exe 需要联网下载运行环境（仅当系统尚未安装时）。
 
 二、运行环境要求
 ----------------------------------------
 系统要求：Windows 10 1809 (build 17763) 或更高，64 位。
-首次启动需联网下载运行环境（仅当系统尚未安装时）。若你的电脑由单位
-统一管理、无法安装软件，请联系 IT 管理员放行 .NET 8 与 Windows App SDK。
+若你的电脑由单位统一管理、无法安装软件，请联系 IT 管理员放行 .NET 8 与
+Windows App SDK。
 
 三、目录说明
 ----------------------------------------
-  Start-X-iTrader.cmd      推荐入口（先检测运行环境，再启动壳）
-  X-iTrader.exe            主程序（壳），运行环境就绪后可直接双击
-  bootstrap\               运行环境引导器（检测/安装 .NET 与 Windows App SDK）
+  Setup.exe                一次性运行环境安装器（首次运行一次即可）
+  X-iTrader.exe            主程序（壳），日常双击入口
+  shell-runtime-plan.json  运行环境清单（Setup.exe 读取）
   backend\code\            本地后端源码（交易逻辑与行情连接）
   backend\*.json / *.txt   后端运行时清单与依赖约束
   Assets\app-icons\        应用图标候选
   README.txt               本文件
   LICENSE.txt              开源许可证（AGPL-3.0）
 
-.NET 与 Windows App SDK 运行时不在程序目录内，由引导器装到系统共享位置；
+.NET 与 Windows App SDK 运行时不在程序目录内，由 Setup.exe 装到系统共享位置；
 Python 运行时与依赖由壳首次启动时装到标准共享位置。程序目录只放代码与清单，
 因此体积很小。
 
@@ -47,13 +48,16 @@ Python 运行时与依赖由壳首次启动时装到标准共享位置。程序�
 
 五、常见问题
 ----------------------------------------
-Q: 双击 cmd 后没反应 / 一闪而过？
-A: 请确认程序目录完整（bootstrap\ 与 X-iTrader.exe 都在）。若杀毒软件
-   隔离了文件，将整个目录加入白名单后重新解压。
+Q: 双击 Setup.exe 后没反应 / 一闪而过？
+A: 请确认程序目录完整（Setup.exe、shell-runtime-plan.json 与 X-iTrader.exe
+   都在）。若杀毒软件隔离了文件，将整个目录加入白名单后重新解压。
 
 Q: 弹出了 UAC 窗口，要允许吗？
-A: 首次启动安装运行环境需要管理员权限，请点「是」。这是安装 .NET 与
-   Windows App SDK 所需的正常提示，之后不再弹。
+A: 运行 Setup.exe 安装运行环境需要管理员权限，请点「是」。这是安装 .NET 与
+   Windows App SDK 所需的正常提示，装好后日常启动不再弹。
+
+Q: 双击 X-iTrader.exe 没反应 / 提示缺少运行时？
+A: 先运行一次 Setup.exe 装好运行环境；若已运行过仍失败，请重启电脑后重试。
 
 Q: 提示"Windows 已保护你的电脑"（SmartScreen）？
 A: 点"更多信息"→"仍要运行"。本程序未做代码签名。

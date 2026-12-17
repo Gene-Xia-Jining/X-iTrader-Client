@@ -133,20 +133,9 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           # 与本地同一份脚本：拼装后端 → dotnet publish WinUI 壳（框架依赖）→
-          # 组装程序目录（含 Start-X-iTrader.cmd + bootstrap 引导器）→
-          # 在仓库上一级生成 X-iTrader-Client-{version}-Windows.zip（与 mac 的 .app 同位置）。
-          # 引导器脚本运行时才执行，先做语法解析校验，避免语法错误导致真机首启失败。
-          foreach ($script in @(
-              "windows-winui/bootstrap/bootstrap.ps1",
-              "windows-winui/bootstrap/install-runtimes.ps1")) {
-            $tokens = $null; $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile(
-              (Resolve-Path $script), [ref]$tokens, [ref]$errors) | Out-Null
-            if ($errors.Count -gt 0) {
-              Write-Error "PowerShell 脚本语法错误 ($script): $($errors[0].Message)"
-              exit 1
-            }
-          }
+          # MSVC 编译 C++ Setup.exe → 组装程序目录（X-iTrader.exe + Setup.exe +
+          # shell-runtime-plan.json + bootstrap 清单 + 后端）→ 在仓库上一级生成
+          # X-iTrader-Client-{version}-Windows.zip（与 mac 的 .app 同位置）。
           pwsh -NoProfile -File build-windows.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 上传 artifact 只收 build/ 下的路径，从上一级拷回来

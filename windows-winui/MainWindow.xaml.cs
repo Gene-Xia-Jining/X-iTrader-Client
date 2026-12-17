@@ -132,12 +132,13 @@ public sealed partial class MainWindow : Window
             var legacy2 = legacy ?? TopBarOrderModel.Decode(
                 ShellPrefs.Get(Legacy2TopBarOrderKey), Legacy2TopBarKeys);
 
+            // legacy 是 v2 档（非空）时按 v2 默认判定；否则按 v1 默认判定。
             var isOldDefault = legacy is { } l
                 ? IsLegacyDefaultArrangement(l.Order, l.LeadEnd, l.CenterEnd)
                 : legacy2 is { } l2
                   && IsLegacy2DefaultArrangement(l2.Order, l2.LeadEnd, l2.CenterEnd);
 
-            if (isOldDefault || legacy2 is null)
+            if (isOldDefault || legacy2 is not { } old)
             {
                 // 没动过（或没有任何旧档）：直接换成 v3 默认
                 _topBarOrder = TopBarOrderModel.Sanitize(TopBarKeys, TopBarKeys);
@@ -148,9 +149,9 @@ public sealed partial class MainWindow : Window
             {
                 // 用户拖过：保留旧排列，再把新增的窗控补到「退出」之后。
                 // 补入位置按 WindowControls 逆序 MoveAfter，最终顺序为 quit/minimize/zoom。
-                var order = TopBarOrderModel.Sanitize(legacy2.Order, TopBarKeys);
-                var lead = legacy2.LeadEnd;
-                var center = legacy2.CenterEnd;
+                var order = TopBarOrderModel.Sanitize(old.Order, TopBarKeys);
+                var lead = old.LeadEnd;
+                var center = old.CenterEnd;
                 // 旧档项集不含新窗控，Sanitize 会把缺项追加到尾部；先按旧档实际项数收敛分界，
                 // 再把窗控从尾部挪到「退出」之后（MoveAfter 同步修正分界）。
                 foreach (var control in WindowControls.Skip(1).Reverse())
@@ -162,7 +163,7 @@ public sealed partial class MainWindow : Window
                 _topBarLeadEnd = lead;
                 _topBarCenterEnd = center;
             }
-            SaveTopBarOrder(); // 默认序/迁移结果立即落盘，不拖动也留下存档
+            SaveTopBarOrder(); // 默认序/迁移结果立即落盘，不拖动也留有存档
         }
         // 防御：控件存在但存档没记的项（例如以后把隐藏的 token 导航加回来）
         // 追加到尾部，否则 ApplyTopBarOrder 清空容器后它就再也不显示了
@@ -417,7 +418,10 @@ public sealed partial class MainWindow : Window
         {
             var titleBar = AppWindow.TitleBar;
             titleBar.ExtendsContentIntoTitleBar = true;
-            titleBar.ButtonVisibility = AppWindowTitleBarVisibility.Collapsed;
+            // 此 Windows App SDK 版本的 AppWindowTitleBar 没有 ButtonVisibility 属性，
+            // 用 Win32 去掉标题栏样式 WS_CAPTION：系统的最小化/最大化/关闭按钮与标题
+            // 一并消失（由自绘的三色药丸替代），保留边框/缩放与 SetTitleBar 的拖动区域。
+            HideNativeTitleBar();
             SetTitleBar(TopBar);
         };
 
@@ -2199,6 +2203,37 @@ public sealed partial class MainWindow : Window
     /// <summary>给不透明语义色加 HUD 骨架层浓度</summary>
     private static Windows.UI.Color WithAlpha(Windows.UI.Color color, byte alpha) =>
         Windows.UI.Color.FromArgb(alpha, color.R, color.G, color.B);
+
+    /// <summary>去掉系统标题栏（隐藏原生最小化/最大化/关闭按钮与标题），由自绘的
+    /// 三色药丸顶栏接管。用 Win32 改窗口样式而非 AppWindowTitleBar.ButtonVisibility——
+    /// 后者在当前引用的 Windows App SDK 版本里不存在。</summary>
+    private void HideNativeTitleBar()
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+        style &= ~(long)WS_CAPTION;
+        SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
+        // 通知系统窗口样式已变，让边框/非客户区重算
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+
+    private const int GWL_STYLE = -16;
+    private const long WS_CAPTION = 0x00C00000L; // WS_BORDER | WS_DLGFRAME
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+        int x, int y, int cx, int cy, uint uFlags);
 }
 
 /// <summary>页面导航参数：状态、路由标签、宿主窗口（供主题与唤窗）。</summary>

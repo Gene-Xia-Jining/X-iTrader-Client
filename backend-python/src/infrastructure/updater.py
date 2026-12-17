@@ -4,15 +4,16 @@
 __version__ 打 tag 并发布）：
 
 - X-iTrader-Client-{version}-Mac.dmg      全量包（内含 X-iTrader-Client.app，拖拽安装）
-- X-iTrader-Client-{version}-Windows.zip  全量包（内含程序目录，根级 Start-X-iTrader.cmd
-                                          入口 + X-iTrader.exe 壳 + bootstrap/ 引导器
+- X-iTrader-Client-{version}-Windows.zip  全量包（内含程序目录，根级 X-iTrader.exe 壳
+                                          + Setup.exe 一次性运行环境安装器
+                                          + shell-runtime-plan.json 清单
                                           + backend/code/ 源码；运行时与依赖在包外）
 
 运行时与依赖都不在包内：Python 运行时与依赖由壳在首次启动时按需装到标准共享位置
 （见 backend-python/build.py 与壳的 RuntimeEnvironment）。Windows 壳是 .NET WinUI
-框架依赖程序，包内不带 .NET / Windows App SDK；用户入口是根级 Start-X-iTrader.cmd，
-它先跑 bootstrap/bootstrap.ps1 检测、缺则提权装运行时，再以非提权启动壳。因此全量
-更新只替换 .app 或程序目录，运行时与依赖不变；更新后 Windows 经 cmd 引导器拉起壳。
+框架依赖程序，包内不带 .NET / Windows App SDK：用户解压后手动运行一次 Setup.exe
+检测、缺则提权安装运行时（弹一次 UAC），之后日常直接双击 X-iTrader.exe。因此全量
+更新只替换 .app 或程序目录，运行时与依赖不变；更新后 Windows 直接拉起根级 X-iTrader.exe。
 
 本地源是同名安装包所在的目录（默认 DEFAULT_LOCAL_SOURCE，可用
 ITRADER_UPDATE_SOURCE 覆盖）。检查更新时先看本地目录，命中就直接返回、不查 GitHub；
@@ -62,12 +63,9 @@ _FULL_ASSET_KEYWORDS = {"darwin": ("mac", ".dmg"), "win32": ("windows", ".zip")}
 
 # Windows 全量包根级的壳可执行文件名：程序目录（安装根）即它的父目录。
 # 后端在 backend\ 下（含 code/ 子树），不再与壳同级。
-# 该 exe 仍作为 zip 有效性校验与安装根定位的锚点（bootstrap.ps1 也以它的父目录
-# 作为工作目录）；但更新后的拉起对象是下面的 cmd 引导器，而非裸 exe。
+# 该 exe 是 zip 有效性校验与安装根定位的锚点，也是更新后直接拉起的对象——
+# 运行时已由一次性 Setup.exe 装到系统共享位置，直接拉壳即可。
 _WIN_SHELL_EXE = "X-iTrader.exe"
-# Windows 用户入口：框架依赖壳必须经它调 bootstrap.ps1 检测/安装 .NET 与 WASDK，
-# 再以非提权身份启动壳（系统无运行时时直接拉裸 exe 会起不来）。
-_WIN_LAUNCH_ENTRY = "Start-X-iTrader.cmd"
 
 # macOS 本地打包产物目录：build-mac.sh 直接产出的 .app 可当全量包用
 _APP_SUFFIX = ".app"
@@ -523,9 +521,9 @@ def _launch_binary_of(install_root: Path) -> Path:
     if sys.platform == "darwin":
         binary = install_root / "Contents" / "MacOS" / "X-iTrader-Client"
     else:
-        # Windows 扁平布局：壳是 .NET WinUI 框架依赖程序，必须经 cmd 引导器拉起，
-        # 由 bootstrap.ps1 检测/安装 .NET 与 WASDK 后再以非提权启动壳。
-        binary = install_root / _WIN_LAUNCH_ENTRY
+        # Windows 扁平布局：运行时已由一次性 Setup.exe 装到系统共享位置，
+        # 全量更新后直接拉起根级壳 X-iTrader.exe。
+        binary = install_root / _WIN_SHELL_EXE
     if not binary.is_file():
         raise RuntimeError(f"更新包中未找到可执行文件: {binary}")
     return binary
@@ -541,9 +539,9 @@ def _relaunch_full_app(target: Path, binary: Path) -> None:
     必须使用 start_new_session=True 脱离当前进程组与 session，避免被 launchd
     销毁旧 App service 时连坐清理。
 
-    Windows: target 是程序根目录，binary 是根级 Start-X-iTrader.cmd 引导器。
-    使用 cmd.exe 延时 2 秒后 start 拉起引导器并脱离当前进程树；引导器再由
-    bootstrap.ps1 检测/安装 .NET 与 Windows App SDK 后以非提权启动壳。
+    Windows: target 是程序根目录，binary 是根级 X-iTrader.exe。
+    使用 cmd.exe 延时 2 秒后 start 拉起壳并脱离当前进程树（运行时已由 Setup.exe
+    装好，不需要再经过任何引导器）。
     """
     if sys.platform == "darwin":
         cmd = f"sleep 2 && /usr/bin/open -n {shlex.quote(str(target))}"
@@ -578,7 +576,7 @@ def _relaunch_full_app(target: Path, binary: Path) -> None:
 
 def apply_update_and_restart(stage_item: Path) -> Path:
     """安装已暂存的更新并启动新进程，返回拉起新进程的可执行文件路径
-    （macOS 是 .app 内二进制；Windows 是 bootstrap 引导脚本，由它再拉起壳）。
+    （macOS 是 .app 内二进制；Windows 是根级 X-iTrader.exe）。
 
     只保留全量更新：替换整个程序目录 / .app，重启壳（由壳再拉起后端）。
     运行时与依赖在包外，替换不影响它们。

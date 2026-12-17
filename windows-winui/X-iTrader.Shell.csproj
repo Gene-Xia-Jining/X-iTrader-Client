@@ -5,17 +5,17 @@
 
     部署形态：unpackaged（WindowsPackageType=None）+ 全框架依赖
     （SelfContained=false、WindowsAppSDKSelfContained=false）。
-    包体只带壳程序与引导器，不带 .NET / Windows App SDK 运行时；由包根的
-    「启动 X-iTrader.cmd」先跑 PowerShell 引导器，检测系统已有则复用，缺则
-    提权安装，就绪后再启动本壳。产物目录与 mac 一样保持极小。
+    包体只带壳程序与一次性安装器 Setup.exe，不带 .NET / Windows App SDK 运行时；
+    用户解压后先手动运行一次 Setup.exe（检测系统已有则复用、缺则提权安装），
+    之后日常直接双击本壳。产物目录与 mac 一样保持极小。
 
     Publish 命令（CI 使用；本地 macOS 无法构建本工程；框架依赖由 csproj 的
     SelfContained=false 决定，命令行不覆盖）：
       dotnet publish -c Release -r win-x64 -p:Platform=x64
 
     产物根级文件名必须是 X-iTrader.exe：src/infrastructure/updater.py 的
-    Windows 分支把「后端 exe 的父目录」作为安装根，并期望根级有 X-iTrader.exe
-    作为全量更新后的重启目标（见 _launch_binary_of）。
+    Windows 分支把「安装根（含根级 X-iTrader.exe 的目录）」定位，并期望根级有
+    X-iTrader.exe 作为全量更新后的重启目标（见 _launch_binary_of）。
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -43,7 +43,7 @@
 
     <!--
       全框架依赖：两个开关同时为 false——.NET 运行时与 Windows App SDK 原生库
-      都不进包，由外层 PowerShell 引导器按需安装（见 bootstrap/）。
+      都不进包，由随包一次性 Setup.exe 按需安装（清单见 bootstrap/shell-runtime-plan.json）。
       WindowsPackageType=None 会自动启用 WASDK bootstrapper 的 auto-initializer，
       把已安装的 Framework 包加进进程包图。
       RollForward=Major 让 8.x 及更高主版本的桌面运行时都能运行，尽量复用系统已有
@@ -55,7 +55,7 @@
     <RollForward>Major</RollForward>
 
     <!--
-      体积控制：框架依赖下运行时不进包，壳本身只有 apphost + 引导器。
+      体积控制：框架依赖下运行时不进包，壳本身只有 apphost + 一次性 Setup.exe。
       - SatelliteResourceLanguages：只保留中英文附属程序集，裁掉其余语言
       - 不开 PublishReadyToRun / PublishSingleFile / PublishTrimmed（同前）
       CI 不再需要 Trim mui 步骤——WASDK 原生库随系统框架包走，不在产物内。
