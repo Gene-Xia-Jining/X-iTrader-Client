@@ -40,7 +40,7 @@ pub fn render(page: Page, state: &AppState, inputs: &super::inputs::Inputs, dark
         Page::Token => token_page(state, &p).into_any_element(),
     };
 
-    div().size_full().bg(p.canvas).text_color(p.ink)
+    div().size_full().flex().flex_col().bg(p.canvas).text_color(p.ink)
         .child(body)
         .children(dialog_overlay(state, &ui, inputs, dark))
 }

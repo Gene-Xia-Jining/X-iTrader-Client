@@ -61,7 +61,7 @@ pub fn render(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElement {
         );
     let _ = (&ui_zoom_in, &ui_zoom_out, &ui_reset);
 
-    div().h(px(360.)).w_full().flex().flex_col()
+    div().h_full().w_full().flex().flex_col()
         .child(
             div().flex().items_center().justify_between()
                 .child(div().text_size(px_v(FS_12)).text_color(Palette::for_dark(dark).dim).child(symbol.clone()))

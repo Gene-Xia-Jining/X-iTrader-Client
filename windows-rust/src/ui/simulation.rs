@@ -32,7 +32,7 @@ pub fn render(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElement {
     let p = Palette::for_dark(dark);
 
     // 左栏：入口条（Row 0）+ K 线（Row 1）
-    let left = div().flex().flex_col().gap(px(8.)).w_full()
+    let left = div().flex().flex_col().gap(px(8.)).flex_1().min_w(px(0.))
         .child(
             div().id("entry-row").flex().flex_wrap().gap(px_v(ENTRY_ROW_GAP))
                 .child(build_entry_row(state, ui, &p, dark)),
@@ -57,8 +57,10 @@ pub fn render(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElement {
                 .child(detail_table(state, &p)),
         );
 
-    // 市场区：Margin 24,16,24,4，两列水平排列
-    div().w_full().mx(px_v(MARKET_MARGIN.0)).mt(px_v(MARKET_MARGIN.1))
+    // 市场区：Margin 24,16,24,4，两列水平排列；在页面 flex 列中吃满剩余高度，
+    // K 线图（左栏）由 kline-host 的 flex_1 填充，右栏明细按内容顶对齐。
+    div().w_full().flex_1().min_h(px(0.))
+        .mx(px_v(MARKET_MARGIN.0)).mt(px_v(MARKET_MARGIN.1))
         .mb(px_v(MARKET_MARGIN.3)).mr(px_v(MARKET_MARGIN.2))
         .flex().gap(px_v(MARKET_COLS_GAP))
         .child(left)
@@ -153,12 +155,18 @@ fn detail_summary(state: &AppState, p: &Palette) -> impl IntoElement {
 }
 
 fn detail_table(state: &AppState, p: &Palette) -> impl IntoElement {
+    // 表头列宽对齐 mac TradeDetailTable.columns（策略70/合约60/类型44/日期84/时间88/价格56/盈亏56），
+    // gpui 默认 div 非 flex 且文本按内容宽，若不固定列宽会挤在一起。
+    let headers = [
+        ("策略", 70.), ("合约", 60.), ("类型", 44.), ("日期", 84.),
+        ("时间", 88.), ("价格", 56.), ("盈亏", 56.),
+    ];
+    let mut row = div().flex().gap(px(8.));
+    for (label, width) in headers {
+        row = row.child(div().w(px(width)).child(label));
+    }
     div().flex().flex_col()
-        .child(
-            div().flex().gap(px(8.)).text_size(px_v(FS_12)).text_color(p.dim)
-                .child("策略").child("合约").child("类型").child("日期").child("时间")
-                .child("价格").child("盈亏"),
-        )
+        .child(row.text_size(px_v(FS_12)).text_color(p.dim))
 }
 
 /// 7 步弹窗（DialogOverlay：#33000000 遮罩，卡片 860×700）。
