@@ -19,6 +19,11 @@
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
+// C++/WinRT 依赖 <experimental/coroutine>（/await），VS2022 17.11+ 对新 STL 会报
+// STL1011 弃用错误，靠这个宏静默；同时编译命令要带 /await。
+#ifndef _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+#define _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+#endif
 #include <windows.h>
 #include <unknwn.h>   // C++/WinRT 需要 IUnknown（WIN32_LEAN_AND_MEAN 会省掉它）
 #include <shellapi.h>
@@ -26,8 +31,11 @@
 #include <bcrypt.h>
 #include <objbase.h>
 
-// C++/WinRT（Windows SDK 自带，用于检测已安装的 WASDK Framework MSIX 包）
+// C++/WinRT（Windows SDK 自带，用于检测已安装的 WASDK Framework MSIX 包）。
+// 必须包含 Foundation.Collections.h：IIIterable 的 begin/end 定义在那里，
+// 只包含 Foundation.h 时 range-for 会报 C3779/C3536/C2100。
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Management.Deployment.h>
 
@@ -78,6 +86,28 @@ std::wstring DirName(const std::wstring& path) {
 std::wstring JoinPath(const std::wstring& dir, const std::wstring& name) {
     if (dir.empty()) return name;
     return dir + (dir.back() == L'\\' || dir.back() == L'/' ? L"" : L"\\") + name;
+}
+
+// 递归删除目录（跳过重解析点/符号链接，避免误删），用于清理下载安装件所在的临时目录。
+// 非递归的 RemoveDirectoryW 删不掉含文件的目录，会每次安装泄漏 ~180MB 安装包。
+void RemoveDirTree(const std::wstring& dir) {
+    WIN32_FIND_DATAW fd{};
+    std::wstring pattern = dir + L"\\*";
+    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            std::wstring child = dir + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) RemoveDirTree(child);
+            } else {
+                SetFileAttributesW(child.c_str(), FILE_ATTRIBUTE_NORMAL);
+                DeleteFileW(child.c_str());
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir.c_str());
 }
 
 std::string Trim(const std::string& s) {
@@ -360,14 +390,18 @@ bool HasDotnetDesktop(const std::string& minimum) {
 // 遍历当前用户已注册的 Appx/MSIX 包（与 PowerShell 版 Get-AppxPackage 语义等价），
 // 找 Name 等于前缀或前缀+"-..." 的包，要求版本 major.minor 与最低要求一致且 >= 最低值。
 // 用 C++/WinRT 头（Windows SDK 自带，无需 NuGet 包）；链接 windowsapp.lib。
+//
+// 关键：必须用 FindPackagesForUser(L"")（userSecurityId 空串 = 当前用户），
+// 不能用无参 FindPackages()——后者查所有用户的包，API 要求管理员权限，非提权会
+// 抛 AccessDeniedException，导致检测恒 false、每次启动都误弹 UAC。
 bool HasWasdkRuntime(const std::string& prefix, const std::string& minimum) {
     int minV[4]; if (!ParseVersion(minimum, minV)) return false;
     try {
         using namespace winrt;
         using namespace winrt::Windows::Management::Deployment;
         PackageManager pm;
-        // FindPackages() 枚举当前用户所有已注册的包（与 Get-AppxPackage 同义）。
-        for (auto const& pkg : pm.FindPackages()) {
+        // FindPackagesForUser("") 枚举当前用户已注册的包（非提权可用）。
+        for (auto const& pkg : pm.FindPackagesForUser(winrt::hstring(L""))) {
             std::wstring name = pkg.Id().Name().c_str();
             std::string nameAscii = WideToUtf8(name);
             std::string nameLower = Lower(nameAscii);
@@ -435,20 +469,20 @@ HttpResult HttpGet(const std::wstring& url, bool toFile, const std::wstring& fil
         WinHttpCloseHandle(request); WinHttpCloseHandle(connect); WinHttpCloseHandle(session); return res;
     }
 
-    HANDLE file = INVALID_HANDLE_VALUE;
+    HANDLE hFile = INVALID_HANDLE_VALUE;
     if (toFile) {
-        file = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) {
+        hFile = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) {
             res.error = L"无法写入临时文件"; WinHttpCloseHandle(request); WinHttpCloseHandle(connect); WinHttpCloseHandle(session); return res;
         }
     }
     BYTE buf[65536]; DWORD read = 0;
     while (WinHttpReadData(request, buf, sizeof(buf), &read) && read > 0) {
-        if (toFile) { DWORD written = 0; WriteFile(file, buf, read, &written, nullptr); }
+        if (toFile) { DWORD written = 0; WriteFile(hFile, buf, read, &written, nullptr); }
         else res.body.append((char*)buf, read);
     }
-    if (toFile) CloseHandle(file);
+    if (toFile) CloseHandle(hFile);
     WinHttpCloseHandle(request); WinHttpCloseHandle(connect); WinHttpCloseHandle(session);
     res.ok = true;
     return res;

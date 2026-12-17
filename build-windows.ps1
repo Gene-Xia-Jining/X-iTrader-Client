@@ -115,10 +115,15 @@ $buildBat = Join-Path $PWD "$setupOut\build.bat"
 # 「字符串 + 数组」得到的是数组，会把一整行拆成多行写进 bat（曾把 call 行拆成
 # call " / 路径 / " 三行，cmd 报 '"' / 'C:\Program' is not recognized）。
 $callVcvarsLine = "call `"$vcvars`""
-$clLine = "cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /bigobj /DUNICODE /D_UNICODE /SUBSYSTEM:WINDOWS " +
+# /await：C++/WinRT 的协程支持需要（配合源码里 _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+# 避免新 STL 的 STL1011 弃用错误）。/Fo：obj 输出到 build/setup，别落仓库根。
+# /SUBSYSTEM:WINDOWS 必须放在 /link 之后（cl 不认时只报 D9002 并忽略）；
+# 源码定义了 wWinMain，即使不写也会默认 WINDOWS 子系统，这里显式放 /link 后更清楚。
+$clLine = "cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /bigobj /await /DUNICODE /D_UNICODE " +
           "/I `"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt`" " +
-          "/Fe:`"$setupExe`" `"$src`" " +
-          "shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib ole32.lib windowsapp.lib"
+          "/Fo:`"$setupOut\\`" /Fe:`"$setupExe`" `"$src`" " +
+          "shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib ole32.lib windowsapp.lib " +
+          "/link /SUBSYSTEM:WINDOWS"
 $batLines = @(
     '@echo off',
     $callVcvarsLine,
@@ -139,15 +144,15 @@ $batText = ($batLines -join "`r`n") + "`r`n"
 Write-Host "--- build.bat ---"
 Write-Host $batText
 Write-Host "--- end build.bat ---"
-# 用 ProcessStartInfo.ArgumentList 传参（.NET 负责加引号），避免 PowerShell/cmd
-# 多层引号解析把 bat 路径和内部引号打乱（曾报 '"' / 'C:\Program' is not recognized）。
+# 用 ProcessStartInfo.Arguments 传参（不能用 ArgumentList：那属性只在 .NET Core+
+# 存在，Windows PowerShell 5.1 会报 PropertyNotFound；本机 build-windows.cmd 走的
+# 正是 5.1）。cmd /c "路径" 时 bat 路径加引号即可，cmd 自己会去掉外层引号。
 $psi = [System.Diagnostics.ProcessStartInfo]::new()
 $psi.FileName = "cmd.exe"
 $psi.UseShellExecute = $false
 $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
-$psi.ArgumentList.Add("/c")
-$psi.ArgumentList.Add($buildBat)
+$psi.Arguments = '/c "' + $buildBat + '"'
 $proc = [System.Diagnostics.Process]::Start($psi)
 # 异步读 stdout/stderr 再 WaitForExit，避免管道缓冲区写满时输出阻塞造成死锁
 $outTask = $proc.StandardOutput.ReadToEndAsync()
