@@ -66,12 +66,14 @@ pub fn render(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElement {
 }
 
 /// 入口工具条（CornerRadius=18 MinHeight=36 Padding=20,0，图标12+文字12，间距6）。
+/// 对齐 mac PillStrip 的 lead/center/trailing 三区：左靠左、中居中、右靠右。
 fn build_entry_row(state: &AppState, ui: &UiState, p: &Palette) -> impl IntoElement {
     let symbol = state.with_data(|d| d.kline_symbol.clone());
     let ui = ui.clone();
-    // 必须显式 flex：gpui 默认 flex_direction=Row，但 div 默认 display 非 flex，
-    // 不设 flex() 时这些胶囊会作为块级子元素纵向堆叠（表现为「竖着显示」）。
-    let mut row = div().flex().flex_row().gap(px_v(ENTRY_ROW_GAP));
+    // gpui 的 div 默认 display 非 flex；每组必须显式 flex，否则子胶囊会块级纵向堆叠。
+    let mut lead = div().flex().gap(px_v(ENTRY_ROW_GAP));
+    let mut center = div().flex().gap(px_v(ENTRY_ROW_GAP));
+    let mut trailing = div().flex().gap(px_v(ENTRY_ROW_GAP));
     for (key, icon, label) in ENTRIES {
         let inner = if key == "symbol" {
             let text: SharedString = SharedString::from(symbol.clone());
@@ -105,16 +107,21 @@ fn build_entry_row(state: &AppState, ui: &UiState, p: &Palette) -> impl IntoElem
             }}),
             _ => Box::new(|_e, _w, _c| {}),
         };
-        row = row.child(
-            div().id(format!("entry-{key}"))
-                .min_h(px_v(CAPSULE_MIN_H)).px(px_v(CAPSULE_PAD_X)).rounded(px_v(CAPSULE_CORNER))
-                .border_1().border_color(p.hairline).bg(p.canvas)
-                .flex().items_center().justify_center()
-                .on_click(move |e, w, c| action(e, w, c))
-                .child(inner),
-        );
+        let capsule = div().id(format!("entry-{key}"))
+            .min_h(px_v(CAPSULE_MIN_H)).px(px_v(CAPSULE_PAD_X)).rounded(px_v(CAPSULE_CORNER))
+            .border_1().border_color(p.hairline).bg(p.canvas)
+            .flex().items_center().justify_center()
+            .on_click(move |e, w, c| action(e, w, c))
+            .child(inner);
+        match key {
+            "start" | "faq" => lead = lead.child(capsule),
+            "account" | "trades" | "showTrade" => center = center.child(capsule),
+            _ => trailing = trailing.child(capsule),
+        }
     }
-    row
+    // 整行三区靠 justify_between 分散：lead 贴左、center 居中、trailing 贴右。
+    div().w_full().flex().items_center().justify_between()
+        .child(lead).child(center).child(trailing)
 }
 
 fn detail_summary(state: &AppState, p: &Palette) -> impl IntoElement {
