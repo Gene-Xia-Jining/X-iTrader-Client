@@ -86,8 +86,11 @@ Write-Host "==> 编译 C++ Setup.exe（MSVC，静态 CRT）"
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 $vsDir = ""
 if (Test-Path $vswhere) {
-    $vsDir = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-        -property installationPath 2>$null | Select-Object -First 1
+    # 只取第一条输出并 Trim：vswhere 可能多行/带尾随空白，拼接成 bat 的 call 行时
+    # 多余字符会破坏引号（cmd 报 '"' / 'C:\Program' is not recognized）。
+    $vsDir = (@(& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+        -property installationPath 2>$null) | Select-Object -First 1)
+    if ($null -ne $vsDir) { $vsDir = $vsDir.ToString().Trim() } else { $vsDir = "" }
 }
 $vcvars = if ($vsDir) { Join-Path $vsDir "VC\Auxiliary\Build\vcvars64.bat" } else { "" }
 if (-not $vcvars -or -not (Test-Path $vcvars)) {
@@ -99,7 +102,8 @@ $setupExe = Join-Path $PWD "$setupOut\Setup.exe"
 $src = Join-Path $PWD "windows-winui\setup\Setup.cpp"
 $buildBat = Join-Path $PWD "$setupOut\build.bat"
 # C++/WinRT 头在 Windows SDK 的 cppwinrt 子目录下（vcvars 默认 INCLUDE 不含它），
-# 必须显式加 /I。%WindowsSdkDir%/WindowsSDKVersion 是 vcvars 设的环境变量。
+# 必须显式加 /I。%WindowsSdkDir%/WindowsSDKVersion 由 vcvars 设置，必须写成独立
+# 一行（与 call vcvars 分开），cmd 才会在 call 之后才展开它们。
 $clLine = 'cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /bigobj /DUNICODE /D_UNICODE /SUBSYSTEM:WINDOWS ' +
           '/I "%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" ' +
           '/Fe:"' + $setupExe + '" "' + $src + '" ' +
@@ -107,20 +111,39 @@ $clLine = 'cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /bigobj /DUNICODE /D_UNICO
 $batLines = @(
     '@echo off',
     'call "' + $vcvars + '"',
-    'if errorlevel 1 exit /b 1',
+    'if errorlevel 1 (echo [bat] vcvars failed & exit /b 1)',
+    'echo [bat] WindowsSdkDir=%WindowsSdkDir%',
+    'echo [bat] WindowsSDKVersion=%WindowsSDKVersion%',
     $clLine,
     'exit /b %errorlevel%'
 )
-[System.IO.File]::WriteAllText($buildBat, ($batLines -join "`r`n") + "`r`n", [System.Text.Encoding]::ASCII)
-# 用 & 直接调用 .bat：PowerShell 会把带空格的路径正确加引号传给 cmd，并把批处理的
-# 退出码写入 $LASTEXITCODE。不要用 cmd /c "`"$buildBat`"" —— 那会双层引号包裹，
-# cmd 把首引号当命令、并把 bat 里 call "C:\Program Files\..." 的引号打乱，报
-# '"' / 'C:\Program' is not recognized。
-& $buildBat
-$setupExit = $LASTEXITCODE
+$batText = ($batLines -join "`r`n") + "`r`n"
+[System.IO.File]::WriteAllText($buildBat, $batText, [System.Text.Encoding]::ASCII)
+Write-Host "--- build.bat ---"
+Write-Host $batText
+Write-Host "--- end build.bat ---"
+# 用 ProcessStartInfo.ArgumentList 传参（.NET 负责加引号），避免 PowerShell/cmd
+# 多层引号解析把 bat 路径和内部引号打乱（曾报 '"' / 'C:\Program' is not recognized）。
+$psi = [System.Diagnostics.ProcessStartInfo]::new()
+$psi.FileName = "cmd.exe"
+$psi.UseShellExecute = $false
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+$psi.ArgumentList.Add("/c")
+$psi.ArgumentList.Add($buildBat)
+$proc = [System.Diagnostics.Process]::Start($psi)
+# 异步读 stdout/stderr 再 WaitForExit，避免管道缓冲区写满时输出阻塞造成死锁
+$outTask = $proc.StandardOutput.ReadToEndAsync()
+$errTask = $proc.StandardError.ReadToEndAsync()
+$proc.WaitForExit()
+$stdout = $outTask.GetAwaiter().GetResult()
+$stderr = $errTask.GetAwaiter().GetResult()
+if ($stdout) { Write-Host $stdout }
+if ($stderr) { Write-Host $stderr }
+$setupExit = $proc.ExitCode
 Remove-Item -Force $buildBat -ErrorAction SilentlyContinue
 if ($setupExit -ne 0 -or -not (Test-Path $setupExe)) {
-    Write-Error "Setup.exe 编译失败"; exit 1
+    Write-Error "Setup.exe 编译失败 (exit=$setupExit)"; exit 1
 }
 Write-Host "Setup.exe 编译完成: $([math]::Round((Get-Item $setupExe).Length / 1KB, 1)) KB"
 
