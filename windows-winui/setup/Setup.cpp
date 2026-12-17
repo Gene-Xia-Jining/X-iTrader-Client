@@ -332,6 +332,21 @@ int CmpVersion(const int a[4], const int b[4]) {
 bool HasDotnetDesktop(const std::string& minimum) {
     int minV[4]; if (!ParseVersion(minimum, minV)) return false;
 
+    // 优先用标准安装位置的绝对路径 dotnet.exe，找不到再回退裸名搜索。
+    // 直接用裸名会让 CreateProcessW 先搜当前目录——提权后的子进程若被解压到
+    // 含恶意 dotnet.exe 的目录，就会以管理员身份执行它。
+    std::wstring dotnetPath;
+    for (const wchar_t* env : { L"ProgramFiles", L"ProgramFiles(x86)" }) {
+        wchar_t root[MAX_PATH] = {};
+        DWORD n = GetEnvironmentVariableW(env, root, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            std::wstring cand = std::wstring(root) + L"\\dotnet\\dotnet.exe";
+            if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) { dotnetPath = cand; break; }
+        }
+    }
+    std::wstring cmd = dotnetPath.empty() ? L"dotnet.exe --list-runtimes"
+                                          : L"\"" + dotnetPath + L"\" --list-runtimes";
+
     // CreateProcess 管道接 stdout；stderr 指向 NUL；CREATE_NO_WINDOW 避免黑窗。
     HANDLE hOutR = nullptr, hOutW = nullptr;
     SECURITY_ATTRIBUTES sa{}; sa.nLength = sizeof(sa); sa.bInheritHandle = TRUE;
@@ -346,11 +361,10 @@ bool HasDotnetDesktop(const std::string& minimum) {
                              &sa, OPEN_EXISTING, 0, nullptr);
     si.hStdError = nul; si.hStdInput = nul;
 
-    std::wstring cmd = L"dotnet.exe --list-runtimes";
     PROCESS_INFORMATION pi{};
     std::vector<wchar_t> buf(cmd.begin(), cmd.end()); buf.push_back(L'\0');
-    BOOL ok = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE,
-                             CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    BOOL ok = CreateProcessW(dotnetPath.empty() ? nullptr : dotnetPath.c_str(), buf.data(),
+                             nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
     CloseHandle(hOutW);
     if (!ok) { CloseHandle(hOutR); if (nul) CloseHandle(nul); return false; }
 
@@ -446,7 +460,13 @@ HttpResult HttpGet(const std::wstring& url, bool toFile, const std::wstring& fil
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(session, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
     // TLS 1.2（0x800）/ TLS 1.3（0x2000）
-    DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    // TLS 1.2 必有；TLS 1.3 宏只在较新 SDK 的 winhttp.h 里，老 SDK 编译会找不到，
+    // 用 #ifdef 保护（Windows 10 不支持 TLS1.3，设了也没用，但保留无害）。
+    DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+    tls |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+#endif
+    // 设置失败不致命（系统默认协议仍含 TLS 1.2）；忽略返回值但不影响后续连接。
     WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof(tls));
     WinHttpSetTimeouts(session, 15000, 15000, 30000, 120000);
 
@@ -726,14 +746,14 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
         }
     } catch (const std::wstring& e) {
         error = e;
-        RemoveDirectoryW(tmpDir.c_str());  // 简单清理（文件已被安装器用掉，失败残留可忽略）
+        RemoveDirTree(tmpDir);
         return false;
     }
 
     // 复检：不通过不给"假成功"
-    if (!HasDotnetDesktop(p.dotnetMin)) { error = L"运行环境安装后仍未检测到 .NET，请重启电脑后重试。"; return false; }
-    if (!HasWasdkRuntime(p.wasdkPrefix, p.wasdkMin)) { error = L"运行环境安装后仍未检测到 Windows App SDK，请重启电脑后重试。"; return false; }
-    RemoveDirectoryW(tmpDir.c_str());
+    if (!HasDotnetDesktop(p.dotnetMin)) { error = L"运行环境安装后仍未检测到 .NET，请重启电脑后重试。"; RemoveDirTree(tmpDir); return false; }
+    if (!HasWasdkRuntime(p.wasdkPrefix, p.wasdkMin)) { error = L"运行环境安装后仍未检测到 Windows App SDK，请重启电脑后重试。"; RemoveDirTree(tmpDir); return false; }
+    RemoveDirTree(tmpDir);
     return true;
 }
 
@@ -741,7 +761,8 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // 初始化 WinRT（内部会做 RoInitialize，同时满足 CoCreateGuid 的 COM 要求）。
-    try { winrt::init_apartment(winrt::apartment_type::multi_threaded); } catch (...) {}
+    bool comInit = false;
+    try { winrt::init_apartment(winrt::apartment_type::multi_threaded); comInit = true; } catch (...) {}
 
     wchar_t exePath[MAX_PATH]; GetModuleFileNameW(nullptr, exePath, MAX_PATH);
     std::wstring dir = DirName(exePath);
@@ -757,6 +778,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     LocalFree(argv);
 
     if (!elevated) {
+        // 先确认包内壳程序在（旧 bootstrap.ps1 也做这一步；缺壳说明安装包不完整）。
+        std::wstring shellExe = JoinPath(dir, L"X-iTrader.exe");
+        if (GetFileAttributesW(shellExe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            ShowError(L"包内缺少壳程序 X-iTrader.exe（安装包可能不完整），请重新解压。");
+            if (comInit) winrt::uninit_apartment();
+            return 1;
+        }
         // 非提权父进程：只做检测。已就绪则零下载零 UAC，直接提示。
         // 清单读取失败也走"检测缺失"路径（提权子进程会给出明确错误）。
         std::string text;
@@ -773,7 +801,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         if (!need) {
             ShowInfo(L"运行环境已就绪。\n\n请双击 X-iTrader.exe 启动客户端。");
-            winrt::uninit_apartment();
+            if (comInit) winrt::uninit_apartment();
             return 0;
         }
 
@@ -786,26 +814,27 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         DeleteFileW(resultPath.c_str());
         if (!RelaunchElevated(resultPath)) {
             ShowError(L"安装运行环境需要管理员权限。请在 UAC 弹窗中点「是」，或手动安装 .NET 8 与 Windows App SDK 后重试。");
-            winrt::uninit_apartment();
+            if (comInit) winrt::uninit_apartment();
             return 1;
         }
         bool ok = false; std::wstring msg;
         bool gotResult = ReadResult(resultPath, ok, msg);
-        if (!gotResult || !ok) {
+        bool success = gotResult && ok;
+        if (!success) {
             if (!msg.empty()) ShowError(L"运行环境准备失败：\n" + msg);
             else ShowError(L"运行环境安装未完成。请重试或检查安全软件是否拦截。");
         } else {
             ShowInfo(L"运行环境已就绪。\n\n请双击 X-iTrader.exe 启动客户端。");
         }
         DeleteFileW(resultPath.c_str());
-        winrt::uninit_apartment();
-        return 0;
+        if (comInit) winrt::uninit_apartment();
+        return success ? 0 : 1;
     }
 
     // 提权子进程：执行安装，写结果文件后退出。
     std::wstring error;
     bool ok = RunElevatedInstall(planPath, error);
     if (!resultPath.empty()) WriteResult(resultPath, ok, ok ? L"运行环境已就绪" : error);
-    winrt::uninit_apartment();
+    if (comInit) winrt::uninit_apartment();
     return ok ? 0 : 1;
 }

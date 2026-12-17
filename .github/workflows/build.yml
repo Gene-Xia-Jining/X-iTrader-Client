@@ -134,7 +134,7 @@ jobs:
         run: |
           # 与本地同一份脚本：拼装后端 → dotnet publish WinUI 壳（框架依赖）→
           # MSVC 编译 C++ Setup.exe → 组装程序目录（X-iTrader.exe + Setup.exe +
-          # shell-runtime-plan.json + bootstrap 清单 + 后端）→ 在仓库上一级生成
+          # shell-runtime-plan.json + 后端）→ 在仓库上一级生成
           # X-iTrader-Client-{version}-Windows.zip（与 mac 的 .app 同位置）。
           pwsh -NoProfile -File build-windows.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
