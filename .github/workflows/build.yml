@@ -121,28 +121,32 @@ jobs:
 
       # ---------- Windows ----------
 
-      - name: Setup Rust (Windows)
+      - name: Setup .NET (Windows)
         if: runner.os == 'Windows'
-        uses: dtolnay/rust-toolchain@master
+        uses: actions/setup-dotnet@v4
         with:
-          toolchain: "1.100.1"
-          targets: x86_64-pc-windows-msvc
-
-      # Rust 构建缓存：target/ 与 Cargo registry 跨运行复用，冷启动全量编译较慢。
-      - name: Restore Rust cache (Windows)
-        if: runner.os == 'Windows'
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: windows-rust -> target
+          # WinUI 壳 TargetFramework=net8.0-windows10.0.19041.0；不加 workload，
+          # windows-latest 镜像自带 VS/MSDK，WinUI/WASDK 组件由 csproj 的 NuGet 引用带入。
+          dotnet-version: "8.0.x"
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: |
-          # 与本地同一份脚本：拼装后端 → 编译 Rust 壳（静态 CRT）→ 组装程序目录 →
+          # 与本地同一份脚本：拼装后端 → dotnet publish WinUI 壳（框架依赖）→
+          # 组装程序目录（含 Start-X-iTrader.cmd + bootstrap 引导器）→
           # 在仓库上一级生成 X-iTrader-Client-{version}-Windows.zip（与 mac 的 .app 同位置）。
-          # 布局：根级壳 X-iTrader.exe + backend\（code\ 源码 + 清单）+ Assets\ + LICENSE.txt；
-          # Python 运行时与依赖在包外，由壳内安装器首次启动时装。与 updater.py 的
-          # Windows 假设一致：安装根靠根级 X-iTrader.exe 定位。
+          # 引导器脚本运行时才执行，先做语法解析校验，避免语法错误导致真机首启失败。
+          foreach ($script in @(
+              "windows-winui/bootstrap/bootstrap.ps1",
+              "windows-winui/bootstrap/install-runtimes.ps1")) {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $script), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              Write-Error "PowerShell 脚本语法错误 ($script): $($errors[0].Message)"
+              exit 1
+            }
+          }
           pwsh -NoProfile -File build-windows.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 上传 artifact 只收 build/ 下的路径，从上一级拷回来

@@ -199,16 +199,21 @@ class ExtractUpdateTest(unittest.TestCase):
         self.assertTrue((item / "Contents" / "MacOS" / "X-iTrader-Client").is_file())
 
     def test_windows_full_zip(self):
-        # Windows 全量包：根级壳 + backend\（code\ 源码 + 两份清单）。
+        # Windows 全量包：根级 cmd 引导器 + WinUI 壳（exe/dll）+ bootstrap + backend。
         # 这里的 runtime/python.exe 是历史包形态的残留条目，解压逻辑不区分内容
         _make_zip(self.zip_path, {
+            "Start-X-iTrader.cmd": b"@echo off",
             "X-iTrader.exe": b"MZ",
+            "X-iTrader.dll": b"MZ",
+            "bootstrap/bootstrap.ps1": b"# bootstrap",
+            "bootstrap/shell-runtime-plan.json": b"{}",
             "backend/runtime/python.exe": b"MZ",
             "backend/code/src/__init__.py": b"x",
         })
         item = extract_update(self.zip_path, self.stage)
         self.assertEqual(item, self.stage / "stage")
         self.assertTrue((item / "backend" / "code" / "src" / "__init__.py").is_file())
+        self.assertTrue((item / "Start-X-iTrader.cmd").is_file())
 
     def test_app_bundle_staged_by_move(self):
         # 本地 .app 已在 download 阶段 ditto 复制到暂存区，这里只改名就位
@@ -388,27 +393,31 @@ class ApplyUpdateTest(unittest.TestCase):
         self.assertTrue(kwargs.get("close_fds"))
 
     def test_full_update_windows(self):
-        # Windows 布局：安装根是含壳 X-iTrader.exe 的目录；后端在 backend\runtime\ 下，
-        # 因此不能取「后端 exe 的父目录」当安装根（那是 backend\runtime）
+        # Windows 布局：安装根是含壳 X-iTrader.exe 与 cmd 引导器的目录；后端在
+        # backend\runtime\ 下，不能取「后端 exe 的父目录」当安装根（那是 backend\runtime）。
+        # exe 仍作为安装根定位锚点；启动对象是 Start-X-iTrader.cmd 引导器。
         progdir = self.dir / "X-iTrader-Client"
         progdir.mkdir()
         (progdir / "X-iTrader.exe").write_bytes(b"old-shell")
+        (progdir / "Start-X-iTrader.cmd").write_bytes(b"@echo off")
         backend = self._backend_layout(progdir, "win32")
         new_dir = self.dir / "stage"
         new_dir.mkdir()
         (new_dir / "X-iTrader.exe").write_bytes(b"new-shell")
+        (new_dir / "Start-X-iTrader.cmd").write_bytes(b"@echo off")
         (new_dir / "backend").mkdir()
 
         popen = self._packaged("win32", backend)
         binary = apply_update_and_restart(new_dir)
 
-        self.assertEqual(binary.resolve(), (progdir / "X-iTrader.exe").resolve())
+        self.assertEqual(binary.resolve(), (progdir / "Start-X-iTrader.cmd").resolve())
         self.assertEqual((progdir / "X-iTrader.exe").read_bytes(), b"new-shell")
+        self.assertEqual((progdir / "Start-X-iTrader.cmd").read_bytes(), b"@echo off")
         backups = list(self.dir.glob("X-iTrader-Client.old-*"))
         self.assertEqual(len(backups), 1)
         popen.assert_called_once()
         cmd_args, kwargs = popen.call_args
-        self.assertIn("X-iTrader.exe", cmd_args[0])
+        self.assertIn("Start-X-iTrader.cmd", cmd_args[0])
         self.assertTrue(kwargs.get("shell"))
 
     def test_swap_failure_rolls_back(self):

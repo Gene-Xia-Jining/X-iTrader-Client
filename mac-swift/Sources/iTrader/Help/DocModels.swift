@@ -625,10 +625,6 @@ enum DesignContent {
         DocItem("更新与打包",
                 title: "更新与打包",
                 detail: "后端不冻结，改由 build-mac.sh（macOS）/ build-windows.ps1（Windows）拼装：源码外置 + 三份声明文件（运行时下载清单、依赖最小约束、精确锁定清单），产物为 backend/{code, runtime-plan.json, requirements.txt, requirements.lock}。运行时与依赖都不在包内。macOS 打包成 .app；Windows 用全框架依赖发布——包体只带壳与启动引导器，不带 .NET 与 Windows App SDK 运行时。\n\n启动顺序是先环境、后壳、再后端：Windows 从「Start-X-iTrader.cmd」进入，PowerShell 引导器先检测系统是否已有可运行的 .NET 与 Windows App SDK 运行时，有就直接用，缺才提权下载安装（可能弹一次 UAC），就绪后再启动壳；macOS 由壳内环境自检探测共享 Python 运行时并用 pip --dry-run 判断依赖。壳起来后才拉起后端；未就绪时主界面被遮罩覆盖，逐项列出不满足的运行时与依赖（最低 / 当前 / 最新），用户可选「安装最新版本」（运行时在线发现同 minor 最新补丁版、依赖由 pip 在只设下界的约束下解析最新兼容组合）或「安装已验证版本」（运行时用包内清单、依赖用 requirements.lock 的精确版本）。安装后跑一次导入探针，失败时提示回退到已验证版本。因此全量更新只替换 .app 或程序目录，运行时与依赖天然不变。\n\n客户端自动更新支持 GitHub Releases 与本地目录双源。macOS 本地源只认 .app 目录（不扫 dmg，避免历史 dmg 遮住新版本），Windows 用 zip。替换采用 rename→move→启动新进程→旧进程退出的模式。"),
-
-        DocItem("Rust 壳编译缓存与工具链约束",
-                title: "Rust 壳编译缓存与工具链约束",
-                detail: "Rust 壳（windows-rust）的编译产物集中在 target/ 目录，属于可再生的中间产物，不是仓库缓存，不应长期留存。它会随多套 profile 快速膨胀：debug / release × 宿主机 / 目标机共 4 套并存，单次构建即可达数 GB，应当定期清理，避免磁盘被占满。\n\n• 固定编译目标与参数：windows-rust/.cargo/config.toml 把默认 target 钉为 x86_64-pc-windows-msvc，并统一加上 crt-static；否则 IDE 与打包脚本各自设 RUSTFLAGS，同一 crate 会因指纹不同各存一份、重复编译。\n• 清理方式：全量清理用 cargo clean（等价于删除整个 target/）；只想保留打包增量时，删掉 target/debug、target/release 两套宿主产物即可，Windows release 增量保留。\n• 工具链只保留一套：rust-toolchain.toml 已钉 1.100.1，rustup 无需另装 stable 等其他版本，多余版本用 rustup toolchain uninstall 卸载，可省工具链目录空间。\n• 本机不做 Windows 跨编译验证时可全清；CI 的 Windows 构建会自动重编，不依赖本机残留。"),
     ]
 
     private static let boundary: [DocItem] = [

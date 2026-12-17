@@ -1,9 +1,12 @@
-﻿# Windows 本机打包：Rust 壳（release）+ 后端拼装，封装 Windows 全量包。
+﻿# Windows 本机打包：WinUI 壳（dotnet publish 框架依赖）+ 后端拼装，封装 Windows 全量包。
 #
 # 产物只出 Windows：../X-iTrader-Client-{version}-Windows.zip（与 mac 的 .app 同位置，
 # 本地更新源目录就是安装包所在目录，Windows 侧本地源认 zip）。
-# 包内布局：根级 X-iTrader.exe（Rust 壳，静态 CRT 单 exe）+ backend\（code\ 源码
-# + 清单）+ Assets\ + LICENSE.txt，与 CI 的 Assemble package 保持同一布局。
+# 包内布局：根级 X-iTrader.exe + X-iTrader.dll + 依赖 DLL + Start-X-iTrader.cmd（用户入口）
+# + bootstrap\（.NET/WASDK 引导器）+ backend\（code\ 源码 + 清单）+ Assets\ + LICENSE.txt。
+# 壳是全框架依赖：包内不带 .NET / Windows App SDK 运行时，由 Start-X-iTrader.cmd 调
+# bootstrap\bootstrap.ps1 在用户首次启动时检测、缺则提权安装，再以非提权启动壳。
+# 与 CI 的 Windows 构建步骤保持同一布局（见 .github/workflows/build.yml）。
 #
 # macOS 侧打包见 build-mac.sh（只出 .app）。
 #
@@ -16,13 +19,20 @@ Set-Location $PSScriptRoot
 # 解析成 UNC 并在网络共享上踩 uv/SMB 的坑，这里把 Win32 cwd 也钉到仓库根。
 [Environment]::CurrentDirectory = $PSScriptRoot
 
-# cargo 可能不在当前 shell 的 PATH（rustup 默认装到 %USERPROFILE%\.cargo\bin）
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
-    if (Test-Path $cargoBin) { $env:Path = "$cargoBin;$env:Path" }
+# dotnet 可能不在当前 shell 的 PATH，先按系统标准安装位置兜底找一次
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    foreach ($candidate in @(
+            (Join-Path $env:ProgramFiles "dotnet\dotnet.exe"),
+            (Join-Path ${env:ProgramFiles(x86)} "dotnet\dotnet.exe"),
+            (Join-Path $env:LOCALAPPDATA "Programs\dotnet\dotnet.exe"))) {
+        if ($candidate -and (Test-Path $candidate)) {
+            $env:Path = "$(Split-Path -Parent $candidate);$env:Path"
+            break
+        }
+    }
 }
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    Write-Error "未找到 cargo，请先安装 Rust 工具链（rustup）"
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    Write-Error "未找到 dotnet，请先安装 .NET 8 SDK"
     exit 1
 }
 
@@ -57,44 +67,42 @@ foreach ($p in @(
     if (-not (Test-Path $p)) { Write-Error "后端产物不完整，缺少 $p"; exit 1 }
 }
 
-Write-Host "==> 编译 Rust 壳（windows-rust）"
-# 默认编译目标与 crt-static 统一写在 windows-rust/.cargo/config.toml（所有 cargo
-# 调用共用，避免 IDE 与脚本的 RUSTFLAGS 不一致各存一份产物）；crt-static 让
-# MSVC target 静态链接 CRT，单 exe 不依赖 VC++ 运行库。
-# 进 windows-rust 目录再编译：rust-toolchain.toml 按当前目录向上查找来钉工具链版本。
-Push-Location "windows-rust"
-try {
-    # 本机没装 Visual Studio / MSVC 构建工具时走 cargo-xwin：它下载 MSVC CRT/SDK
-    # 的导入库并用 LLVM 的 clang-cl / lld-link / llvm-lib / llvm-rc 链接。
-    if (Get-Command cargo-xwin -ErrorAction SilentlyContinue) {
-        cargo xwin build --release --target x86_64-pc-windows-msvc
-    } else {
-        cargo build --release --target x86_64-pc-windows-msvc
-    }
-    $code = $LASTEXITCODE
-} finally {
-    Pop-Location
-}
-if ($code -ne 0) { exit $code }
-$exe = "windows-rust/target/x86_64-pc-windows-msvc/release/X-iTrader.exe"
-if (-not (Test-Path $exe)) { Write-Error "未找到 Rust 壳产物 $exe"; exit 1 }
-$mb = [math]::Round((Get-Item $exe).Length / 1MB, 1)
-Write-Host "X-iTrader.exe（Rust 单 exe）: $mb MB"
+Write-Host "==> 发布 WinUI 壳（dotnet publish，框架依赖）"
+# 框架依赖：.NET / Windows App SDK 运行时不进包，由随包 bootstrap 引导器首次启动时安装。
+# -r win-x64 与 -p:Platform=x64 不能省：csproj 钉了 RuntimeIdentifier/Platforms，
+# 缺 -r 会报 NETSDK1031；不要覆盖 SelfContained（csproj 已是 false）。
+$shellOut = "build/shell"
+if (Test-Path $shellOut) { Remove-Item -Recurse -Force $shellOut }
+dotnet publish windows-winui/X-iTrader.Shell.csproj `
+    -c Release -r win-x64 -p:Platform=x64 --self-contained false -o $shellOut
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not (Test-Path "$shellOut/X-iTrader.exe")) { Write-Error "未找到壳产物 $shellOut/X-iTrader.exe"; exit 1 }
+$mb = [math]::Round((Get-Item "$shellOut/X-iTrader.exe").Length / 1MB, 1)
+Write-Host "X-iTrader.exe（WinUI 框架依赖壳）: $mb MB"
 
 Write-Host "==> 组装 Windows 程序目录（build/pkg）"
 $stage = "build/pkg"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
-Copy-Item $exe "$stage/X-iTrader.exe" -Force
+# 壳的整个 publish 输出（exe + dll + 依赖 + Assets 图标等）
+Copy-Item "$shellOut/*" $stage -Recurse -Force
 Copy-Item "build/backend" "$stage/backend" -Recurse -Force
-# 应用图标候选（设置页 20 枚 + 托盘/任务栏切换用）
-Copy-Item "windows-winui/Assets" "$stage/Assets" -Recurse -Force
+# 运行时引导器与用户入口：框架依赖壳必须经 Start-X-iTrader.cmd 启动，缺运行时时它
+# 会提权装 .NET/WASDK，再以非提权启动壳（裸 exe 在系统无运行时时会直接起不来）
+Copy-Item "windows-winui/bootstrap" "$stage/bootstrap" -Recurse -Force
+Copy-Item "windows-winui/Start-X-iTrader.cmd" "$stage/Start-X-iTrader.cmd" -Force
+Copy-Item "windows-winui/scripts/README.txt" "$stage/README.txt" -Force
 # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
 Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-# 自检：壳、后端源码与清单、图标资源齐备才算可发布
+# 自检：壳、引导器、后端源码与清单、图标资源齐备才算可发布
 foreach ($p in @(
         "X-iTrader.exe",
+        "X-iTrader.dll",
+        "Start-X-iTrader.cmd",
+        "bootstrap/bootstrap.ps1",
+        "bootstrap/install-runtimes.ps1",
+        "bootstrap/shell-runtime-plan.json",
         "backend/code/src/entry.py",
         "backend/runtime-plan.json",
         "backend/requirements.txt",
