@@ -69,7 +69,9 @@ pub fn render(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElement {
 fn build_entry_row(state: &AppState, ui: &UiState, p: &Palette) -> impl IntoElement {
     let symbol = state.with_data(|d| d.kline_symbol.clone());
     let ui = ui.clone();
-    let mut row = div();
+    // 必须显式 flex：gpui 默认 flex_direction=Row，但 div 默认 display 非 flex，
+    // 不设 flex() 时这些胶囊会作为块级子元素纵向堆叠（表现为「竖着显示」）。
+    let mut row = div().flex().flex_row().gap(px_v(ENTRY_ROW_GAP));
     for (key, icon, label) in ENTRIES {
         let inner = if key == "symbol" {
             let text: SharedString = SharedString::from(symbol.clone());
