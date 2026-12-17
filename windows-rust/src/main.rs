@@ -67,7 +67,10 @@ fn main() {
     app_state.start();
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        // 必须用全量图标目录：默认 Assets 只含组件自带图标，入口/顶栏用到的
+        // Wallet/Coins/Table/UserRound/CircleDot/Power/List/Activity/Server/Terminal 等
+        // 都不在其中，SVG 加载失败会静默不显示（图标空白）。
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             ui::main_window::MainWindow::open(app_state, cx);
