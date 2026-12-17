@@ -28,6 +28,9 @@ public sealed partial class MainWindow : Window
     private readonly TrayIcon _tray;
     /// <summary>防止 Maximize 触发的 AppWindow.Changed 回调里再次 Maximize 造成递归。</summary>
     private bool _remaximizing;
+    /// <summary>「全屏/还原」药丸切到还原态时置位，让 Changed 回调放过这一次 Restored，
+    /// 不把它强行重新铺满（默认该回调会把意外还原重新 Maximize）。</summary>
+    private bool _allowRestored;
     /// <summary>启动预检拦截弹窗是否已弹出（避免状态刷新重复打开）</summary>
     private bool _issuesDialogOpen;
     /// <summary>版本胶囊的瞬时提示（已是最新/更新失败）：非空时覆盖版本号</summary>
@@ -59,30 +62,42 @@ public sealed partial class MainWindow : Window
     // -------- 顶栏三区排序（拖动重排，顺序存 ShellPrefs）--------
 
     /// <summary>顶栏排序存档键。与 mac 壳同义但独立存档。
-    /// v2：默认三区改为与 mac 壳同构（左=退出/⋯，右=自动交易/服务器/主题/版本）。</summary>
-    private const string TopBarOrderKey = "window.topBarOrder.v2";
+    /// v3：窗控改为「退出·最小化·全屏」三枚红黄绿药丸，默认三区与 mac 壳一致
+    /// （左=退出/最小化/全屏/版本，中=模拟/实盘/⋯，右=自动交易/服务器/主题）。
+    /// v2：默认三区（左=退出/⋯，右=自动交易/服务器/主题/版本）。</summary>
+    private const string TopBarOrderKey = "window.topBarOrder.v3";
     /// <summary>上一版存档键：迁移时用来判定用户是否动过排列。</summary>
-    private const string LegacyTopBarOrderKey = "window.topBarOrder.v1";
+    private const string LegacyTopBarOrderKey = "window.topBarOrder.v2";
+    /// <summary>更早的存档键：v2 也不存在时继续回退。</summary>
+    private const string Legacy2TopBarOrderKey = "window.topBarOrder.v1";
 
-    /// <summary>顶栏可排序项，默认三区与 mac 壳同构：
-    /// 左=窗口动作（退出、⋯），中=页面导航，右=自动交易 / 服务器 / 主题 / 版本。
+    /// <summary>顶栏可排序项，默认三区与 mac 壳逐项一致：
+    /// 左=退出·最小化·全屏·版本，中=模拟·实盘·⋯，右=自动交易 / 服务器 / 主题。
     /// 键即控件 Tag（导航项用路由标签），顺序即默认序。
-    /// 「⋯」紧跟退出：窗口级低频入口与窗口动作同族。
     /// 系统日志与设置已收进「⋯」，仪表盘已移除。</summary>
     private static readonly string[] TopBarKeys =
+        ["quit", "minimize", "zoom", "version", "sim", "live", "more", "autoTrade", "server", "theme"];
+
+    /// <summary>v2 默认序：老存档迁移时用来判定「用户没动过」。</summary>
+    private static readonly string[] LegacyTopBarKeys =
         ["quit", "more", "sim", "live", "autoTrade", "server", "theme", "version"];
 
-    /// <summary>右区上一次的默认序：老存档迁移时用来判定「用户没动过」。</summary>
-    private static readonly string[] LegacyTopBarKeys =
+    /// <summary>更早（v1）默认序。</summary>
+    private static readonly string[] Legacy2TopBarKeys =
         ["version", "server", "sim", "live", "autoTrade", "theme", "quit", "more"];
 
-    /// <summary>默认分界：左区 2 项（退出、⋯）</summary>
-    private const int TopBarDefaultLeadEnd = 2;
-    /// <summary>默认分界：中区到导航末尾（模拟、实盘两项）</summary>
-    private const int TopBarDefaultCenterEnd = 4;
-    /// <summary>右区上一次的默认分界（对应 <see cref="LegacyTopBarKeys"/>）</summary>
+    /// <summary>默认分界：左区 4 项（退出、最小化、全屏、版本）</summary>
+    private const int TopBarDefaultLeadEnd = 4;
+    /// <summary>默认分界：中区到 ⋯（模拟、实盘、⋯ 三项）</summary>
+    private const int TopBarDefaultCenterEnd = 7;
+    /// <summary>v2 默认分界：左区 2 项（退出、⋯），中区到实盘（4）。</summary>
     private const int LegacyTopBarLeadEnd = 2;
     private const int LegacyTopBarCenterEnd = 4;
+    /// <summary>v1 默认分界（对应 <see cref="Legacy2TopBarKeys"/>）</summary>
+    private const int Legacy2TopBarLeadEnd = 2;
+    private const int Legacy2TopBarCenterEnd = 4;
+    /// <summary>窗控三项：换存档键时按新语义补位（对齐 mac 的 TopBarPill.controls）。</summary>
+    private static readonly string[] WindowControls = ["quit", "minimize", "zoom"];
 
     private List<string> _topBarOrder = [];
     private int _topBarLeadEnd = TopBarDefaultLeadEnd;
@@ -98,10 +113,10 @@ public sealed partial class MainWindow : Window
     /// <summary>顶栏排序初始化：读存档 → 挂拖拽 → 首次排布。</summary>
     private void SetupTopBarOrder()
     {
-        // 默认排列改过：v1 左区放版本/服务器，v2 改为三区与 mac 壳同构
-        // （左=窗口动作、中=导航、右=自动交易/服务器/主题/版本）。先读新键；
-        // 新键没有时回退旧键——旧档恰好是旧默认的升级成新默认，用户拖过的
-        // 保留他的排列（只把「⋯」归位到退出之后）。
+        // v3 默认三区与 mac 壳一致：左=退出·最小化·全屏·版本，中=模拟·实盘·⋯，
+        // 右=自动交易·服务器·主题。先读 v3 存档；没有时回退 v2 / v1——
+        // 旧档恰好是旧默认的升级成 v3 默认，用户拖过的保留排列，只把新增的
+        // 最小化 / 全屏两枚窗控补到「退出」之后。
         var restored = TopBarOrderModel.Decode(
             ShellPrefs.Get(TopBarOrderKey), TopBarKeys);
         if (restored is { } snapshot)
@@ -114,37 +129,40 @@ public sealed partial class MainWindow : Window
         {
             var legacy = TopBarOrderModel.Decode(
                 ShellPrefs.Get(LegacyTopBarOrderKey), LegacyTopBarKeys);
-            if (legacy is { } old && IsLegacyDefaultArrangement(old.Order, old.LeadEnd, old.CenterEnd))
+            var legacy2 = legacy ?? TopBarOrderModel.Decode(
+                ShellPrefs.Get(Legacy2TopBarOrderKey), Legacy2TopBarKeys);
+
+            var isOldDefault = legacy is { } l
+                ? IsLegacyDefaultArrangement(l.Order, l.LeadEnd, l.CenterEnd)
+                : legacy2 is { } l2
+                  && IsLegacy2DefaultArrangement(l2.Order, l2.LeadEnd, l2.CenterEnd);
+
+            if (isOldDefault || legacy2 is null)
             {
-                // 没动过：直接换成新默认
+                // 没动过（或没有任何旧档）：直接换成 v3 默认
                 _topBarOrder = TopBarOrderModel.Sanitize(TopBarKeys, TopBarKeys);
                 _topBarLeadEnd = TopBarDefaultLeadEnd;
                 _topBarCenterEnd = TopBarDefaultCenterEnd;
-            }
-            else if (legacy is { } user)
-            {
-                // 用户拖过：保留排列（项集相同，新键已知项即可解码），项的分界照旧
-                _topBarOrder = TopBarOrderModel.Sanitize(user.Order, TopBarKeys);
-                _topBarLeadEnd = user.LeadEnd;
-                _topBarCenterEnd = user.CenterEnd;
             }
             else
             {
-                _topBarOrder = TopBarOrderModel.Sanitize(TopBarKeys, TopBarKeys);
-                _topBarLeadEnd = TopBarDefaultLeadEnd;
-                _topBarCenterEnd = TopBarDefaultCenterEnd;
+                // 用户拖过：保留旧排列，再把新增的窗控补到「退出」之后。
+                // 补入位置按 WindowControls 逆序 MoveAfter，最终顺序为 quit/minimize/zoom。
+                var order = TopBarOrderModel.Sanitize(legacy2.Order, TopBarKeys);
+                var lead = legacy2.LeadEnd;
+                var center = legacy2.CenterEnd;
+                // 旧档项集不含新窗控，Sanitize 会把缺项追加到尾部；先按旧档实际项数收敛分界，
+                // 再把窗控从尾部挪到「退出」之后（MoveAfter 同步修正分界）。
+                foreach (var control in WindowControls.Skip(1).Reverse())
+                {
+                    (order, lead, center) = TopBarOrderModel.MoveAfter(
+                        order, lead, center, control, "quit");
+                }
+                _topBarOrder = order;
+                _topBarLeadEnd = lead;
+                _topBarCenterEnd = center;
             }
             SaveTopBarOrder(); // 默认序/迁移结果立即落盘，不拖动也留下存档
-        }
-        // ⋯ 的默认位置改过：从自动交易之前挪到退出之后。只迁一次（迁完落标记），
-        // 否则用户之后把它拖到别处，每次启动又会被拽回去。
-        const string movedMoreKey = "window.topBarOrder.v1.didMoveMore";
-        if (ShellPrefs.Get(movedMoreKey) is null)
-        {
-            (_topBarOrder, _topBarLeadEnd, _topBarCenterEnd) = TopBarOrderModel.MoveAfter(
-                _topBarOrder, _topBarLeadEnd, _topBarCenterEnd, "more", "quit");
-            ShellPrefs.Set(movedMoreKey, "1");
-            SaveTopBarOrder();
         }
         // 防御：控件存在但存档没记的项（例如以后把隐藏的 token 导航加回来）
         // 追加到尾部，否则 ApplyTopBarOrder 清空容器后它就再也不显示了
@@ -165,12 +183,19 @@ public sealed partial class MainWindow : Window
         ApplyTopBarOrder();
     }
 
-    /// <summary>旧默认排列判定：旧档恰好是 v1 默认（没拖过）才升级成 v2 默认。</summary>
+    /// <summary>v2 默认排列判定：旧档恰好是 v2 默认（没拖过）才升级成 v3 默认。</summary>
     private static bool IsLegacyDefaultArrangement(
         IReadOnlyList<string> order, int leadEnd, int centerEnd) =>
         order.SequenceEqual(LegacyTopBarKeys)
         && leadEnd == LegacyTopBarLeadEnd
         && centerEnd == LegacyTopBarCenterEnd;
+
+    /// <summary>v1 默认排列判定。</summary>
+    private static bool IsLegacy2DefaultArrangement(
+        IReadOnlyList<string> order, int leadEnd, int centerEnd) =>
+        order.SequenceEqual(Legacy2TopBarKeys)
+        && leadEnd == Legacy2TopBarLeadEnd
+        && centerEnd == Legacy2TopBarCenterEnd;
 
     /// <summary>所有顶栏可排序控件（按控件 Tag 索引）</summary>
     private Dictionary<string, FrameworkElement> TopBarCellByKey()
@@ -183,6 +208,8 @@ public sealed partial class MainWindow : Window
             ["autoTrade"] = AutoTradePill,
             ["theme"] = ThemeButton,
             ["quit"] = QuitButton,
+            ["minimize"] = MinimizeButton,
+            ["zoom"] = ZoomButton,
         };
         // 导航项在 BuildNav 里生成，Tag 即路由标签
         foreach (var item in _navItems)
@@ -382,6 +409,18 @@ public sealed partial class MainWindow : Window
         // （对齐 mac 壳的 behindWindow 玻璃；骨架半透明层在 ApplyThemeToChrome）
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
+        // 隐藏系统标题栏的原生按钮与标题，让自绘顶栏接管窗口装扮：
+        // 退出/最小化/全屏三枚红黄绿药丸在顶栏左区自绘（对齐 mac 壳），
+        // 顶栏整条作为可拖动标题栏，系统仍保留边缘缩放能力。
+        // 放到 Loaded 里：SetTitleBar 要求元素已在视觉树中，构造函数里 XamlRoot 尚未就绪。
+        RootGrid.Loaded += (_, _) =>
+        {
+            var titleBar = AppWindow.TitleBar;
+            titleBar.ExtendsContentIntoTitleBar = true;
+            titleBar.ButtonVisibility = AppWindowTitleBarVisibility.Collapsed;
+            SetTitleBar(TopBar);
+        };
+
         var savedTheme = ShellPrefs.Get(ThemePrefKey);
         IsDark = savedTheme is not null
             ? savedTheme is "1" or "true"
@@ -494,6 +533,7 @@ public sealed partial class MainWindow : Window
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_remaximizing
+            || _allowRestored
             || AppWindow.Presenter is not OverlappedPresenter presenter
             || presenter.State != OverlappedPresenterState.Restored)
         {
@@ -1690,6 +1730,50 @@ public sealed partial class MainWindow : Window
 
     private string VersionTextOf() => _state.BackendVersion.Length > 0 ? _state.BackendVersion : "-";
 
+    /// <summary>「最小化」药丸：等同系统红绿灯的黄灯，最小化窗口。</summary>
+    private void OnMinimizeClick(object sender, RoutedEventArgs e)
+    {
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Minimize();
+        }
+    }
+
+    /// <summary>「全屏」药丸：在铺满（最大化）与还原之间切换，对应 mac 壳的 toggleFullScreen。
+    /// 切到还原态时置 _allowRestored，让 Changed 回调放过这次 Restored（否则会被强行重新最大化）。</summary>
+    private void OnZoomClick(object sender, RoutedEventArgs e)
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
+        if (presenter.State == OverlappedPresenterState.Maximized)
+        {
+            _allowRestored = true;
+            try
+            {
+                presenter.Restore();
+            }
+            finally
+            {
+                _allowRestored = false;
+            }
+        }
+        else
+        {
+            if (presenter.State == OverlappedPresenterState.Minimized)
+            {
+                presenter.Restore();
+            }
+            _remaximizing = true;
+            try
+            {
+                presenter.Maximize();
+            }
+            finally
+            {
+                _remaximizing = false;
+            }
+        }
+    }
+
     private async void OnQuitClick(object sender, RoutedEventArgs e)
     {
         // 交易运行中退出需确认（对应 mac 壳的确认弹窗）
@@ -2043,16 +2127,20 @@ public sealed partial class MainWindow : Window
         // 版本胶囊的下载填充：蓝色实色（半透明在 XAML 里固定为 0.55）
         VersionProgressFill.Fill = new SolidColorBrush(ThemeTokens.ProgressBlue(IsDark));
         // 顶栏普通按钮：默认态透明底 + 发丝描边，悬停中的保持悬停配色（换主题不丢态）
-        foreach (var button in new[] { ThemeButton, QuitButton, MoreButton })
+        foreach (var button in new[] { ThemeButton, QuitButton, MinimizeButton, ZoomButton, MoreButton })
         {
             ApplyTopBarButtonState(button);
         }
         // 「⋯」图标随主题取次要前景色
         MoreIcon.Foreground = new SolidColorBrush(palette.Dim);
-        QuitButton.Foreground = new SolidColorBrush(palette.Danger);
-        // 退出图标与文字同色（Danger 随主题）；主题图标是固定彩色，文字随主题 Dim
-        QuitIcon.Foreground = QuitButton.Foreground;
-        QuitButtonText.Foreground = QuitButton.Foreground;
+        // 三枚窗控：图标固定红黄绿（对齐 mac 的 circle.fill 灯色，不随主题），
+        // 文字走常规前景色 Ink（mac BarPill 的文字色），只有图标上灯色。
+        QuitIcon.Fill = new SolidColorBrush(ThemeTokens.TrafficRed);
+        MinimizeIcon.Fill = new SolidColorBrush(ThemeTokens.TrafficYellow);
+        ZoomIcon.Fill = new SolidColorBrush(ThemeTokens.TrafficGreen);
+        QuitButtonText.Foreground = new SolidColorBrush(palette.Ink);
+        MinimizeButtonText.Foreground = new SolidColorBrush(palette.Ink);
+        ZoomButtonText.Foreground = new SolidColorBrush(palette.Ink);
         // 主题按钮显示当前所处主题：深色=月亮(QuietHours)、浅色=太阳(Brightness)，点击切到另一主题
         ThemeIcon.Glyph = IsDark ? "\uE708" : "\uE706";
         ThemeIcon.Foreground = new SolidColorBrush(ThemeTokens.IconTheme(IsDark));

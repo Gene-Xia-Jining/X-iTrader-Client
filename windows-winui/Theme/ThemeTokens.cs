@@ -104,6 +104,12 @@ internal static class ThemeTokens
     internal static Color StatusRed { get; } = Hex(0xE74C3C);
     internal static Color Link { get; } = Hex(0x007AFF);
 
+    /// <summary>系统红绿灯三色（不随主题，与 mac 壳 HUDTheme.trafficRed/Yellow/Green、
+    /// Rust 壳 theme::traffic_* 同值）：顶栏左区「退出·最小化·全屏」三枚药丸的图标色。</summary>
+    internal static Color TrafficRed { get; } = Hex(0xFF5F57);
+    internal static Color TrafficYellow { get; } = Hex(0xFEBC2E);
+    internal static Color TrafficGreen { get; } = Hex(0x28C840);
+
     /// <summary>更新进度条填充色：蓝（与 mac 壳 AppTheme.progressBlue 同值，
     /// 也与顶栏 dashboard 图标的蓝色档一致；深色档亮蓝、浅色档深蓝，压在
     /// 暖米色顶栏与深色石板底上都够醒目）。</summary>

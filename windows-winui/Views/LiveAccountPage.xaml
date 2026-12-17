@@ -16,16 +16,16 @@
             <!-- 三个 tab：快速开始（账户配置）/ 账户信息（资金、持仓与当日委托）/ 历史成交（成交记录明细，问号在胶囊内），选中态记在 ShellPrefs -->
             <StackPanel Orientation="Horizontal" Spacing="10">
                 <Button x:Name="StartTab" Content="快速开始" Click="OnStartTabClick"
-                        CornerRadius="17" MinHeight="34" Padding="20,0" />
+                        CornerRadius="8" MinHeight="32" Padding="13,0" FontSize="12" />
                 <Button x:Name="RecordsTab" Content="账户信息" Click="OnRecordsTabClick"
-                        CornerRadius="17" MinHeight="34" Padding="20,0" />
-                <Border x:Name="TradesTabCapsule" BorderThickness="1" CornerRadius="17"
-                        MinHeight="34" Padding="18,0,10,0" VerticalAlignment="Center"
+                        CornerRadius="8" MinHeight="32" Padding="13,0" FontSize="12" />
+                <Border x:Name="TradesTabCapsule" BorderThickness="1" CornerRadius="8"
+                        MinHeight="32" Padding="13,0" VerticalAlignment="Center"
                         Tapped="OnTradesTabCapsuleTapped">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <Button x:Name="TradesTab" Content="历史成交" Click="OnTradesTabClick"
                                 BorderThickness="0" Background="Transparent" Padding="0"
-                                CornerRadius="0" FontSize="14" />
+                                CornerRadius="0" FontSize="12" />
                         <!-- 问号用 Border + TextBlock：Button 悬停会改浅灰底，破坏胶囊整体观感 -->
                         <Border x:Name="TradesHelpRing" Width="18" Height="18" CornerRadius="9"
                                 BorderThickness="1" VerticalAlignment="Center" Background="Transparent"
@@ -39,7 +39,7 @@
             </StackPanel>
 
             <!-- 快速开始 tab：账户配置 -->
-            <Border x:Name="Card" BorderThickness="1" CornerRadius="18" Padding="20">
+            <Border x:Name="Card" BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="12">
                     <Button Content="＋ 添加实盘账户" Click="OnAddClick" HorizontalAlignment="Left" />
                     <TextBlock x:Name="BrokerHint" TextWrapping="Wrap" IsTextSelectionEnabled="True" />

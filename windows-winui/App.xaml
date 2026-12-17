@@ -19,7 +19,7 @@
                 <Setter Property="Padding" Value="14,0" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="15" />
-                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontSize" Value="12" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
@@ -39,15 +39,15 @@
             </Style>
 
             <!--
-              版本胶囊：外观同 CapsuleButtonStyle（高 36、圆角 18），唯一区别是
+              版本胶囊：外观同 BarPill（高 32、圆角 16 全胶囊），唯一区别是
               ContentPresenter 拉伸填充——胶囊底色要按下载进度从左向右填满整颗，
               居中测量的模板会把它压成文字宽度。
             -->
             <Style x:Key="VersionPillButtonStyle" TargetType="Button" BasedOn="{StaticResource CapsuleButtonStyle}">
                 <Setter Property="MinHeight" Value="32" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="FontSize" Value="15" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="FontSize" Value="12" />
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Stretch" />
@@ -77,10 +77,10 @@
             -->
             <Style x:Key="TopBarButtonStyle" TargetType="Button">
                 <Setter Property="MinHeight" Value="32" />
-                <Setter Property="Padding" Value="11,5" />
+                <Setter Property="Padding" Value="13,0" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="FontSize" Value="14" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="FontSize" Value="12" />
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Template">
                     <Setter.Value>
@@ -128,7 +128,7 @@
                 <Setter Property="Padding" Value="22,0" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="FontSize" Value="15" />
+                <Setter Property="FontSize" Value="12" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Template">

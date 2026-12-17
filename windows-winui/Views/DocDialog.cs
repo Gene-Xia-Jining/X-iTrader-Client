@@ -96,7 +96,8 @@ internal sealed class DocDialog : IDisposable
         };
 
         // 三栏骨架：152 / 条目栏（按内容自适应，最小 148）/ 其余。固定高度让三栏各自滚动，
-        // 不随正文长短把对话框撑得忽高忽低（与 mac 侧 1000×700 等效）。
+        // 不随正文长短把对话框撑得忽高忽低。560 是内容区高度，加上 ContentDialog 的标题行与
+        // 按钮行后总高约 670，对齐 mac 侧整个弹窗的 700（mac 的 700 含标题行，口径不同）。
         // 条目栏宽度在 RebuildItems 里量最长标题后重设；只有一条条目时整栏（含分隔线）折叠。
         var body = new Grid { Height = 560 };
         _itemColumn = new ColumnDefinition { Width = new GridLength(ItemMinWidth) };
@@ -129,7 +130,8 @@ internal sealed class DocDialog : IDisposable
             CloseButtonText = "关闭",
             DefaultButton = ContentDialogButton.Close,
         };
-        // 文档比设置更宽：三栏要横向空间（内容宽 + 系统内边距，控制在常见屏内）
+        // 文档比设置更宽：三栏要横向空间（960 为 ContentDialog 外框宽，含系统内边距，
+        // 内容净宽与 mac 侧 1000 的弹窗接近；锁死避免正文长短把宽度撑变）
         Dialog.Resources["ContentDialogMaxWidth"] = 960.0;
         Dialog.Resources["ContentDialogMinWidth"] = 960.0;
 

@@ -16,16 +16,18 @@
         <!-- 顶部操作栏：三区与 mac 壳同构 —— 左=窗口动作（退出、⋯） /
              中=页面导航（原侧栏移入）/ 右=自动交易、服务器、主题、版本。
              上下各一条发丝线：标题栏与顶栏同为白底，只有下边线会连成一片 -->
-        <Border x:Name="TopBar" Grid.Row="0" BorderThickness="0,1,0,1" Padding="16,10">
+        <Border x:Name="TopBar" Grid.Row="0" BorderThickness="0,1,0,1" Padding="10,8">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <!-- 左区：窗口动作两枚（退出、⋯）。三区都支持拖动重排，
-                     控件的 Tag 即排序存档键（见 MainWindow 的顶栏排序） -->
-                <StackPanel x:Name="LeadPanel" Orientation="Horizontal" Spacing="10"
+                <!-- 左区：窗口动作（退出·最小化·全屏三枚红黄绿药丸 + ⋯）。三区都支持拖动重排，
+                     控件的 Tag 即排序存档键（见 MainWindow 的顶栏排序）。
+                     三枚窗控图标用实心圆点（对应 mac 的 circle.fill）而非系统字形，
+                     颜色照系统红绿灯（见 ThemeTokens.Traffic*），文字走常规前景色。 -->
+                <StackPanel x:Name="LeadPanel" Orientation="Horizontal" Spacing="6"
                             HorizontalAlignment="Left" VerticalAlignment="Center">
                     <Button x:Name="QuitButton"
                             Tag="quit"
@@ -34,25 +36,51 @@
                             PointerEntered="OnTopBarButtonPointerEntered"
                             PointerExited="OnTopBarButtonPointerExited">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon x:Name="QuitIcon" Glyph="&#xE7E8;" FontSize="12"
-                                      VerticalAlignment="Center" />
+                            <Ellipse x:Name="QuitIcon" Width="10" Height="10"
+                                     VerticalAlignment="Center" />
                             <TextBlock x:Name="QuitButtonText" Text="退出" FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="MinimizeButton"
+                            Tag="minimize"
+                            Click="OnMinimizeClick"
+                            Style="{StaticResource TopBarButtonStyle}"
+                            PointerEntered="OnTopBarButtonPointerEntered"
+                            PointerExited="OnTopBarButtonPointerExited">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse x:Name="MinimizeIcon" Width="10" Height="10"
+                                     VerticalAlignment="Center" />
+                            <TextBlock x:Name="MinimizeButtonText" Text="最小化" FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ZoomButton"
+                            Tag="zoom"
+                            Click="OnZoomClick"
+                            Style="{StaticResource TopBarButtonStyle}"
+                            PointerEntered="OnTopBarButtonPointerEntered"
+                            PointerExited="OnTopBarButtonPointerExited">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse x:Name="ZoomIcon" Width="10" Height="10"
+                                     VerticalAlignment="Center" />
+                            <TextBlock x:Name="ZoomButtonText" Text="全屏" FontSize="12"
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <!-- 「⋯」更多：点开下拉菜单，装移到显示器、系统日志、设置与
                          用户手册 / 系统设计两份应用内文档。
-                         Tag="more" 参与顶栏排序（默认紧跟退出，对齐 mac 壳放在全屏之后）。
-                         真正的落位由 ApplyTopBarOrder 按 TopBarKeys 重排，这里的位置
-                         只影响首次布局。外观与普通顶栏按钮一致，内容只有一枚省略号图标 -->
+                         Tag="more" 参与顶栏排序（默认在中区末尾，紧跟模拟/实盘，
+                         对齐 mac 壳）。真正的落位由 ApplyTopBarOrder 按 TopBarKeys
+                         重排，这里的位置只影响首次布局。外观用胶囊样式，内容只有省略号图标 -->
                     <Button x:Name="MoreButton"
                             Tag="more"
                             VerticalAlignment="Center"
-                            MinHeight="36"
-                            MinWidth="36"
+                            MinHeight="32"
+                            MinWidth="32"
                             Padding="0"
                             BorderThickness="1"
-                            CornerRadius="18"
+                            CornerRadius="16"
                             Background="Transparent"
                             Style="{StaticResource CapsuleButtonStyle}"
                             Click="OnMoreClick"
@@ -65,11 +93,11 @@
                 </StackPanel>
                 <!-- 中区：页面导航（原侧栏按钮移入顶栏，互斥选中，BuildNav 动态填充） -->
                 <StackPanel x:Name="NavCenter" Grid.Column="1"
-                            Orientation="Horizontal" Spacing="10"
+                            Orientation="Horizontal" Spacing="6"
                             HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <!-- 右区：自动交易 → 服务器 → 主题 → 版本（动作在前、状态其后、低频入口靠右） -->
                 <StackPanel x:Name="TrailingPanel" Grid.Column="2"
-                            Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+                            Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
                     <!-- 自动交易胶囊：与 mac 壳同款「图标 + 文字」按钮（不再是系统 ToggleSwitch）。
                          开关状态只靠图标与文字颜色区分（开=绿、关=红、检查中=黄），
                          胶囊本体不带选中态底色。Padding 放在内层 StackPanel、
@@ -77,11 +105,11 @@
                     <Button x:Name="AutoTradePill"
                             Tag="autoTrade"
                             VerticalAlignment="Center"
-                            MinHeight="36"
+                            MinHeight="32"
                             MinWidth="0"
                             Padding="0"
                             BorderThickness="1"
-                            CornerRadius="18"
+                            CornerRadius="16"
                             Background="Transparent"
                             Style="{StaticResource VersionPillButtonStyle}"
                             Click="OnAutoTradeClick"
@@ -92,7 +120,7 @@
                         <Grid>
                             <!-- Border 的 CornerRadius 不裁剪子元素，填充的右边缘会
                                  露出直角；外面套一层同圆角的 Border 做裁剪 -->
-                            <Border CornerRadius="18">
+                            <Border CornerRadius="16">
                                 <!-- 启动进度：用 ScaleTransform 表达百分比，不能改 Width。
                                      本元素在 AutoTradePill 内部，Width 会参与 Border 的测量，
                                      把胶囊撑宽后 SizeChanged 又回头改 Width，形成布局循环
@@ -110,7 +138,7 @@
                                 </Rectangle>
                             </Border>
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                        HorizontalAlignment="Center" Margin="18,0,12,0">
+                                        HorizontalAlignment="Center" Margin="13,0">
                                 <FontIcon x:Name="AutoTradeIcon" Glyph="&#xE945;" FontSize="12"
                                           VerticalAlignment="Center" />
                                 <TextBlock x:Name="AutoTradeText" Text="自动交易" FontSize="12"
@@ -135,11 +163,11 @@
                     <Button x:Name="ServerPill"
                             Tag="server"
                             VerticalAlignment="Center"
-                            MinHeight="36"
+                            MinHeight="32"
                             MinWidth="0"
-                            Padding="22,0"
+                            Padding="13,0"
                             BorderThickness="1"
-                            CornerRadius="18"
+                            CornerRadius="16"
                             Background="Transparent"
                             Style="{StaticResource CapsuleButtonStyle}"
                             Click="OnServerInfoClick"
@@ -172,11 +200,11 @@
                     <Button x:Name="VersionButton"
                             Tag="version"
                             VerticalAlignment="Center"
-                            MinHeight="36"
+                            MinHeight="32"
                             MinWidth="0"
                             Padding="0"
                             BorderThickness="1"
-                            CornerRadius="18"
+                            CornerRadius="16"
                             Background="Transparent"
                             HorizontalContentAlignment="Stretch"
                             VerticalContentAlignment="Stretch"
@@ -189,7 +217,7 @@
                             <!-- 下载进度：整颗胶囊从左向右填充，百分比靠 ScaleX 表达
                                  （同「自动交易」胶囊的启动进度）。Border 的 CornerRadius
                                  不裁剪子元素，所以套一层同圆角的 Border 做裁剪 -->
-                            <Border CornerRadius="18">
+                            <Border CornerRadius="16">
                                 <!-- 填充压低不透明度，让覆盖其上的版本号/百分比文字保持可读：
                                      版本胶囊的文字随阶段变色（不转白），走满也不转实色。
                                      用 ScaleTransform 而非 Width：本元素在 VersionButton
@@ -209,7 +237,7 @@
                                 </Rectangle>
                             </Border>
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                        Margin="14,0">
+                                        Margin="13,0">
                                 <TextBlock x:Name="VersionText" Text="-" FontSize="12" VerticalAlignment="Center" />
                                 <Ellipse x:Name="VersionBadge"
                                          Width="7" Height="7"
@@ -231,7 +259,7 @@
         <!-- 底部状态栏：左=服务器连通性 + 地址，右=后端版本。
              后端进程状态 / 当前页面 / 自动交易不再占位（顶栏已有对应指示）。
              配色随主题由 ApplyPalette 上色，文案由 RefreshStatusBar 刷新 -->
-        <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="14,0">
+        <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="14,0" MinHeight="26">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -273,7 +301,7 @@
               Background="#33000000"
               PointerPressed="OnTopBarDialogOverlayPointerPressed">
             <Border x:Name="TopBarDialogCard" HorizontalAlignment="Center"
-                    VerticalAlignment="Center" MinWidth="760" MinHeight="520"
+                    VerticalAlignment="Center" Width="920" Height="620"
                     MaxWidth="1100" MaxHeight="820" Padding="0"
                     CornerRadius="12" BorderThickness="1">
                 <Grid RowSpacing="0">

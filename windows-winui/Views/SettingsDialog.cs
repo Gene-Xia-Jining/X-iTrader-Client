@@ -231,8 +231,8 @@ internal sealed class SettingsDialog : IDisposable
     {
         var image = new Image
         {
-            Width = 52,
-            Height = 52,
+            Width = 56,
+            Height = 56,
             Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
             {
                 UriSource = new Uri(AppIconCatalog.PreviewUri(candidate.Id)),

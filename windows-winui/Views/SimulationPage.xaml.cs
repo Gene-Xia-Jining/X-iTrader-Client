@@ -1456,6 +1456,15 @@ public sealed partial class SimulationPage : Page
 
     private void OnDialogCloseClick(object sender, RoutedEventArgs e) => HideDialog();
 
+    /// <summary>入口弹窗宽度：与 mac 壳 SimulationView.dialogWidth 逐项一致。</summary>
+    private static double DialogWidthOf(DialogKind kind) => kind switch
+    {
+        DialogKind.Start => 780,
+        DialogKind.Account or DialogKind.Trades => 860,
+        DialogKind.Faq => 560,
+        _ => 860,
+    };
+
     private void ShowDialog(DialogKind kind)
     {
         // 切弹窗时收起品种弹层，避免遮罩叠在记录列表上
@@ -1473,6 +1482,8 @@ public sealed partial class SimulationPage : Page
         RecordsPanel.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
         TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
         FaqScroll.Visibility = kind == DialogKind.Faq ? Visibility.Visible : Visibility.Collapsed;
+        // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户/历史 860、常见问题 560。
+        DialogCard.Width = DialogWidthOf(kind);
         // 历史成交弹窗四边留白统一 32（与底边对称、表格整体往里收），其余弹窗沿用 XAML 的 20
         DialogCard.Padding = kind == DialogKind.Trades
             ? new Thickness(32, 20, 32, 32)
@@ -1509,7 +1520,8 @@ public sealed partial class SimulationPage : Page
 
         const double gap = 8;
         const double margin = 16;
-        const double cardWidth = 860;
+        // 宽度与 ShowDialog 给卡片设的值一致（FAQ=560），否则锚定会按旧宽度算左边界
+        var cardWidth = DialogWidthOf(DialogKind.Faq);
         const double minCardHeight = 220;
         const double maxCardHeight = 620;
 
