@@ -16,13 +16,14 @@ use crate::ui_state::{Dialog, UiState};
 use super::kline_chart;
 
 /// 入口项键（与 XAML Tag / mac SimEntryItem 一致）。
+/// 顺序对齐 mac 默认分区：左「快速开始/常见问题」、中「账户信息/历史成交/显示交易」、右「行情品种/成交明细」。
 const ENTRIES: [(&str, IconName, &str); 7] = [
     ("start", ic::IC_START, "快速开始"),
-    ("symbol", ic::IC_SYMBOL, ""),
+    ("faq", ic::IC_FAQ, "常见问题"),
     ("account", ic::IC_ACCOUNT, "账户信息"),
     ("trades", ic::IC_TRADES, "历史成交"),
     ("showTrade", ic::IC_SHOW_TRADE, "显示交易"),
-    ("faq", ic::IC_FAQ, "常见问题"),
+    ("symbol", ic::IC_SYMBOL, ""),
     ("detail", ic::IC_TRADE_DETAIL, "成交明细"),
 ];
 
