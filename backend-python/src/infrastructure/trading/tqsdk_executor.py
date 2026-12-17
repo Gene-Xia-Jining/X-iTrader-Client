@@ -535,6 +535,24 @@ class TqSdkTradingExecutor(TradingExecutor):
             )
         return ""
 
+    async def current_position(self, symbol: str, account_id: str = "") -> int:
+        """读取该账户在 symbol 上的当前净持仓（正多负空），供引擎判断反手。
+
+        与调仓一样走账户专属线程、按可下单的实际合约读（主连的持仓记在
+        underlying_symbol 上）。读不到（未知账户 / 执行器已关闭）直接抛异常，
+        由引擎把信号记失败——不能静默返回 0，否则反手会跳过「先平旧仓结算」。
+        """
+        if not account_id:
+            raise ValueError("account_id 不能为空")
+
+        def _read() -> int:
+            session = self._sessions[account_id]
+            api = session.api
+            order_symbol = self._tradable_symbol(api, symbol)
+            return int(api.get_position(order_symbol).pos or 0)
+
+        return await asyncio.to_thread(self._submit, account_id, _read, 10)
+
     def trading_time(self, symbol: str, account_id: str = "") -> Optional[dict]:
         """取该合约的交易时段表，供上层做非交易时段门控。
 

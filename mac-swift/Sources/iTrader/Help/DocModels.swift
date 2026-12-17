@@ -553,11 +553,16 @@ enum DesignContent {
                 detail: """
                 # 执行器返回值
 
-                set_target_position 原先返回 None，现返回 PositionChange：closed_profit（本次平掉的这一单盈亏，未平仓为 None）、closed_volume（本次平掉的手数，0 表示未平仓）、final_position（调仓后该合约的实际净持仓）。实现要点：在调用 task.set_target_volume() 之前读取 Position.float_profit_long/short 与持仓手数；调仓确认到位后，若该方向持仓归零，则把调仓前的 float_profit 作为本单盈亏返回。PositionChange 为 None 或 closed_volume == 0 时，引擎不做结算。
+                set_target_position 返回 PositionChange：closed_profit（本次平掉的这一单盈亏，未平仓为 None）、closed_volume（本次平掉的手数，0 表示未平仓）、final_position（调仓后该合约的实际净持仓）。实现要点：在调用 task.set_target_volume() 之前读取 Position.float_profit_long/short 与持仓手数；调仓确认到位后，若该方向持仓归零，则把调仓前的 float_profit 作为本单盈亏返回。PositionChange 为 None 或 closed_volume == 0 时，引擎不做结算。
+
+                另新增 current_position(symbol, account_id)：读取该账户在品种上的当前实际净持仓（正多负空），供引擎判断是否反手；读取失败抛异常、信号记 failed，不能把未知持仓当 0 处理。
 
                 # 引擎侧流程
 
-                收到信号 → 已有 signal_id 检查 / 落库（不变）→ 自动交易开关、交易时段门控（不变）→ 读 position_state(account_id, symbol)，M = account.lot_multiplier → 计算 actual_target（target == 0 则为 0；target > 0 则为 +U×M；target < 0 则为 -U×M）→ executor.set_target_position(actual_target) → 若 closed_volume > 0 则 P_trade = closed_profit、P_total += P_trade、按规则更新 U、写回 position_state → 标记 executed（不变）。
+                收到信号 → 已有 signal_id 检查 / 落库（不变）→ 自动交易开关、交易时段门控（不变）→ 读 position_state(account_id, symbol)，M = account.lot_multiplier → 若 M > 0 且信号方向非 0，先读 current_position 判断是否反手（持仓非 0 且方向与信号相反）：
+
+                • 非反手：计算 actual_target（target == 0 则为 0；target > 0 则为 +U×M；target < 0 则为 -U×M）→ executor.set_target_position(actual_target) → 若 closed_volume > 0 则 P_trade = closed_profit、P_total += P_trade、按规则更新 U、写回 position_state → 标记 executed（不变）。
+                • 反手（两步调仓）：先 executor.set_target_position(0) 平掉旧仓 → 用返回的 closed_profit 结算（按规则更新 U、写回 position_state；写库失败中止本次执行、不继续开新仓）→ 再按结算后的新 U 计算 actual_target = ±新U×M → executor.set_target_position(actual_target) 开反向仓 → 标记 executed。这样新仓手数用的是本单结算后的 U，而不是旧 U。
 
                 # 目标手数换算的硬约束
 
@@ -575,9 +580,9 @@ enum DesignContent {
                 | M = 0 | 功能关闭，actual_target = sign(target)，不读写状态表 |
                 | 首次运行、position_state 无记录 | U = 1，P_total = 0，正常下单并落库 |
                 | 服务端推 0（如海龟离场） | 真平仓到 0；若平掉持仓则结算 |
-                | 方向翻转（多 → 空） | 旧单结算，新单用结算后的 U |
+                | 方向翻转（多 → 空） | 两步调仓：先平旧仓到 0 结算，再用结算后的 U 开新仓 |
                 | 同向重复信号 | 手数不变，不结算（signal_id 去重仍生效） |
-                | 调仓失败 | 不结算、U 不变、信号记 failed，允许重投重试 |
+                | 调仓失败 | 不结算、U 不变、信号记 failed，允许重投重试；反手平旧成功、开新失败时结算已落库，重试只补开新仓、不二次结算 |
                 | 中途修改 M | U 保留，下一单立即用新 M；不触发结算 |
                 | 重启 | 从 position_state 恢复 U 与 P_total |
                 | 历史 pending 信号 | 不回溯结算，以当前真实持仓与 U=1 起步 |

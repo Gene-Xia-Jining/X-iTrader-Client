@@ -28,7 +28,7 @@ from ..domain.repositories import (
 )
 from ..domain.services import TradingExecutor
 from ..domain.trading_hours import beijing_now, in_trading_period
-from .position_sizing import next_units, target_volume
+from .position_sizing import SizingDecision, next_units, target_volume
 
 
 @dataclass
@@ -197,21 +197,32 @@ class TradingEngine:
 
         # 仓位管理：把服务器的方向基准换算成实际手数。乘数为 0 时原样透传，
         # 与未开启本功能完全一致（含 0 = 平仓）。
-        actual_target = signal.target_position
         state: Optional[PositionState] = None
-        if self._lot_multiplier > 0 and self._position_state_repo is not None:
-            state = await self._position_state_repo.get(self.account_id, signal.symbol)
-            actual_target = target_volume(
-                signal.target_position, state.units, self._lot_multiplier
-            )
-            if actual_target != signal.target_position:
-                self._log(
-                    f"仓位换算: 信号 {signal.target_position} → 实际 {actual_target} 手"
-                    f"（{state.units} 单位 × 乘数 {self._lot_multiplier}）",
-                    LogLevel.INFO,
-                )
-
         try:
+            if self._lot_multiplier > 0 and self._position_state_repo is not None:
+                state = await self._position_state_repo.get(self.account_id, signal.symbol)
+                # 反手（实际持仓非 0 且方向与信号相反）：不能一次净翻过去，要拆成
+                # 「先平旧仓 → 结算得到新 U → 按新 U 开反向仓」，否则新仓用的是
+                # 结算前的旧 U（见系统设计「方向翻转 → 新单用结算后的 U」）。
+                if signal.target_position != 0:
+                    held = await self.trading_executor.current_position(
+                        signal.symbol, self.account_id
+                    )
+                    if held != 0 and (held > 0) != (signal.target_position > 0):
+                        await self._reverse_position(signal, state, held)
+                        return
+                actual_target = target_volume(
+                    signal.target_position, state.units, self._lot_multiplier
+                )
+                if actual_target != signal.target_position:
+                    self._log(
+                        f"仓位换算: 信号 {signal.target_position} → 实际 {actual_target} 手"
+                        f"（{state.units} 单位 × 乘数 {self._lot_multiplier}）",
+                        LogLevel.INFO,
+                    )
+            else:
+                actual_target = signal.target_position
+
             await self.trade_repo.set_status(
                 self.account_id,
                 signal.id,
@@ -246,14 +257,66 @@ class TradingEngine:
             self.event_bus.publish(TradeFailedEvent(symbol=signal.symbol, error=str(e)))
             self._log(f"交易执行失败: {e}", LogLevel.ERROR)
 
-    async def _settle_if_closed(self, signal, state, change) -> None:
+    async def _reverse_position(
+        self, signal: StrategySignal, state: PositionState, held: int
+    ) -> None:
+        """反手：先平旧仓 → 用平仓盈亏结算（得到新 U）→ 按新 U 开反向仓。
+
+        分两步调仓而不是一次净翻，是为了让新仓手数用上本单结算后的单位数 U。
+        任一步抛异常都由 _handle_signal 统一记 failed：
+        - 平旧仓失败：状态未动，重试时持仓仍在旧方向，仍走本分支；
+        - 平旧仓成功、开新仓失败：结算已落库，重试时实际持仓为 0，不命中反手
+          分支，直接按推进后的 U 开新仓，不会二次结算。
+        """
+        await self.trade_repo.set_status(
+            self.account_id, signal.id, TradeCommandStatus.EXECUTING, actual_target=0
+        )
+        close_change = await self.trading_executor.set_target_position(
+            signal.symbol, 0, self.account_id
+        )
+        # 结算必须在开新仓之前落库成功：写库失败还按旧 U 开新仓，之后永远少一格。
+        # raise_on_error=True 让写库失败抛出去中止本次执行，信号记 failed。
+        decision = await self._settle_if_closed(
+            signal, state, close_change, raise_on_error=True
+        )
+        units = decision.units if decision is not None else state.units
+        actual_target = target_volume(signal.target_position, units, self._lot_multiplier)
+        self._log(
+            f"反手: {signal.symbol} 平旧仓 {held} 手 → 新仓 {actual_target} 手"
+            f"（{units} 单位 × 乘数 {self._lot_multiplier}）",
+            LogLevel.INFO,
+        )
+        await self.trade_repo.set_status(
+            self.account_id,
+            signal.id,
+            TradeCommandStatus.EXECUTING,
+            actual_target=actual_target,
+        )
+        await self.trading_executor.set_target_position(
+            signal.symbol, actual_target, self.account_id
+        )
+        await self.trade_repo.set_status(
+            self.account_id,
+            signal.id,
+            TradeCommandStatus.EXECUTED,
+            actual_target=actual_target,
+        )
+        self.event_bus.publish(
+            TradeExecutedEvent(symbol=signal.symbol, target_position=actual_target)
+        )
+        self._log(f"交易执行成功: {signal.symbol} 仓位 {actual_target}", LogLevel.SUCCESS)
+
+    async def _settle_if_closed(
+        self, signal, state, change, raise_on_error: bool = False
+    ) -> Optional[SizingDecision]:
         """平仓后按累计盈亏推进单位数；未平仓则什么都不做。
 
-        结算失败不能影响「交易已成功」的结论（单子确实成交了），因此这里
-        只记日志不抛——但状态未推进会在日志里留下明确痕迹，不会静默。
+        默认（raise_on_error=False）结算失败只记日志不抛——非反手路径上单子
+        确实已成交，不能让结算异常把已成功的交易改判失败；反手路径在开新仓前
+        结算，必须传 True 让写库失败中止后续开仓。
         """
         if state is None or change is None or not change.closed_volume:
-            return
+            return None
         try:
             decision = next_units(state.units, state.total_profit, change.closed_profit)
             await self._position_state_repo.save(
@@ -271,5 +334,9 @@ class TradingEngine:
                 f"，下一单 {decision.units} 单位",
                 LogLevel.INFO,
             )
+            return decision
         except Exception as e:
             self._log(f"仓位状态结算失败: {e}", LogLevel.ERROR)
+            if raise_on_error:
+                raise
+            return None

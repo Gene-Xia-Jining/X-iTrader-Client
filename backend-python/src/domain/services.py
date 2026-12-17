@@ -13,6 +13,15 @@ class TradingExecutor(ABC):
     @abstractmethod
     async def close(self) -> None: ...
 
+    async def current_position(self, symbol: str, account_id: str = "") -> int:
+        """读取该账户在 symbol 上的当前净持仓（正多负空，0 空仓）。
+
+        引擎用它判断信号是不是反手（反手要先平旧仓、结算，再用结算后的 U
+        开新仓）。读不到时应抛异常而不是返回 0：把未知持仓当空仓会绕过
+        反手的结算步骤。默认返回 0 只照顾测试桩，真实执行器必须覆盖。
+        """
+        return 0
+
     def trading_time(self, symbol: str, account_id: str = "") -> Optional[dict]:
         """取该合约的交易时段表（形如 {"day": [...], "night": [...]}）。
 
