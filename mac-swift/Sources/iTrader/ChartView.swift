@@ -652,11 +652,11 @@ struct MarketChartView: View {
     // 双指 delta 是逐帧小数，除以蜡烛宽后截断会丢增量，余数留存到下一帧
     @State private var scrollRemainder: CGFloat = 0
 
-    /// 双指横向滑动 → 视口偏移。跟手语义：双指右滑内容右移看历史、左滑回最新；
+    /// 双指横向滑动 → 视口偏移。方向与鼠标拖拽一致：双指左滑看历史、右滑回最新；
     /// scrollingDeltaX 已含系统「自然滚动」偏好处理，符号以实测为准
     private func handleScrollX(_ deltaX: CGFloat) {
         guard deltaX != 0, !klineStore.bars.isEmpty else { return }
-        let total = scrollRemainder - deltaX / max(candleWidth, 0.2)
+        let total = scrollRemainder + deltaX / max(candleWidth, 0.2)
         let bars = Int(total)
         scrollRemainder = total - CGFloat(bars)
         guard bars != 0 else { return }
