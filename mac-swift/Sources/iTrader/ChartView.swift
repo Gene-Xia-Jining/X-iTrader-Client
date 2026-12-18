@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - 行情区（模拟页主体）：K 线图 + 成交明细弹窗
 //
 // 图表无底色（透出页面毛玻璃背景）、红涨绿跌、成交量副图、
-// 左侧价格/成交量两档标注、右缘最新价/量、左上周期 / 右上缩放。
+// 左侧价格/成交量两档标注、右缘最新价/量、左标注区缩放；周期 / 全景 / 重置在页顶入口行。
 // 客户端只画 K 线原始数据与自己的成交记录，不做任何策略指标计算。
 
 /// 行情图配色：底色与文字随深浅主题走（主图画布透明透出页面底，明细表自带底色），
@@ -57,7 +57,7 @@ enum ChartPalette {
 }
 
 /// 行情图区通用药丸：周期档位与明细表过滤条共用（高 32、12 号字、选中/悬停淡底、胶囊）
-private struct ChartPill: View {
+struct ChartPill: View {
     let title: String
     let isSelected: Bool
     let action: () -> Void
@@ -449,6 +449,14 @@ struct ChartJumpRequest: Equatable {
 }
 
 
+/// 入口行触发的图表缩放动作（全景 / 重置）：seq 自增保证同一按钮重复点击也触发。
+/// 参照 ChartJumpRequest 的值传递模式，避免把 View 快照塞进 @State。
+struct ChartControlRequest: Equatable {
+    enum Kind: Equatable { case fitAll, resetZoom }
+    let kind: Kind
+    let seq: Int
+}
+
 struct MarketChartView: View {
     @ObservedObject var appState: AppState
     /// K 线序列单独订阅：高频 tick 只重建本视图，不波及观察 AppState 的顶栏/状态栏/表单
@@ -457,6 +465,8 @@ struct MarketChartView: View {
 
     /// 明细表单击跳转请求（见 ChartJumpRequest）
     var jumpRequest: ChartJumpRequest? = nil
+    /// 入口行的全景 / 重置请求（周期由 appState 直接驱动，无需请求）
+    var controlRequest: ChartControlRequest? = nil
 
     // 缩放状态：蜡烛宽度（点），存档跨启动记住。全景 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = KlineBarDefaults.candleWidth
@@ -530,6 +540,14 @@ struct MarketChartView: View {
                 }
                 jump(to: request.timeMs, price: request.price)
             }
+            // 入口行的全景 / 重置请求（值传递，读 newValue 拿本次请求）
+            .onChange(of: controlRequest) { request in
+                guard let request else { return }
+                switch request.kind {
+                case .fitAll: fitAllBars()
+                case .resetZoom: resetZoom()
+                }
+            }
     }
 
     // ---- 图区 ----
@@ -588,13 +606,7 @@ struct MarketChartView: View {
                         .foregroundColor(ChartPalette.dimText(scheme))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                // 周期在图内顶部居中；全景/重置同处顶部行、左边对齐页顶「快速开始」；+ / − 留在左标注区价格区居中
-                klinePeriodPicker
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 2)
-                fitControls
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, 2)
+                // 周期 / 全景 / 重置已移到页顶入口行（与「成交明细」同一行）；+ / − 留在左标注区价格区居中
                 zoomControls
                     .frame(width: axisWidth, height: priceAreaHeight(for: geo.size.height))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -603,24 +615,6 @@ struct MarketChartView: View {
             .onChange(of: geo.size) { chartSize = $0 }
         }
         .clipped()
-    }
-
-    // ---- 周期胶囊组（图内左上角）----
-
-    /// 周期药丸组：档位平铺直接点选（不用下拉），样式同顶栏「模拟交易」导航药丸
-    private var klinePeriodPicker: some View {
-        HStack(spacing: 2) {
-            ForEach(KlineDuration.allCases) { d in
-                periodChip(d)
-            }
-        }
-    }
-
-    private func periodChip(_ d: KlineDuration) -> some View {
-        ChartPill(title: d.rawValue.uppercased(), isSelected: currentDuration == d) {
-            appState.setKlineRequest(duration: d.rawValue)
-        }
-        .help("切换 K 线周期")
     }
 
     /// 错误 / 空态文案：优先订阅错误（如未配置模拟账户），其次加载中
@@ -1102,7 +1096,7 @@ struct MarketChartView: View {
                     Text(Self.labelFormatter.string(from: date))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundColor(ChartPalette.axisText(scheme)),
-                    at: CGPoint(x: x, y: height - timeAxisHeight / 2 - 3),
+                    at: CGPoint(x: x, y: height - timeAxisHeight / 2),
                     anchor: .center
                 )
             }
@@ -1283,17 +1277,9 @@ struct MarketChartView: View {
         }
     }
 
-    // ---- 顶行全景/重置（与周期胶囊同款，位于周期按钮同一行靠左）----
+    // ---- 入口行周期 / 全景 / 重置的控制入口（由页顶 entryRow 调用）----
 
-    private var fitControls: some View {
-        HStack(spacing: 2) {
-            ChartPill(title: "全景", isSelected: false) { fitAllBars() }
-            ChartPill(title: "重置", isSelected: false) {
-                setZoom(defaultCandleWidth)
-                endOffset = 0
-            }
-        }
-    }
+    /// 成交量副图与周期控件解耦后，这些动作只改图区自身状态。
 
     /// 缩放级别写入：收敛到合法范围后生效并存档（跨启动记住用户调的缩放）
     private func setZoom(_ width: CGFloat) {
@@ -1306,6 +1292,12 @@ struct MarketChartView: View {
         let plotWidth = plotRightX - plotLeftX
         guard !klineStore.bars.isEmpty, plotWidth > 0 else { return }
         setZoom(plotWidth / CGFloat(klineStore.bars.count))
+        endOffset = 0
+    }
+
+    /// 回默认缩放并跟随最新
+    private func resetZoom() {
+        setZoom(defaultCandleWidth)
         endOffset = 0
     }
 

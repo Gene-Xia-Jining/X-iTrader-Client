@@ -295,13 +295,17 @@ struct SimulationView: View {
     @State private var faqPickerAnchor: CGRect = .zero
     // 页顶入口工具条：四颗入口胶囊同款三区可拖（见文件头部 SimEntryItem / SimEntryOrderStore）
     @ObservedObject private var simEntryOrder = SimEntryOrderStore.shared
+    /// 入口行「全景 / 重置」按钮的请求（值传递给图表；seq 自增保证重复点击也触发）
+    @State private var chartControlRequest: ChartControlRequest?
+    @State private var chartControlSeq = 0
 
     var body: some View {
         // 明细表不再常驻右栏：入口行最左「成交明细」按钮，点击弹窗显示。
         VStack(spacing: 0) {
             entryRow
                 .padding(.bottom, 8)
-            MarketChartView(appState: appState, klineStore: appState.klineStore, jumpRequest: chartJumpRequest)
+            MarketChartView(appState: appState, klineStore: appState.klineStore,
+                            jumpRequest: chartJumpRequest, controlRequest: chartControlRequest)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -423,8 +427,31 @@ struct SimulationView: View {
                                        visibleZone: simEntryOrder.zoneItems(zone))
                 }
             )
+            // 周期 / 全景 / 重置与「成交明细」同一行：周期居中、全景重置靠最右。
+            // 周期组吃掉剩余空间并居中其内容；全景/重置固定行尾。
+            HStack(spacing: 2) {
+                ForEach(KlineDuration.allCases) { d in
+                    ChartPill(title: d.rawValue.uppercased(),
+                              isSelected: (KlineDuration(rawValue: appState.klineDuration) ?? .m15) == d) {
+                        appState.setKlineRequest(duration: d.rawValue)
+                    }
+                    .help("切换 K 线周期")
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .layoutPriority(1)
+            HStack(spacing: 2) {
+                ChartPill(title: "全景", isSelected: false) { sendChartControl(.fitAll) }
+                ChartPill(title: "重置", isSelected: false) { sendChartControl(.resetZoom) }
+            }
         }
         .frame(height: 32)
+    }
+
+    /// 入口行触发图表缩放动作：seq 自增保证同一按钮重复点击也触发 onChange
+    private func sendChartControl(_ kind: ChartControlRequest.Kind) {
+        chartControlSeq += 1
+        chartControlRequest = ChartControlRequest(kind: kind, seq: chartControlSeq)
     }
 
     @ViewBuilder

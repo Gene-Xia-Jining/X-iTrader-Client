@@ -41,7 +41,28 @@ internal sealed class KlineChart : Grid
     // 缩放控件宿主：高度锁定为价格区（最高/最低价之间），内部纵向居中
     private readonly Grid _zoomHost = new();
     private readonly List<Button> _klinePeriodButtons = new();
+    private readonly List<Button> _fitButtons = new();
     private readonly List<Button> _zoomButtons = new();
+    // 周期 / 全景 / 重置按钮组：构建与样式维护留在本类，父容器交给页面入口行承载
+    private readonly StackPanel _fitGroup = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 2,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+    private readonly StackPanel _periodGroup = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 2,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>入口行周期按钮容器（由页面挂到页顶工具条中区）</summary>
+    public Panel PeriodToolbar => _periodGroup;
+    /// <summary>入口行全景 / 重置按钮容器（由页面挂到页顶工具条最右）</summary>
+    public Panel FitToolbar => _fitGroup;
     private readonly TextBlock _overlayText = new()
     {
         FontSize = 12,
@@ -121,23 +142,15 @@ internal sealed class KlineChart : Grid
         TradeMarksVisibilityChanged += onMarksChanged;
         Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
 
-        // 顶行全景/重置（与周期药丸同款），左边与页顶「快速开始」对齐；周期组仍顶部居中
-        var fitGroup = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 2, 0, 0),
-        };
-        fitGroup.Children.Add(PeriodChip("全景", FitAllBars));
-        fitGroup.Children.Add(PeriodChip("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; }));
+        // 全景 / 重置组与周期组：按钮构建与配色留在本类，容器挂到页顶入口行
+        // （见 PeriodToolbar / FitToolbar），与「成交明细」同一行。
+        var fitAll = PeriodChip("全景", FitAllBars);
+        var reset = PeriodChip("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; });
+        _fitButtons.Add(fitAll);
+        _fitButtons.Add(reset);
+        _fitGroup.Children.Add(fitAll);
+        _fitGroup.Children.Add(reset);
 
-        // 周期药丸组（样式同顶栏导航药丸），在图内顶部水平居中
-        var periodGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        periodGroup.HorizontalAlignment = HorizontalAlignment.Center;
-        periodGroup.VerticalAlignment = VerticalAlignment.Top;
-        periodGroup.Margin = new Thickness(0, 2, 0, 0);
         foreach (var duration in KlineDuration.All)
         {
             var chip = new Button { Tag = duration.Code, MinHeight = 32 };
@@ -150,7 +163,7 @@ internal sealed class KlineChart : Grid
                 FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            periodGroup.Children.Add(chip);
+            _periodGroup.Children.Add(chip);
             _klinePeriodButtons.Add(chip);
         }
 
@@ -173,8 +186,6 @@ internal sealed class KlineChart : Grid
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
         chartArea.Children.Add(_overlayText);
-        chartArea.Children.Add(fitGroup);
-        chartArea.Children.Add(periodGroup);
         chartArea.Children.Add(_zoomHost);
         // 透明画刷保证画布空白区也参与指针命中（悬停 + 拖拽平移）
         _plot.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -869,7 +880,8 @@ internal sealed class KlineChart : Grid
                 Text = date.ToString("MM-dd", CultureInfo.InvariantCulture),
                 FontSize = 11,
                 Foreground = new SolidColorBrush(ChartPalette.AxisText(_dark)),
-                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 5 },
+                // 日期贴时间轴中线（对齐 server）：原 -5 让柱子底部到文字留白偏大
+                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 1 },
             });
         }
 
@@ -1301,6 +1313,7 @@ internal sealed class KlineChart : Grid
             zoom.Background = new SolidColorBrush(ChartPalette.ZoomButtonFill(_dark, false));
         }
         RefreshKlinePeriodSelection();
+        foreach (var fit in _fitButtons) SetupKlinePeriodChip(fit, false, false);
         Redraw();
     }
 }

@@ -89,7 +89,14 @@
                   项间距 6，与 mac 壳一致。Tag 与 mac 壳 SimEntryItem.rawValue 一致，
                   存档顺序按 Tag 读写。「成交明细」固定最左、不参与拖拽排序。
                 -->
-                <StackPanel x:Name="EntryRowPanel" Grid.Row="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <!-- 三列：入口项（可拖拽） / 周期中区 / 全景重置右区。周期与全景重置容器由 KlineChart 提供，在 EnsureMarketArea 中挂入。 -->
+                <Grid x:Name="ChartControlRow" Grid.Row="0" Height="32">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                <StackPanel x:Name="EntryRowPanel" Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <!-- 成交明细：固定最左，点击弹窗显示明细表（不参与拖拽排序） -->
                     <Button x:Name="TradeDetailRevealButton" Tag="detail" Click="OnTradeDetailDialogClick"
                             Style="{StaticResource SymbolEntryButtonStyle}"
@@ -150,6 +157,10 @@
                         </StackPanel>
                     </Button>
                 </StackPanel>
+                    <!-- 周期中区：KlineChart.PeriodToolbar 挂到这里；全景/重置：KlineChart.FitToolbar 挂到最右 -->
+                    <Grid x:Name="PeriodToolbarHost" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Grid x:Name="FitToolbarHost" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
 
                 <!-- 实时行情 K 线图 -->
                 <Grid x:Name="KlineAreaGrid" Grid.Row="1">

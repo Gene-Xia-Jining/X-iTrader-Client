@@ -1095,6 +1095,9 @@ public sealed partial class SimulationPage : Page
         }
         _klineChart = new KlineChart(State, Host.IsDark);
         KlineChartHost.Child = _klineChart;
+        // 周期 / 全景 / 重置按钮组由 KlineChart 构建，容器挂到页顶入口行（与「成交明细」同一行）
+        PeriodToolbarHost.Children.Add(_klineChart.PeriodToolbar);
+        FitToolbarHost.Children.Add(_klineChart.FitToolbar);
 
         _tradeDetail = new TradeDetailTable(Host.IsDark)
         {
