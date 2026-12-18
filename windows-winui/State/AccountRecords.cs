@@ -251,12 +251,25 @@ public sealed class KlineDuration
 public sealed class ChartTradeMark
 {
     public string Id { get; init; } = "";
+    public string Symbol { get; init; } = "";
     public long TimeMs { get; init; }
     public bool IsOpen { get; init; }
     public bool IsLong { get; init; }
     public double Price { get; init; }
     public int Volume { get; init; }
     public double? Profit { get; init; }
+}
+
+/// <summary>当前持仓对应的「本单」信息（本单三角形 / 开仓价线数据源）。
+/// 取账户快照里的真实持仓，不靠「该品种最后一笔成交是开仓」的启发式——
+/// 主力换月后旧合约残仓仍在、或同时持多个合约时，启发式会把别的合约平仓误判为本单已结束。</summary>
+public sealed class ChartPositionMark
+{
+    public string Symbol { get; init; } = "";
+    public bool IsLong { get; init; }
+    public double OpenPrice { get; init; }
+    public double? EndPrice { get; init; }   // 持仓自己的最新价（换月后与主连收盘不同）
+    public long? OpenTimeMs { get; init; }   // 从成交标记里配到的同合约同方向开仓时间，配不到为 null
 }
 
 /// <summary>画在 K 线上的一笔交易连线（开仓价 → 平仓价，FIFO 配对）</summary>
@@ -396,6 +409,7 @@ public static class ChartTool
                 return new ChartTradeMark
                 {
                     Id = t.Id,
+                    Symbol = t.Symbol,
                     TimeMs = timeMs,
                     IsOpen = text.StartsWith("开"),
                     IsLong = isLong,

@@ -607,6 +607,11 @@ final class AppState: ObservableObject {
                     }
                     let profit = newRecord.account.floatProfit
                     if simFloatProfit != profit { simFloatProfit = profit }
+                    // 本单三角形必须看真实持仓，不能依赖「最后一笔成交是开仓」的启发式
+                    //（换月残仓 / 多合约持仓时该启发式会误判）。持仓没变就不赋值，避免每 tick 触发重建
+                    if simPositionsKey(simPositions) != simPositionsKey(newRecord.positions) {
+                        simPositions = newRecord.positions
+                    }
                 }
             }
         case "engine_start_progress":
@@ -811,6 +816,14 @@ final class AppState: ObservableObject {
     /// 模拟账户当前浮动盈亏（TqSdk float_profit，与账户信息页同源）；未就绪为 nil。
     /// 底部状态栏右下角显示用。
     @Published var simFloatProfit: Double?
+    /// 模拟账户当前持仓快照（K 线本单三角形用真实持仓判定，不靠成交序列启发式）。
+    @Published var simPositions: [PositionRecord] = []
+
+    private func simPositionsKey(_ positions: [PositionRecord]) -> String {
+        positions.map {
+            "\($0.symbol)|\($0.direction)|\($0.volume)|\($0.openPrice ?? 0)|\($0.lastPrice ?? 0)"
+        }.joined(separator: ";")
+    }
     /// 最近一次推送快照里的成交 id 集合（当日口径，仅用于判断「成交是否变化」）。
     /// nil = 还没收到过任何推送：首份快照到达时必定视为变化，触发一次初始加载。
     /// 注意不能拿 simTradeHistory（全历史）来更新它——口径不同会永不相等，
@@ -835,6 +848,9 @@ final class AppState: ObservableObject {
                 // 同一响应里带账户快照，顺带取浮动盈亏，避免为标签再发一次 RPC
                 let account = first?["account"] as? [String: Any] ?? [:]
                 simFloatProfit = (account["float_profit"] as? NSNumber)?.doubleValue
+                // 同响应里的持仓也一并更新：冷启动时首份快照未必推全持仓
+                let positions = first.flatMap { $0["positions"] as? [[String: Any]] } ?? []
+                simPositions = positions.compactMap(PositionRecord.from)
             } catch {
                 // RPC 偶发失败不该把已加载的明细抹掉
                 simFloatProfit = nil

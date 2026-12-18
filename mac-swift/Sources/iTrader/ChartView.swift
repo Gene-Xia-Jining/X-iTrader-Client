@@ -255,6 +255,7 @@ enum ChartTool {
 /// 画在 K 线上的成交标记（本单开仓价线 + 成交点）
 struct ChartTradeMark: Identifiable {
     let id: String
+    let symbol: String
     let timeMs: Int64
     let isOpen: Bool
     let isLong: Bool
@@ -272,6 +273,7 @@ struct ChartTradeMark: Identifiable {
             let type = ChartTool.tradeTypeText(directionText: trade.directionText, offsetText: trade.offsetText)
             return ChartTradeMark(
                 id: trade.id,
+                symbol: trade.symbol,
                 timeMs: timeMs,
                 isOpen: type.text.hasPrefix("开"),
                 isLong: type.isLong,
@@ -282,6 +284,17 @@ struct ChartTradeMark: Identifiable {
         }
         .sorted { $0.timeMs < $1.timeMs }
     }
+}
+
+/// 当前持仓对应的「本单」信息（本单三角形 / 开仓价线数据源）。
+/// 取账户快照里的真实持仓，而不是「该品种最后一笔成交是开仓」的启发式——
+/// 主力换月后旧合约残仓仍在、或同时持多个合约时，启发式会把别的合约平仓误判为本单已结束。
+struct ChartPositionMark {
+    let symbol: String
+    let isLong: Bool
+    let openPrice: Double
+    let endPrice: Double?   // 持仓自己的最新价（换月后与主连收盘不同）
+    let openTimeMs: Int64?  // 从成交标记里配到的同合约同方向开仓时间，配不到为 nil
 }
 
 /// 画在 K 线上的一笔交易连线（配对开仓价 → 平仓价）。
@@ -689,9 +702,15 @@ struct MarketChartView: View {
             let candleHigh = priceHigh
             let candleLow = priceLow
             // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
-            if showTradeMarks, let openPrice = lastOpenPrice {
-                priceHigh = max(priceHigh, CGFloat(openPrice))
-                priceLow = min(priceLow, CGFloat(openPrice))
+            if showTradeMarks {
+                for pos in openPositions {
+                    priceHigh = max(priceHigh, CGFloat(pos.openPrice))
+                    priceLow = min(priceLow, CGFloat(pos.openPrice))
+                    if let endPrice = pos.endPrice {
+                        priceHigh = max(priceHigh, CGFloat(endPrice))
+                        priceLow = min(priceLow, CGFloat(endPrice))
+                    }
+                }
             }
             // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
             if end == bars.count, let lastClose = bars.last?.close {
@@ -891,55 +910,62 @@ struct MarketChartView: View {
             // 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
             // 开仓根不在视口内时不画横线（避免看似贯穿图表）；图外段（最新根→右缘标注）中性色，
             // 与最新价指示线同款（从视口最后一根起笔、连到标注文字前留一点距离）。
-            // 已平仓由历史三角形表达，不再画本单开仓价线与标注
-            if showTradeMarks, let openMark = lastOpenMark, let openPrice = lastOpenPrice,
-               tradeMarks.last?.isOpen == true {
-                let color = openMark.isLong ? ChartPalette.up : ChartPalette.down
-                let y = yPrice(openPrice)
-                // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出右缘由画布裁剪，拖回跟随最新正好接上）
-                let xLast = xGlobal(bars.count - 1)
-                // 底边由盈亏三角形闭合路径统一描边（与斜边/竖边同色同深浅），这里不再单独画，
-                // 否则底边会被描两遍而更深。只有图外段 tail（中性色，通向价格标注）独立保留。
-                // tail 与最新价指示线完全同款：从视口最后一根起笔，连到标注文字前留一点距离；
-                // 最新一根不在视口（平移/跳转历史）时，标注与 tail 都不画（水平线/三角形保留）。
-                if end == bars.count && !crosshairOn {
-                    var tail = Path()
-                    tail.move(to: CGPoint(x: xIndex(visible.count - 1), y: y))
-                    tail.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(openPrice)), y: y))
-                    ctx.stroke(tail, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
-                               style: StrokeStyle(lineWidth: 1))
-                    ctx.draw(
-                        Text(ChartTool.formatPrice(openPrice))
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundColor(ChartPalette.axisText(scheme)),
-                        at: CGPoint(x: width - 4, y: y),
-                        anchor: .trailing
-                    )
-                }
-                // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
-                // 在右外（视口平移到开仓之前的历史）则不画——三角形会覆盖开仓之前的时间段
-                let startX: CGFloat?
-                if let oi = index(ofTimeMs: openMark.timeMs, in: visible) {
-                    startX = xIndex(oi)
-                } else if let openIdx = Self.barIndex(ofTimeMs: openMark.timeMs, in: bars), openIdx < start {
-                    startX = xIndex(0)
-                } else {
-                    startX = nil
-                }
-                if let lastBar = bars.last, let c = lastBar.close, let startX {
-                    ctx.drawLayer { layer in
-                        layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
-                        var tri = Path()
-                        tri.move(to: CGPoint(x: startX, y: y))
-                        tri.addLine(to: CGPoint(x: xLast, y: yPrice(c)))
-                        tri.addLine(to: CGPoint(x: xLast, y: y))
-                        tri.closeSubpath()
-                        // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），
-                        // 透明度与历史三角形一致（0.12），避免同一张图里两个红三角形深浅不一
-                        let profit = openMark.isLong ? c - openPrice : openPrice - c
-                        let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.12)
-                        layer.fill(tri, with: .color(fill))
-                        layer.stroke(tri, with: .color(color.opacity(0.4)), lineWidth: 1)
+            // 已平仓由历史三角形表达，不再画本单开仓价线与标注。
+            // 数据源是真实持仓快照：同品种可能同时持多个合约（主力换月残仓），逐个画。
+            if showTradeMarks, !openPositions.isEmpty {
+                for pos in openPositions {
+                    let color = pos.isLong ? ChartPalette.up : ChartPalette.down
+                    let openPrice = pos.openPrice
+                    let y = yPrice(openPrice)
+                    // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出右缘由画布裁剪，拖回跟随最新正好接上）
+                    let xLast = xGlobal(bars.count - 1)
+                    // 底边由盈亏三角形闭合路径统一描边（与斜边/竖边同色同深浅），这里不再单独画，
+                    // 否则底边会被描两遍而更深。只有图外段 tail（中性色，通向价格标注）独立保留。
+                    // tail 与最新价指示线完全同款：从视口最后一根起笔，连到标注文字前留一点距离；
+                    // 最新一根不在视口（平移/跳转历史）时，标注与 tail 都不画（水平线/三角形保留）。
+                    if end == bars.count && !crosshairOn {
+                        var tail = Path()
+                        tail.move(to: CGPoint(x: xIndex(visible.count - 1), y: y))
+                        tail.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(openPrice)), y: y))
+                        ctx.stroke(tail, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
+                                   style: StrokeStyle(lineWidth: 1))
+                        ctx.draw(
+                            Text(ChartTool.formatPrice(openPrice))
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundColor(ChartPalette.axisText(scheme)),
+                            at: CGPoint(x: width - 4, y: y),
+                            anchor: .trailing
+                        )
+                    }
+                    // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
+                    // 在右外（视口平移到开仓之前的历史）则不画——三角形会覆盖开仓之前的时间段。
+                    // 开仓时间来自成交历史里同合约同方向的最后一笔开仓；配不到（历史缺失）就不画三角形
+                    guard let openTimeMs = pos.openTimeMs else { continue }
+                    let startX: CGFloat?
+                    if let oi = index(ofTimeMs: openTimeMs, in: visible) {
+                        startX = xIndex(oi)
+                    } else if let openIdx = Self.barIndex(ofTimeMs: openTimeMs, in: bars), openIdx < start {
+                        startX = xIndex(0)
+                    } else {
+                        startX = nil
+                    }
+                    // 斜边终点取持仓自己的最新价（换月后与主连收盘不同），缺失时回退主连最新收盘
+                    let endPrice = pos.endPrice ?? bars.last?.close
+                    if let endPrice, let startX {
+                        ctx.drawLayer { layer in
+                            layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                            var tri = Path()
+                            tri.move(to: CGPoint(x: startX, y: y))
+                            tri.addLine(to: CGPoint(x: xLast, y: yPrice(endPrice)))
+                            tri.addLine(to: CGPoint(x: xLast, y: y))
+                            tri.closeSubpath()
+                            // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），
+                            // 透明度与历史三角形一致（0.12），避免同一张图里两个红三角形深浅不一
+                            let profit = pos.isLong ? endPrice - openPrice : openPrice - endPrice
+                            let fill = (profit >= 0 ? ChartPalette.up : ChartPalette.down).opacity(0.12)
+                            layer.fill(tri, with: .color(fill))
+                            layer.stroke(tri, with: .color(color.opacity(0.4)), lineWidth: 1)
+                        }
                     }
                 }
             }
@@ -1333,12 +1359,27 @@ struct MarketChartView: View {
         cachedMarks = ChartTradeMark.marks(from: appState.simTradeHistory, varietyCode: varietyCode)
     }
 
-    /// 最近一笔开仓标记（本单开仓价线）
-    private var lastOpenMark: ChartTradeMark? {
-        tradeMarks.last { $0.isOpen }
+    /// 当前品种的持仓（真实持仓快照，不靠成交序列启发式）：本单三角形 / 开仓价线的数据源。
+    /// 只取仍有手数、且带开仓价的持仓行；开仓时间从成交标记里配同合约同方向的最后一笔开仓。
+    private var openPositions: [ChartPositionMark] {
+        appState.simPositions.compactMap { pos in
+            guard ChartTool.variety(pos.symbol) == varietyCode,
+                  pos.volume > 0,
+                  let openPrice = pos.openPrice
+            else { return nil }
+            let isLong = pos.direction == "多"
+            let openMark = tradeMarks.last {
+                $0.isOpen && $0.symbol == pos.symbol && $0.isLong == isLong
+            }
+            return ChartPositionMark(
+                symbol: pos.symbol,
+                isLong: isLong,
+                openPrice: openPrice,
+                endPrice: pos.lastPrice,
+                openTimeMs: openMark?.timeMs
+            )
+        }
     }
-
-    private var lastOpenPrice: Double? { lastOpenMark?.price }
 }
 
 extension KlineDuration {

@@ -1144,6 +1144,11 @@ public sealed partial class SimulationPage : Page
                     FitTradeDetailInDialog();
                 }
             }
+            // 持仓快照变化要重绘本单三角形与开仓价线
+            else if (args.PropertyName == nameof(AppState.SimPositions))
+            {
+                _klineChart?.Redraw();
+            }
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点
             else if (args.PropertyName is nameof(AppState.KlineSymbol) or nameof(AppState.KlineDuration))
             {

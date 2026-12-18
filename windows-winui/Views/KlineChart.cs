@@ -327,7 +327,9 @@ internal sealed class KlineChart : Grid
         var bodyWidth = Math.Max(1, _candleWidth * 0.66);
 
         var marks = ChartTool.MarksFrom(_state.SimTradeHistory, ChartTool.Variety(_state.KlineSymbol));
-        var lastOpen = marks.LastOrDefault(m => m.IsOpen);
+        // 本单三角形 / 开仓价线看真实持仓快照，不用「最后一笔成交是开仓」的启发式：
+        // 主力换月后旧合约残仓仍在、或同时持多个合约时，启发式会把别的合约平仓误判为本单已结束。
+        var openPositions = OpenPositions(marks);
 
         double priceLow = double.MaxValue, priceHigh = double.MinValue;
         foreach (var bar in visible)
@@ -338,10 +340,18 @@ internal sealed class KlineChart : Grid
         // 价格轴标注取可见 K 线本身的裸高低（不含开仓价与连线端点，与 server 回测图一致）
         double candleHigh = priceHigh, candleLow = priceLow;
         // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
-        if (_showTradeMarks && lastOpen is not null)
+        if (_showTradeMarks)
         {
-            priceHigh = Math.Max(priceHigh, lastOpen.Price);
-            priceLow = Math.Min(priceLow, lastOpen.Price);
+            foreach (var pos in openPositions)
+            {
+                priceHigh = Math.Max(priceHigh, pos.OpenPrice);
+                priceLow = Math.Min(priceLow, pos.OpenPrice);
+                if (pos.EndPrice is { } endPrice)
+                {
+                    priceHigh = Math.Max(priceHigh, endPrice);
+                    priceLow = Math.Min(priceLow, endPrice);
+                }
+            }
         }
         // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
         if (end == bars.Count && bars[^1].Close is { } newestClose)
@@ -588,107 +598,119 @@ internal sealed class KlineChart : Grid
 
         // ---- 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
         //      开仓根不在视口内时不画横线（避免看似贯穿图表）；图外段（最新根→右缘标注）中性色，
-        //      与最新价指示线同款（连到标注文字前留一点距离）。已平仓由历史三角形表达，不再画本单开仓价线与标注 ----
-        double? FindOpenX()
+        //      与最新价指示线同款（连到标注文字前留一点距离）。已平仓由历史三角形表达，不再画本单开仓价线与标注。
+        //      数据源是真实持仓快照：同品种可能同时持多个合约（主力换月残仓），逐个画 ----
+        double? FindOpenX(long timeMs)
         {
             for (var i = 0; i < visible.Count; i++)
             {
                 var s = visible[i].Datetime;
                 var e = i + 1 < visible.Count ? visible[i + 1].Datetime : s + duration.Seconds * 1000L;
-                if (lastOpen.TimeMs >= s && lastOpen.TimeMs < e)
+                if (timeMs >= s && timeMs < e)
                 {
                     return X(i);
                 }
             }
             return null;
         }
-        if (_showTradeMarks && lastOpen is not null && marks.Count > 0 && marks[^1].IsOpen)
+        if (_showTradeMarks)
         {
-            var openColor = lastOpen.IsLong ? ChartPalette.Up : ChartPalette.Down;
-            var y = PriceY(lastOpen.Price);
-            // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出画布被裁剪，拖回跟随最新正好接上）
-            var xLast = XGlobal(bars.Count - 1);
-            // 图内段：开仓根可见才画，裁进绘图区（端点在视口外时不画进左右轴区）
-            if (FindOpenX() is { } openX)
+            foreach (var pos in openPositions)
             {
-                _plot.Children.Add(new Line
+                var openColor = pos.IsLong ? ChartPalette.Up : ChartPalette.Down;
+                var y = PriceY(pos.OpenPrice);
+                // 锚定数据最新一根（平移/跳转历史时在视口外，线伸出画布被裁剪，拖回跟随最新正好接上）
+                var xLast = XGlobal(bars.Count - 1);
+                // 开仓时间来自成交历史里同合约同方向的最后一笔开仓；配不到（历史缺失）就不画三角形
+                var openTimeMs = pos.OpenTimeMs;
+                // 图内段：开仓根可见才画，裁进绘图区（端点在视口外时不画进左右轴区）
+                if (openTimeMs is { } ot && FindOpenX(ot) is { } openX)
                 {
-                    X1 = openX,
-                    Y1 = y,
-                    X2 = xLast,
-                    Y2 = y,
-                    Stroke = new SolidColorBrush(openColor) { Opacity = 0.4 },
-                    StrokeThickness = 1,
-                    Clip = new RectangleGeometry { Rect = PlotRect() },
-                });
-            }
-            // 图外段：与最新价指示线完全同款——从视口最后一根起笔，连到标注文字前留一点距离；
-            // 最新一根不在视口（平移/跳转历史）时，标注与这段线都不画（水平线/三角形保留）；
-            // 十字光标开启时隐藏静态标注，避免与光标读数叠在一处
-            if (end == bars.Count && !_crosshairOn)
-            {
-                var lastVisibleX = X(visible.Count - 1);
-                _plot.Children.Add(new Line
-                {
-                    X1 = lastVisibleX,
-                    Y1 = y,
-                    X2 = _plotWidth - LabelW(ChartTool.FormatPrice(lastOpen.Price)) - 5,
-                    Y2 = y,
-                    Stroke = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 },
-                    StrokeThickness = 1,
-                });
-                AddRightLabel(ChartTool.FormatPrice(lastOpen.Price), y, ChartPalette.AxisText(_dark));
-            }
-            // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
-            // 在右外（视口平移到开仓之前的历史）则不画——三角形会覆盖开仓之前的时间段
-            double? startX = FindOpenX();
-            if (startX is null && ChartTool.GlobalBarIndex(bars, lastOpen.TimeMs) < end)
-            {
-                startX = 0;
-            }
-            if (bars[^1].Close is { } triLastClose && startX is { } sx)
-            {
-                var yLast = PriceY(triLastClose);
-                // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），
-                // 透明度与历史三角形一致（0.12），避免同一张图里两个同色三角形深浅不一
-                var positionProfit = lastOpen.IsLong ? triLastClose - lastOpen.Price : lastOpen.Price - triLastClose;
-                var fillBrush = new SolidColorBrush(positionProfit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.12 };
-                var edgeBrush = new SolidColorBrush(openColor) { Opacity = 0.4 };
-                _plot.Children.Add(new Polygon
-                {
-                    Points = new PointCollection
+                    _plot.Children.Add(new Line
                     {
-                        new Point(sx, y),
-                        new Point(xLast, yLast),
-                        new Point(xLast, y),
-                    },
-                    Fill = fillBrush,
-                    Clip = new RectangleGeometry { Rect = PlotRect() },
-                });
-                _plot.Children.Add(new Line
+                        X1 = openX,
+                        Y1 = y,
+                        X2 = xLast,
+                        Y2 = y,
+                        Stroke = new SolidColorBrush(openColor) { Opacity = 0.4 },
+                        StrokeThickness = 1,
+                        Clip = new RectangleGeometry { Rect = PlotRect() },
+                    });
+                }
+                // 图外段：与最新价指示线完全同款——从视口最后一根起笔，连到标注文字前留一点距离；
+                // 最新一根不在视口（平移/跳转历史）时，标注与这段线都不画（水平线/三角形保留）；
+                // 十字光标开启时隐藏静态标注，避免与光标读数叠在一处
+                if (end == bars.Count && !_crosshairOn)
                 {
-                    X1 = sx, Y1 = y,
-                    X2 = xLast, Y2 = yLast,
-                    Stroke = edgeBrush, StrokeThickness = 1,
-                    Clip = new RectangleGeometry { Rect = PlotRect() },
-                });
-                _plot.Children.Add(new Line
+                    var lastVisibleX = X(visible.Count - 1);
+                    _plot.Children.Add(new Line
+                    {
+                        X1 = lastVisibleX,
+                        Y1 = y,
+                        X2 = _plotWidth - LabelW(ChartTool.FormatPrice(pos.OpenPrice)) - 5,
+                        Y2 = y,
+                        Stroke = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 },
+                        StrokeThickness = 1,
+                    });
+                    AddRightLabel(ChartTool.FormatPrice(pos.OpenPrice), y, ChartPalette.AxisText(_dark));
+                }
+                if (openTimeMs is not { } openMs)
                 {
-                    X1 = xLast, Y1 = yLast,
-                    X2 = xLast, Y2 = y,
-                    Stroke = edgeBrush, StrokeThickness = 1,
-                    Clip = new RectangleGeometry { Rect = PlotRect() },
-                });
-            }
-            if (!_crosshairOn)
-            {
-                _plot.Children.Add(new TextBlock
+                    continue;
+                }
+                // 开仓根在视口左外时从视口最左起笔（三角形向右延伸到最新根，语义正确，左缘裁剪）；
+                // 在右外（视口平移到开仓之前的历史）则不画——三角形会覆盖开仓之前的时间段
+                double? startX = FindOpenX(openMs);
+                if (startX is null && ChartTool.GlobalBarIndex(bars, openMs) < end)
                 {
-                    Text = ChartTool.FormatPrice(lastOpen.Price),
-                    FontSize = 10,
-                    Foreground = new SolidColorBrush(lastOpen.IsLong ? ChartPalette.Up : ChartPalette.Down),
-                    RenderTransform = new TranslateTransform { X = plotRight - 56, Y = y - 18 },
-                });
+                    startX = 0;
+                }
+                // 斜边终点取持仓自己的最新价（换月后与主连收盘不同），缺失时回退主连最新收盘
+                var endPrice = pos.EndPrice ?? bars[^1].Close;
+                if (endPrice is { } triLastClose && startX is { } sx)
+                {
+                    var yLast = PriceY(triLastClose);
+                    // 边线多空色实线；填充按本单浮动盈亏着色（盈红亏绿），
+                    // 透明度与历史三角形一致（0.12），避免同一张图里两个同色三角形深浅不一
+                    var positionProfit = pos.IsLong ? triLastClose - pos.OpenPrice : pos.OpenPrice - triLastClose;
+                    var fillBrush = new SolidColorBrush(positionProfit >= 0 ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.12 };
+                    var edgeBrush = new SolidColorBrush(openColor) { Opacity = 0.4 };
+                    _plot.Children.Add(new Polygon
+                    {
+                        Points = new PointCollection
+                        {
+                            new Point(sx, y),
+                            new Point(xLast, yLast),
+                            new Point(xLast, y),
+                        },
+                        Fill = fillBrush,
+                        Clip = new RectangleGeometry { Rect = PlotRect() },
+                    });
+                    _plot.Children.Add(new Line
+                    {
+                        X1 = sx, Y1 = y,
+                        X2 = xLast, Y2 = yLast,
+                        Stroke = edgeBrush, StrokeThickness = 1,
+                        Clip = new RectangleGeometry { Rect = PlotRect() },
+                    });
+                    _plot.Children.Add(new Line
+                    {
+                        X1 = xLast, Y1 = yLast,
+                        X2 = xLast, Y2 = y,
+                        Stroke = edgeBrush, StrokeThickness = 1,
+                        Clip = new RectangleGeometry { Rect = PlotRect() },
+                    });
+                }
+                if (!_crosshairOn)
+                {
+                    _plot.Children.Add(new TextBlock
+                    {
+                        Text = ChartTool.FormatPrice(pos.OpenPrice),
+                        FontSize = 10,
+                        Foreground = new SolidColorBrush(pos.IsLong ? ChartPalette.Up : ChartPalette.Down),
+                        RenderTransform = new TranslateTransform { X = plotRight - 56, Y = y - 18 },
+                    });
+                }
             }
         }
 
@@ -1226,6 +1248,32 @@ internal sealed class KlineChart : Grid
     public void OnKlineRequestChanged()
     {
         RefreshKlinePeriodSelection();
+    }
+
+    /// <summary>当前品种的持仓（真实持仓快照，不靠成交序列启发式）：本单三角形 / 开仓价线的数据源。
+    /// 只取仍有手数、且带开仓价的持仓行；开仓时间从成交标记里配同合约同方向的最后一笔开仓。</summary>
+    private IReadOnlyList<ChartPositionMark> OpenPositions(IReadOnlyList<ChartTradeMark> marks)
+    {
+        var variety = ChartTool.Variety(_state.KlineSymbol);
+        var result = new List<ChartPositionMark>();
+        foreach (var pos in _state.SimPositions)
+        {
+            if (ChartTool.Variety(pos.Symbol) != variety || pos.Volume <= 0 || pos.OpenPrice is not { } openPrice)
+            {
+                continue;
+            }
+            var isLong = pos.Direction == "多";
+            var openMark = marks.LastOrDefault(m => m.IsOpen && m.Symbol == pos.Symbol && m.IsLong == isLong);
+            result.Add(new ChartPositionMark
+            {
+                Symbol = pos.Symbol,
+                IsLong = isLong,
+                OpenPrice = openPrice,
+                EndPrice = pos.LastPrice,
+                OpenTimeMs = openMark?.TimeMs,
+            });
+        }
+        return result;
     }
 
     /// <summary>主题切换：更新构造时创建、Redraw 不重建的控件配色，再整体重绘 K 线。</summary>

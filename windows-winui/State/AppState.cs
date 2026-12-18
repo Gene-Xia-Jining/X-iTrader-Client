@@ -934,6 +934,12 @@ public sealed class AppState : INotifyPropertyChanged
                     if (recordKind == "sim")
                     {
                         SimFloatProfit = newRec.Account.FloatProfit;
+                        // 本单三角形必须看真实持仓，不能依赖「最后一笔成交是开仓」的启发式
+                        //（换月残仓 / 多合约持仓时该启发式会误判）。持仓没变就不赋值，避免每 tick 触发重绘
+                        if (SimPositionsKey(SimPositions) != SimPositionsKey(newRec.Positions))
+                        {
+                            SimPositions = newRec.Positions;
+                        }
                     }
                 }
                 break;
@@ -1244,6 +1250,18 @@ public sealed class AppState : INotifyPropertyChanged
         private set => Set(ref _simFloatProfit, value);
     }
 
+    /// <summary>模拟账户当前持仓快照（K 线本单三角形用真实持仓判定，不靠成交序列启发式）</summary>
+    private IReadOnlyList<PositionRecord> _simPositions = [];
+    public IReadOnlyList<PositionRecord> SimPositions
+    {
+        get => _simPositions;
+        private set => Set(ref _simPositions, value);
+    }
+
+    private static string SimPositionsKey(IReadOnlyList<PositionRecord> positions) =>
+        string.Join(";", positions.Select(p =>
+            $"{p.Symbol}|{p.Direction}|{p.Volume}|{p.OpenPrice ?? 0}|{p.LastPrice ?? 0}"));
+
     /// <summary>切换订阅目标（品种 / 周期）；null 表示沿用当前值</summary>
     internal void SetKlineRequest(string? symbol = null, string? duration = null)
     {
@@ -1332,10 +1350,15 @@ public sealed class AppState : INotifyPropertyChanged
                     && accounts[0]["account"] is JsonObject account
                         ? JsonHelpers.Double(account["float_profit"])
                         : null;
+                // 同响应里的持仓也一并更新：冷启动时首份快照未必推全持仓
+                var positions = accounts.Count > 0
+                    ? JsonHelpers.ObjectList(accounts[0]["positions"]).Select(PositionRecord.From).OfType<PositionRecord>().ToList()
+                    : [];
                 Post(() =>
                 {
                     SimTradeHistory = trades;
                     SimFloatProfit = floatProfit;
+                    SimPositions = positions;
                 });
             }
             catch
