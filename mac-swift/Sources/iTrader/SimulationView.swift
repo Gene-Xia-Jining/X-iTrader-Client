@@ -428,7 +428,9 @@ struct SimulationView: View {
                 }
             )
             // 周期 / 全景 / 重置与「成交明细」同一行：周期居中、全景重置靠最右。
-            // 周期组吃掉剩余空间并居中其内容；全景/重置固定行尾。
+            // 三块都按内容定宽（fixedSize），两侧 Spacer 平分剩余空间把周期顶到行中区；
+            // 不能用 frame(maxWidth:.infinity) 抢空间，否则会把入口胶囊文字压没。
+            Spacer(minLength: 6)
             HStack(spacing: 2) {
                 ForEach(KlineDuration.allCases) { d in
                     ChartPill(title: d.rawValue.uppercased(),
@@ -438,12 +440,13 @@ struct SimulationView: View {
                     .help("切换 K 线周期")
                 }
             }
-            .frame(maxWidth: .infinity)
-            .layoutPriority(1)
+            .fixedSize()
+            Spacer(minLength: 6)
             HStack(spacing: 2) {
                 ChartPill(title: "全景", isSelected: false) { sendChartControl(.fitAll) }
                 ChartPill(title: "重置", isSelected: false) { sendChartControl(.resetZoom) }
             }
+            .fixedSize()
         }
         .frame(height: 32)
     }
