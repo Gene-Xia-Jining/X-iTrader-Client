@@ -313,8 +313,6 @@ struct SimulationView: View {
         .onTapGesture { clearSelectionToken += 1 }
         .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
         .onPreferenceChange(FaqPickerAnchorKey.self) { faqPickerAnchor = $0 }
-        // 明细表上报的自然高度：弹窗按内容定高（表格内部 GeometryReader 贪婪，不由它撑高卡片）
-        .onPreferenceChange(TradeDetailNaturalHeightKey.self) { detailNaturalHeight = $0 }
         .onAppear {
             fillFromAccount()
             fillServerUrl()
@@ -369,6 +367,13 @@ struct SimulationView: View {
                     onClose: { showKlineSymbolPicker = false }
                 )
             }
+        }
+        // 明细表上报的自然高度：弹窗按内容定高（表格内部 GeometryReader 贪婪，不由它撑高卡片）。
+        // 必须挂在入口弹窗 overlay 之后：preference 只向上传播，挂在 overlay 之前收不到
+        // overlay 内 TradeDetailTable 的上报（且首帧以 defaultValue 0 覆盖初始高度 → 弹窗塌陷）。
+        // 弹窗关闭时 overlay 移除、上报归 0，忽略 0 保留上次高度，避免下次打开先抖一帧。
+        .onPreferenceChange(TradeDetailNaturalHeightKey.self) { height in
+            if height > 0 { detailNaturalHeight = height }
         }
     }
 
