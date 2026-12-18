@@ -6,7 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
-using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -37,13 +37,33 @@ internal sealed class UpdateService
     }
 
     private const string GithubRepo = "Gene-Xia-Jining/X-iTrader-Client";
-    private const string ReleasesApi = $"https://api.github.com/repos/{GithubRepo}/releases/latest";
-    private const string ReleasePage = $"https://github.com/{GithubRepo}/releases/latest";
+    // 不用 api.github.com 的 /releases/latest JSON 接口：缺 User-Agent 一律 403，
+    // 且按出口 IP 匿名限流（每小时 60 次，共享出口很容易打满）。改走 github.com
+    // 普通页面（与 RuntimeDiscovery 同一取舍）：/releases/latest 的 302 Location
+    // 尾段即最新 tag，资产列表从 releases/expanded_assets/{tag} 的 HTML 解析。
+    private const string ReleasesPage = $"https://github.com/{GithubRepo}/releases";
+    private const string ReleasePage = $"{ReleasesPage}/latest";
     private const string DefaultLocalSource = "/Users/xiajining/Desktop/Dev/X-iTrader";
     private const string ShellExe = "X-iTrader.exe";
     private const string SetupExe = "Setup.exe";
 
-    private readonly HttpClient _http = new();
+    private readonly HttpClient _http = CreateClient(TimeSpan.FromSeconds(100), allowAutoRedirect: true);
+
+    /// <summary>
+    /// 建一个带 User-Agent 的 HttpClient：GitHub 要求所有请求带 UA（缺了直接 403），
+    /// 下载重定向到 release-assets 时同样带上，避免被中间网关拦截。
+    /// </summary>
+    private static HttpClient CreateClient(TimeSpan timeout, bool allowAutoRedirect)
+    {
+        // 自动重定向后 .NET 不更新 RequestMessage.RequestUri（同 RuntimeDiscovery），
+        // 所以取 Location 的调用要显式关掉重定向。
+        var handler = new HttpClientHandler { AllowAutoRedirect = allowAutoRedirect };
+        var client = new HttpClient(handler) { Timeout = timeout };
+        var version = AppVersion;
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(
+            string.IsNullOrEmpty(version) ? "X-iTrader-Client" : $"X-iTrader-Client/{version}");
+        return client;
+    }
 
     internal static string AppVersion =>
         typeof(UpdateService).Assembly
@@ -188,54 +208,73 @@ internal sealed class UpdateService
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, ReleasesApi);
-            req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
-            using var resp = await _http.SendAsync(req, ct);
-            var status = (int)resp.StatusCode;
-            if (status == 403 && resp.Headers.TryGetValues("x-ratelimit-remaining", out var remain)
-                && remain.FirstOrDefault() == "0")
-            {
-                var resetAt = 0;
-                if (resp.Headers.TryGetValues("x-ratelimit-reset", out var resetVals))
-                {
-                    _ = int.TryParse(resetVals.FirstOrDefault(), out resetAt);
-                }
-                return new CheckResult.RateLimited(RateLimitMessage(resetAt), ReleasePage);
-            }
-            resp.EnsureSuccessStatusCode();
-            var body = await resp.Content.ReadAsStringAsync(ct);
-            using var doc = JsonDocument.Parse(body);
-            var root = doc.RootElement;
-            var version = root.TryGetProperty("tag_name", out var tag) ? tag.GetString() ?? "" : "";
-            if (version.Length == 0)
+            var tag = await FetchLatestTagAsync(ct);
+            if (string.IsNullOrEmpty(tag))
             {
                 return silent ? new CheckResult.Error("未找到可用的更新包") : new CheckResult.None("未找到可用的更新包");
             }
-            if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+            var url = await FindWindowsAssetUrlAsync(tag, ct);
+            if (string.IsNullOrEmpty(url))
             {
                 return silent ? new CheckResult.Error("未找到 Windows 更新包") : new CheckResult.None("未找到 Windows 更新包");
             }
-            foreach (var asset in assets.EnumerateArray())
-            {
-                var name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                var url = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() ?? "" : "";
-                if (name.Length == 0 || url.Length == 0)
-                {
-                    continue;
-                }
-                var lower = name.ToLowerInvariant();
-                if (lower.EndsWith(".zip") && lower.Contains("windows"))
-                {
-                    return ResultFor(new Release(version, url), AppVersion);
-                }
-            }
-            return silent ? new CheckResult.Error("未找到 Windows 更新包") : new CheckResult.None("未找到 Windows 更新包");
+            return ResultFor(new Release(tag, url), AppVersion);
         }
         catch (Exception ex)
         {
             return new CheckResult.Error(ex.Message);
         }
     }
+
+    /// <summary>从 /releases/latest 的 302 Location 里取末段 tag。</summary>
+    private async Task<string?> FetchLatestTagAsync(CancellationToken ct)
+    {
+        using var http = CreateClient(TimeSpan.FromSeconds(30), allowAutoRedirect: false);
+        using var resp = await http.GetAsync(ReleasePage, ct);
+        var location = resp.Headers.Location?.ToString();
+        if (string.IsNullOrEmpty(location))
+        {
+            return null;
+        }
+        const string tagMarker = "/releases/tag/";
+        var index = location.IndexOf(tagMarker, StringComparison.Ordinal);
+        if (index < 0)
+        {
+            return null;
+        }
+        var tag = location[(index + tagMarker.Length)..].TrimEnd('/');
+        return tag.Length == 0 ? null : Uri.UnescapeDataString(tag);
+    }
+
+    /// <summary>
+    /// 从 releases/expanded_assets/{tag} 的 HTML 里取 Windows 全量包地址。
+    /// 页面里的链接是仓库相对路径（/Gene-…/releases/download/{tag}/{asset}），
+    /// 补成绝对地址给下载与进度展示用。
+    /// </summary>
+    private async Task<string?> FindWindowsAssetUrlAsync(string tag, CancellationToken ct)
+    {
+        using var resp = await _http.GetAsync(
+            $"{ReleasesPage}/expanded_assets/{Uri.EscapeDataString(tag)}", ct);
+        resp.EnsureSuccessStatusCode();
+        var html = await resp.Content.ReadAsStringAsync(ct);
+        foreach (Match match in AssetLinkRegex.Matches(html))
+        {
+            var href = match.Groups[1].Value;
+            var fileName = href.Split('/').LastOrDefault() ?? "";
+            if (!fileName.Contains("windows", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            return href.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? href
+                : $"https://github.com{href}";
+        }
+        return null;
+    }
+
+    private static readonly Regex AssetLinkRegex = new(
+        @"href=""([^""]*?/releases/download/[^""]+?\.zip)""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>从本地目录扫描最新 Windows zip（文件名含版本号）。</summary>
     internal static Release? FindLatestInFolder(string folder)
@@ -318,17 +357,6 @@ internal sealed class UpdateService
             }
         }
         return 0;
-    }
-
-    private static string RateLimitMessage(int resetAt)
-    {
-        const string baseMsg = "GitHub 更新接口匿名请求额度已用尽，请到下载页手动下载安装，或等待额度恢复后再试。";
-        if (resetAt <= 0)
-        {
-            return baseMsg;
-        }
-        var beijing = DateTimeOffset.FromUnixTimeSeconds(resetAt).ToOffset(TimeSpan.FromHours(8));
-        return $"{baseMsg}\n额度预计于北京时间 {beijing:HH:mm} 恢复。";
     }
 
     // -------- 安全解压 --------
