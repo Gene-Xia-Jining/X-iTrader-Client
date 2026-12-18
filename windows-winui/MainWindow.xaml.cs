@@ -426,10 +426,12 @@ public sealed partial class MainWindow : Window
             SetTitleBar(TopBar);
         };
 
+        // 默认深色：仅在 ShellPrefs 无 theme_is_dark 存档（首次启动/偏好丢失）时生效；
+        // 用户手动切换后按存档走，不再跟随系统外观。
         var savedTheme = ShellPrefs.Get(ThemePrefKey);
         IsDark = savedTheme is not null
             ? savedTheme is "1" or "true"
-            : Application.Current.RequestedTheme == ApplicationTheme.Dark;
+            : true;
         BuildNav();
         SetupTopBarOrder();
         ApplyThemeToChrome();

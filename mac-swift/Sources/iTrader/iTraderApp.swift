@@ -412,11 +412,9 @@ struct RootView: View {
         }
     }
 
-    private static var systemIsDark: Bool {
-        NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    }
-
-    @AppStorage(Self.themePrefKey) private var dark: Bool = RootView.systemIsDark
+    // 默认深色：仅在 UserDefaults 无 theme_is_dark 存档（首次启动/偏好丢失）时生效；
+    // 用户手动切换后按存档走，不再跟随系统外观。
+    @AppStorage(Self.themePrefKey) private var dark: Bool = true
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
     /// 设置弹窗（顶栏「⋯」菜单「设置…」/ ⌘,）
