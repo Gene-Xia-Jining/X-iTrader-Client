@@ -407,36 +407,28 @@ struct SimulationView: View {
     // 与行情工具条同款：拖动机制复用顶栏 PillStrip，布局持久化在 SimEntryOrderStore。
 
     private var entryRow: some View {
-        ZStack {
-            // 底层：入口项（左）+ 全景/重置（右），中间留空给周期组
-            HStack(spacing: 6) {
-                // 「成交明细」固定最左、不参与拖拽排序：点击弹窗显示明细表
-                entryCapsule(
-                    "成交明细",
-                    systemImage: "list.bullet.rectangle",
-                    iconTint: AppTheme.iconDesign(scheme),
-                    height: 32
-                ) {
-                    self.dialog = .detail
-                }
-                PillStrip(
-                    lead: simEntryOrder.zoneItems(.lead),
-                    center: simEntryOrder.zoneItems(.center),
-                    trailing: simEntryOrder.zoneItems(.trailing),
-                    content: { simEntryItemView($0) },
-                    onMove: { item, zone, index in
-                        simEntryOrder.move(item, to: zone, visibleIndex: index,
-                                           visibleZone: simEntryOrder.zoneItems(zone))
-                    }
-                )
-                Spacer(minLength: 6)
-                HStack(spacing: 2) {
-                    ChartPill(title: "全景", isSelected: false) { sendChartControl(.fitAll) }
-                    ChartPill(title: "重置", isSelected: false) { sendChartControl(.resetZoom) }
-                }
-                .fixedSize()
+        HStack(spacing: 6) {
+            // 「成交明细」固定最左、不参与拖拽排序：点击弹窗显示明细表
+            entryCapsule(
+                "成交明细",
+                systemImage: "list.bullet.rectangle",
+                iconTint: AppTheme.iconDesign(scheme),
+                height: 32
+            ) {
+                self.dialog = .detail
             }
-            // 上层：周期组相对整行精确居中（不占布局空间，不影响两侧入口项与全景/重置）
+            PillStrip(
+                lead: simEntryOrder.zoneItems(.lead),
+                center: simEntryOrder.zoneItems(.center),
+                trailing: simEntryOrder.zoneItems(.trailing),
+                content: { simEntryItemView($0) },
+                onMove: { item, zone, index in
+                    simEntryOrder.move(item, to: zone, visibleIndex: index,
+                                       visibleZone: simEntryOrder.zoneItems(zone))
+                }
+            )
+            .fixedSize()
+            // 周期占中区：吃掉剩余宽度并把内容居中；入口项与全景/重置按内容定宽不被压缩
             HStack(spacing: 2) {
                 ForEach(KlineDuration.allCases) { d in
                     ChartPill(title: d.rawValue.uppercased(),
@@ -446,8 +438,12 @@ struct SimulationView: View {
                     .help("切换 K 线周期")
                 }
             }
+            .frame(maxWidth: .infinity)
+            HStack(spacing: 2) {
+                ChartPill(title: "全景", isSelected: false) { sendChartControl(.fitAll) }
+                ChartPill(title: "重置", isSelected: false) { sendChartControl(.resetZoom) }
+            }
             .fixedSize()
-            .allowsHitTesting(true)
         }
         .frame(height: 32)
     }
