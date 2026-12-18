@@ -44,7 +44,9 @@
               居中测量的模板会把它压成文字宽度。
             -->
             <Style x:Key="VersionPillButtonStyle" TargetType="Button" BasedOn="{StaticResource CapsuleButtonStyle}">
-                <Setter Property="MinHeight" Value="32" />
+                <!-- 固定高 32 + 圆角 16 = 高度的一半，等价 mac 的 Capsule；无描边，hover 淡底由代码设 -->
+                <Setter Property="Height" Value="32" />
+                <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="CornerRadius" Value="16" />
                 <Setter Property="FontSize" Value="12" />
@@ -73,12 +75,13 @@
               顶栏普通按钮（深浅色 / 刷新 / 退出）：尺寸沿用默认 Button，
               但模板退化成纯 Border + ContentPresenter —— 默认模板的 PointerOver
               会叠加主题灰底，盖掉代码按 Palette 设的悬停色（与侧栏同一个坑）。
-              悬停配色在 MainWindow 里按 Palette.SidebarHover/Dim 设置。
+              外观对齐 mac 的 BarPill：固定高 32、胶囊圆角 16、常态无描边，
+              hover 淡底由 MainWindow 按 Palette.Ink 半透明设置（不叠加系统灰底）。
             -->
             <Style x:Key="TopBarButtonStyle" TargetType="Button">
-                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Height" Value="32" />
                 <Setter Property="Padding" Value="13,0" />
-                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="CornerRadius" Value="16" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="Background" Value="Transparent" />
@@ -199,9 +202,10 @@
             -->
             <Style x:Key="SidebarNavItemStyle" TargetType="Button">
                 <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Padding" Value="13,0" />
-                <Setter Property="MinHeight" Value="32" />
+                <!-- 固定高 32 + 圆角 16 = 胶囊，对齐 mac 的 NavPill；无描边，淡底由代码设 -->
+                <Setter Property="Height" Value="32" />
                 <!-- 圆角 16 对齐顶栏药丸形态（导航已从侧栏移入顶栏中区） -->
                 <Setter Property="CornerRadius" Value="16" />
                 <!-- 顶栏中区横向排列：按内容宽，互斥选中由 ApplyNavItemState 控制底色 -->

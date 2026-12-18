@@ -76,10 +76,11 @@
                     <Button x:Name="MoreButton"
                             Tag="more"
                             VerticalAlignment="Center"
-                            MinHeight="32"
+                            Height="32"
+                            Width="32"
                             MinWidth="32"
                             Padding="0"
-                            BorderThickness="1"
+                            BorderThickness="0"
                             CornerRadius="16"
                             Background="Transparent"
                             Style="{StaticResource CapsuleButtonStyle}"
@@ -97,7 +98,8 @@
                             HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <!-- 右区：自动交易 → 服务器 → 主题 → 版本（动作在前、状态其后、低频入口靠右） -->
                 <StackPanel x:Name="TrailingPanel" Grid.Column="2"
-                            Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                            Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right"
+                            VerticalAlignment="Center">
                     <!-- 自动交易胶囊：与 mac 壳同款「图标 + 文字」按钮（不再是系统 ToggleSwitch）。
                          开关状态只靠图标与文字颜色区分（开=绿、关=红、检查中=黄），
                          胶囊本体不带选中态底色。Padding 放在内层 StackPanel、
@@ -105,10 +107,10 @@
                     <Button x:Name="AutoTradePill"
                             Tag="autoTrade"
                             VerticalAlignment="Center"
-                            MinHeight="32"
+                            Height="32"
                             MinWidth="0"
                             Padding="0"
-                            BorderThickness="1"
+                            BorderThickness="0"
                             CornerRadius="16"
                             Background="Transparent"
                             Style="{StaticResource VersionPillButtonStyle}"
@@ -163,10 +165,10 @@
                     <Button x:Name="ServerPill"
                             Tag="server"
                             VerticalAlignment="Center"
-                            MinHeight="32"
+                            Height="32"
                             MinWidth="0"
                             Padding="13,0"
-                            BorderThickness="1"
+                            BorderThickness="0"
                             CornerRadius="16"
                             Background="Transparent"
                             Style="{StaticResource CapsuleButtonStyle}"
@@ -200,10 +202,10 @@
                     <Button x:Name="VersionButton"
                             Tag="version"
                             VerticalAlignment="Center"
-                            MinHeight="32"
+                            Height="32"
                             MinWidth="0"
                             Padding="0"
-                            BorderThickness="1"
+                            BorderThickness="0"
                             CornerRadius="16"
                             Background="Transparent"
                             HorizontalContentAlignment="Stretch"
@@ -259,7 +261,7 @@
         <!-- 底部状态栏：左=服务器连通性 + 地址，右=模拟账户浮动盈亏。
              后端进程状态 / 当前页面 / 自动交易不再占位（顶栏已有对应指示）。
              配色随主题由 ApplyPalette 上色，文案由 RefreshStatusBar 刷新 -->
-        <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="14,0" MinHeight="26">
+        <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="14,6" MinHeight="32">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

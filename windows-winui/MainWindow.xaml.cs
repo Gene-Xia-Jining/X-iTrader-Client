@@ -26,11 +26,12 @@ public sealed partial class MainWindow : Window
 {
     private readonly AppState _state;
     private readonly TrayIcon _tray;
-    /// <summary>防止 Maximize 触发的 AppWindow.Changed 回调里再次 Maximize 造成递归。</summary>
-    private bool _remaximizing;
-    /// <summary>「全屏/还原」药丸切到还原态时置位，让 Changed 回调放过这一次 Restored，
-    /// 不把它强行重新铺满（默认该回调会把意外还原重新 Maximize）。</summary>
-    private bool _allowRestored;
+    // 普通窗口铺满工作区（非最大化）：窗口常态即 Overlapped+Restored，圆角才生效。
+    // 切真全屏 / 跨屏重铺期间的 Changed 回调靠下面两个标志挡掉，避免递归。
+    /// <summary>真全屏 presenter 切换期间置位，挡住 SetPresenter 触发的 Changed。</summary>
+    private bool _switchingPresenter;
+    /// <summary>跨屏/复原重新 MoveAndResize 铺满期间置位，挡住 Changed 里的再次重铺。</summary>
+    private bool _reflowing;
     /// <summary>启动预检拦截弹窗是否已弹出（避免状态刷新重复打开）</summary>
     private bool _issuesDialogOpen;
     /// <summary>版本胶囊的瞬时提示（已是最新/更新失败）：非空时覆盖版本号</summary>
@@ -395,14 +396,12 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
 
         Title = "iTrader 智能交易系统";
-        SetInitialSize(1020, 760);
-        // 启动即铺满当前屏工作区，并锁死尺寸：拖边、系统还原均无效，换屏后由
-        // Windows 对最大化窗口的原生适配自动重新铺满当前屏；AppWindow.Changed
-        // 兜底意外还原（非最大化态）的情况。保留可调整能力位以维持最大化语义。
+        // 锁死尺寸：走普通窗口（Overlapped+Restored）而非系统最大化，因为 Windows
+        // 最大化窗口强制直角、DWM 圆角属性不生效。与 mac 壳 fitWindowToScreen 的
+        // min=max 锁死语义一致，窗口四角才能圆润。首次铺满放在 Loaded 里（HWND 就绪）。
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsResizable = false;
-            presenter.Maximize();
         }
         AppWindow.Changed += OnAppWindowChanged;
 
@@ -410,18 +409,20 @@ public sealed partial class MainWindow : Window
         // （对齐 mac 壳的 behindWindow 玻璃；骨架半透明层在 ApplyThemeToChrome）
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
-        // 隐藏系统标题栏的原生按钮与标题，让自绘顶栏接管窗口装扮：
-        // 退出/最小化/全屏三枚红黄绿药丸在顶栏左区自绘（对齐 mac 壳），
-        // 顶栏整条作为可拖动标题栏，系统仍保留边缘缩放能力。
-        // 放到 Loaded 里：SetTitleBar 要求元素已在视觉树中，构造函数里 XamlRoot 尚未就绪。
+        // 窗口装扮放到 Loaded：SetTitleBar 要求元素已在视觉树中，构造函数里 XamlRoot 尚未就绪；
+        // DisplayArea.GetFromWindowId 也要 HWND 就绪才能拿到正确屏。
         RootGrid.Loaded += (_, _) =>
         {
+            // 铺满当前屏工作区（非最大化）——窗口四角圆润的前提
+            FillCurrentDisplay();
             var titleBar = AppWindow.TitleBar;
             titleBar.ExtendsContentIntoTitleBar = true;
             // 此 Windows App SDK 版本的 AppWindowTitleBar 没有 ButtonVisibility 属性，
             // 用 Win32 去掉标题栏样式 WS_CAPTION：系统的最小化/最大化/关闭按钮与标题
             // 一并消失（由自绘的三色药丸替代），保留边框/缩放与 SetTitleBar 的拖动区域。
             HideNativeTitleBar();
+            // 清掉 WS_CAPTION 会影响非客户区，随后设置 DWM 圆角（Win11 生效、Win10 静默忽略）。
+            ApplyWindowCorners(round: true);
             SetTitleBar(TopBar);
         };
 
@@ -505,57 +506,68 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>把窗口唤回前台（托盘左键 / 第二个实例启动时调用）。
-    /// 尺寸锁死态下，从最小化唤回直接回到最大化铺满，不留可调整的还原态。</summary>
+    /// <summary>把窗口唤回前台（托盘左键 / 设置弹窗前调用）。
+    /// 尺寸锁死态下窗口本身始终铺满，从最小化唤回只需 Restore 解除最小化，
+    /// 不需要（也不能）再 Maximize——最大化会丢掉圆角。</summary>
     public void Restore()
     {
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        if (AppWindow.Presenter is OverlappedPresenter presenter
+            && presenter.State == OverlappedPresenterState.Minimized)
         {
-            _remaximizing = true;
-            try
-            {
-                if (presenter.State == OverlappedPresenterState.Minimized)
-                {
-                    presenter.Restore();
-                }
-                if (presenter.State != OverlappedPresenterState.Maximized)
-                {
-                    presenter.Maximize();
-                }
-            }
-            finally
-            {
-                _remaximizing = false;
-            }
+            presenter.Restore();
         }
         Activate();
     }
 
-    /// <summary>窗口状态/尺寸变更回调：尺寸已锁死，仅当被意外还原（Restored 态）时重新铺满。
-    /// 最小化态不处理（否则托盘最小化会被强行取消）；Maximize 自身会触发 Changed，
-    /// 靠 <see cref="_remaximizing"/> 标志挡掉，避免递归。</summary>
+    /// <summary>窗口状态/尺寸变更回调：普通窗口铺满工作区，用户拖边/双击已被 IsResizable=false
+    /// 锁死。这里只处理"窗口被拖到另一块屏"——按当前所在屏的 WorkArea 重新铺满，
+    /// 对应 mac 壳的 screenParametersChanged。全屏切换 / 主动重铺期间靠标志挡掉，避免递归；
+    /// 最小化不处理（否则托盘最小化会被强行取消）。</summary>
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (_remaximizing
-            || _allowRestored
+        if (_switchingPresenter || _reflowing
             || AppWindow.Presenter is not OverlappedPresenter presenter
             || presenter.State != OverlappedPresenterState.Restored)
         {
             return;
         }
-        _remaximizing = true;
+        // 只在"窗口尺寸或位置偏离当前屏工作区"时重铺：跨屏拖动后位置/尺寸落到旧屏的值，
+        // 需要重铺；铺满自身触发的 Changed 已贴合 WorkArea，跳过，避免来回重铺循环。
+        var display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
+        if (display is null)
+        {
+            return;
+        }
+        var work = display.WorkArea;
+        var size = AppWindow.Size;
+        var pos = AppWindow.Position;
+        if (size.Width == work.Width && size.Height == work.Height
+            && pos.X == work.X && pos.Y == work.Y)
+        {
+            return;
+        }
+        FillCurrentDisplay();
+    }
+
+    /// <summary>把窗口铺满当前所在屏的工作区（非最大化，DWM 圆角才生效）。
+    /// 用带 DisplayArea 的重载：WorkArea 相对该屏，单参重载在多屏下会落到错误屏。</summary>
+    private void FillCurrentDisplay()
+    {
+        var display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
+        if (display is null)
+        {
+            return;
+        }
+        _reflowing = true;
         try
         {
-            presenter.Maximize();
+            AppWindow.MoveAndResize(display.WorkArea, display);
         }
         finally
         {
-            _remaximizing = false;
+            _reflowing = false;
         }
     }
-
-    private void SetInitialSize(int width, int height) =>
-        AppWindow.Resize(new SizeInt32(width, height));
 
     // -------- 导航 --------
 
@@ -656,14 +668,10 @@ public sealed partial class MainWindow : Window
         var hovering = _hoveredTags.Contains(tag);
         _navLabels[index].Foreground = new SolidColorBrush(palette.Dim);
         _navLabels[index].FontWeight = Microsoft.UI.Text.FontWeights.Normal;
-        _navItems[index].Background = new SolidColorBrush(
-            selected || hovering
-                ? palette.SidebarHover
-                : Microsoft.UI.Colors.Transparent);
-        _navItems[index].BorderBrush = new SolidColorBrush(
-            selected || hovering
-                ? palette.Dim
-                : Microsoft.UI.Colors.Transparent);
+        // 对齐 mac NavPill：选中与 hover 同一套淡底（foreground 6%），无描边
+        _navItems[index].Background = selected || hovering
+            ? TopBarHoverBrush(IsDark)
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         // 图标色分深浅两档：切主题时随导航项一起重刷
         _navIcons[index].Foreground = new SolidColorBrush(NavIconColor(tag));
     }
@@ -892,38 +900,35 @@ public sealed partial class MainWindow : Window
         ThemeChanged?.Invoke();
     }
 
-    /// <summary>服务器胶囊悬停：边框提亮一档，暗示整颗可点（同 mac 壳的胶囊悬停）</summary>
+    /// <summary>顶栏药丸 hover 淡底：对齐 mac 的 foreground.opacity(0.06)——
+    /// 用前景色 6% 透明度叠在 HUD 顶栏底色上，无描边（胶囊形态靠圆角+固定高）。</summary>
+    private static SolidColorBrush TopBarHoverBrush(bool isDark) =>
+        new(WithAlpha(ThemeTokens.For(isDark).Ink, 15));
+
+    /// <summary>服务器胶囊悬停：淡底浮现，暗示整颗可点（同 mac 壳的胶囊悬停）</summary>
     private void OnServerPillPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        var palette = ThemeTokens.For(IsDark);
-        ServerPill.BorderBrush = new SolidColorBrush(palette.Dim);
-        ServerPill.Background = new SolidColorBrush(palette.SidebarHover);
+        ServerPill.Background = TopBarHoverBrush(IsDark);
     }
 
     private void OnServerPillPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        var palette = ThemeTokens.For(IsDark);
-        ServerPill.BorderBrush = new SolidColorBrush(palette.Hairline);
         ServerPill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
-    /// <summary>版本胶囊悬停：与服务器胶囊同一套反馈（描边提亮 + 淡底），暗示整颗可点</summary>
+    /// <summary>版本胶囊悬停：与服务器胶囊同一套反馈（淡底），暗示整颗可点</summary>
     private void OnVersionPillPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        var palette = ThemeTokens.For(IsDark);
-        VersionButton.BorderBrush = new SolidColorBrush(palette.Dim);
-        VersionButton.Background = new SolidColorBrush(palette.SidebarHover);
+        VersionButton.Background = TopBarHoverBrush(IsDark);
     }
 
     private void OnVersionPillPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        var palette = ThemeTokens.For(IsDark);
-        VersionButton.BorderBrush = new SolidColorBrush(palette.Hairline);
         VersionButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
     /// <summary>
-    /// 自动交易胶囊悬停：与版本胶囊同一套反馈（SidebarHover 底色 + 描边提亮）。
+    /// 自动交易胶囊悬停：与版本胶囊同一套反馈（淡底）。
     /// 胶囊本身没有常驻底色（取消选中态后开/关只靠图标与文字颜色区分）。
     /// 禁用态不改色，避免看起来像可点。
     /// </summary>
@@ -933,21 +938,17 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        var palette = ThemeTokens.For(IsDark);
-        AutoTradePill.BorderBrush = new SolidColorBrush(palette.Dim);
-        AutoTradePill.Background = new SolidColorBrush(palette.SidebarHover);
+        AutoTradePill.Background = TopBarHoverBrush(IsDark);
     }
 
     private void OnAutoTradePillPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        var palette = ThemeTokens.For(IsDark);
-        AutoTradePill.BorderBrush = new SolidColorBrush(palette.Hairline);
         AutoTradePill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
     /// <summary>
-    /// 顶栏普通按钮（深浅色 / 刷新 / 退出）悬停：与侧栏导航项同一套反馈
-    /// （SidebarHover 底色 + 描边提亮）。顶栏是 Chrome 底色，Canvas 与它几乎同色，
+    /// 顶栏普通按钮（深浅色 / 刷新 / 退出）悬停：与 mac 的 BarPill 同一套淡底反馈
+    /// （foreground 6% 透明，无描边）。顶栏是 Chrome 底色，Canvas 与它几乎同色，
     /// 拿 Canvas 做悬停底等于没有反馈。
     /// </summary>
     private void OnTopBarButtonPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -970,11 +971,11 @@ public sealed partial class MainWindow : Window
 
     private void ApplyTopBarButtonState(Button button)
     {
-        var palette = ThemeTokens.For(IsDark);
         var hovering = _hoveredTopBarButtons.Contains(button);
-        button.Background = new SolidColorBrush(
-            hovering ? palette.SidebarHover : Microsoft.UI.Colors.Transparent);
-        button.BorderBrush = new SolidColorBrush(hovering ? palette.Dim : palette.Hairline);
+        button.Background = hovering
+            ? TopBarHoverBrush(IsDark)
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        // 无描边：胶囊观感靠固定高 32 + 圆角 16，常态与 hover 都不画边
     }
 
     /// <summary>
@@ -1442,24 +1443,19 @@ public sealed partial class MainWindow : Window
         return result;
     }
 
-    /// <summary>把窗口搬到指定显示器的工作区并保持铺满（与启动时的最大化态一致）。
+    /// <summary>把窗口搬到指定显示器的工作区并保持铺满（与启动时一致）。
     /// 用带 DisplayArea 的重载：WorkArea 的坐标是相对该显示器的，单参重载会按
-    /// 屏幕绝对坐标解析，多屏下会落到错误的屏。</summary>
+    /// 屏幕绝对坐标解析，多屏下会落到错误的屏。普通窗口铺满即可，不再 Maximize。</summary>
     private void MoveToDisplay(DisplayArea display)
     {
-        AppWindow.MoveAndResize(display.WorkArea, display);
-        if (AppWindow.Presenter is OverlappedPresenter presenter
-            && presenter.State != OverlappedPresenterState.Maximized)
+        _reflowing = true;
+        try
         {
-            _remaximizing = true;
-            try
-            {
-                presenter.Maximize();
-            }
-            finally
-            {
-                _remaximizing = false;
-            }
+            AppWindow.MoveAndResize(display.WorkArea, display);
+        }
+        finally
+        {
+            _reflowing = false;
         }
     }
 
@@ -1743,38 +1739,34 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>「全屏」药丸：在铺满（最大化）与还原之间切换，对应 mac 壳的 toggleFullScreen。
-    /// 切到还原态时置 _allowRestored，让 Changed 回调放过这次 Restored（否则会被强行重新最大化）。</summary>
+    /// <summary>「全屏」药丸：切换真正的系统全屏（独立占满整屏），对齐 mac 壳的
+    /// toggleFullScreen。进入全屏时圆角消失；退出时回到铺满工作区的普通窗口并恢复圆角。
+    /// presenter 切换期间置 _switchingPresenter，挡住 Changed 回调里的跨屏重铺。</summary>
     private void OnZoomClick(object sender, RoutedEventArgs e)
     {
-        if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
-        if (presenter.State == OverlappedPresenterState.Maximized)
+        var enteringFullScreen = AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen;
+        _switchingPresenter = true;
+        try
         {
-            _allowRestored = true;
-            try
+            if (enteringFullScreen)
             {
-                presenter.Restore();
+                AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+                ApplyWindowCorners(round: false);
             }
-            finally
+            else
             {
-                _allowRestored = false;
+                AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+                if (AppWindow.Presenter is OverlappedPresenter presenter)
+                {
+                    presenter.IsResizable = false;
+                }
+                FillCurrentDisplay();
+                ApplyWindowCorners(round: true);
             }
         }
-        else
+        finally
         {
-            if (presenter.State == OverlappedPresenterState.Minimized)
-            {
-                presenter.Restore();
-            }
-            _remaximizing = true;
-            try
-            {
-                presenter.Maximize();
-            }
-            finally
-            {
-                _remaximizing = false;
-            }
+            _switchingPresenter = false;
         }
     }
 
@@ -2118,19 +2110,17 @@ public sealed partial class MainWindow : Window
         EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.Canvas, (byte)(IsDark ? 246 : 244)));
         TopBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, (byte)(IsDark ? 102 : 140)));
         TopBar.BorderBrush = new SolidColorBrush(palette.Hairline);
-        ServerPill.BorderBrush = new SolidColorBrush(palette.Hairline);
+        // 顶栏药丸常态无描边；切主题时底色复位为透明（无描边可复位）
         ServerPill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         // 切主题时指针可能正悬在版本胶囊上：hover 态一并复位，避免残留旧主题的底色
-        VersionButton.BorderBrush = new SolidColorBrush(palette.Hairline);
         VersionButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         ApplyAutoTradeHelpStyle();
-        AutoTradePill.BorderBrush = new SolidColorBrush(palette.Hairline);
         AutoTradeProgress.Fill = new SolidColorBrush(palette.Success);
         // 自动交易胶囊的三态配色按新色板重算（开绿/关红/检查中黄）
         ApplyAutoTradeAppearance();
         // 版本胶囊的下载填充：蓝色实色（半透明在 XAML 里固定为 0.55）
         VersionProgressFill.Fill = new SolidColorBrush(ThemeTokens.ProgressBlue(IsDark));
-        // 顶栏普通按钮：默认态透明底 + 发丝描边，悬停中的保持悬停配色（换主题不丢态）
+        // 顶栏普通按钮：默认态透明底、无描边，悬停中的保持淡底（换主题不丢态）
         foreach (var button in new[] { ThemeButton, QuitButton, MinimizeButton, ZoomButton, MoreButton })
         {
             ApplyTopBarButtonState(button);
@@ -2213,6 +2203,26 @@ public sealed partial class MainWindow : Window
     /// <summary>给不透明语义色加 HUD 骨架层浓度</summary>
     private static Windows.UI.Color WithAlpha(Windows.UI.Color color, byte alpha) =>
         Windows.UI.Color.FromArgb(alpha, color.R, color.G, color.B);
+
+    /// <summary>设置窗口圆角：DWMWA_WINDOW_CORNER_PREFERENCE=33。
+    /// DWMWCP_ROUND(2)=圆角、DONOTROUND(1)=直角。仅 Windows 11（Build 22000+）生效，
+    /// Win10 会静默忽略该属性、自动保持直角——与 mac 铺满普通窗口的圆角观感对齐。
+    /// 只对非最大化的普通窗口有效，所以进入系统全屏时必须切回 DONOTROUND。</summary>
+    private void ApplyWindowCorners(bool round)
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var preference = round ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
+            ref preference, sizeof(int));
+    }
+
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_DONOTROUND = 1;
+    private const int DWMWCP_ROUND = 2;
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute,
+        ref int newValue, int valueSize);
 
     /// <summary>去掉系统标题栏（隐藏原生最小化/最大化/关闭按钮与标题），由自绘的
     /// 三色药丸顶栏接管。用 Win32 改窗口样式而非 AppWindowTitleBar.ButtonVisibility——

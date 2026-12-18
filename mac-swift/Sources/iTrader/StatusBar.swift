@@ -39,7 +39,8 @@ struct StatusBar: View {
         .font(.system(size: 12))
         .foregroundColor(HUDTheme.mutedForeground(dark))
         .padding(.horizontal, 14)
-        .frame(height: 26)
+        .padding(.vertical, 6)
+        .frame(height: 32)
         .background(HUDTheme.hudTopBar(dark))
         .overlay(alignment: .top) {
             Rectangle().fill(HUDTheme.border(dark)).frame(height: 1)
