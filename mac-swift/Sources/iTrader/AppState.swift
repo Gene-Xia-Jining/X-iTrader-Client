@@ -351,13 +351,49 @@ final class AppState: ObservableObject {
     // K 线行情（模拟页行情区，直连天勤）：品种 / 周期是用户主动切换的低频状态，
     // 留在 AppState 供页面过滤明细表；高频的序列 / 错误 / 加载态放独立 store，
     // 由 ChartView 单独订阅，tick 不再触发顶栏 / 状态栏 / 模拟页表单重建。
+    /// 用户在品种弹层选择的品种（持久化）。K 线实际订阅看 effectiveKlineSymbol：
+    /// 该品种有持仓合约时自动跟随持仓合约，否则回落本值。
     @Published var klineSymbol: String = KlineBarDefaults.symbol {
         didSet { UserDefaults.standard.set(klineSymbol, forKey: "kline.symbol") }
     }
     @Published var klineDuration: String = KlineBarDefaults.duration {
         didSet { UserDefaults.standard.set(klineDuration, forKey: "kline.duration") }
     }
+    /// 实际用于 K 线订阅与叠加层过滤的合约：该品种有持仓合约时取持仓合约
+    /// （与账户持仓、本单三角形同价），无持仓时回落 klineSymbol（主连）。
+    /// 不持久化：重启后由持仓快照重新推导。
+    @Published private(set) var effectiveKlineSymbol: String = KlineBarDefaults.symbol
     let klineStore = KlineStore()
+
+    /// 持仓合约覆盖：klineSymbol 品种下仍有手数的持仓合约（取最近开仓的）。
+    /// 多个合约同持时（换月残仓）优先取最近开仓那个——迁移中的残仓通常在平。
+    private func positionContractOverlay() -> String? {
+        let variety = ChartTool.variety(klineSymbol)
+        let candidates = simPositions.filter {
+            $0.volume > 0 && ChartTool.variety($0.symbol) == variety
+        }
+        guard !candidates.isEmpty else { return nil }
+        // 最近开仓：按该合约同方向最后一笔开仓成交时间排序，配不到排最后
+        let history = simTradeHistory
+        func lastOpenAt(_ pos: PositionRecord) -> String {
+            let isLong = pos.direction == "多"
+            let mark = history.last {
+                let type = ChartTool.tradeTypeText(directionText: $0.directionText, offsetText: $0.offsetText)
+                return $0.symbol == pos.symbol && type.text.hasPrefix("开") && type.isLong == isLong
+            }
+            return mark?.tradeTime ?? ""
+        }
+        return candidates.max { lastOpenAt($0) < lastOpenAt($1) }?.symbol
+    }
+
+    /// 持仓 / 成交变化后重算有效合约；变了就重订阅（周期不变）。
+    func syncEffectiveKlineSymbol() {
+        let next = positionContractOverlay() ?? klineSymbol
+        guard next != effectiveKlineSymbol else { return }
+        effectiveKlineSymbol = next
+        klineStore.setRequest(symbol: next, duration: klineDuration)
+        subscribeKlines()
+    }
 
     private var backend: BackendProcess?
     private var client: RpcClient?
@@ -611,6 +647,8 @@ final class AppState: ObservableObject {
                     //（换月残仓 / 多合约持仓时该启发式会误判）。持仓没变就不赋值，避免每 tick 触发重建
                     if simPositionsKey(simPositions) != simPositionsKey(newRecord.positions) {
                         simPositions = newRecord.positions
+                        // 持仓合约变了：K 线跟随持仓合约（换月残仓时看旧合约，平仓后回主连）
+                        syncEffectiveKlineSymbol()
                     }
                 }
             }
@@ -774,9 +812,9 @@ final class AppState: ObservableObject {
 
     /// 订阅 K 线：品种 / 周期变化时调用；重复调用同请求等价于重新拉取快照
     func subscribeKlines() {
-        guard !klineSymbol.isEmpty, connState == .connected else { return }
+        guard !effectiveKlineSymbol.isEmpty, connState == .connected else { return }
         klineStore.loading = true
-        let requestedSymbol = klineSymbol
+        let requestedSymbol = effectiveKlineSymbol
         let requestedDuration = klineDuration
         Task {
             defer { klineStore.loading = false }
@@ -805,8 +843,10 @@ final class AppState: ObservableObject {
     func setKlineRequest(symbol: String? = nil, duration: String? = nil) {
         if let symbol, !symbol.isEmpty { klineSymbol = symbol }
         if let duration { klineDuration = duration }
+        let effective = positionContractOverlay() ?? klineSymbol
         // 切换即清空旧数据：旧品种 K 线不该继续显示，图表立即转加载态
-        klineStore.setRequest(symbol: klineSymbol, duration: klineDuration)
+        effectiveKlineSymbol = effective
+        klineStore.setRequest(symbol: effective, duration: klineDuration)
         subscribeKlines()
     }
 
@@ -851,6 +891,8 @@ final class AppState: ObservableObject {
                 // 同响应里的持仓也一并更新：冷启动时首份快照未必推全持仓
                 let positions = first.flatMap { $0["positions"] as? [[String: Any]] } ?? []
                 simPositions = positions.compactMap(PositionRecord.from)
+                // 冷启动/补拉拿到持仓后，K 线跟随持仓合约（若变了会重订阅）
+                syncEffectiveKlineSymbol()
             } catch {
                 // RPC 偶发失败不该把已加载的明细抹掉
                 simFloatProfit = nil

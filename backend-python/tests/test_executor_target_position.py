@@ -11,8 +11,13 @@ from src.infrastructure.trading.tqsdk_executor import TqSdkTradingExecutor
 
 
 class _FakePosition:
-    def __init__(self, pos=0):
+    def __init__(self, pos=0, pos_long=None, pos_short=None,
+                 float_profit_long=0.0, float_profit_short=0.0):
         self.pos = pos
+        self.pos_long = pos if pos > 0 else 0 if pos_long is None else pos_long
+        self.pos_short = -pos if pos < 0 else 0 if pos_short is None else pos_short
+        self.float_profit_long = float_profit_long
+        self.float_profit_short = float_profit_short
 
 
 class _FakeOrder:
@@ -41,13 +46,35 @@ class _FakeApi:
         self.trading_time = trading_time or {}
         self.updates = 0
         self.closed = False
+        # 额外合约持仓（换月残仓等），key 为合约代码；值为 _FakePosition
+        self.other_positions: dict[str, _FakePosition] = {}
+        # roll 卡死模拟：置 True 后旧合约平仓不生效（验证超时失败路径）
+        self.roll_stuck = False
 
     def get_quote(self, symbol):
         # 主连带标的合约，实盘合约不带
         underlying = self.underlying_symbol if symbol.startswith("KQ.") else ""
         return _FakeQuote(underlying, self.trading_time)
 
-    def get_position(self, symbol):
+    def get_position(self, symbol=None):
+        if symbol is None:
+            positions = dict(self.other_positions)
+            positions[self.underlying_symbol or "SHFE.rb2701"] = self._main_position()
+            return positions
+        if symbol == self.underlying_symbol or symbol.split(".")[-1].startswith("rb2701"):
+            return self._main_position()
+        if symbol in self.other_positions:
+            return self.other_positions[symbol]
+        return _FakePosition(0)
+
+    def apply_target(self, symbol, volume):
+        """TargetPosTask 设置目标后立刻反映到持仓（模拟已成交）。"""
+        if self.roll_stuck:
+            return
+        if symbol in self.other_positions:
+            self.other_positions[symbol] = _FakePosition(volume)
+
+    def _main_position(self):
         done = min(self.updates, len(self.steps))
         pos = self.steps[done - 1] if done else 0
         return _FakePosition(pos)
@@ -86,6 +113,9 @@ class _FakeTask:
 
     def set_target_volume(self, volume):
         self.volumes.append(volume)
+        # 模拟成交：TargetPosTask 在后续 wait_update 里把持仓调到目标。
+        # 旧合约 roll 用真实合约名构造任务，目标落到该合约上
+        self.api.apply_target(self.symbol, volume)
 
     def cancel(self):
         self.cancelled = True
@@ -203,6 +233,61 @@ class TargetPositionTest(unittest.TestCase):
         asyncio.run(executor.set_target_position("KQ.m@SHFE.rb", 1, "acc"))
         self.assertTrue(old.cancelled)
         self.assertEqual(session._tasks["KQ.m@SHFE.rb"][1], "SHFE.rb2701")
+
+    def test_stale_contracts_closed_before_main_target(self):
+        """换月残仓：主连调仓前先把品种下非主力旧合约平到 0，再调主力。"""
+        api = _FakeApi(underlying_symbol="SHFE.rb2701", steps=[1])
+        # 旧主力 rb2609 还有 2 手多单，换月后残仓
+        api.other_positions["SHFE.rb2609"] = _FakePosition(
+            pos=2, float_profit_long=560.0
+        )
+        executor = self._executor(api)
+        change = asyncio.run(executor.set_target_position("KQ.m@SHFE.rb", 1, "acc"))
+        self.assertEqual(api.get_position("SHFE.rb2609").pos, 0)
+        self.assertEqual(api.get_position("SHFE.rb2701").pos, 1)
+        # 旧合约平仓盈亏与手数单独报给上层（方案 A：计入累计、不推进 U）
+        self.assertEqual(change.roll_volume, 2)
+        self.assertAlmostEqual(change.roll_profit, 560.0)
+        # 主力自己的平仓信息仍为 None（本次只是开仓）
+        self.assertIsNone(change.closed_profit)
+        self.assertEqual(change.final_position, 1)
+
+    def test_plain_contract_does_not_touch_other_contracts(self):
+        """显式指定实际合约时不展开多合约，旧合约残仓不动。"""
+        api = _FakeApi(underlying_symbol="SHFE.rb2701", steps=[1])
+        api.other_positions["SHFE.rb2609"] = _FakePosition(pos=2)
+        executor = self._executor(api)
+        change = asyncio.run(executor.set_target_position("SHFE.rb2701", 1, "acc"))
+        self.assertEqual(api.get_position("SHFE.rb2609").pos, 2)
+        self.assertEqual(change.roll_volume, 0)
+
+    def test_roll_timeout_fails_whole_rebalance(self):
+        """旧合约平不掉（停牌/不成交）时整次调仓失败，不继续调主力。"""
+        api = _FakeApi(underlying_symbol="SHFE.rb2701", steps=[])
+        api.other_positions["SHFE.rb2609"] = _FakePosition(pos=2)
+        api.roll_stuck = True
+        executor = self._executor(api, fill_timeout=0.01)
+        with self.assertRaises(TimeoutError) as ctx:
+            asyncio.run(executor.set_target_position("KQ.m@SHFE.rb", 1, "acc"))
+        self.assertIn("换月迁移", str(ctx.exception))
+
+    def test_current_position_sums_variety_contracts(self):
+        """current_position 按品种汇总所有合约（含换月残仓），供反手判断。"""
+        api = _FakeApi(underlying_symbol="SHFE.rb2701", steps=[1])
+        api.wait_update()  # 主力 1 手到位
+        api.other_positions["SHFE.rb2609"] = _FakePosition(pos=2)
+        executor = self._executor(api)
+        held = asyncio.run(executor.current_position("KQ.m@SHFE.rb", "acc"))
+        self.assertEqual(held, 3)
+
+    def test_current_position_plain_contract_only_itself(self):
+        """显式实际合约只读该合约自身净仓。"""
+        api = _FakeApi(underlying_symbol="SHFE.rb2701", steps=[1])
+        api.wait_update()  # 主力 1 手到位
+        api.other_positions["SHFE.rb2609"] = _FakePosition(pos=2)
+        executor = self._executor(api)
+        held = asyncio.run(executor.current_position("SHFE.rb2701", "acc"))
+        self.assertEqual(held, 1)
 
 
 class TradingTimeQueryTest(unittest.TestCase):

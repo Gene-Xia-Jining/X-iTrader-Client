@@ -882,10 +882,10 @@ public sealed class AppState : INotifyPropertyChanged
             case "klines":
                 {
                     // K 线推送：只接受与当前订阅一致的迟到事件（切换请求后的旧增量丢弃）。
-                    // 后端会把裸品种码规范化为主连符号（SA → KQ.m@CZCE.SA），按品种码对齐即可
+                    // 实际合约精确匹配、主连按品种码对齐（后端会把裸品种码规范化为主连符号）
                     var symbol = data["symbol"]?.GetValue<string>() ?? "";
                     var duration = data["duration"]?.GetValue<string>() ?? "";
-                    if (ChartTool.Variety(symbol) != ChartTool.Variety(KlineSymbol) || duration != KlineDuration)
+                    if (!AcceptsKline(EffectiveKlineSymbol, KlineDuration, symbol, duration))
                     {
                         break;
                     }
@@ -939,6 +939,8 @@ public sealed class AppState : INotifyPropertyChanged
                         if (SimPositionsKey(SimPositions) != SimPositionsKey(newRec.Positions))
                         {
                             SimPositions = newRec.Positions;
+                            // 持仓合约变了：K 线跟随持仓合约（换月残仓时看旧合约，平仓后回主连）
+                            SyncEffectiveKlineSymbol();
                         }
                     }
                 }
@@ -1195,6 +1197,55 @@ public sealed class AppState : INotifyPropertyChanged
         }
     }
 
+    /// <summary>实际用于 K 线订阅与叠加层过滤的合约：该品种有持仓合约时取持仓合约
+    /// （与账户持仓、本单三角形同价），无持仓时回落 KlineSymbol（主连）。
+    /// 不持久化：重启后由持仓快照重新推导。</summary>
+    private string _effectiveKlineSymbol = ShellPrefs.Get("kline.symbol") ?? DefaultKlineSymbol;
+    public string EffectiveKlineSymbol
+    {
+        get => _effectiveKlineSymbol;
+        private set => Set(ref _effectiveKlineSymbol, value);
+    }
+
+    /// <summary>持仓合约覆盖：KlineSymbol 品种下仍有手数的持仓合约（取最近开仓的）。
+    /// 多个合约同持时（换月残仓）优先取最近开仓那个——迁移中的残仓通常在平。</summary>
+    private string? PositionContractOverlay()
+    {
+        var variety = ChartTool.Variety(KlineSymbol);
+        var candidates = SimPositions.Where(p => p.Volume > 0 && ChartTool.Variety(p.Symbol) == variety).ToList();
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+        var history = SimTradeHistory;
+        string LastOpenAt(PositionRecord pos)
+        {
+            var isLong = pos.Direction == "多";
+            var mark = history.LastOrDefault(t =>
+            {
+                var (text, tIsLong) = ChartTool.TradeTypeText(t.DirectionText, t.OffsetText);
+                return t.Symbol == pos.Symbol && text.StartsWith("开") && tIsLong == isLong;
+            });
+            return mark?.TradeTime ?? "";
+        }
+        return candidates.OrderBy(LastOpenAt).Last().Symbol;
+    }
+
+    /// <summary>KlineSymbol / 持仓变化后重算有效合约；变了就重订阅（周期不变）。</summary>
+    internal void SyncEffectiveKlineSymbol()
+    {
+        var next = PositionContractOverlay() ?? KlineSymbol;
+        if (next == EffectiveKlineSymbol)
+        {
+            return;
+        }
+        EffectiveKlineSymbol = next;
+        KlineBars = [];
+        KlineError = "";
+        KlinesUpdated?.Invoke();
+        SubscribeKlines();
+    }
+
     // 同名实例属性会遮蔽 KlineDuration 配置类，这里必须写全限定名取默认值
     private string _klineDuration = ShellPrefs.Get("kline.duration") ?? XTrader.Shell.State.KlineDuration.Default;
     public string KlineDuration
@@ -1273,6 +1324,7 @@ public sealed class AppState : INotifyPropertyChanged
         {
             KlineDuration = duration;
         }
+        EffectiveKlineSymbol = PositionContractOverlay() ?? KlineSymbol;
         // 切换即清空旧数据：旧品种 K 线不该继续显示，图表立即转加载态
         KlineBars = [];
         KlineError = "";
@@ -1280,13 +1332,39 @@ public sealed class AppState : INotifyPropertyChanged
         SubscribeKlines();
     }
 
+    /// <summary>实际合约（带交易所前缀、非主连/指数）：CZCE.SA701 是，KQ.m@CZCE.SA / SA 不是</summary>
+    internal static bool IsConcreteContract(string symbol) =>
+        symbol.Contains('.') && !symbol.StartsWith("KQ.");
+
+    /// <summary>K 线订阅是否接受该 (symbol, duration) 的回包/推送：实际合约精确匹配，
+    /// 主连/裸码按品种码对齐且排除实际合约的迟到包（同品种主连与各合约品种码相同）。</summary>
+    internal static bool AcceptsKline(string expectedSymbol, string expectedDuration,
+        string incomingSymbol, string incomingDuration)
+    {
+        if (incomingDuration != expectedDuration)
+        {
+            return false;
+        }
+        if (IsConcreteContract(expectedSymbol))
+        {
+            return incomingSymbol == expectedSymbol;
+        }
+        if (IsConcreteContract(incomingSymbol))
+        {
+            return false;
+        }
+        return ChartTool.Variety(incomingSymbol) == ChartTool.Variety(expectedSymbol);
+    }
+
     /// <summary>订阅 K 线：返回当前快照（首次含全量序列），后续增量经 klines 事件推送</summary>
     internal void SubscribeKlines()
     {
-        if (KlineSymbol.Length == 0 || ConnState != ConnState.Connected)
+        if (EffectiveKlineSymbol.Length == 0 || ConnState != ConnState.Connected)
         {
             return;
         }
+        var requestedSymbol = EffectiveKlineSymbol;
+        var requestedDuration = KlineDuration;
         _ = Task.Run(async () =>
         {
             Post(() => KlineLoading = true);
@@ -1294,16 +1372,16 @@ public sealed class AppState : INotifyPropertyChanged
             {
                 var resp = await CallAsync("klines.subscribe", new JsonObject
                 {
-                    ["symbol"] = KlineSymbol,
-                    ["duration"] = KlineDuration,
+                    ["symbol"] = requestedSymbol,
+                    ["duration"] = requestedDuration,
                 });
                 Post(() =>
                 {
-                    // 期间请求可能又切换了：只接受与当前请求一致的响应（品种码对齐，
-                    // 后端会把裸品种码规范化为主连符号）
+                    // 期间请求可能又切换了：只接受与当前请求一致的响应（实际合约精确、
+                    // 主连按品种码对齐；后端会把裸品种码规范化为主连符号）
                     var symbol = resp["symbol"]?.GetValue<string>() ?? "";
                     var duration = resp["duration"]?.GetValue<string>() ?? "";
-                    if (ChartTool.Variety(symbol) != ChartTool.Variety(KlineSymbol) || duration != KlineDuration)
+                    if (!AcceptsKline(EffectiveKlineSymbol, KlineDuration, symbol, duration))
                     {
                         return;
                     }
@@ -1359,6 +1437,8 @@ public sealed class AppState : INotifyPropertyChanged
                     SimTradeHistory = trades;
                     SimFloatProfit = floatProfit;
                     SimPositions = positions;
+                    // 冷启动/补拉拿到持仓后，K 线跟随持仓合约（若变了会重订阅）
+                    SyncEffectiveKlineSymbol();
                 });
             }
             catch

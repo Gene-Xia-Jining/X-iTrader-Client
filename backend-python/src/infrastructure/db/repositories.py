@@ -148,20 +148,44 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
             row = await cursor.fetchone()
             if row is None:
                 return None
-            return TradeCommand(
-                account_id=row["account_id"],
-                id=row["id"],
-                symbol=row["symbol"],
-                side=row["side"],
-                price=row["price"],
-                target_position=row["target_position"],
-                received_at=row["received_at"],
-                status=TradeCommandStatus(row["status"]),
-                executed_at=row["executed_at"],
-                order_id=row["order_id"],
-                error=row["error"],
-                actual_target=row["actual_target"] if "actual_target" in row.keys() else None,
+            return self._row_to_command(row)
+
+    async def latest_executed(self, account_id: str, symbol: str) -> Optional[TradeCommand]:
+        """该账户该品种最近一条已执行信号（按 received_at 取最新）。
+
+        换月对账用它取「维持仓位」的目标手数：最近一次有效调仓的结果。
+        """
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                """
+                SELECT * FROM trade_commands
+                WHERE account_id = ? AND symbol = ? AND status = ?
+                ORDER BY received_at DESC, rowid DESC LIMIT 1
+                """,
+                (account_id, symbol, TradeCommandStatus.EXECUTED.value),
             )
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            return self._row_to_command(row)
+
+    @staticmethod
+    def _row_to_command(row) -> TradeCommand:
+        return TradeCommand(
+            account_id=row["account_id"],
+            id=row["id"],
+            symbol=row["symbol"],
+            side=row["side"],
+            price=row["price"],
+            target_position=row["target_position"],
+            received_at=row["received_at"],
+            status=TradeCommandStatus(row["status"]),
+            executed_at=row["executed_at"],
+            order_id=row["order_id"],
+            error=row["error"],
+            actual_target=row["actual_target"] if "actual_target" in row.keys() else None,
+        )
 
     async def set_status(
         self,

@@ -487,13 +487,24 @@ struct SimulationView: View {
         }
     }
 
-    /// 品种短文案：代码 | 中文名（与设计稿「SA | 纯碱」一致）
+    /// 品种短文案：代码 | 中文名（与设计稿「SA | 纯碱」一致）。
+    /// 跟随持仓合约时显示实际合约（如 SA701），而不是用户选的品种码；
+    /// 中文名从 serverSymbolNames 按品种码查（列表里是裸品种码）。
     private var klineShortSymbolLabel: String {
-        let symbol = appState.klineSymbol
-        if let name = appState.serverSymbolNames[symbol], !name.isEmpty {
-            return "\(klineVarietyCode) | \(name)"
+        let effective = appState.effectiveKlineSymbol
+        let code: String
+        if KlineStore.isConcreteContract(effective) {
+            code = effective.split(separator: ".").last.map(String.init) ?? effective
+        } else {
+            code = klineVarietyCode
         }
-        return klineVarietyCode
+        if let name = appState.serverSymbolNames[effective], !name.isEmpty {
+            return "\(code) | \(name)"
+        }
+        if let name = appState.serverSymbolNames[klineVarietyCode], !name.isEmpty {
+            return "\(code) | \(name)"
+        }
+        return code
     }
 
     private var klineVarietyCode: String { ChartTool.variety(appState.klineSymbol) }

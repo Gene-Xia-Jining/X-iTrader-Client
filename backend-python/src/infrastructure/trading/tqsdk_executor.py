@@ -212,6 +212,48 @@ class _AccountSession:
     loop: asyncio.AbstractEventLoop
     thread: threading.Thread
     _tasks: dict[str, object] = field(default_factory=dict)
+    # 同一账户上的调仓 / 换月巡检串行化：巡检 roll 与信号调仓并发动手会对
+    # 同一品种的 TargetPosTask 相互撤单重下，必须排队执行
+    op_lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+def _variety_of(symbol: str) -> str:
+    """合约代码 → 品种码（小写）：SHFE.rb2701 / KQ.m@SHFE.rb → rb。
+
+    与 tqsdk_records._extract_variety 同规则；独立放一份避免跨模块私有依赖。
+    """
+    code = symbol.split(".")[-1]
+    letters = []
+    for ch in code:
+        if ch.isalpha():
+            letters.append(ch)
+        elif letters:
+            break
+    return "".join(letters).lower()
+
+
+def _int_field(obj, name: str) -> int:
+    """手数字段：tqsdk 未就绪时可能是 nan/None，统一落 0。"""
+    value = getattr(obj, name, 0)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0
+    if math.isnan(number) or math.isinf(number):
+        return 0
+    return int(number)
+
+
+def _float_field(obj, name: str) -> float:
+    """浮盈字段：tqsdk 未就绪时可能是 nan/None，统一落 0.0。"""
+    value = getattr(obj, name, 0.0)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if math.isnan(number) or math.isinf(number):
+        return 0.0
+    return number
 
 
 class TqSdkTradingExecutor(TradingExecutor):
@@ -362,7 +404,14 @@ class TqSdkTradingExecutor(TradingExecutor):
         session = self._sessions.get(account_id)
         if session is None:
             raise ValueError(f"未知账户: {account_id}")
-        future = asyncio.run_coroutine_threadsafe(asyncio.to_thread(fn), session.loop)
+
+        def run() -> object:
+            # 同一账户上的调仓 / 换月巡检 / 读持仓串行执行：巡检 roll 与信号
+            # 调仓并发会同时对同一品种的 TargetPosTask 撤单重下，必须排队
+            with session.op_lock:
+                return fn()
+
+        future = asyncio.run_coroutine_threadsafe(asyncio.to_thread(run), session.loop)
         return future.result(timeout)
 
     def _get_task(self, session: _AccountSession, symbol: str, order_symbol: str) -> object:
@@ -427,6 +476,12 @@ class TqSdkTradingExecutor(TradingExecutor):
             session = self._sessions[account_id]
             api = session.api
             order_symbol = self._tradable_symbol(api, symbol)
+            # 换月迁移：主连调仓时先把该品种其余合约（旧主力残仓等）全部平到 0，
+            # 终态是「品种总净仓 == target 且全部落在当前主力合约上」。用户确认
+            # 清理范围为品种下所有非主力合约，成功判定沿用同一套成交确认超时；
+            # 旧合约平不掉就整次失败，交由上层重试（绝对目标，重试幂等）。
+            roll_change = self._roll_stale_contracts(session, symbol, order_symbol)
+
             # 记下调仓前已存在的委托号：拒单判定只看本次新产生的委托，
             # 否则同一账户同一合约上的历史错单会让每次都调仓都误判失败
             seen_orders = {
@@ -443,14 +498,16 @@ class TqSdkTradingExecutor(TradingExecutor):
             closed_vol = 0
             if init_pos > 0 and target_position <= 0:
                 # 多头被平掉（平仓到 0 或反手为空）：取旧多头相对开仓价的浮动盈亏
-                val = getattr(pos_obj, "float_profit_long", None)
-                init_profit = float(val) if val is not None and not math.isnan(val) else 0.0
-                closed_vol = int(getattr(pos_obj, "pos_long", 0) or 0)
+                init_profit = _float_field(pos_obj, "float_profit_long")
+                closed_vol = _int_field(pos_obj, "pos_long")
+                if closed_vol <= 0:
+                    closed_vol = init_pos
             elif init_pos < 0 and target_position >= 0:
                 # 空头被平掉（平仓到 0 或反手为多）：取旧空头相对开仓价的浮动盈亏
-                val = getattr(pos_obj, "float_profit_short", None)
-                init_profit = float(val) if val is not None and not math.isnan(val) else 0.0
-                closed_vol = int(getattr(pos_obj, "pos_short", 0) or 0)
+                init_profit = _float_field(pos_obj, "float_profit_short")
+                closed_vol = _int_field(pos_obj, "pos_short")
+                if closed_vol <= 0:
+                    closed_vol = -init_pos
 
             task = self._get_task(session, symbol, order_symbol)
             task.set_target_volume(target_position)
@@ -465,6 +522,8 @@ class TqSdkTradingExecutor(TradingExecutor):
                             closed_profit=init_profit if closed_vol > 0 else None,
                             closed_volume=closed_vol,
                             final_position=target_position,
+                            roll_profit=roll_change.closed_profit,
+                            roll_volume=roll_change.closed_volume,
                         )
                     error = self._order_error(
                         api, session.account_obj, order_symbol, seen_orders
@@ -486,6 +545,80 @@ class TqSdkTradingExecutor(TradingExecutor):
 
         # _submit 同步等结果，放线程里避免阻塞后端事件循环
         return await asyncio.to_thread(self._submit, account_id, _set, self._fill_timeout + 30)
+
+    def _stale_contracts(self, api, symbol: str, order_symbol: str) -> list[str]:
+        """该品种下除当前主力外仍有净持仓的合约（换月残仓 / 历史遗留多合约仓位）。
+
+        只有主连（KQ.）才展开多合约：用户显式指定实际合约时只操作该合约，
+        保持原有语义不变。
+        """
+        if not symbol.startswith("KQ."):
+            return []
+        variety = _variety_of(order_symbol or symbol)
+        stale: list[str] = []
+        positions = api.get_position()
+        for contract_symbol in list(positions.keys()):
+            if contract_symbol == order_symbol:
+                continue
+            if _variety_of(contract_symbol) != variety:
+                continue
+            pos = positions[contract_symbol]
+            if _int_field(pos, "pos") != 0:
+                stale.append(contract_symbol)
+        return stale
+
+    def _roll_stale_contracts(
+        self, session: _AccountSession, symbol: str, order_symbol: str
+    ) -> PositionChange:
+        """把品种下所有非主力合约平到 0，返回这些平仓的盈亏合计与手数。
+
+        在账户专属线程内同步执行（由 set_target_position 的 _set 调用），
+        每个旧合约用独立且不受主连缓存键冲突的 TargetPosTask 键
+        （_get_task 的 symbol 参数是「任务缓存键」，用实际合约名避免与主连
+        绑定的任务互相 cancel）。平仓确认沿用同一套成交确认循环；
+        平不掉直接抛异常，让整次调仓判失败重试。
+        """
+        stale = self._stale_contracts(session.api, symbol, order_symbol)
+        total_profit: Optional[float] = None
+        total_volume = 0
+        for contract in stale:
+            api = session.api
+            task_key = f"{symbol}#roll#{contract}"
+            pos_obj = api.get_position(contract)
+            init_pos = _int_field(pos_obj, "pos")
+            profit: Optional[float] = None
+            volume = 0
+            if init_pos > 0:
+                profit = _float_field(pos_obj, "float_profit_long")
+                volume = _int_field(pos_obj, "pos_long") or init_pos
+            elif init_pos < 0:
+                profit = _float_field(pos_obj, "float_profit_short")
+                volume = _int_field(pos_obj, "pos_short") or -init_pos
+            if profit is not None:
+                total_profit = (total_profit or 0.0) + profit
+                total_volume += volume
+            task = self._get_task(session, task_key, contract)
+            task.set_target_volume(0)
+            deadline = time.time() + self._fill_timeout
+            try:
+                while True:
+                    api.wait_update(deadline=min(deadline, time.time() + 1))
+                    if self._current_position(api, contract) == 0:
+                        break
+                    if time.time() >= deadline:
+                        raise TimeoutError(
+                            f"换月迁移：旧合约 {contract} 平仓至 0 手未在 "
+                            f"{self._fill_timeout:.0f} 秒内完成"
+                            f"（实际持仓 {self._current_position(api, contract)} 手）"
+                        )
+            except Exception:
+                self._cancel_task(session, task_key, task, api)
+                raise
+            # 到 0 后收掉旧合约的任务，避免残留在会话任务表里长期占用
+            self._cancel_task(session, task_key, task, api)
+        if total_profit is None:
+            return PositionChange()
+        return PositionChange(closed_profit=total_profit, closed_volume=total_volume)
 
     def _cancel_task(self, session: _AccountSession, symbol: str, task, api) -> None:
         """撤掉调仓任务及其未成交委托；清理失败不能掩盖原始错误，故只吞自己的异常。"""
@@ -538,9 +671,10 @@ class TqSdkTradingExecutor(TradingExecutor):
     async def current_position(self, symbol: str, account_id: str = "") -> int:
         """读取该账户在 symbol 上的当前净持仓（正多负空），供引擎判断反手。
 
-        与调仓一样走账户专属线程、按可下单的实际合约读（主连的持仓记在
-        underlying_symbol 上）。读不到（未知账户 / 执行器已关闭）直接抛异常，
-        由引擎把信号记失败——不能静默返回 0，否则反手会跳过「先平旧仓结算」。
+        与调仓一样走账户专属线程。主连（KQ.）按品种汇总所有合约的净持仓
+        （换月后旧合约残仓也计入），实际合约只看该合约本身。读不到（未知账户 /
+        执行器已关闭）直接抛异常，由引擎把信号记失败——不能静默返回 0，
+        否则反手会跳过「先平旧仓结算」。
         """
         if not account_id:
             raise ValueError("account_id 不能为空")
@@ -549,7 +683,32 @@ class TqSdkTradingExecutor(TradingExecutor):
             session = self._sessions[account_id]
             api = session.api
             order_symbol = self._tradable_symbol(api, symbol)
-            return int(api.get_position(order_symbol).pos or 0)
+            if not symbol.startswith("KQ."):
+                return int(api.get_position(order_symbol).pos or 0)
+            variety = _variety_of(order_symbol or symbol)
+            positions = api.get_position()
+            total = 0
+            for contract_symbol in list(positions.keys()):
+                if _variety_of(contract_symbol) != variety:
+                    continue
+                total += _int_field(positions[contract_symbol], "pos")
+            return total
+
+        return await asyncio.to_thread(self._submit, account_id, _read, 10)
+
+    async def stale_contracts(self, symbol: str, account_id: str = "") -> list[str]:
+        """该品种下除当前主力外仍有净持仓的合约（换月巡检用）。
+
+        只对主连（KQ.）有意义；用户显式指定实际合约时返回空列表。
+        """
+        if not account_id:
+            raise ValueError("account_id 不能为空")
+
+        def _read() -> list[str]:
+            session = self._sessions[account_id]
+            api = session.api
+            order_symbol = self._tradable_symbol(api, symbol)
+            return self._stale_contracts(api, symbol, order_symbol)
 
         return await asyncio.to_thread(self._submit, account_id, _read, 10)
 

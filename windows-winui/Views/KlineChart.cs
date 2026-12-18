@@ -80,6 +80,13 @@ internal sealed class KlineChart : Grid
     private int _crossLastIdx = -1;
     private double? _crossLastPrice;
 
+    /// <summary>K 线当前显示的目标合约（EffectiveKlineSymbol）：品种码始终是品种码，
+    /// 看实际合约时 ContractSymbol 非空（叠加层精确匹配它），看主连/裸码时为 null。</summary>
+    private string KlineVarietyCode => ChartTool.Variety(_state.EffectiveKlineSymbol);
+
+    private string? KlineContractSymbol =>
+        AppState.IsConcreteContract(_state.EffectiveKlineSymbol) ? _state.EffectiveKlineSymbol : null;
+
     public KlineChart(AppState state, bool dark)
     {
         _state = state;
@@ -326,7 +333,7 @@ internal sealed class KlineChart : Grid
         var visible = bars.Skip(start).Take(end - start).ToList();
         var bodyWidth = Math.Max(1, _candleWidth * 0.66);
 
-        var marks = ChartTool.MarksFrom(_state.SimTradeHistory, ChartTool.Variety(_state.KlineSymbol));
+        var marks = ChartTool.MarksFrom(_state.SimTradeHistory, KlineVarietyCode, KlineContractSymbol);
         // 本单三角形 / 开仓价线看真实持仓快照，不用「最后一笔成交是开仓」的启发式：
         // 主力换月后旧合约残仓仍在、或同时持多个合约时，启发式会把别的合约平仓误判为本单已结束。
         var openPositions = OpenPositions(marks);
@@ -358,7 +365,7 @@ internal sealed class KlineChart : Grid
         // 视口过滤按「交易区间与视口相交」而非端点在视口内：持仓区间横贯视口（两端点都在
         // 视口外）时也要画，否则视口末端左移跨过端点根的瞬间三角形整笔消失；
         // 与本单三角形语义对齐（左外照画、右外不画）
-        var lines = ChartTool.LinesFrom(_state.SimTradeHistory, ChartTool.Variety(_state.KlineSymbol), bars, duration.Seconds)
+        var lines = ChartTool.LinesFrom(_state.SimTradeHistory, KlineVarietyCode, bars, duration.Seconds, KlineContractSymbol)
             .Where(l => l.OpenIdx < end && l.CloseIdx >= start)
             .ToList();
         if (_showTradeMarks)
@@ -1247,14 +1254,16 @@ internal sealed class KlineChart : Grid
     }
 
     /// <summary>当前品种的持仓（真实持仓快照，不靠成交序列启发式）：本单三角形 / 开仓价线的数据源。
-    /// 只取仍有手数、且带开仓价的持仓行；开仓时间从成交标记里配同合约同方向的最后一笔开仓。</summary>
+    /// 只取仍有手数、且带开仓价的持仓行；开仓时间从成交标记里配同合约同方向的最后一笔开仓。
+    /// K 线看实际合约时只取该合约，看主连时按品种码取全部合约。</summary>
     private IReadOnlyList<ChartPositionMark> OpenPositions(IReadOnlyList<ChartTradeMark> marks)
     {
-        var variety = ChartTool.Variety(_state.KlineSymbol);
+        var variety = KlineVarietyCode;
+        var contract = KlineContractSymbol;
         var result = new List<ChartPositionMark>();
         foreach (var pos in _state.SimPositions)
         {
-            if (ChartTool.Variety(pos.Symbol) != variety || pos.Volume <= 0 || pos.OpenPrice is not { } openPrice)
+            if (!ChartTool.MatchesKlineTarget(pos.Symbol, variety, contract) || pos.Volume <= 0 || pos.OpenPrice is not { } openPrice)
             {
                 continue;
             }

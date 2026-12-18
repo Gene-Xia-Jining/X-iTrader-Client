@@ -101,11 +101,17 @@ class PositionChange:
     浮动盈亏（TqSdk 的 float_profit，定义即「相对于开仓价的盈亏」）。柜台的
     Trade 不带盈亏字段、Account.close_profit 按日重置且跨日持仓匹配不到开仓价，
     故只能用平仓前最后一刻的浮动盈亏作为这一单的结果。
+
+    换月迁移（主连调仓时先平掉该品种所有非主力旧合约）的信息单列在
+    roll_profit / roll_volume：那笔平仓是同一单的合约迁移、不是一单结束，
+    上层通常只把它计入累计盈亏、不推进单位数（方案 A）。
     """
 
     closed_profit: Optional[float] = None
     closed_volume: int = 0
     final_position: int = 0
+    roll_profit: Optional[float] = None
+    roll_volume: int = 0
 
 
 @dataclass

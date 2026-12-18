@@ -106,6 +106,15 @@ enum ChartTool {
         return letters
     }
 
+    /// 成交/持仓的 symbol 是否属于当前 K 线显示目标：
+    /// K 线看实际合约（contractSymbol 非空）时精确匹配该合约；看主连/裸码时按品种码匹配。
+    static func matchesKlineTarget(_ symbol: String, varietyCode: String, contractSymbol: String?) -> Bool {
+        if let contractSymbol, !contractSymbol.isEmpty {
+            return symbol == contractSymbol
+        }
+        return variety(symbol) == varietyCode
+    }
+
     /// 成交类型文案：开多 / 开空 / 平多 / 平空（多=红、空=绿的配色口径）
     static func tradeTypeText(directionText: String, offsetText: String) -> (text: String, isLong: Bool) {
         let isBuy = directionText.contains("买")
@@ -263,10 +272,11 @@ struct ChartTradeMark: Identifiable {
     let volume: Int
     let profit: Double?   // 平仓行的 FIFO 配对盈亏
 
-    /// 按成交时间升序输出：后端推送为最新在前（明细表展示序），「最后一笔开仓」取末位要求升序
-    static func marks(from trades: [TradeRecord], varietyCode: String) -> [ChartTradeMark] {
+    /// 按成交时间升序输出：后端推送为最新在前（明细表展示序），「最后一笔开仓」取末位要求升序。
+    /// filterSymbol：K 线看实际合约时传合约码（精确匹配），看主连时传 nil + varietyCode 按品种码过滤。
+    static func marks(from trades: [TradeRecord], varietyCode: String, contractSymbol: String? = nil) -> [ChartTradeMark] {
         trades.compactMap { trade in
-            guard ChartTool.variety(trade.symbol) == varietyCode,
+            guard ChartTool.matchesKlineTarget(trade.symbol, varietyCode: varietyCode, contractSymbol: contractSymbol),
                   let price = trade.price,
                   let timeMs = ChartTool.parseTradeTime(trade.tradeTime)
             else { return nil }
@@ -309,11 +319,12 @@ struct ChartTradeLine {
     /// 平仓行（带配对信息）→ 开→平连线；配对缺失或端点落在数据范围外则跳过
     static func lines(
         from trades: [TradeRecord], varietyCode: String, bars: [KlineBar],
+        contractSymbol: String? = nil,
         barIndex: (Int64, [KlineBar]) -> Int?
     ) -> [ChartTradeLine] {
         var out: [ChartTradeLine] = []
         for trade in trades {
-            guard ChartTool.variety(trade.symbol) == varietyCode,
+            guard ChartTool.matchesKlineTarget(trade.symbol, varietyCode: varietyCode, contractSymbol: contractSymbol),
                   let price = trade.price,
                   let openPrice = trade.openPrice,
                   let openTimeMs = ChartTool.parseTradeTime(trade.openTime),
@@ -504,8 +515,9 @@ struct MarketChartView: View {
             }
             // 成交集合或品种变化时重算标记（含时间字符串解析，避免每次 body 重建）
             .onChange(of: marksKey) { _ in refreshMarks() }
-            // 品种/周期切换即数据换血：视口回跟随最新并清掉旧焦点
-            .onChange(of: appState.klineSymbol) { _ in resetView() }
+            // 品种/周期切换即数据换血：视口回跟随最新并清掉旧焦点。
+            // 监听有效合约（跟随持仓合约）：用户选的品种不变但持仓合约变了也要重置
+            .onChange(of: appState.effectiveKlineSymbol) { _ in resetView() }
             .onChange(of: appState.klineDuration) { _ in resetView() }
             // 明细表单击 → 目标 K 线移到视口中央并高亮。
             // 用 newValue 参数读本次请求：target 与 seq 在同一帧更新时，闭包捕获到的 jumpRequest 是旧值，
@@ -522,7 +534,16 @@ struct MarketChartView: View {
 
     // ---- 图区 ----
 
-    private var varietyCode: String { ChartTool.variety(appState.klineSymbol) }
+    /// K 线当前显示的目标合约（effectiveKlineSymbol）：看实际合约时叠加层精确匹配它，
+    /// 看主连/裸码时按品种码匹配。varietyCode 始终是品种码（明细表、持仓按品种过滤用）。
+    private var varietyCode: String { ChartTool.variety(appState.effectiveKlineSymbol) }
+
+    /// 非 nil 表示 K 线看的是实际合约（需要叠加层精确匹配）
+    private var klineContractSymbol: String? {
+        KlineStore.isConcreteContract(appState.effectiveKlineSymbol)
+            ? appState.effectiveKlineSymbol
+            : nil
+    }
 
     private var currentDuration: KlineDuration {
         KlineDuration(rawValue: appState.klineDuration) ?? .m15
@@ -718,6 +739,7 @@ struct MarketChartView: View {
             // 与本单三角形语义对齐（左外照画、右外不画）
             let lines = ChartTradeLine.lines(
                 from: appState.simTradeHistory, varietyCode: varietyCode, bars: bars,
+                contractSymbol: klineContractSymbol,
                 barIndex: { Self.strictBarIndex(ofTimeMs: $0, in: $1, durationSeconds: currentDuration.seconds) }
             )
                 .filter { $0.openIdx < end && $0.closeIdx >= start }
@@ -1342,23 +1364,28 @@ struct MarketChartView: View {
 
     // ---- 数据切片 ----
 
-    /// 当前品种相关的成交标记（模拟账户全部历史成交，按品种码过滤）。
-    /// 缓存：marks(from:) 每条成交要解析两次时间字符串，视图每次求值都重建代价高；
-    /// 只在成交集合或品种变化时重算（由 marksKey 驱动）。
+    /// 当前品种相关的成交标记（模拟账户全部历史成交，按 K 线显示目标过滤：
+    /// 实际合约精确匹配、主连按品种码）。缓存：marks(from:) 每条成交要解析两次
+    /// 时间字符串，视图每次求值都重建代价高；只在成交集合或品种变化时重算（由 marksKey 驱动）。
     @State private var cachedMarks: [ChartTradeMark] = []
     private var marksKey: String {
         appState.simTradeHistory.map(\.id).joined(separator: "|") + "#" + varietyCode
+            + "@" + (klineContractSymbol ?? "")
     }
     private var tradeMarks: [ChartTradeMark] { cachedMarks }
     private func refreshMarks() {
-        cachedMarks = ChartTradeMark.marks(from: appState.simTradeHistory, varietyCode: varietyCode)
+        cachedMarks = ChartTradeMark.marks(
+            from: appState.simTradeHistory, varietyCode: varietyCode,
+            contractSymbol: klineContractSymbol
+        )
     }
 
     /// 当前品种的持仓（真实持仓快照，不靠成交序列启发式）：本单三角形 / 开仓价线的数据源。
     /// 只取仍有手数、且带开仓价的持仓行；开仓时间从成交标记里配同合约同方向的最后一笔开仓。
+    /// K 线看实际合约时只取该合约（与叠加层过滤一致），看主连时按品种码取全部合约。
     private var openPositions: [ChartPositionMark] {
         appState.simPositions.compactMap { pos in
-            guard ChartTool.variety(pos.symbol) == varietyCode,
+            guard ChartTool.matchesKlineTarget(pos.symbol, varietyCode: varietyCode, contractSymbol: klineContractSymbol),
                   pos.volume > 0,
                   let openPrice = pos.openPrice
             else { return nil }

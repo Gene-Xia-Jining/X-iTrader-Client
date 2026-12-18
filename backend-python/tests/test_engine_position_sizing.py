@@ -19,6 +19,7 @@ from src.domain.entities import (
     PositionChange,
     PositionState,
     StrategySignal,
+    TradeCommand,
     TradeCommandStatus,
     TradingConfiguration,
 )
@@ -31,7 +32,7 @@ from src.infrastructure.db.repositories import (
 
 
 class _StubExecutor(TradingExecutor):
-    def __init__(self, change=None, fail=False, position=0, outcomes=None):
+    def __init__(self, change=None, fail=False, position=0, outcomes=None, stale=None):
         self.calls = []
         self._change = change or PositionChange()
         self._fail = fail
@@ -40,6 +41,8 @@ class _StubExecutor(TradingExecutor):
         # 非空时按调用顺序逐次返回（Exception 实例表示该步抛错），
         # 用于反手「平旧仓 → 开新仓」两步拿到不同结果的场景
         self._outcomes = list(outcomes) if outcomes is not None else None
+        # 换月残仓合约列表（stale_contracts 的返回值）
+        self.stale = list(stale) if stale is not None else []
 
     async def current_position(self, symbol, account_id=""):
         return self.position
@@ -54,6 +57,9 @@ class _StubExecutor(TradingExecutor):
         if self._fail:
             raise RuntimeError("柜台报错")
         return self._change
+
+    async def stale_contracts(self, symbol, account_id=""):
+        return list(self.stale)
 
     async def close(self):
         pass
@@ -92,7 +98,7 @@ class EnginePositionSizingTest(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def _engine(self, executor, multiplier=2):
+    def _engine(self, executor, multiplier=2, symbols=()):
         deps = TradingEngineDeps(
             config=TradingConfiguration(server_url="http://fake", auto_trade=True),
             account_id="acc",
@@ -103,6 +109,7 @@ class EnginePositionSizingTest(unittest.TestCase):
             auto_trade=True,
             lot_multiplier=multiplier,
             position_state_repo=self.state_repo,
+            symbols=symbols,
         )
         return TradingEngine(deps=deps)
 
@@ -321,6 +328,122 @@ class EnginePositionSizingTest(unittest.TestCase):
         self.assertAlmostEqual(state.total_profit, -150.0)
         cmd = asyncio.run(self.trade_repo.get("acc", "sig-1"))
         self.assertEqual(cmd.status, TradeCommandStatus.EXECUTED)
+
+
+class RolloverAccountingTest(unittest.TestCase):
+    """换月迁移记账（方案 A）：旧合约平仓盈亏计入累计 but 不推进单位数 U。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = f"{self._tmp.name}/client.db"
+        self.trade_repo = SQLiteTradeCommandRepository(self.db_path)
+        self.state_repo = SQLitePositionStateRepository(self.db_path)
+        asyncio.run(self.trade_repo.init())
+        asyncio.run(self.state_repo.init())
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _engine(self, executor, multiplier=2, symbols=("KQ.m@CZCE.SA",)):
+        deps = TradingEngineDeps(
+            config=TradingConfiguration(server_url="http://fake", auto_trade=True),
+            account_id="acc",
+            trade_repo=self.trade_repo,
+            stream_client=_EmptyStream(),
+            trading_executor=executor,
+            event_bus=EventBus(),
+            auto_trade=True,
+            lot_multiplier=multiplier,
+            position_state_repo=self.state_repo,
+            symbols=symbols,
+        )
+        return TradingEngine(deps=deps)
+
+    def test_signal_roll_profit_goes_to_total_without_changing_units(self):
+        """信号调仓顺带 roll：roll_profit 计入 total_profit，U 不动（仍是 2）。"""
+        asyncio.run(
+            self.state_repo.save(
+                PositionState("acc", "KQ.m@CZCE.SA", units=2, total_profit=-300.0)
+            )
+        )
+        change = PositionChange(
+            closed_profit=None, closed_volume=0, final_position=2,
+            roll_profit=560.0, roll_volume=1,
+        )
+        executor = _StubExecutor(change=change)
+        engine = self._engine(executor, multiplier=2)
+        asyncio.run(engine._handle_signal(_signal(target=1)))
+
+        state = asyncio.run(self.state_repo.get("acc", "KQ.m@CZCE.SA"))
+        self.assertEqual(state.units, 2)  # U 不被 roll 推进
+        self.assertAlmostEqual(state.total_profit, 260.0)  # -300 + 560
+
+    def test_signal_roll_profit_combined_with_real_close_settlement(self):
+        """同时发生真实平仓结算（closed_volume>0）与 roll：先记 roll 再按规则结算。"""
+        asyncio.run(
+            self.state_repo.save(
+                PositionState("acc", "KQ.m@CZCE.SA", units=1, total_profit=-300.0)
+            )
+        )
+        change = PositionChange(
+            closed_profit=50.0, closed_volume=2, final_position=0,
+            roll_profit=200.0, roll_volume=1,
+        )
+        executor = _StubExecutor(change=change)
+        engine = self._engine(executor, multiplier=2)
+        asyncio.run(engine._handle_signal(_signal(target=0)))
+
+        state = asyncio.run(self.state_repo.get("acc", "KQ.m@CZCE.SA"))
+        # 先 roll：-300 + 200 = -100（仍亏）；再结算本单 +50 → 累计 -50，
+        # 处于亏损且本单赚 → U+1 = 2
+        self.assertEqual(state.units, 2)
+        self.assertAlmostEqual(state.total_profit, -50.0)
+
+    def test_reconcile_migrates_with_latest_executed_target(self):
+        """换月对账：有残仓时按最近一条 executed 信号的 actual_target 迁移。"""
+        # 历史信号：最近一条 executed 的 actual_target = 1（维持 1 手）
+        cmd = TradeCommand(
+            account_id="acc", id="sig-last", symbol="KQ.m@CZCE.SA", side="long",
+            price=994.0, target_position=1, received_at=1797512686,
+            status=TradeCommandStatus.EXECUTED, actual_target=1,
+        )
+        asyncio.run(self.trade_repo.add(cmd))
+        asyncio.run(
+            self.state_repo.save(
+                PositionState("acc", "KQ.m@CZCE.SA", units=1, total_profit=0.0)
+            )
+        )
+        change = PositionChange(
+            closed_profit=None, closed_volume=0, final_position=1,
+            roll_profit=560.0, roll_volume=1,
+        )
+        executor = _StubExecutor(change=change, stale=["CZCE.SA701"])
+        engine = self._engine(executor)
+
+        asyncio.run(engine._reconcile_symbol("KQ.m@CZCE.SA"))
+
+        # 迁移调用：按最近 executed 的 actual_target=1 调仓
+        self.assertEqual(executor.calls, [("KQ.m@CZCE.SA", 1, "acc")])
+        # 方案 A：roll 盈亏计入累计、U 不变
+        state = asyncio.run(self.state_repo.get("acc", "KQ.m@CZCE.SA"))
+        self.assertEqual(state.units, 1)
+        self.assertAlmostEqual(state.total_profit, 560.0)
+
+    def test_reconcile_skipped_when_no_executed_history(self):
+        """没有 executed 历史（可能用户手动持仓）时不自动迁移。"""
+        executor = _StubExecutor(change=PositionChange(roll_profit=100.0, roll_volume=1),
+                                 stale=["CZCE.SA701"])
+        engine = self._engine(executor)
+
+        asyncio.run(engine._reconcile_symbol("KQ.m@CZCE.SA"))
+        self.assertEqual(executor.calls, [])
+
+    def test_reconcile_noop_without_stale_contracts(self):
+        """无非主力残仓时不调用调仓。"""
+        executor = _StubExecutor(stale=[])
+        engine = self._engine(executor)
+        asyncio.run(engine._reconcile_symbol("KQ.m@CZCE.SA"))
+        self.assertEqual(executor.calls, [])
 
 
 if __name__ == "__main__":

@@ -308,6 +308,13 @@ public static class ChartTool
         return letters.ToString();
     }
 
+    /// <summary>成交/持仓的 symbol 是否属于当前 K 线显示目标：
+    /// K 线看实际合约（contractSymbol 非空）时精确匹配该合约；看主连/裸码时按品种码匹配。</summary>
+    public static bool MatchesKlineTarget(string symbol, string varietyCode, string? contractSymbol) =>
+        !string.IsNullOrEmpty(contractSymbol)
+            ? symbol == contractSymbol
+            : Variety(symbol) == varietyCode;
+
     /// <summary>成交类型：开多 / 开空 / 平多 / 平空（多=红、空=绿的配色口径）</summary>
     public static (string Text, bool IsLong) TradeTypeText(string directionText, string offsetText)
     {
@@ -393,10 +400,11 @@ public static class ChartTool
         return parsed.ToUnixTimeMilliseconds();
     }
 
-    /// <summary>成交记录 → K 线标记（按品种码过滤）。按成交时间升序输出：后端推送为最新在前（明细表展示序），而 FIFO 配对与「最后一笔开仓」都要求升序</summary>
-    public static IReadOnlyList<ChartTradeMark> MarksFrom(IEnumerable<TradeRecord> trades, string varietyCode) =>
+    /// <summary>成交记录 → K 线标记（按 K 线显示目标过滤：实际合约精确、主连按品种码）。
+    /// 按成交时间升序输出：后端推送为最新在前（明细表展示序），而 FIFO 配对与「最后一笔开仓」都要求升序</summary>
+    public static IReadOnlyList<ChartTradeMark> MarksFrom(IEnumerable<TradeRecord> trades, string varietyCode, string? contractSymbol = null) =>
         trades
-            .Where(t => Variety(t.Symbol) == varietyCode
+            .Where(t => MatchesKlineTarget(t.Symbol, varietyCode, contractSymbol)
                         && t.Price is { } price
                         && ParseTradeTime(t.TradeTime) is { } timeMs)
             .Select(t =>
@@ -425,7 +433,7 @@ public static class ChartTool
     /// 配对来自后端（含跨日历史开仓），壳端只有当日成交、无法自行重放出一致配对。
     /// bars 为空时返回空表。
     /// </summary>
-    public static IReadOnlyList<ChartTradeLine> LinesFrom(IReadOnlyList<TradeRecord> trades, string varietyCode, IReadOnlyList<KlineBar> bars, int durationSeconds)
+    public static IReadOnlyList<ChartTradeLine> LinesFrom(IReadOnlyList<TradeRecord> trades, string varietyCode, IReadOnlyList<KlineBar> bars, int durationSeconds, string? contractSymbol = null)
     {
         var lines = new List<ChartTradeLine>();
         if (bars.Count == 0)
@@ -434,7 +442,7 @@ public static class ChartTool
         }
         foreach (var t in trades)
         {
-            if (Variety(t.Symbol) != varietyCode
+            if (!MatchesKlineTarget(t.Symbol, varietyCode, contractSymbol)
                 || t.Price is not { } price
                 || t.OpenPrice is not { } openPrice
                 || ParseTradeTime(t.OpenTime) is not { } openMs

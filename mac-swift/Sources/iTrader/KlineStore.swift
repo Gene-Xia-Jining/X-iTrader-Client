@@ -29,11 +29,24 @@ final class KlineStore: ObservableObject {
         error = ""
     }
 
-    /// 迟到事件过滤：后端会把裸品种码规范化为主连符号（SA → KQ.m@CZCE.SA），
-    /// 故品种按归一化的品种码对齐、周期必须精确一致。
+    /// 迟到事件过滤：K 线可能订阅实际合约（跟随持仓，如 CZCE.SA701）或主连
+    /// （KQ.m@CZCE.SA，用户选择）。实际合约必须精确匹配——同品种的主连与各合约
+    /// 品种码相同，只按品种码比较会把旧订阅的迟到推送混进新合约；主连/裸码仍按
+    /// 品种码对齐（后端会把裸码规范化为主连符号），但排除实际合约的迟到推送。
     private func accepts(_ incomingSymbol: String, _ incomingDuration: String) -> Bool {
-        ChartTool.variety(incomingSymbol) == ChartTool.variety(expectedSymbol)
-            && incomingDuration == expectedDuration
+        guard incomingDuration == expectedDuration else { return false }
+        if Self.isConcreteContract(expectedSymbol) {
+            return incomingSymbol == expectedSymbol
+        }
+        if Self.isConcreteContract(incomingSymbol) {
+            return false
+        }
+        return ChartTool.variety(incomingSymbol) == ChartTool.variety(expectedSymbol)
+    }
+
+    /// 实际合约（带交易所前缀、非主连/指数）：CZCE.SA701 是，KQ.m@CZCE.SA / SA 不是
+    static func isConcreteContract(_ symbol: String) -> Bool {
+        symbol.contains(".") && !symbol.hasPrefix("KQ.")
     }
 
     /// 应用 klines 数据：全量替换，或尾部增量替换（窗口上限与后端 KLINE_COUNT 一致）。

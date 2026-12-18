@@ -13,6 +13,13 @@ class TradeCommandRepository(ABC):
     @abstractmethod
     async def get(self, account_id: str, command_id: str) -> Optional[TradeCommand]: ...
 
+    async def latest_executed(self, account_id: str, symbol: str) -> Optional[TradeCommand]:
+        """该账户该品种最近一条已执行（executed）的信号，供换月对账取目标手数。
+
+        默认返回 None（测试桩不必实现）；真实仓储覆盖。
+        """
+        return None
+
     @abstractmethod
     async def set_status(
         self,

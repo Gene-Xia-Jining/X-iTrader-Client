@@ -1149,8 +1149,9 @@ public sealed partial class SimulationPage : Page
             {
                 _klineChart?.Redraw();
             }
-            // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点
-            else if (args.PropertyName is nameof(AppState.KlineSymbol) or nameof(AppState.KlineDuration))
+            // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点。
+            // 监听有效合约（跟随持仓合约）：用户选的品种不变但持仓合约变了也要重置
+            else if (args.PropertyName is nameof(AppState.EffectiveKlineSymbol) or nameof(AppState.KlineDuration))
             {
                 RefreshKlineSymbolLabel();
                 _klineChart?.ResetView();
@@ -1204,18 +1205,32 @@ public sealed partial class SimulationPage : Page
 
     // -------- 页顶入口行品种胶囊文案 --------
 
-    /// <summary>刷新页顶入口行的品种胶囊文案（品种切换、进入页面时调用）</summary>
+    /// <summary>刷新页顶入口行的品种胶囊文案（品种切换、进入页面时调用）。
+    /// 跟随持仓合约时显示实际合约（如 SA701）而不是用户选的品种码；
+    /// 中文名从 ServerSymbolNames 按品种码查（列表里是裸品种码）。</summary>
     private void RefreshKlineSymbolLabel()
     {
         if (State is null)
         {
             return;
         }
-        var symbol = State.KlineSymbol;
-        var variety = ChartTool.Variety(symbol);
-        KlineSymbolEntryLabel.Text = State.ServerSymbolNames.TryGetValue(symbol, out var name) && name.Length > 0
-            ? $"{variety} | {name}"
+        var effective = State.EffectiveKlineSymbol;
+        var variety = ChartTool.Variety(effective);
+        var code = AppState.IsConcreteContract(effective)
+            ? effective.Split('.').Last()
             : variety;
+        if (State.ServerSymbolNames.TryGetValue(effective, out var name) && name.Length > 0)
+        {
+            KlineSymbolEntryLabel.Text = $"{code} | {name}";
+        }
+        else if (State.ServerSymbolNames.TryGetValue(variety, out var varietyName) && varietyName.Length > 0)
+        {
+            KlineSymbolEntryLabel.Text = $"{code} | {varietyName}";
+        }
+        else
+        {
+            KlineSymbolEntryLabel.Text = code;
+        }
     }
 
     /// <summary>页顶入口行品种胶囊 → 行情品种选择弹层（与 K 线图共用弹层）</summary>

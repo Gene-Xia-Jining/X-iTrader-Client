@@ -20,6 +20,7 @@ from ..infrastructure.security.device_identity import (
     read_legacy_client_id,
 )
 from ..infrastructure.trading.tqsdk_executor import TqSdkTradingExecutor
+from ..infrastructure.trading.tqsdk_klines import to_kline_symbol
 from .trading_engine import TradingEngine, TradingEngineDeps
 
 def load_or_generate_client_id() -> str:
@@ -223,6 +224,9 @@ class Bootstrap:
                     auto_trade=self.config.auto_trade,
                     lot_multiplier=account.lot_multiplier,
                     position_state_repo=state_repo,
+                    # 换月巡检按规范化主连符号（与 trade_commands.symbol 同一口径），
+                    # 裸品种码 SA → KQ.m@CZCE.SA
+                    symbols=tuple(to_kline_symbol(s) for s in account.symbols),
                 )
             )
         # 命中缓存也要确认会话在：会话可能已被单独关闭（按类型停启、重置执行器），
