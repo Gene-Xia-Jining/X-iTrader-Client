@@ -1,7 +1,7 @@
 """headless 后端服务。
 
 从 AppController（Qt）中抽取与 UI 无关的应用逻辑：配置/账户管理、引擎启停、
-token 管理、自动更新。方法被 rpc 层以「方法名 → 协程」注册表方式调用，
+token 管理。方法被 rpc 层以「方法名 → 协程」注册表方式调用，
 EventBus 事件经 _on_event 序列化后广播给所有已连接的 RPC 客户端。
 
 与 Qt 版的行为差异（刻意的）：
@@ -14,7 +14,6 @@ import datetime
 import inspect
 import logging
 import os
-import shutil
 import threading
 from dataclasses import fields
 from pathlib import Path
@@ -58,17 +57,6 @@ from ..infrastructure.trading.tqsdk_records import (
     fetch_account_records,
 )
 from ..infrastructure.db.repositories import SQLiteTradeHistoryRepository
-from ..infrastructure.updater import (
-    RELEASE_PAGE_URL,
-    GitHubRateLimitedError,
-    ReleaseInfo,
-    apply_update_and_restart,
-    cleanup_stale_backups,
-    download_release,
-    extract_update,
-    fetch_latest_release,
-    is_newer,
-)
 
 
 # 品种列表本地缓存键（data/client.db 的 app_cache 表）
@@ -82,25 +70,6 @@ def _cache_date(updated_at: int) -> datetime.date:
     """
     beijing = datetime.timezone(datetime.timedelta(hours=8))
     return datetime.datetime.fromtimestamp(updated_at, tz=datetime.timezone.utc).astimezone(beijing).date()
-
-
-def _rate_limit_message(reset_at: int) -> str:
-    """GitHub 限流提示文案：带北京时间重置时刻，双端逐字一致地展示。
-
-    reset_at 是 GitHub 返回的 Unix 秒（额度恢复时刻），换算到北京时间输出，
-    方便用户判断何时可以「稍后重试」。时间戳无效时省略该句。
-    """
-    base = "GitHub 更新接口匿名请求额度已用尽，请到下载页手动下载安装，或等待额度恢复后再试。"
-    if reset_at <= 0:
-        return base
-    try:
-        beijing = datetime.timezone(datetime.timedelta(hours=8))
-        reset_text = datetime.datetime.fromtimestamp(
-            reset_at, tz=datetime.timezone.utc
-        ).astimezone(beijing).strftime("%H:%M")
-    except (ValueError, OSError, OverflowError):
-        return base
-    return f"{base}\n额度预计于北京时间 {reset_text} 恢复。"
 
 
 def _cached_symbols(cached, today: datetime.date) -> tuple[list, bool]:
@@ -162,10 +131,6 @@ _PROGRESS_CREEP_STEP = 1
 # 爬行永远不走满 100：100 只留给真实完成事件，否则壳会在操作真正结束前
 # 就切到「已开启 / 已下载」的完成态
 _PROGRESS_CREEP_MAX = 99
-# 下载字节进度在整次更新里的份额：下载完还要解压/复制安装物（本地目录源
-# 复制整个 .app 尤其慢），余下的由解压阶段的爬行填满。若下载直接映射到
-# 100%，解压那几秒数字就会顶在 99% 不动，又是「停住」的观感。
-_UPDATE_DOWNLOAD_SPAN = 85
 
 
 class _ProgressCreep:
@@ -287,10 +252,6 @@ class BackendService:
         self._token_validated = False
         # 设备登记每次进程只尝试一次（失败也不反复打服务器）
         self._device_registered = False
-        # 自动更新状态：已发现的版本 / 下载任务 / 暂存路径 / 包类型
-        self._release: Optional[ReleaseInfo] = None
-        self._update_task: Optional[asyncio.Task] = None
-        self._staged_item: Optional[Path] = None
 
         # RPC 广播函数由 rpc 层注入：fn(event_name, data_dict)
         self._broadcast_fn = None
@@ -305,22 +266,13 @@ class BackendService:
         self._start_creep = _ProgressCreep(
             _PROGRESS_CREEP_INTERVAL, _PROGRESS_CREEP_STEP, self._emit_start_creep
         )
-        # 更新下载进度的空档期爬行（本地目录源与解压阶段拿不到字节进度）
-        self._update_creep = _ProgressCreep(
-            _PROGRESS_CREEP_INTERVAL, _PROGRESS_CREEP_STEP, self._emit_update_progress
-        )
-        # 上一次广播的下载百分比与最近一次真实字节数（爬行推高时沿用）
-        self._update_last_pct = -1
-        self._update_bytes = {"received": 0, "total": 0}
-        # update_apply / quit 完成清理后置位，主循环据此优雅退出
+        # quit 完成清理后置位，主循环据此优雅退出
         self.exit_requested = asyncio.Event()
 
     # -------- 生命周期 --------
 
     async def startup(self) -> None:
         self._loop = asyncio.get_running_loop()
-        # 清理上次更新遗留的 .old-* 备份（失败不影响启动）
-        cleanup_stale_backups()
         self._apply_proxy_env(self.bootstrap.config)
         self._subscribe_events()
         self._records_manager.sync_accounts(self.bootstrap.accounts)
@@ -336,7 +288,6 @@ class BackendService:
                 self._kline_watcher = None
         # 进度爬行是常驻小任务，退出前收掉，避免事件循环关闭时留 pending 任务
         self._start_creep.stop()
-        self._update_creep.stop()
         for task in (self._server_watch_task, self._token_watch_task):
             if task is None:
                 continue
@@ -627,7 +578,6 @@ class BackendService:
             server_url=params.get("server_url", current.server_url),
             auto_trade=current.auto_trade,
             proxy_url=params.get("proxy_url", current.proxy_url),
-            skipped_version=params.get("skipped_version", current.skipped_version),
             database_path=current.database_path,
         )
         self.bootstrap.save_config(new_config)
@@ -1442,140 +1392,6 @@ class BackendService:
             else:
                 self._log("已停止指定账户的自动交易", LogLevel.INFO)
 
-    # -------- 自动更新 --------
-
-    async def update_check(self, params: dict) -> dict:
-        silent = bool(params.get("silent"))
-        try:
-            release = await fetch_latest_release()
-        except GitHubRateLimitedError as e:
-            # GitHub 匿名额度用尽：给出明确提示和下载页地址，让用户自行下载安装，
-            # 或等额度恢复后再点版本胶囊重试。静默检查不上报，避免限流期间反复打扰。
-            if silent:
-                return {"status": "error", "message": str(e)}
-            return {
-                "status": "rate_limited",
-                "message": _rate_limit_message(e.reset_at),
-                "download_url": RELEASE_PAGE_URL,
-                "reset_at": e.reset_at,
-            }
-        except Exception as e:
-            if not silent:
-                raise RuntimeError(f"检查更新失败: {e}") from e
-            return {"status": "error", "message": str(e)}
-        if release is None:
-            if not silent:
-                raise RuntimeError("未找到可用的更新包")
-            return {"status": "none", "message": "未找到可用的更新包"}
-        if not is_newer(release.version, __version__):
-            return {"status": "latest", "message": f"已是最新版本（{__version__}）"}
-        # 静默检查尊重「跳过此版本」；手动检查不受影响
-        if silent and release.version == self.bootstrap.config.skipped_version:
-            return {"status": "skipped", "message": f"已跳过版本 {release.version}"}
-        self._release = release
-        # has_patch 恒为 false：外置后全量包只有 ~5M，差量更新已移除。
-        # 字段保留是为了兼容旧壳的解析（它读 has_patch 决定文案）。
-        return {
-            "status": "available",
-            "message": f"发现新版本 {release.version}",
-            "version": release.version,
-            "has_patch": False,
-        }
-
-    async def update_download(self, params: dict) -> dict:
-        release = self._release
-        if release is None:
-            raise ValueError("请先检查更新")
-        if self._update_task is not None and not self._update_task.done():
-            raise RuntimeError("已有下载任务进行中")
-        self._update_task = asyncio.create_task(self._download_update(release.full_url))
-        return {"status": "downloading"}
-
-    def _emit_update_progress(self, pct: int) -> None:
-        """更新进度只有一条广播路径：真实进度与空档期爬行都从这里出去，
-        保证数字单调且不会因两条路径各自判重而重复推送。"""
-        if pct == self._update_last_pct:
-            return
-        self._update_last_pct = pct
-        self._broadcast(
-            "update_progress",
-            {"pct": pct, "received": self._update_bytes["received"], "total": self._update_bytes["total"]},
-        )
-
-    async def _download_update(self, url: str) -> None:
-        stage_dir = self.workdir / "data" / "update"
-        # 爬行推高数字时没有新的 received/total 可报，沿用最近一次真实值
-        self._update_last_pct = -1
-        self._update_bytes = {"received": 0, "total": 0}
-        self._update_creep.reset()
-
-        def report(pct: Optional[int], ceiling: int, received: int, total: int) -> None:
-            """上报一次进度：pct=None 表示只有上限（拿不到细粒度进度）。"""
-            self._update_bytes["received"], self._update_bytes["total"] = received, total
-            self._emit_update_progress(self._update_creep.report(pct, ceiling))
-
-        try:
-            # 本地目录源（复制整个 .app）与网络下载前无法预知字节数：先让爬行
-            # 跑起来，否则这段等待里胶囊数字完全不动。上限压在下载体份额内，
-            # 真实字节进度到来时随时盖掉它（只进不退）
-            report(None, _UPDATE_DOWNLOAD_SPAN, 0, 0)
-
-            def progress(received: int, total: int):
-                if total <= 0:
-                    # 总大小未知（如服务器未给 content-length）：没有真实进度可折算，
-                    # 保持爬行，数字仍会缓慢推进
-                    return
-                pct = min(_UPDATE_DOWNLOAD_SPAN, int(received * _UPDATE_DOWNLOAD_SPAN / total))
-                report(pct, _UPDATE_DOWNLOAD_SPAN, received, total)
-
-            archive_path = await download_release(url, stage_dir, progress_cb=progress)
-            # 下载完还有解压/复制安装物这一步，同样没有细粒度进度：把上限放开
-            # 到 99 交给爬行填满，用户看到的是「还在装」而不是停在 85%
-            report(None, _PROGRESS_CREEP_MAX, self._update_bytes["received"], self._update_bytes["total"])
-            self._staged_item = await asyncio.to_thread(extract_update, archive_path, stage_dir)
-        except asyncio.CancelledError:
-            self._clear_stage_dir()
-            self._broadcast("update_cancelled", {})
-            raise
-        except Exception as e:
-            self._clear_stage_dir()
-            self._broadcast("update_failed", {"message": f"下载更新失败: {e}"})
-            return
-        finally:
-            self._update_creep.stop()
-        self._broadcast(
-            "update_ready",
-            {
-                # 只剩全量更新；mode 字段保留兼容旧壳
-                "kind": "完整更新包",
-                "mode": "full",
-            },
-        )
-
-    def update_cancel(self, params: dict) -> dict:
-        if self._update_task is not None:
-            self._update_task.cancel()
-        return {}
-
-    async def update_apply(self, params: dict) -> dict:
-        """先停引擎释放连接，再替换安装物并启动新进程，最后退出后端。"""
-        if self._staged_item is None:
-            raise ValueError("没有已下载的更新包")
-        await self.stop_engines()
-        await self.bootstrap.shutdown()
-        try:
-            apply_update_and_restart(self._staged_item)
-        except Exception as e:
-            raise RuntimeError(f"安装更新失败: {e}") from e
-        self._broadcast("backend_stopping", {"reason": "update"})
-        self.exit_requested.set()
-        return {}
-
-    def _clear_stage_dir(self):
-        # 暂存目录只存可重新下载的更新包，清理失败仅占磁盘，不影响功能
-        shutil.rmtree(self.workdir / "data" / "update", ignore_errors=True)
-        self._staged_item = None
-
     # -------- 退出 --------
 
     async def quit(self, params: dict) -> dict:
@@ -1656,9 +1472,6 @@ def build_routes(service: BackendService) -> dict:
     async def set_auto_trade(params: dict) -> dict:
         return service.set_auto_trade(params)
 
-    async def update_cancel(params: dict) -> dict:
-        return service.update_cancel(params)
-
     return {
         "app.status": service.app_status,
         "config.save": service.save_config,
@@ -1682,9 +1495,5 @@ def build_routes(service: BackendService) -> dict:
         "klines.subscribe": service.klines_subscribe,
         "position.state.get": service.position_state_get,
         "position.state.reset": service.position_state_reset,
-        "update.check": service.update_check,
-        "update.download": service.update_download,
-        "update.cancel": update_cancel,
-        "update.apply": service.update_apply,
         "app.quit": service.quit,
     }

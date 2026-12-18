@@ -3,7 +3,6 @@
 打包后应用的可写数据集中在一个根目录下，与 .app 安装位置无关：
 
     ~/.X-iTrader-Client/data/               业务数据（client.db、token、.secret.key、配置）
-    ~/.X-iTrader-Client/data/update/        自动更新暂存
 
 后端不再单独下载到 runtime/：它是 .app（macOS）或程序目录（Windows）的一部分，
 由构建脚本用嵌入运行时拼装（build-mac.sh / build-windows.ps1），随包分发（见 backend-python/build.py）。

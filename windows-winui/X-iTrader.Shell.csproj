@@ -13,9 +13,9 @@
     SelfContained=false 决定，命令行不覆盖）：
       dotnet publish -c Release -r win-x64 -p:Platform=x64
 
-    产物根级文件名必须是 X-iTrader.exe：src/infrastructure/updater.py 的
-    Windows 分支把「安装根（含根级 X-iTrader.exe 的目录）」定位，并期望根级有
-    X-iTrader.exe 作为全量更新后的重启目标（见 _launch_binary_of）。
+    产物根级文件名必须是 X-iTrader.exe：壳侧 Core/UpdateService.cs 与
+    setup/Setup.cpp 把「安装根（含根级 X-iTrader.exe 的目录）」定位，
+    并以根级 X-iTrader.exe 作为全量更新后的重启目标。
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>

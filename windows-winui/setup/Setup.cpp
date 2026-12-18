@@ -27,6 +27,7 @@
 #include <windows.h>
 #include <unknwn.h>   // C++/WinRT 需要 IUnknown（WIN32_LEAN_AND_MEAN 会省掉它）
 #include <shellapi.h>
+#include <tlhelp32.h>
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <objbase.h>
@@ -757,6 +758,128 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
     return true;
 }
 
+// ---------------- 全量更新替换（--apply） ----------------
+//
+// 由壳把 Setup.exe 复制到 %TEMP% 后以临时副本启动，执行替换的进程因此不在安装
+// 目录内运行——这是绕开「运行中的 exe 被系统锁定」这一 Windows 全量更新失败根因
+// 的关键。安装根由壳经 --root 显式传入（临时副本的自身位置已不在安装目录内）。
+
+// 按映像名等待旧壳进程退出（X-iTrader.exe）。超时返回 false（不阻塞替换）。
+bool WaitForShellExit(const std::wstring& imageName, DWORD timeoutMs) {
+    const DWORD start = GetTickCount();
+    while (GetTickCount() - start < timeoutMs) {
+        bool found = false;
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32W pe{};
+            pe.dwSize = sizeof(pe);
+            if (Process32FirstW(snap, &pe)) {
+                do {
+                    if (_wcsicmp(pe.szExeFile, imageName.c_str()) == 0) { found = true; break; }
+                } while (Process32NextW(snap, &pe));
+            }
+            CloseHandle(snap);
+        }
+        if (!found) return true;
+        Sleep(200);
+    }
+    return false;
+}
+
+// 递归复制目录（用于 staging 与安装根跨卷时的移动；MoveFileExW 不能跨卷）。
+bool CopyDirTree(const std::wstring& src, const std::wstring& dst) {
+    CreateDirectoryW(dst.c_str(), nullptr);
+    WIN32_FIND_DATAW fd{};
+    std::wstring pattern = src + L"\\*";
+    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool ok = true;
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        std::wstring s = src + L"\\" + fd.cFileName;
+        std::wstring d = dst + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (!CopyDirTree(s, d)) { ok = false; break; }
+        } else {
+            if (!CopyFileW(s.c_str(), d.c_str(), FALSE)) { ok = false; break; }
+            SetFileAttributesW(d.c_str(), fd.dwFileAttributes);
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return ok;
+}
+
+// 把目录移动到目标：同卷直接 rename，跨卷（或 rename 失败）退回复制+删除。
+bool MoveDirTree(const std::wstring& src, const std::wstring& dst) {
+    if (MoveFileExW(src.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    if (!CopyDirTree(src, dst)) return false;
+    RemoveDirTree(src);
+    return true;
+}
+
+// 拉起新壳（脱离当前进程树，正常窗口显示）。
+bool LaunchShell(const std::wstring& exe, const std::wstring& workdir) {
+    STARTUPINFOW si{}; si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = L"\"" + exe + L"\"";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end()); buf.push_back(L'\0');
+    if (!CreateProcessW(exe.c_str(), buf.data(), nullptr, nullptr, FALSE,
+                        DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr,
+                        workdir.c_str(), &si, &pi)) return false;
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    return true;
+}
+
+// --apply 主流程：等旧壳退出 → 旧安装根让位 → staging 移入 → 拉起新壳 → 清备份。
+bool RunApply(const std::wstring& stagingDir, const std::wstring& installRoot, std::wstring& error) {
+    // 校验 staging 与安装根
+    if (GetFileAttributesW(stagingDir.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        error = L"更新暂存目录不存在";
+        return false;
+    }
+    std::wstring stagedShell = JoinPath(stagingDir, L"X-iTrader.exe");
+    if (GetFileAttributesW(stagedShell.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        error = L"更新包中未找到 X-iTrader.exe";
+        return false;
+    }
+    if (installRoot.empty() || GetFileAttributesW(installRoot.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        error = L"无法定位当前安装目录";
+        return false;
+    }
+
+    // 等旧壳退出（超时则继续尝试替换；仍占用会在 rename 失败时回滚）
+    WaitForShellExit(L"X-iTrader.exe", 30000);
+
+    std::wstring backup = installRoot + L".old-" + std::to_wstring(GetCurrentProcessId());
+    RemoveDirTree(backup);
+
+    if (!MoveFileExW(installRoot.c_str(), backup.c_str(), 0)) {
+        error = L"旧版本目录让位失败（可能仍有进程占用）：" + ErrorText(GetLastError());
+        return false;
+    }
+    if (!MoveDirTree(stagingDir, installRoot)) {
+        // 回滚：新包没移成功就把旧的移回来
+        RemoveDirTree(installRoot);
+        MoveFileExW(backup.c_str(), installRoot.c_str(), 0);
+        error = L"新版本移入失败（可能仍有进程占用）：" + ErrorText(GetLastError());
+        return false;
+    }
+    if (GetFileAttributesW(JoinPath(installRoot, L"X-iTrader.exe").c_str()) == INVALID_FILE_ATTRIBUTES) {
+        // 新包不完整：回滚
+        RemoveDirTree(installRoot);
+        MoveFileExW(backup.c_str(), installRoot.c_str(), 0);
+        error = L"新版本不完整，已回滚";
+        return false;
+    }
+
+    // 拉起新壳（新版本根级 X-iTrader.exe）
+    LaunchShell(JoinPath(installRoot, L"X-iTrader.exe"), installRoot);
+
+    // 旧备份尽力删除（失败留给下次启动清理，不影响运行）
+    RemoveDirTree(backup);
+    return true;
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -770,12 +893,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool elevated = false; std::wstring resultPath;
+    bool apply = false; std::wstring applyStaging, applyRoot;
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
         if (a == L"--elevated") elevated = true;
         else if (a == L"--result" && i + 1 < argc) resultPath = argv[++i];
+        else if (a == L"--apply" && i + 1 < argc) { apply = true; applyStaging = argv[++i]; }
+        else if (a == L"--root" && i + 1 < argc) applyRoot = argv[++i];
     }
     LocalFree(argv);
+
+    // 全量更新替换分支（由壳启动的临时副本执行，不需要 UAC）：先于运行环境检测。
+    if (apply) {
+        std::wstring err;
+        bool ok = RunApply(applyStaging, applyRoot, err);
+        if (!ok) ShowError(L"安装更新失败：\n" + err);
+        if (comInit) winrt::uninit_apartment();
+        return ok ? 0 : 1;
+    }
 
     if (!elevated) {
         // 先确认包内壳程序在（旧 bootstrap.ps1 也做这一步；缺壳说明安装包不完整）。

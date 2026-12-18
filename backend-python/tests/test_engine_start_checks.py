@@ -523,40 +523,6 @@ class ProgressCreepTest(unittest.TestCase):
         self.assertEqual(emitted.count(10), 1, emitted)
 
 
-class UpdateDownloadProgressTest(unittest.TestCase):
-    """版本号胶囊的下载进度：拿不到字节时也要缓慢推进，不能停住。"""
-
-    def test_local_copy_reports_moving_progress(self):
-        """本地源（复制整个 .app）没有字节进度：期间必须仍有百分比推进。"""
-        events: list[int] = []
-
-        async def slow_copy(url, dest, progress_cb=None):
-            await asyncio.sleep(0.4)  # 模拟 ditto 复制整个 .app 的等待
-            progress_cb(1, 1)
-            return dest / "update.zip"
-
-        def unexpected_extract(*a, **kw):
-            return Path(tempfile.mkdtemp())
-
-        # 爬行间隔调小，测试不必真等 1 秒 tick
-        with patch("src.backend.service._PROGRESS_CREEP_INTERVAL", 0.05), \
-             patch("src.backend.service.download_release", new=slow_copy), \
-             patch("src.backend.service.extract_update", new=unexpected_extract):
-            service = BackendService(Path(tempfile.mkdtemp()))
-
-            def on_broadcast(name, data):
-                if name == "update_progress":
-                    events.append(data["pct"])
-
-            service.attach_broadcast(on_broadcast)
-            asyncio.run(service._download_update("http://127.0.0.1:1/x.zip"))
-
-        self.assertGreaterEqual(len(events), 3, f"空档期应有多帧进度：{events}")
-        self.assertEqual(events, sorted(events), f"只能单调前进：{events}")
-        self.assertTrue(all(p > 0 for p in events), f"起步不能是 0：{events}")
-        self.assertLess(max(events), 100, f"安装物就绪前不能报完成：{events}")
-
-
 class PreflightLongStageProgressTest(unittest.TestCase):
     """天勤握手期间没有任何真实进度事件，界面必须仍能看出在动。"""
 

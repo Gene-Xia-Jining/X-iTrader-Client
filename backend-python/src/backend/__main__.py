@@ -101,7 +101,7 @@ async def run() -> int:
 
     await server.stop()
     if exit_reason == "signal":
-        # 信号退出也要释放引擎与 TqApi 连接（requested 路径已在 quit/update_apply 里清理）
+        # 信号退出也要释放引擎与 TqApi 连接（requested 路径已在 quit 里清理）
         await service.shutdown()
     print(f"后端已退出（{exit_reason}）", flush=True)
     logging.getLogger("backend").info("后端已退出（%s），日志: %s", exit_reason, log_path)

@@ -510,7 +510,7 @@ struct RootView: View {
         }
         .onChange(of: appState.updatePhase) { phase in
             switch phase {
-            case .available(let version):
+            case .available(let version, _):
                 guard awaitingUpdatePrompt else { break }
                 awaitingUpdatePrompt = false
                 updateDialog = .available(version: version)
@@ -876,7 +876,7 @@ struct TopBar: View {
         case .checking: return "正在检查更新…"
         case .downloading: return "正在下载更新，点击取消"
         case .ready: return "更新包已下载，安装后客户端会重启"
-        case .available(let version): return "发现新版本 \(version)，点击更新"
+        case .available(let version, _): return "发现新版本 \(version)，点击更新"
         case .rateLimited: return "GitHub 更新接口受限，点击查看下载方式"
         default: return "点击检查更新"
         }
@@ -910,7 +910,7 @@ struct TopBar: View {
             if !appState.updateInstalling { appState.applyUpdate() }
         case .checking:
             return  // 检查进行中，忽略点击
-        case .available(let version):
+        case .available(let version, _):
             updateDialog = .available(version: version)
         case .rateLimited(let message, let url):
             // 已限流时再点胶囊：重弹下载提示，不必重复请求接口

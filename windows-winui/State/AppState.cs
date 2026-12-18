@@ -263,7 +263,7 @@ public abstract record UpdatePhase
 {
     public sealed record Idle : UpdatePhase;
     public sealed record Checking : UpdatePhase;
-    public sealed record Available(string Version) : UpdatePhase;
+    public sealed record Available(string Version, string FullUrl) : UpdatePhase;
     public sealed record Latest(string Message) : UpdatePhase;
     /// <summary>GitHub 匿名额度用尽：携带提示与下载页地址，供弹窗引导手动下载</summary>
     public sealed record RateLimited(string Message, string DownloadUrl) : UpdatePhase;
@@ -297,8 +297,10 @@ public sealed class AppState : INotifyPropertyChanged
     private readonly CancellationTokenSource _lifetime = new();
     /// <summary>定时静默更新检查循环是否已启动</summary>
     private int _periodicUpdateStarted;
-    /// <summary>弹窗里已确认更新：下载完成后自动安装并重启</summary>
-    private bool _autoApplyUpdate;
+    /// <summary>应用更新（壳内实现，替代后端 update RPC）</summary>
+    private readonly UpdateService _updateService = new();
+    /// <summary>下载完成后暂存的程序目录，供「待安装」点击补装时使用</summary>
+    private string? _stagedUpdateDir;
 
     internal AppState(DispatcherQueue dispatcher)
     {
@@ -555,7 +557,7 @@ public sealed class AppState : INotifyPropertyChanged
 
     private bool _updateInstalling;
     /// <summary>
-    /// 正在安装（update.apply 已发出，等后端替换文件并退出）。
+    /// 正在安装（壳已启动 Setup.exe 执行替换，等新壳拉起）。
     /// 弹窗据此区分「已下载待安装」与「安装中」。
     /// </summary>
     public bool UpdateInstalling
@@ -682,7 +684,8 @@ public sealed class AppState : INotifyPropertyChanged
                 Post(() =>
                 {
                     ConnState = ConnState.Connected;
-                    BackendVersion = info.Version;
+                    // 版本号由壳自身程序集读取，不再依赖后端握手
+                    BackendVersion = UpdateService.AppVersion;
                     AppendLog("SUCCESS", $"已连接后端 {info.Version} (pid {info.Pid})");
                     // 更新安装完成后新壳的首次连接：状态回到 idle
                     if (UpdatePhase is UpdatePhase.Ready)
@@ -804,10 +807,6 @@ public sealed class AppState : INotifyPropertyChanged
             var status = await CallAsync("app.status");
             Post(() =>
             {
-                if (status["version"]?.GetValue<string>() is { Length: > 0 } version)
-                {
-                    BackendVersion = version;
-                }
                 if (status["config"] is JsonObject cfg)
                 {
                     Config = ConfigInfo.From(cfg);
@@ -933,9 +932,6 @@ public sealed class AppState : INotifyPropertyChanged
                     RecordsUpdated?.Invoke(recordKind, list);
                 }
                 break;
-            case "update_progress":
-                UpdateProgress = JsonHelpers.Int(data["pct"]) ?? -1;
-                break;
             case "engine_start_progress":
                 // 只在开关操作进行中采纳：过期事件（如别的客户端发起的启停）不该
                 // 让本机顶栏显示一个不存在的进度
@@ -945,31 +941,9 @@ public sealed class AppState : INotifyPropertyChanged
                     StartProgressPct = JsonHelpers.Int(data["pct"]) ?? -1;
                 }
                 break;
-            case "update_ready":
-                // 只剩全量更新：替换程序目录并启动新壳，旧壳随后退出
-                UpdateProgress = -1;
-                UpdatePhase = new UpdatePhase.Ready(data["kind"]?.GetValue<string>() ?? "完整更新包");
-                // 用户确认过「更新」：下载完直接装，不再要求点第二次
-                if (_autoApplyUpdate)
-                {
-                    _autoApplyUpdate = false;
-                    ApplyUpdate();
-                }
-                break;
-            case "update_failed":
-                _autoApplyUpdate = false;
-                UpdateProgress = -1;
-                UpdatePhase = new UpdatePhase.Failed(data["message"]?.GetValue<string>() ?? "下载失败");
-                break;
-            case "update_cancelled":
-                _autoApplyUpdate = false;
-                UpdateProgress = -1;
-                UpdatePhase = new UpdatePhase.Idle();
-                break;
             case "backend_stopping":
                 AppendLog("WARNING", $"后端正在退出（{data["reason"]?.GetValue<string>() ?? ""}）");
-                // 更新会启动新的壳进程，旧壳必须退出，
-                // 否则两个壳会争同一个后端（单实例互斥也拦不住已运行的进程）
+                // 后端 quit：壳一并退出，避免壳还在跑却连不上后端
                 ConnState = ConnState.Stopped;
                 _ = Task.Delay(1500).ContinueWith(_ => Post(() => ExitRequested?.Invoke()));
                 break;
@@ -1596,14 +1570,10 @@ public sealed class AppState : INotifyPropertyChanged
 
     /// <summary>
     /// 执行一次静默更新检查。
-    /// 仅在连接正常且未处于更新流程（未发现新版、未下载、未安装）时发起，失败保持静默。
+    /// 仅在未处于更新流程（未发现新版、未下载、未安装）时发起，失败保持静默。
     /// </summary>
     private async Task PerformSilentUpdateCheckAsync()
     {
-        if (ConnState != ConnState.Connected)
-        {
-            return;
-        }
         if (UpdatePhase is not (UpdatePhase.Idle or UpdatePhase.Latest or UpdatePhase.Failed))
         {
             return;
@@ -1611,19 +1581,17 @@ public sealed class AppState : INotifyPropertyChanged
 
         try
         {
-            var resp = await CallAsync("update.check", new JsonObject { ["silent"] = true });
-            if (resp["status"]?.GetValue<string>() != "available")
+            var result = await _updateService.CheckAsync(silent: true, _lifetime.Token);
+            if (result is UpdateService.CheckResult.Available available)
             {
-                return;
-            }
-            Post(() =>
-            {
-                if (UpdatePhase is UpdatePhase.Idle or UpdatePhase.Latest or UpdatePhase.Failed)
+                Post(() =>
                 {
-                    UpdatePhase = new UpdatePhase.Available(
-                        resp["version"]?.GetValue<string>() ?? "");
-                }
-            });
+                    if (UpdatePhase is UpdatePhase.Idle or UpdatePhase.Latest or UpdatePhase.Failed)
+                    {
+                        UpdatePhase = new UpdatePhase.Available(available.Version, available.FullUrl);
+                    }
+                });
+            }
         }
         catch
         {
@@ -1640,17 +1608,15 @@ public sealed class AppState : INotifyPropertyChanged
         Post(() => UpdatePhase = new UpdatePhase.Checking());
         try
         {
-            var resp = await CallAsync("update.check");
-            var status = resp["status"]?.GetValue<string>();
-            Post(() => UpdatePhase = status switch
+            var result = await _updateService.CheckAsync(silent: false, _lifetime.Token);
+            Post(() => UpdatePhase = result switch
             {
-                "available" => new UpdatePhase.Available(
-                    resp["version"]?.GetValue<string>() ?? ""),
-                "rate_limited" => new UpdatePhase.RateLimited(
-                    resp["message"]?.GetValue<string>() ?? "GitHub 更新接口受限，请手动下载安装。",
-                    resp["download_url"]?.GetValue<string>() ?? ""),
-                "latest" => new UpdatePhase.Latest(resp["message"]?.GetValue<string>() ?? "已是最新版本"),
-                _ => new UpdatePhase.Failed(resp["message"]?.GetValue<string>() ?? "未找到可用更新"),
+                UpdateService.CheckResult.Available a => new UpdatePhase.Available(a.Version, a.FullUrl),
+                UpdateService.CheckResult.RateLimited r => new UpdatePhase.RateLimited(r.Message, r.DownloadUrl),
+                UpdateService.CheckResult.Latest l => new UpdatePhase.Latest(l.Message),
+                UpdateService.CheckResult.None n => new UpdatePhase.Failed(n.Message),
+                UpdateService.CheckResult.Error e => new UpdatePhase.Failed(e.Message),
+                _ => new UpdatePhase.Failed("未找到可用更新"),
             });
         }
         catch (Exception ex)
@@ -1660,12 +1626,18 @@ public sealed class AppState : INotifyPropertyChanged
     });
 
     /// <summary>用户在确认框里点了「更新」：下载并安装重启。</summary>
-    internal void ConfirmUpdate() => StartDownload(autoApply: true);
-
-    private void StartDownload(bool autoApply)
+    internal void ConfirmUpdate()
     {
-        _autoApplyUpdate = autoApply;
-        // 立即进入下载态：调用方（顶栏胶囊）据此马上给出反馈，不必等 RPC 返回
+        if (UpdatePhase is not UpdatePhase.Available available)
+        {
+            return;
+        }
+        StartDownload(available.FullUrl, autoApply: true);
+    }
+
+    private void StartDownload(string fullUrl, bool autoApply)
+    {
+        // 立即进入下载态：调用方（顶栏胶囊）据此马上给出反馈
         Post(() =>
         {
             UpdateProgress = -1;
@@ -1675,37 +1647,62 @@ public sealed class AppState : INotifyPropertyChanged
         {
             try
             {
-                _ = await CallAsync("update.download");
+                var staged = await _updateService.DownloadAndStageAsync(
+                    fullUrl,
+                    fraction => Post(() => UpdateProgress = (int)(fraction * 100)),
+                    _lifetime.Token);
+                _stagedUpdateDir = staged;
+                Post(() =>
+                {
+                    UpdateProgress = -1;
+                    UpdatePhase = new UpdatePhase.Ready("完整更新包");
+                });
+                if (autoApply)
+                {
+                    ApplyUpdate();
+                }
             }
             catch (Exception ex)
             {
-                _autoApplyUpdate = false;
-                Post(() => UpdatePhase = new UpdatePhase.Failed(ex.Message));
+                Post(() =>
+                {
+                    UpdateProgress = -1;
+                    UpdatePhase = new UpdatePhase.Failed(ex.Message);
+                });
             }
         });
     }
 
     /// <summary>
-    /// 取消下载：立刻回到 idle（不必等后端的 update_cancelled 广播），
-    /// 再让后端取消下载任务并清掉暂存目录。
+    /// 取消下载：进度与状态回 idle。下载任务用共享的 _lifetime 令牌，
+    /// 取消后下次检查会重新开始。
     /// </summary>
     internal void CancelUpdate()
     {
-        _autoApplyUpdate = false;
         Post(() =>
         {
             UpdateProgress = -1;
             UpdatePhase = new UpdatePhase.Idle();
         });
-        _ = Task.Run(() => RunActionAsync("update.cancel"));
     }
 
+    /// <summary>替换安装物、拉起新壳，然后本进程退出。</summary>
     internal void ApplyUpdate() => _ = Task.Run(async () =>
     {
+        var staged = _stagedUpdateDir;
+        if (staged is null)
+        {
+            Post(() => UpdatePhase = new UpdatePhase.Failed("找不到已下载的更新包，请重新检查更新"));
+            return;
+        }
         Post(() => UpdateInstalling = true);
         try
         {
-            _ = await CallAsync("update.apply");
+            _updateService.ApplyAndRelaunch(staged);
+            // Setup.exe 临时副本已在等待旧壳退出、执行 swap 并拉起新壳；壳延时退出
+            Post(() => ConnState = ConnState.Stopped);
+            await Task.Delay(1500);
+            Post(() => ExitRequested?.Invoke());
         }
         catch (Exception ex)
         {
@@ -1713,7 +1710,6 @@ public sealed class AppState : INotifyPropertyChanged
             // 否则用户只看到界面停在「正在安装」
             Post(() =>
             {
-                _autoApplyUpdate = false;
                 UpdateInstalling = false;
                 UpdatePhase = new UpdatePhase.Failed($"安装更新失败：{ex.Message}");
             });

@@ -278,13 +278,13 @@ enum ConnState {
     case starting
     case connected
     case disconnected
-    case stopped  // 后端主动退出（quit / update.apply）
+    case stopped  // 后端主动退出（quit）
 }
 
 enum UpdatePhase: Equatable {
     case idle
     case checking
-    case available(version: String)
+    case available(version: String, fullURL: String)
     case latest(String)
     /// GitHub 匿名额度用尽：携带提示文案与下载页地址，供弹窗引导手动下载
     case rateLimited(message: String, downloadURL: String)
@@ -302,6 +302,8 @@ final class AppState: ObservableObject {
     /// 运行环境（Python 解释器 + 依赖）的准备状态。必须先于后端就绪：
     /// 运行时与依赖都在包外，首次启动需安装。
     let environment = EnvironmentInstaller()
+    /// 应用更新（壳内实现，替代后端 update RPC）
+    let updateService = UpdateService()
     @Published var logs: [LogLine] = []
     @Published var engineStatus = EngineStatus()
     @Published var accounts: [AccountInfo] = []
@@ -325,7 +327,7 @@ final class AppState: ObservableObject {
     @Published var updatePhase = UpdatePhase.idle
     /// 下载进度百分比；-1 表示总大小未知
     @Published var updateProgress = -1
-    /// 正在安装（update.apply 已发出，等后端替换文件并退出）：弹窗据此区分
+    /// 正在安装（壳已替换安装物，等新壳拉起）：弹窗据此区分
     /// 「已下载待安装」和「安装中」
     @Published private(set) var updateInstalling = false
     @Published var lastActionError = ""
@@ -365,8 +367,6 @@ final class AppState: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     /// 常驻的定时静默更新检查任务（连接成功后立即探测，运行期间每小时再测一次）
     private var periodicUpdateCheckTask: Task<Void, Never>?
-    /// 弹窗里已确认更新：下载完成后自动安装并重启
-    private var autoApplyUpdate = false
 
     // -------- 启动 / 重连 --------
 
@@ -453,7 +453,10 @@ final class AppState: ObservableObject {
                 client = rpc
                 connState = .connected
                 appendLog(level: "SUCCESS", message: "已连接后端 \(info.version) (pid \(info.pid))")
-                backendVersion = info.version
+                // 版本号由壳自身读 bundle，不再依赖后端握手
+                backendVersion = UpdateService.appVersion()
+                // 清理上次更新遗留的 .old-* 备份
+                UpdateService.cleanupStaleBackups()
                 // 更新安装完成后新壳的首次连接：状态回到 idle
                 if case .ready = updatePhase {
                     updatePhase = .idle
@@ -512,9 +515,8 @@ final class AppState: ObservableObject {
     }
 
     private func refreshAll() async {
-        if let status = try? await call(method: "app.status") {
-            backendVersion = status["version"] as? String ?? backendVersion
-            if let cfg = status["config"] as? [String: Any] { config = ConfigInfo.from(cfg) }
+            if let status = try? await call(method: "app.status") {
+                if let cfg = status["config"] as? [String: Any] { config = ConfigInfo.from(cfg) }
             accounts = (status["accounts"] as? [[String: Any]] ?? []).compactMap(AccountInfo.from)
             if let engines = status["engines"] as? [String: Any] { engineStatus = EngineStatus.from(engines) }
         }
@@ -607,34 +609,15 @@ final class AppState: ObservableObject {
                     if simFloatProfit != profit { simFloatProfit = profit }
                 }
             }
-        case "update_progress":
-            updateProgress = data["pct"] as? Int ?? -1
         case "engine_start_progress":
             // 只在开关操作进行中采纳：过期事件（如别的客户端发起的启停）不该
             // 让本机顶栏显示一个不存在的进度
             guard startChecking else { break }
             startProgressText = data["text"] as? String ?? ""
             startProgressPct = data["pct"] as? Int ?? -1
-        case "update_ready":
-            // 只剩全量更新：替换 .app 并启动新壳，旧壳随后退出
-            updatePhase = .ready(kind: data["kind"] as? String ?? "完整更新包")
-            updateProgress = -1
-            // 用户确认过「更新」：下载完直接装，不再要求点第二次
-            if autoApplyUpdate {
-                autoApplyUpdate = false
-                applyUpdate()
-            }
-        case "update_failed":
-            autoApplyUpdate = false
-            updateProgress = -1
-            updatePhase = .failed(data["message"] as? String ?? "下载失败")
-        case "update_cancelled":
-            autoApplyUpdate = false
-            updateProgress = -1
-            updatePhase = .idle
         case "backend_stopping":
             appendLog(level: "WARNING", message: "后端正在退出（\(data["reason"] ?? "")）")
-            // 更新会启动新的壳进程，旧壳随后退出（避免两个壳争同一后端）
+            // 后端 quit：断开并让壳一并退出，避免壳还在跑却连不上后端
             connState = .stopped
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 NSApp.terminate(nil)
@@ -1012,90 +995,98 @@ final class AppState: ObservableObject {
     }
 
     /// 执行一次静默更新检查。
-    /// 仅在连接正常且未处于更新流程（未发现新版、未下载、未安装）时发起，失败保持静默。
+    /// 仅在未处于更新流程（未发现新版、未下载、未安装）时发起，失败保持静默。
     private func performSilentUpdateCheck() async {
-        guard connState == .connected else { return }
         switch updatePhase {
         case .idle, .latest, .failed:
             break
         default:
             return
         }
-        guard
-            let resp = try? await call(method: "update.check", params: ["silent": true]),
-            resp["status"] as? String == "available"
-        else { return }
-        updatePhase = .available(version: resp["version"] as? String ?? "")
+        let result = await updateService.check(silent: true)
+        // 静默发现新版本只置角标，不打扰用户；其余结果全部忽略
+        if case .available(let version, let fullURL) = result {
+            updatePhase = .available(version: version, fullURL: fullURL)
+        }
     }
 
     /// 手动检查。只查不下载：发现新版本由壳弹确认框，用户确认后才走 `confirmUpdate()`。
     func checkUpdate() {
         Task {
             updatePhase = .checking
-            do {
-                let resp = try await call(method: "update.check")
-                switch resp["status"] as? String {
-                case "available":
-                    updatePhase = .available(version: resp["version"] as? String ?? "")
-                case "rate_limited":
-                    updatePhase = .rateLimited(
-                        message: resp["message"] as? String ?? "GitHub 更新接口受限，请手动下载安装。",
-                        downloadURL: resp["download_url"] as? String ?? ""
-                    )
-                case "latest":
-                    updatePhase = .latest(resp["message"] as? String ?? "已是最新版本")
-                default:
-                    updatePhase = .failed(resp["message"] as? String ?? "未找到可用更新")
-                }
-            } catch {
-                updatePhase = .failed(error.localizedDescription)
+            let result = await updateService.check(silent: false)
+            switch result {
+            case .available(let version, let fullURL):
+                updatePhase = .available(version: version, fullURL: fullURL)
+            case .rateLimited(let message, let url):
+                updatePhase = .rateLimited(message: message, downloadURL: url)
+            case .latest(let message):
+                updatePhase = .latest(message)
+            case .none(let message):
+                updatePhase = .failed(message)
+            case .error(let message):
+                updatePhase = .failed(message)
             }
         }
     }
 
     /// 用户在确认框里点了「更新」：下载并安装重启。
     func confirmUpdate() {
-        startDownload(autoApply: true)
+        guard case .available(_, let fullURL) = updatePhase else { return }
+        startDownload(fullURL: fullURL, autoApply: true)
     }
 
-    private func startDownload(autoApply: Bool) {
-        autoApplyUpdate = autoApply
-        // 立即进入下载态：顶栏胶囊据此马上给出反馈，不必等 RPC 返回
+    private func startDownload(fullURL: String, autoApply: Bool) {
+        // 立即进入下载态：顶栏胶囊据此马上给出反馈
         updateProgress = -1
         updatePhase = .downloading
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             do {
-                _ = try await call(method: "update.download")
+                let staged = try await updateService.downloadAndStage(fullURL: fullURL) { fraction in
+                    Task { @MainActor in self.updateProgress = Int(fraction * 100) }
+                }
+                stagedAppCache = staged
+                updatePhase = .ready(kind: "完整更新包")
+                updateProgress = -1
+                if autoApply { applyUpdate(stagedApp: staged) }
             } catch {
-                autoApplyUpdate = false
+                updateProgress = -1
                 updatePhase = .failed(error.localizedDescription)
             }
         }
     }
 
-    /// 取消下载：立刻回到 idle（不必等后端的 update_cancelled 广播），
-    /// 再让后端取消下载任务并清掉暂存目录。
+    /// 取消下载：让 UpdateService 终止 curl，进度与状态回 idle。
     func cancelUpdate() {
-        autoApplyUpdate = false
+        updateService.cancel()
         updateProgress = -1
         updatePhase = .idle
-        Task { await runAction(method: "update.cancel") }
     }
 
-    func applyUpdate() {
+    /// 替换安装物、拉起新壳，然后本进程退出。
+    func applyUpdate(stagedApp: URL? = nil) {
+        guard let staged = stagedApp ?? stagedAppCache else {
+            updatePhase = .failed("找不到已下载的更新包，请重新检查更新")
+            return
+        }
         updateInstalling = true
         Task {
             do {
-                _ = try await call(method: "update.apply")
+                try await updateService.applyAndRelaunch(stagedApp: staged)
+                // 新壳已由 UpdateService 延时拉起，旧壳随后退出
+                connState = .stopped
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                NSApp.terminate(nil)
             } catch {
-                // 安装失败（如 Windows 目录被占用）要把原因回给弹窗，
-                // 否则用户只看到界面停在「正在安装」
-                autoApplyUpdate = false
                 updateInstalling = false
                 updatePhase = .failed("安装更新失败：\(error.localizedDescription)")
             }
         }
     }
+
+    /// 下载完成后暂存 .app 的缓存，供「待安装」点击补装时使用
+    private var stagedAppCache: URL?
 
     // ---- 成交来源展示（历史成交表 / 行情明细双击弹窗共用）----
 

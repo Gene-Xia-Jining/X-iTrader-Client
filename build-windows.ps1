@@ -74,7 +74,7 @@ Write-Host "==> 发布 WinUI 壳（dotnet publish，框架依赖）"
 $shellOut = "build/shell"
 if (Test-Path $shellOut) { Remove-Item -Recurse -Force $shellOut }
 dotnet publish windows-winui/X-iTrader.Shell.csproj `
-    -c Release -r win-x64 -p:Platform=x64 --self-contained false -o $shellOut
+    -c Release -r win-x64 -p:Platform=x64 -p:Version=$version --self-contained false -o $shellOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if (-not (Test-Path "$shellOut/X-iTrader.exe")) { Write-Error "未找到壳产物 $shellOut/X-iTrader.exe"; exit 1 }
 $mb = [math]::Round((Get-Item "$shellOut/X-iTrader.exe").Length / 1MB, 1)

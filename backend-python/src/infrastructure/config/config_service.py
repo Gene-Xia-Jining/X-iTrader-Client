@@ -72,10 +72,6 @@ class ConfigService:
                 db.execute("ALTER TABLE app_config ADD COLUMN proxy_url TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
-            try:
-                db.execute("ALTER TABLE app_config ADD COLUMN skipped_version TEXT NOT NULL DEFAULT ''")
-            except sqlite3.OperationalError:
-                pass
             # 快期账户与模拟账户凭据已合并为 tq_account/tq_password：
             # 先把只在模拟页填过的凭据搬入 tq 列（同密钥，密文直接复制），再删除 sim 列
             try:
@@ -208,7 +204,6 @@ class ConfigService:
                 server_url=row["server_url"],
                 auto_trade=bool(row["auto_trade"]),
                 proxy_url=row["proxy_url"] if "proxy_url" in row.keys() else "",
-                skipped_version=row["skipped_version"] if "skipped_version" in row.keys() else "",
                 database_path=row["database"],
             )
         # 首次运行：写入默认配置
@@ -216,7 +211,6 @@ class ConfigService:
             server_url=DEFAULT_SERVER_URL,
             auto_trade=False,
             proxy_url="",
-            skipped_version="",
             database_path=self.db_path,
         )
         self.save(config)
@@ -226,19 +220,17 @@ class ConfigService:
         with self._conn() as db:
             db.execute("""
                 INSERT INTO app_config
-                    (id, server_url, symbols, auto_trade, tq_account, tq_password, trade_account, trade_password, proxy_url, skipped_version, initial_balance, database)
-                VALUES (1, ?, '[]', ?, '', '', '', '', ?, ?, 10000000, ?)
+                    (id, server_url, symbols, auto_trade, tq_account, tq_password, trade_account, trade_password, proxy_url, initial_balance, database)
+                VALUES (1, ?, '[]', ?, '', '', '', '', ?, 10000000, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     server_url = excluded.server_url,
                     auto_trade = excluded.auto_trade,
                     proxy_url = excluded.proxy_url,
-                    skipped_version = excluded.skipped_version,
                     database = excluded.database
             """, (
                 config.server_url,
                 int(config.auto_trade),
                 config.proxy_url,
-                config.skipped_version,
                 config.database_path,
             ))
             db.commit()
