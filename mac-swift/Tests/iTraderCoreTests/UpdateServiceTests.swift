@@ -89,6 +89,27 @@ final class UpdateServiceTests: XCTestCase {
         XCTAssertEqual(u?.absoluteString, "https://example.com/x.dmg")
     }
 
+    /// 端到端：本地 .app 源经 downloadAndStage 应复制出暂存 .app（修复前会被误当网络地址失败）
+    @MainActor
+    func testDownloadAndStageFromLocalAppPath() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let srcApp = dir.appendingPathComponent("X-iTrader-Client.app")
+        makeApp(at: srcApp, version: "0.7.48")
+        var staged: URL?
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            // 清理本次测试在数据根留下的暂存目录（staged 的父目录）
+            if let staged { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }
+        }
+
+        let service = UpdateService()
+        staged = try await service.downloadAndStage(fullURL: srcApp.path) { _ in }
+        let out = try XCTUnwrap(staged)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: out.path))
+        XCTAssertEqual(out.lastPathComponent, "X-iTrader-Client.app")
+        XCTAssertEqual(UpdateService.appVersion(of: out), "0.7.48")
+    }
+
     func testVersionCompare() {
         XCTAssertEqual(RuntimeInventory.Requirement.compareVersions("0.7.46", "0.7.45"), 1)
         XCTAssertEqual(RuntimeInventory.Requirement.compareVersions("0.7.45", "0.7.45"), 0)
