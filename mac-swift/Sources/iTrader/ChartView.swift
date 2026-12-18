@@ -293,7 +293,6 @@ struct ChartPositionMark {
     let symbol: String
     let isLong: Bool
     let openPrice: Double
-    let endPrice: Double?   // 持仓自己的最新价（换月后与主连收盘不同）
     let openTimeMs: Int64?  // 从成交标记里配到的同合约同方向开仓时间，配不到为 nil
 }
 
@@ -706,10 +705,6 @@ struct MarketChartView: View {
                 for pos in openPositions {
                     priceHigh = max(priceHigh, CGFloat(pos.openPrice))
                     priceLow = min(priceLow, CGFloat(pos.openPrice))
-                    if let endPrice = pos.endPrice {
-                        priceHigh = max(priceHigh, CGFloat(endPrice))
-                        priceLow = min(priceLow, CGFloat(endPrice))
-                    }
                 }
             }
             // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
@@ -949,9 +944,9 @@ struct MarketChartView: View {
                     } else {
                         startX = nil
                     }
-                    // 斜边终点取持仓自己的最新价（换月后与主连收盘不同），缺失时回退主连最新收盘
-                    let endPrice = pos.endPrice ?? bars.last?.close
-                    if let endPrice, let startX {
+                    // 斜边终点取图表最新一根收盘（与 K 线、右轴最新价同源）：持仓可能在旧合约
+                    // （换月残仓），用持仓自身的 last_price 会与主连 K 线脱节，看起来像三角形提前收口
+                    if let endPrice = bars.last?.close, let startX {
                         ctx.drawLayer { layer in
                             layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
                             var tri = Path()
@@ -1375,7 +1370,6 @@ struct MarketChartView: View {
                 symbol: pos.symbol,
                 isLong: isLong,
                 openPrice: openPrice,
-                endPrice: pos.lastPrice,
                 openTimeMs: openMark?.timeMs
             )
         }

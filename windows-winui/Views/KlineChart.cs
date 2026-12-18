@@ -346,11 +346,6 @@ internal sealed class KlineChart : Grid
             {
                 priceHigh = Math.Max(priceHigh, pos.OpenPrice);
                 priceLow = Math.Min(priceLow, pos.OpenPrice);
-                if (pos.EndPrice is { } endPrice)
-                {
-                    priceHigh = Math.Max(priceHigh, endPrice);
-                    priceLow = Math.Min(priceLow, endPrice);
-                }
             }
         }
         // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
@@ -665,8 +660,9 @@ internal sealed class KlineChart : Grid
                 {
                     startX = 0;
                 }
-                // 斜边终点取持仓自己的最新价（换月后与主连收盘不同），缺失时回退主连最新收盘
-                var endPrice = pos.EndPrice ?? bars[^1].Close;
+                // 斜边终点取图表最新一根收盘（与 K 线、右轴最新价同源）：持仓可能在旧合约
+                // （换月残仓），用持仓自身的 last_price 会与主连 K 线脱节，看起来像三角形提前收口
+                var endPrice = bars[^1].Close;
                 if (endPrice is { } triLastClose && startX is { } sx)
                 {
                     var yLast = PriceY(triLastClose);
@@ -1269,7 +1265,6 @@ internal sealed class KlineChart : Grid
                 Symbol = pos.Symbol,
                 IsLong = isLong,
                 OpenPrice = openPrice,
-                EndPrice = pos.LastPrice,
                 OpenTimeMs = openMark?.TimeMs,
             });
         }

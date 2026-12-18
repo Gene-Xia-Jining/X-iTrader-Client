@@ -268,7 +268,6 @@ public sealed class ChartPositionMark
     public string Symbol { get; init; } = "";
     public bool IsLong { get; init; }
     public double OpenPrice { get; init; }
-    public double? EndPrice { get; init; }   // 持仓自己的最新价（换月后与主连收盘不同）
     public long? OpenTimeMs { get; init; }   // 从成交标记里配到的同合约同方向开仓时间，配不到为 null
 }
 
