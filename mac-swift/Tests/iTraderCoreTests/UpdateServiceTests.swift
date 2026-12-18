@@ -67,6 +67,28 @@ final class UpdateServiceTests: XCTestCase {
         XCTAssertTrue(text.contains("额度预计于北京时间"))
     }
 
+    func testResolveSourceHandlesLocalPath() {
+        // 回归：本地源给的纯路径曾被 URL(string:) 解析成非 file URL（isFileURL=false），
+        // 导致误走网络下载分支、更新必然失败。
+        let u = UpdateService.resolveSource("/Users/x/Desktop/X-iTrader/X-iTrader-Client.app")
+        XCTAssertNotNil(u)
+        XCTAssertEqual(u?.isFileURL, true)
+        XCTAssertEqual(u?.path, "/Users/x/Desktop/X-iTrader/X-iTrader-Client.app")
+    }
+
+    func testResolveSourceHandlesTildePath() {
+        let u = UpdateService.resolveSource("~/Desktop/X-iTrader-Client.app")
+        XCTAssertEqual(u?.isFileURL, true)
+        XCTAssertTrue(u?.path.hasPrefix("/") ?? false)
+        XCTAssertFalse(u?.path.hasPrefix("~") ?? true, "~ 应已展开")
+    }
+
+    func testResolveSourceKeepsRemoteURL() {
+        let u = UpdateService.resolveSource("https://example.com/x.dmg")
+        XCTAssertEqual(u?.isFileURL, false)
+        XCTAssertEqual(u?.absoluteString, "https://example.com/x.dmg")
+    }
+
     func testVersionCompare() {
         XCTAssertEqual(RuntimeInventory.Requirement.compareVersions("0.7.46", "0.7.45"), 1)
         XCTAssertEqual(RuntimeInventory.Requirement.compareVersions("0.7.45", "0.7.45"), 0)

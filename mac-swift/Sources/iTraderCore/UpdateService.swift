@@ -113,36 +113,58 @@ public final class UpdateService {
         let tmp = stageRoot.appendingPathComponent("stage-\(UUID().uuidString)")
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
 
-        guard let source = URL(string: fullURL) else {
+        // 本地源给的是纯路径（/Users/... 或 ~/...），URL(string:) 对它 isFileURL 为 false，
+        // 必须用 URL(fileURLWithPath:) 构造；file:// URL 则直接用。
+        guard let source = Self.resolveSource(fullURL) else {
             throw UpdateFailure.downloadFailed("非法的更新地址")
         }
-        let isLocalApp = source.isFileURL && source.pathExtension.lowercased() == "app"
-        let isLocalFile = source.isFileURL && fm.fileExists(atPath: source.path)
+        let isLocal = source.isFileURL && fm.fileExists(atPath: source.path)
+        let isLocalApp = isLocal && source.pathExtension.lowercased() == "app"
 
         if isLocalApp {
             // 本地 .app：直接 ditto 复制进暂存（保留符号链接与扩展属性），无需下载
             let staged = tmp.appendingPathComponent("X-iTrader-Client.app")
             progress(0.2)
-            try Self.runTool("/usr/bin/ditto", [source.path, staged.path])
+            do {
+                try Self.runTool("/usr/bin/ditto", [source.path, staged.path])
+            } catch {
+                try? fm.removeItem(at: tmp)
+                throw error
+            }
             progress(1.0)
             return staged
         }
 
         let archive: URL
-        if isLocalFile {
+        if isLocal {
             archive = tmp.appendingPathComponent("update\(source.pathExtension.isEmpty ? ".zip" : "." + source.pathExtension.lowercased())")
-            try fm.copyItem(at: source, to: archive)
+            do {
+                try fm.copyItem(at: source, to: archive)
+            } catch {
+                try? fm.removeItem(at: tmp)
+                throw error
+            }
             progress(1.0)
         } else {
             archive = tmp.appendingPathComponent("update\(fullURL.lowercased().hasSuffix(".dmg") ? ".dmg" : ".zip")")
-            try await download(url: fullURL, to: archive, progress: progress)
+            do {
+                try await download(url: fullURL, to: archive, progress: progress)
+            } catch {
+                try? fm.removeItem(at: tmp)
+                throw error
+            }
         }
 
-        // 按扩展名提取
-        if archive.pathExtension.lowercased() == "dmg" {
-            return try Self.extractDmg(archive, into: tmp)
+        // 按扩展名提取；失败时清掉自己建的暂存目录
+        do {
+            if archive.pathExtension.lowercased() == "dmg" {
+                return try Self.extractDmg(archive, into: tmp)
+            }
+            return try Self.extractZip(archive, into: tmp)
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
         }
-        return try Self.extractZip(archive, into: tmp)
     }
 
     /// 取消进行中的下载
@@ -211,6 +233,16 @@ public final class UpdateService {
             proc.arguments = ["-c", cmd]
             try proc.run()
         }.value
+    }
+
+    /// 解析更新源地址：本地源给纯路径（/ 或 ~ 开头），需用 fileURLWithPath 构造
+    /// （URL(string:) 对无 scheme 的路径 isFileURL 为 false，会被误当成网络地址）；
+    /// 其余按普通 URL 处理。
+    static nonisolated func resolveSource(_ fullURL: String) -> URL? {
+        if fullURL.hasPrefix("/") || fullURL.hasPrefix("~") {
+            return URL(fileURLWithPath: (fullURL as NSString).expandingTildeInPath)
+        }
+        return URL(string: fullURL)
     }
 
     /// 当前安装物根路径：打包态从 Bundle.main 反推，开发态用上级目录已安装的 .app。
