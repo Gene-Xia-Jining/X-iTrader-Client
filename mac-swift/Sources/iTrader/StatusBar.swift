@@ -1,7 +1,7 @@
 import SwiftUI
 
 // MARK: - 主窗口底部状态栏（照搬 X-iTrader-Server 的 StatusBar）
-// 常驻在页面区下方，左右两区：左=服务器连通性 + 地址，右=后端版本。
+// 常驻在页面区下方，左右两区：左=服务器连通性 + 地址，右=模拟账户浮动盈亏。
 // 数据全部来自 AppState（顶栏同源），不额外请求后端。
 // 后端进程状态、当前页面、自动交易不再占位：前者由顶栏/日志体现，后两者顶栏已有指示。
 
@@ -27,10 +27,13 @@ struct StatusBar: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // 右区：后端版本
+            // 右区：模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）
             HStack(spacing: 6) {
-                statusIcon("info.circle", color: HUDTheme.mutedForeground(dark))
-                Text(versionText)
+                statusIcon("chart.line.uptrend.xyaxis", color: HUDTheme.mutedForeground(dark))
+                Text("浮动盈亏")
+                Text(profitText)
+                    .monospacedDigit()
+                    .foregroundColor(profitColor ?? HUDTheme.mutedForeground(dark))
             }
         }
         .font(.system(size: 12))
@@ -59,7 +62,13 @@ struct StatusBar: View {
         return url.isEmpty ? "—" : url
     }
 
-    private var versionText: String {
-        appState.backendVersion.isEmpty ? "—" : appState.backendVersion
+    private var profitText: String {
+        guard let profit = appState.simFloatProfit else { return "—" }
+        return ChartTool.formatSigned(profit)
+    }
+
+    private var profitColor: Color? {
+        guard let profit = appState.simFloatProfit else { return nil }
+        return profit >= 0 ? ChartPalette.up : ChartPalette.down
     }
 }

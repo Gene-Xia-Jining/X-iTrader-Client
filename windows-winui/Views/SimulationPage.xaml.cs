@@ -75,12 +75,12 @@ public sealed partial class SimulationPage : Page
     private string _symbolKey = "";
     private string _strategyKey = "";
 
-    // -------- 四个入口弹窗：快速开始（原 7 步引导）/ 账户信息 / 历史成交 / 常见问题--------
+    // -------- 五个入口弹窗：成交明细 / 快速开始（原 7 步引导）/ 账户信息 / 历史成交 / 常见问题--------
 
-    /// <summary>当前打开的入口弹窗（页顶四颗胶囊对应四类；一次只开一个）</summary>
+    /// <summary>当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）</summary>
     private DialogKind? _activeDialog;
 
-    private enum DialogKind { Start, Account, Trades, Faq }
+    private enum DialogKind { Detail, Start, Account, Trades, Faq }
 
     /// <summary>「账户信息」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
     private AccountInfoView? _recordsView;
@@ -90,11 +90,6 @@ public sealed partial class SimulationPage : Page
     /// <summary>行情区：K 线图与逐笔明细表（控件在构造时建，事件驱动重绘）</summary>
     private KlineChart? _klineChart;
     private TradeDetailTable? _tradeDetail;
-
-    /// <summary>是否只用内置显示器（无外接）：仅一块屏幕时明细表收起为按钮、点击浮层</summary>
-    private bool _builtInOnly = true;
-    /// <summary>收起态浮层是否展开：点「成交明细」按钮 toggle</summary>
-    private bool _revealPanelShown;
 
     // -------- 页顶入口行：拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 SimEntryItem）--------
 
@@ -309,6 +304,17 @@ public sealed partial class SimulationPage : Page
         {
             KlineSymbolEntryButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             KlineSymbolEntryButton.BorderBrush = Brush(Palette.Hairline);
+        };
+        // 成交明细入口胶囊（固定最左）：同款 hover 淡底
+        TradeDetailRevealButton.PointerEntered += (_, _) =>
+        {
+            TradeDetailRevealButton.Background = Brush(Palette.SidebarHover);
+            TradeDetailRevealButton.BorderBrush = Brush(Palette.Dim);
+        };
+        TradeDetailRevealButton.PointerExited += (_, _) =>
+        {
+            TradeDetailRevealButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            TradeDetailRevealButton.BorderBrush = Brush(Palette.Hairline);
         };
 
         ServerBox.LostFocus += (_, _) => SaveServerIfChanged();
@@ -1078,7 +1084,7 @@ public sealed partial class SimulationPage : Page
         State.FetchSimTradeHistory();
     }
 
-    // -------- 行情区（左 K 线图 + 右逐笔交易明细）--------
+    // -------- 行情区（K 线图 + 成交明细弹窗）--------
 
     /// <summary>行情区控件在页面首次进入时创建（State 由导航参数注入）</summary>
     private void EnsureMarketArea()
@@ -1097,48 +1103,17 @@ public sealed partial class SimulationPage : Page
         TradeDetailHost.Child = _tradeDetail;
         // 过滤条（日期/最新在前）挂到表格上方的独立 Host，不属于表格本体
         TradeDetailFilterHost.Child = _tradeDetail.FilterBar;
-        // 表格高度自适应内容，上限为右栏剩余高度（窗口缩放时跟着变）
-        TradeDetailColumn.SizeChanged += (_, _) => PushTradeDetailAvailableHeight();
-        PushTradeDetailAvailableHeight();
-
-        // 窗口尺寸变化（含插拔显示器导致的内容区变化）时重新检测屏幕数并切换布局；
-        // 内置显示器且浮层展开时，浮层高度上限随页面高度更新（表格内容少则贴合内容，多则封顶滚动）
-        MarketAreaGrid.SizeChanged += (_, _) =>
-        {
-            var before = _builtInOnly;
-            DetectBuiltInDisplay();
-            if (before != _builtInOnly)
-            {
-                ApplyDisplayLayout();
-            }
-            if (_builtInOnly && _revealPanelShown)
-            {
-                var available = MarketAreaGrid.ActualHeight - TradeDetailColumn.Margin.Top;
-                if (available > 0)
-                {
-                    TradeDetailColumn.MaxHeight = available;
-                    PushTradeDetailAvailableHeight();
-                }
-            }
-        };
-
-        // 内置显示器（无外接）时明细表收起为按钮、点击 toggle 浮层；有外接则常驻右栏。
-        // 按钮用退化模板不自带 PointerOver 灰底，hover 上色自己管（展开态保持淡底）。
-        TradeDetailRevealButton.PointerEntered += (_, _) => RefreshRevealButtonChrome(hovering: true);
-        TradeDetailRevealButton.PointerExited += (_, _) => RefreshRevealButtonChrome(hovering: false);
-        TradeDetailRevealButton.Click += (_, _) => ToggleRevealPanel();
-        // 点浮层外的 K 线区空白 → 收起浮层（捕获层只在展开时显示，见 SyncDismissLayer）
-        TradeDetailDismissLayer.Tapped += (_, _) =>
-        {
-            if (_revealPanelShown) ToggleRevealPanel();
-        };
-        ApplyDisplayLayout();
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
         _tradeDetail.RowClicked += (ms, price) => _klineChart?.JumpTo(ms, price);
         _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
         // 明细表点空白取消选中 → 图表视口回到跟随最新并清掉跳转焦点
         _tradeDetail.SelectionCleared += () => _klineChart?.ResetView();
-        // 页面级：点表格外空白（两栏间隙、K 线区四周）→ 取消明细表选中（照 server 信号页）。
+        // 日期/排序过滤变更 → 重绘表格
+        _tradeDetail.FilterChanged += () =>
+        {
+            _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+        };
+        // 页面级：点表格外空白（K 线区四周）→ 取消明细表选中（照 server 信号页）。
         // K 线有 CapturePointer + PointerPressed/Released（等效 server 的 DragGesture），
         // 明细表行/表内空白各自处理；按命中链排除这两块，只有真正的页面空白才清。
         MarketAreaGrid.Tapped += (_, args) =>
@@ -1148,11 +1123,6 @@ public sealed partial class SimulationPage : Page
                 return;
             }
             _tradeDetail?.ClearSelection();
-        };
-        // 日期/排序过滤变更 → 重绘表格
-        _tradeDetail.FilterChanged += () =>
-        {
-            _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
         };
 
         // K 线事件由 AppState 的 Post 投递到 UI 线程，直接重绘即可
@@ -1167,6 +1137,12 @@ public sealed partial class SimulationPage : Page
             if (args.PropertyName == nameof(AppState.SimTradeHistory))
             {
                 _tradeDetail?.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+                // 弹窗开着时成交变化会改变行数：重算卡片高度上限（同步更新已打开表格）
+                if (_activeDialog == DialogKind.Detail)
+                {
+                    DialogOverlay.UpdateLayout();
+                    FitTradeDetailInDialog();
+                }
             }
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点
             else if (args.PropertyName is nameof(AppState.KlineSymbol) or nameof(AppState.KlineDuration))
@@ -1193,124 +1169,32 @@ public sealed partial class SimulationPage : Page
         return false;
     }
 
-    /// <summary>把右栏「过滤条之外」的剩余高度传给明细表，表格据此封顶（内容更矮则按内容收）</summary>
-    private void PushTradeDetailAvailableHeight()
+    /// <summary>
+    /// 「成交明细」弹窗打开时让表格按卡片可用高度封顶：先把可用高度放到无限大量出
+    /// 卡片自然高度，超出遮罩高度 88% 就把超出部分从表格可用高度里扣掉（表格内部滚动）。
+    /// </summary>
+    private void FitTradeDetailInDialog()
     {
         if (_tradeDetail is null) return;
-        // 不能用 TradeDetailHost.ActualHeight：它由表格自身高度决定，会形成循环。
-        // 右栏是 * 行恒占满，用「右栏总高 - 过滤条高 - 行间距」得到真正的可用高度。
-        var available = TradeDetailColumn.ActualHeight - TradeDetailFilterHost.ActualHeight - 12;
-        _tradeDetail.SetAvailableHeight(available);
-    }
+        _tradeDetail.SetAvailableHeight(double.MaxValue);
+        DialogCard.MaxHeight = double.PositiveInfinity;
+        DialogCard.UpdateLayout();
 
-    // -------- 内置显示器 / 外接显示器：明细表收起或常驻 --------
-
-    /// <summary>
-    /// 检测是否只用内置显示器（无外接）：仅一块屏幕时收起明细表为按钮、悬停浮层。
-    /// 屏幕计数用 Win32 GetSystemMetrics(SM_CMONITORS)（镜像屏只算 1）。
-    /// </summary>
-    private void DetectBuiltInDisplay()
-    {
-        _builtInOnly = GetSystemMetrics(SM_CMONITORS) <= 1;
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int nIndex);
-    private const int SM_CMONITORS = 80;
-
-    /// <summary>按「是否内置显示器」切换明细表布局：常驻右栏 / 收起为按钮 + 悬停浮层。</summary>
-    private void ApplyDisplayLayout()
-    {
-        DetectBuiltInDisplay();
-        var kline = KlineAreaGridOwner();
-        if (_builtInOnly)
+        var hostHeight = DialogOverlay.ActualHeight > 0
+            ? DialogOverlay.ActualHeight
+            : (DialogOverlay.XamlRoot?.Size.Height ?? 0);
+        var allowed = hostHeight * 0.88;
+        var natural = DialogCard.ActualHeight;
+        var tableNatural = _tradeDetail.ActualHeight;
+        if (allowed > 0 && natural > allowed && tableNatural > 0)
         {
-            // 收起态：右栏列宽归零、左栏跨两列铺满；明细表改覆盖在 K 线区右上（浮层），默认隐藏
-            TradeDetailColumnWidth.Width = new GridLength(0);
-            Grid.SetColumn(kline, 0);
-            Grid.SetColumnSpan(kline, 2);
-            // 明细表浮层：跨两列、右上对齐、宽度 660 覆盖在 K 线上
-            Grid.SetColumn(TradeDetailColumn, 0);
-            Grid.SetColumnSpan(TradeDetailColumn, 2);
-            TradeDetailColumn.Width = 660;
-            TradeDetailColumn.HorizontalAlignment = HorizontalAlignment.Right;
-            TradeDetailColumn.VerticalAlignment = VerticalAlignment.Top;
-            TradeDetailColumn.Margin = new Thickness(0, 48, 4, 0);
-            TradeDetailColumn.Padding = new Thickness(12);
-            TradeDetailColumn.BorderThickness = new Thickness(1);
-            TradeDetailColumn.CornerRadius = new CornerRadius(14);
-            TradeDetailColumn.Background = Brush(Palette.Card);
-            TradeDetailColumn.BorderBrush = Brush(Palette.Hairline);
-            TradeDetailColumn.Visibility = _revealPanelShown ? Visibility.Visible : Visibility.Collapsed;
-            // 浮层要盖在 K 线区的点击捕获层之上，否则点浮层会被捕获层吃掉
-            Canvas.SetZIndex(TradeDetailColumn, 10);
-            TradeDetailRevealButton.Visibility = Visibility.Visible;
-            SyncDismissLayer();
-            RefreshRevealButtonChrome(hovering: false);
+            var overhead = natural - tableNatural;
+            _tradeDetail.SetAvailableHeight(Math.Max(0, allowed - overhead));
         }
-        else
+        if (allowed > 0)
         {
-            TradeDetailColumnWidth.Width = new GridLength(660);
-            Grid.SetColumn(kline, 0);
-            Grid.SetColumnSpan(kline, 1);
-            Grid.SetColumn(TradeDetailColumn, 1);
-            Grid.SetColumnSpan(TradeDetailColumn, 1);
-            TradeDetailColumn.Width = double.NaN;
-            TradeDetailColumn.HorizontalAlignment = HorizontalAlignment.Stretch;
-            TradeDetailColumn.VerticalAlignment = VerticalAlignment.Stretch;
-            TradeDetailColumn.Margin = new Thickness(0, 0, 0, 12);
-            TradeDetailColumn.Padding = new Thickness(0);
-            TradeDetailColumn.BorderThickness = new Thickness(0);
-            TradeDetailColumn.MaxHeight = double.PositiveInfinity;
-            TradeDetailColumn.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            TradeDetailColumn.Visibility = Visibility.Visible;
-            Canvas.SetZIndex(TradeDetailColumn, 0);
-            TradeDetailRevealButton.Visibility = Visibility.Collapsed;
-            _revealPanelShown = false;
-            SyncDismissLayer();
+            DialogCard.MaxHeight = allowed;
         }
-    }
-
-    /// <summary>左栏容器（入口行 + K 线区）：它是 MarketAreaGrid 的直接子元素，收起态需跨两列铺满。</summary>
-    private FrameworkElement KlineAreaGridOwner() =>
-        (FrameworkElement)VisualTreeHelper.GetParent(KlineAreaGrid);
-
-    /// <summary>点「成交明细」按钮：展开/收起浮层，并同步按钮淡底与点击捕获层。</summary>
-    private void ToggleRevealPanel()
-    {
-        if (!_builtInOnly) return;
-        _revealPanelShown = !_revealPanelShown;
-        TradeDetailColumn.Visibility = _revealPanelShown ? Visibility.Visible : Visibility.Collapsed;
-        if (_revealPanelShown)
-        {
-            // 浮层高度上限 = 页面高度 - 顶部偏移：内容少贴合内容，多则封顶滚动
-            var available = MarketAreaGrid.ActualHeight - TradeDetailColumn.Margin.Top;
-            if (available > 0)
-            {
-                TradeDetailColumn.MaxHeight = available;
-            }
-            PushTradeDetailAvailableHeight();
-        }
-        SyncDismissLayer();
-        RefreshRevealButtonChrome(hovering: false);
-    }
-
-    /// <summary>点击捕获层只在「内置态 + 浮层展开」时出现，盖住 K 线区接收外部点击。
-    /// 浮层的 ZIndex 更高（ApplyDisplayLayout 里设），点浮层本体不会命中捕获层。</summary>
-    private void SyncDismissLayer()
-    {
-        TradeDetailDismissLayer.Visibility =
-            _builtInOnly && _revealPanelShown ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    /// <summary>「成交明细」按钮底色/描边：hover 或展开态时淡底加深描边。</summary>
-    private void RefreshRevealButtonChrome(bool hovering)
-    {
-        var active = hovering || _revealPanelShown;
-        TradeDetailRevealButton.Background = active
-            ? Brush(Palette.SidebarHover)
-            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        TradeDetailRevealButton.BorderBrush = Brush(active ? Palette.Dim : Palette.Hairline);
     }
 
     // -------- 页顶入口行品种胶囊文案 --------
@@ -1376,12 +1260,11 @@ public sealed partial class SimulationPage : Page
                 panel.Children.Add(child);
             }
         }
-        // 「成交明细」固定紧跟品种按钮之后：它不参与拖拽排序，但重排后要复位到品种之后
-        if (byKey.TryGetValue("detail", out var detail) && byKey.TryGetValue("symbol", out var symbol))
+        // 「成交明细」固定最左：它不参与拖拽排序，但重排后要复位到最前
+        if (byKey.TryGetValue("detail", out var detail))
         {
             panel.Children.Remove(detail);
-            var symbolIndex = panel.Children.IndexOf(symbol);
-            panel.Children.Insert(Math.Clamp(symbolIndex + 1, 0, panel.Children.Count), detail);
+            panel.Children.Insert(0, detail);
         }
     }
 
@@ -1390,7 +1273,7 @@ public sealed partial class SimulationPage : Page
     {
         foreach (var control in EntryRowPanel.Children.OfType<FrameworkElement>())
         {
-            // 「成交明细」不参与拖拽排序：它固定紧跟品种按钮之后
+            // 「成交明细」不参与拖拽排序：它固定最左
             if ((control.Tag as string) == "detail")
             {
                 continue;
@@ -1456,9 +1339,13 @@ public sealed partial class SimulationPage : Page
 
     private void OnDialogCloseClick(object sender, RoutedEventArgs e) => HideDialog();
 
+    /// <summary>点「成交明细」按钮：打开明细表弹窗</summary>
+    private void OnTradeDetailDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Detail);
+
     /// <summary>入口弹窗宽度：与 mac 壳 SimulationView.dialogWidth 逐项一致。</summary>
     private static double DialogWidthOf(DialogKind kind) => kind switch
     {
+        DialogKind.Detail => 724,
         DialogKind.Start => 780,
         DialogKind.Account or DialogKind.Trades => 860,
         DialogKind.Faq => 560,
@@ -1472,6 +1359,7 @@ public sealed partial class SimulationPage : Page
         _activeDialog = kind;
         DialogTitle.Text = kind switch
         {
+            DialogKind.Detail => "成交明细",
             DialogKind.Start => "快速开始",
             DialogKind.Account => "账户信息",
             DialogKind.Trades => "历史成交",
@@ -1479,18 +1367,27 @@ public sealed partial class SimulationPage : Page
             _ => "",
         };
         Card.Visibility = kind == DialogKind.Start ? Visibility.Visible : Visibility.Collapsed;
+        DetailPanel.Visibility = kind == DialogKind.Detail ? Visibility.Visible : Visibility.Collapsed;
         RecordsPanel.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
         TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
         FaqScroll.Visibility = kind == DialogKind.Faq ? Visibility.Visible : Visibility.Collapsed;
-        // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户/历史 860、常见问题 560。
+        // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：成交明细 724、快速开始 780、账户/历史 860、常见问题 560。
         DialogCard.Width = DialogWidthOf(kind);
-        // 历史成交弹窗四边留白统一 32（与底边对称、表格整体往里收），其余弹窗沿用 XAML 的 20
-        DialogCard.Padding = kind == DialogKind.Trades
+        // 成交明细/历史成交弹窗四边留白统一 32（与底边对称、表格整体往里收），其余弹窗沿用 XAML 的 20
+        DialogCard.Padding = kind is DialogKind.Detail or DialogKind.Trades
             ? new Thickness(32, 20, 32, 32)
             : new Thickness(20);
         DialogOverlay.Visibility = Visibility.Visible;
         PositionDialogCard(kind);
-        if (kind == DialogKind.Account)
+        if (kind == DialogKind.Detail)
+        {
+            // 明细表弹窗：先按自然高度渲染并量出卡片高度，再按遮罩 88% 封顶（表内滚动）
+            _tradeDetail?.SetAvailableHeight(double.MaxValue);
+            _tradeDetail?.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+            DialogOverlay.UpdateLayout();
+            FitTradeDetailInDialog();
+        }
+        else if (kind == DialogKind.Account)
         {
             // 账户信息每次打开都重新取数（TqSdk 只给当日快照）
             EnsureRecordsView();
@@ -1596,7 +1493,7 @@ public sealed partial class SimulationPage : Page
         this.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
 
         // 页顶入口胶囊：透明底描边（无选中态，点开即弹窗）
-        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton, TradesEntryButton, FaqEntryButton })
+        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton, TradesEntryButton, FaqEntryButton, TradeDetailRevealButton })
         {
             button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             button.BorderBrush = Brush(Palette.Hairline);
@@ -1620,14 +1517,6 @@ public sealed partial class SimulationPage : Page
         // 显示交易：同款描边胶囊（内部保留开关）
         ShowTradeCapsule.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         ShowTradeCapsule.BorderBrush = Brush(Palette.Hairline);
-
-        // 明细表收起按钮与浮层（内置显示器态）：与入口胶囊同一套描边风格，浮层用卡片底。
-        // 按钮底色交给 RefreshRevealButtonChrome，保留展开态淡底（主题切换时重刷）。
-        TradeDetailRevealButton.BorderThickness = new Thickness(1);
-        TradeDetailRevealButton.Foreground = Brush(Palette.Ink);
-        RefreshRevealButtonChrome(hovering: false);
-        TradeDetailColumn.Background = Brush(Palette.Card);
-        TradeDetailColumn.BorderBrush = Brush(Palette.Hairline);
 
         // 入口弹窗卡片：外观随主题
         DialogCard.Background = Brush(Palette.Card);
@@ -1763,7 +1652,7 @@ public sealed partial class SimulationPage : Page
         {
             _tradesView.Refresh(State, Host.IsDark);
         }
-        // 行情区（K 线 + 右侧明细表）：配色随主题切换，Refresh 内部已重绘/重渲染
+        // 行情区（K 线 + 成交明细弹窗）：配色随主题切换，Refresh 内部已重绘/重渲染
         _klineChart?.Refresh(Host.IsDark);
         _tradeDetail?.Refresh(Host.IsDark);
     }

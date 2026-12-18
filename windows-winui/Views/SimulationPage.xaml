@@ -72,19 +72,12 @@
 
     <Grid>
         <!--
-          主体：入口工具条收进左栏 K 线上方（照 server 信号页布局），
-          右栏明细表顶到页面顶部，不再被横贯整页的工具行压住。
+          主体：入口工具条在 K 线上方（照 server 信号页布局），明细表收进「成交明细」弹窗。
           弹窗 overlay 与本 Grid 是同级兄弟，叠在页面之上。
         -->
-        <Grid x:Name="MarketAreaGrid" Margin="24,16,24,4" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <!-- 内置显示器（无外接）时收起为 0，明细表改为右上角按钮 + 悬停浮层 -->
-                <ColumnDefinition x:Name="TradeDetailColumnWidth" Width="660" />
-            </Grid.ColumnDefinitions>
-
-            <!-- 左栏：入口工具条在 K 线上方，只占左栏宽度 -->
-            <Grid Grid.Column="0" RowSpacing="8">
+        <Grid x:Name="MarketAreaGrid" Margin="24,16,24,4">
+            <!-- 入口工具条在 K 线上方 -->
+            <Grid RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -94,9 +87,18 @@
                   入口工具条：所有入口项在同一行，可拖动重排，顺序持久化到 ShellPrefs
                   （对齐 mac 壳的 SimEntryOrderStore）；胶囊高 32、圆角 16、水平内边距 14、
                   项间距 6，与 mac 壳一致。Tag 与 mac 壳 SimEntryItem.rawValue 一致，
-                  存档顺序按 Tag 读写。
+                  存档顺序按 Tag 读写。「成交明细」固定最左、不参与拖拽排序。
                 -->
                 <StackPanel x:Name="EntryRowPanel" Grid.Row="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <!-- 成交明细：固定最左，点击弹窗显示明细表（不参与拖拽排序） -->
+                    <Button x:Name="TradeDetailRevealButton" Tag="detail" Click="OnTradeDetailDialogClick"
+                            Style="{StaticResource SymbolEntryButtonStyle}"
+                            CornerRadius="16" MinHeight="32" Padding="14,0" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="TradeDetailRevealIcon" Glyph="&#xEA37;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TradeDetailRevealLabel" Text="成交明细" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="StartEntryButton" Tag="start" Click="OnStartDialogClick"
                             CornerRadius="16" MinHeight="32" Padding="14,0">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -112,16 +114,6 @@
                             <FontIcon x:Name="KlineSymbolEntryIcon" Glyph="&#xE9D2;" FontSize="12" VerticalAlignment="Center" />
                             <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12"
                                        VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <!-- 明细表收起按钮（仅内置显示器时显示）：紧随品种之后，同款样式，点击展开/收起明细表浮层 -->
-                    <Button x:Name="TradeDetailRevealButton" Tag="detail"
-                            Style="{StaticResource SymbolEntryButtonStyle}"
-                            CornerRadius="16" MinHeight="32" Padding="14,0"
-                            Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <FontIcon x:Name="TradeDetailRevealIcon" Glyph="&#xEA37;" FontSize="12" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TradeDetailRevealLabel" Text="成交明细" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Button x:Name="AccountEntryButton" Tag="account" Click="OnAccountDialogClick"
@@ -162,31 +154,8 @@
                 <!-- 实时行情 K 线图 -->
                 <Grid x:Name="KlineAreaGrid" Grid.Row="1">
                     <Border x:Name="KlineChartHost" BorderThickness="1" CornerRadius="14" />
-                    <!-- 明细表浮层展开时盖在 K 线区上的点击捕获层：点浮层外空白收起浮层。
-                         Background=Transparent 才可命中；浮层(zIndex 更高)在它之上，点浮层不受影响。 -->
-                    <Border x:Name="TradeDetailDismissLayer" Background="Transparent"
-                            Visibility="Collapsed" />
                 </Grid>
             </Grid>
-
-            <!-- 右栏：明细表顶到页面顶部。
-                 过滤条（日期/最新在前）在表格之外；表格底边对齐 K 线成交量副图底边。
-                 内置显示器时本栏重定位为 K 线区右上浮层（列宽设为 0，代码里改 Grid 位置），
-                 浮层外观由外层 Border 承载（Grid 本身没有背景/描边）。 -->
-            <Border x:Name="TradeDetailColumn" Grid.Column="1" Margin="0,0,0,12"
-                    Background="Transparent" BorderThickness="0" CornerRadius="14" Padding="0">
-                <Grid RowSpacing="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <Border x:Name="TradeDetailFilterHost" Height="34" />
-                    <!-- 底边对齐 K 线成交量副图底边：上移 12pt（K 线底部日期轴高度），不含日期轴。
-                         Top 对齐：表格高度随内容收缩，不再被拉伸成大片空框 -->
-                    <Border x:Name="TradeDetailHost" Grid.Row="1" BorderThickness="1" CornerRadius="14"
-                            VerticalAlignment="Top" />
-                </Grid>
-            </Border>
         </Grid>
 
         <!--
@@ -336,6 +305,13 @@
                             </StackPanel>
                         </ScrollViewer>
                     </Border>
+
+                    <!-- 成交明细：过滤条（日期/最新在前）在表格之上，表格随内容收缩 -->
+                    <StackPanel x:Name="DetailPanel" Spacing="12" Visibility="Collapsed">
+                        <Border x:Name="TradeDetailFilterHost" Height="34" />
+                        <Border x:Name="TradeDetailHost" BorderThickness="1" CornerRadius="14"
+                                VerticalAlignment="Top" />
+                    </StackPanel>
 
                     <!-- 账户信息 / 历史成交：与实盘交易页同一份实现，只取模拟账户 -->
                     <StackPanel x:Name="RecordsPanel" Spacing="16" Visibility="Collapsed" />

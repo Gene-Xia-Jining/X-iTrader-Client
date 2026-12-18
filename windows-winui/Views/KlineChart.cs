@@ -49,23 +49,6 @@ internal sealed class KlineChart : Grid
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
-    // 顶部周期行右端的浮动盈亏标签（红绿配色随账户快照变化，Redraw 里更新；无底色）
-    private readonly Border _profitPill = new()
-    {
-        Height = 32,
-        Padding = new Thickness(8, 0, 8, 0),
-        CornerRadius = new CornerRadius(16),
-        HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Top,
-        Margin = new Thickness(0, 2, AxisWidth, 0),
-        Visibility = Visibility.Collapsed,
-    };
-    private readonly TextBlock _profitText = new()
-    {
-        FontSize = 10,
-        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        VerticalAlignment = VerticalAlignment.Center,
-    };
 
     private double _candleWidth = ReadSavedCandleWidth();
     // 成交标记叠加层显隐：以顶栏开关为准，每次重绘读存档，切换时由顶栏触发重绘
@@ -180,14 +163,11 @@ internal sealed class KlineChart : Grid
         _zoomHost.VerticalAlignment = VerticalAlignment.Top;
         _zoomHost.Children.Add(zoomPanel);
 
-        _profitPill.Child = _profitText;
-
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
         chartArea.Children.Add(_overlayText);
         chartArea.Children.Add(fitGroup);
         chartArea.Children.Add(periodGroup);
-        chartArea.Children.Add(_profitPill);
         chartArea.Children.Add(_zoomHost);
         // 透明画刷保证画布空白区也参与指针命中（悬停 + 拖拽平移）
         _plot.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -311,22 +291,6 @@ internal sealed class KlineChart : Grid
     {
         _plot.Children.Clear();
         _overlayText.Visibility = Visibility.Collapsed;
-
-        // 浮动盈亏：顶部周期行右端，口径为账户快照 float_profit；
-        // 选中明细表行跳转后让位给焦点标签，不再显示。与行情数据无关，任何状态都刷新。
-        if (_focusTimeMs is null && _state.SimFloatProfit is { } profit)
-        {
-            var color = profit >= 0 ? ChartPalette.Up : ChartPalette.Down;
-            _profitText.Text = "浮动盈亏 " + ChartTool.DetailSigned(profit);
-            _profitText.Foreground = new SolidColorBrush(color);
-            // 去掉胶囊底色：保留 Border 只为沿用原内边距与右缘偏移
-            _profitPill.Background = null;
-            _profitPill.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            _profitPill.Visibility = Visibility.Collapsed;
-        }
 
         if (!string.IsNullOrEmpty(_state.KlineError))
         {

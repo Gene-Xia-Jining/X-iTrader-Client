@@ -2175,7 +2175,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// 刷新底部状态栏文案与配色（对应 mac 壳的 StatusBar）。
-    /// 左=服务器连通性 + 地址，右=后端版本。
+    /// 左=服务器连通性 + 地址，右=模拟账户浮动盈亏。
     /// </summary>
     private void RefreshStatusBar()
     {
@@ -2194,10 +2194,20 @@ public sealed partial class MainWindow : Window
         StatusBarServerUrl.Foreground = muted;
         StatusBarServerUrl.Text = _state.Config.ServerUrl.Length > 0 ? _state.Config.ServerUrl : "—";
 
-        // 右区：后端版本
-        StatusBarVersionIcon.Foreground = muted;
-        StatusBarVersion.Foreground = muted;
-        StatusBarVersion.Text = VersionTextOf();
+        // 右区：模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）
+        StatusBarProfitIcon.Foreground = muted;
+        StatusBarProfitLabel.Foreground = muted;
+        if (_state.SimFloatProfit is { } profit)
+        {
+            StatusBarProfitValue.Text = ChartTool.DetailSigned(profit);
+            StatusBarProfitValue.Foreground = new SolidColorBrush(
+                profit >= 0 ? ChartPalette.Up : ChartPalette.Down);
+        }
+        else
+        {
+            StatusBarProfitValue.Text = "—";
+            StatusBarProfitValue.Foreground = muted;
+        }
     }
 
     /// <summary>给不透明语义色加 HUD 骨架层浓度</summary>

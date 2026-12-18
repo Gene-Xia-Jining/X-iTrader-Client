@@ -181,13 +181,14 @@ struct SimulationView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.colorScheme) private var scheme
 
-    /// 当前打开的入口弹窗（页顶四颗胶囊对应四类；一次只开一个）
+    /// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）
     private enum SimDialog: String, Identifiable {
-        case start, account, trades, faq
+        case detail, start, account, trades, faq
         var id: String { rawValue }
 
         var title: String {
             switch self {
+            case .detail: return "成交明细"
             case .start: return "快速开始"
             case .account: return "账户信息"
             case .trades: return "历史成交"
@@ -282,15 +283,8 @@ struct SimulationView: View {
     @State private var detailDateRange = "all"
     @State private var detailNewestFirst = false
 
-    /// 窗口当前所在的是否内置显示器：内置屏上 K 线旁明细表收起为按钮，点击显示。
-    /// 判据是窗口所在屏（而非屏幕数量）——双屏常连时把窗口移到内置屏也要收起。
-    @State private var builtInOnly = true
-    // 明细表浮层（内置显示器收起态）：点「成交明细」按钮 toggle
-    @State private var detailRevealed = false
-    /// 明细表按内容算出的自然高度，浮层据此定高（避免表格内部的 GeometryReader 把卡片撑满）
+    /// 明细表按内容算出的自然高度，弹窗据此定高（避免表格内部的 GeometryReader 把卡片撑满）
     @State private var detailNaturalHeight: CGFloat = 260
-    /// 「成交明细」按钮 hover 淡底（不再驱动展开）
-    @State private var hoveringDetailButton = false
 
     @State private var showKlineSymbolPicker = false
     /// 品种按钮悬停淡底（与入口胶囊同款 hover 反馈）
@@ -303,15 +297,14 @@ struct SimulationView: View {
     @ObservedObject private var simEntryOrder = SimEntryOrderStore.shared
 
     var body: some View {
-        // 内置显示器（无外接）时明细表收起为右上角按钮、hover 浮层显示；
-        // 有外接显示器时明细表常驻右栏展开。两种布局共用下方页面级修饰。
-        Group {
-            if builtInOnly {
-                builtInLayout
-            } else {
-                externalLayout
-            }
+        // 明细表不再常驻右栏：入口行最左「成交明细」按钮，点击弹窗显示。
+        VStack(spacing: 0) {
+            entryRow
+                .padding(.bottom, 8)
+            MarketChartView(appState: appState, klineStore: appState.klineStore, jumpRequest: chartJumpRequest)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         // 底部只留 4：K 线日期标签贴底缘（顶部/左右保持页面统一 16）
         .padding(.init(top: 16, leading: 16, bottom: 4, trailing: 16))
         // 点表格外的页面空白取消选中（照 server 信号页）：K 线拖拽/单击、明细表行与表格空白
@@ -320,26 +313,13 @@ struct SimulationView: View {
         .onTapGesture { clearSelectionToken += 1 }
         .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
         .onPreferenceChange(FaqPickerAnchorKey.self) { faqPickerAnchor = $0 }
-        // 明细表上报的自然高度：浮层按内容定高（表格内部 GeometryReader 贪婪，不由它撑高卡片）
+        // 明细表上报的自然高度：弹窗按内容定高（表格内部 GeometryReader 贪婪，不由它撑高卡片）
         .onPreferenceChange(TradeDetailNaturalHeightKey.self) { detailNaturalHeight = $0 }
         .onAppear {
             fillFromAccount()
             fillServerUrl()
             // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
             appState.refreshTokenStatus()
-            refreshBuiltInState()
-        }
-        // 插拔外接显示器后实时切换明细表显隐（无需重启）
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
-            refreshBuiltInState()
-        }
-        // 窗口锁死不可拖，只有 ⋯→移到显示器 能跨屏；它搬完会发自定义通知
-        // （setFrame 不发 didMoveNotification），据此按新所在屏重算明细表显隐。
-        .onReceive(NotificationCenter.default.publisher(for: WindowDisplayMover.didMoveToDisplay)) { _ in
-            // setFrame 后 window.screen 要等尺寸锁更新才稳定，延后一帧再读。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                refreshBuiltInState()
-            }
         }
         .onChange(of: appState.accounts) { _ in fillFromAccount() }
         .onChange(of: appState.config) { _ in fillServerUrl() }
@@ -392,87 +372,9 @@ struct SimulationView: View {
         }
     }
 
-    // ---- 内置显示器 / 外接显示器两种行情布局 ----
+    // ---- 成交明细弹窗：表格按内容定高，封顶到页面可用高度、表内滚动 ----
 
-    /// 内置显示器（无外接）布局：K 线图占满，明细表收起为入口行「成交明细」按钮、点击浮层覆盖。
-    /// 浮层高度自适应内容：内容少时贴合表格高度，内容多时封顶到页面高度、表格内部滚动。
-    private var builtInLayout: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .topTrailing) {
-                VStack(spacing: 0) {
-                    entryRow
-                        .padding(.bottom, 8)
-                    MarketChartView(appState: appState, klineStore: appState.klineStore, jumpRequest: chartJumpRequest)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // 点浮层外的空白处收起浮层：透明捕获层只盖 K 线区（用 padding 让出顶部入口行，
-                // padding 本身不参与命中测试，不会挡住「成交明细」等按钮）；
-                // 浮层 zIndex 更高仍可正常交互，点它不会关。
-                if detailRevealed {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { toggleDetail() }
-                        .padding(.top, 40)
-                        .zIndex(1)
-                }
-                // 明细表浮层：点「成交明细」按钮展开，再点按钮收起；高度按内容自适应，最多到页面底部。
-                // 顶部必须让出入口行（32 高 + 8 间距）：浮层压在按钮上会把收起入口一起盖住。
-                if detailRevealed {
-                    let entryRowHeight: CGFloat = 40
-                    let available = max(160, geo.size.height - entryRowHeight)
-                    // 表格上报的自然高度 + 卡片上下内边距 24 = 浮层实际高度；超可用高度则封顶、表内滚动
-                    let panelHeight = min(detailNaturalHeight + 24, available)
-                    tradeDetailPanel
-                        .frame(height: panelHeight)
-                        .padding(.top, entryRowHeight)
-                        .padding(.trailing, 8)
-                        .transition(.opacity)
-                        .zIndex(10)
-                }
-            }
-        }
-    }
-
-    /// 有外接显示器布局：左栏 K 线图，右栏明细表常驻展开。
-    private var externalLayout: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(spacing: 0) {
-                entryRow
-                    .padding(.bottom, 8)
-                MarketChartView(
-                    appState: appState,
-                    klineStore: appState.klineStore,
-                    jumpRequest: chartJumpRequest
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            TradeDetailTable(
-                trades: appState.simTradeHistory,
-                varietyCode: ChartTool.variety(appState.klineSymbol),
-                dateRange: $detailDateRange,
-                newestFirst: $detailNewestFirst,
-                onRowClick: { timeMs, price in
-                    chartJumpSeq += 1
-                    chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)
-                },
-                onClearSelection: {
-                    chartJumpRequest = nil
-                },
-                clearSelectionToken: $clearSelectionToken,
-                sourceFormatter: { appState.displaySource($0, kind: "sim") }
-            )
-            // 容器宽度放大以容纳新增的「策略」列（列宽合计约 624 + 内边距 24 + 滚动条），K 线吃剩余
-            .frame(width: 660)
-            // 底边对齐 K 线成交量副图的底边：图区底上移 12pt（K 线底部日期轴高度），不含日期轴
-            .padding(.bottom, 12)
-            .frame(maxHeight: .infinity)
-        }
-    }
-
-    /// 明细表浮层本体：复用 TradeDetailTable，覆盖在 K 线图上方、悬停展开。
-    private var tradeDetailPanel: some View {
+    private var tradeDetailDialogContent: some View {
         TradeDetailTable(
             trades: appState.simTradeHistory,
             varietyCode: ChartTool.variety(appState.klineSymbol),
@@ -488,78 +390,35 @@ struct SimulationView: View {
             clearSelectionToken: $clearSelectionToken,
             sourceFormatter: { appState.displaySource($0, kind: "sim") }
         )
+        // 弹窗卡片宽度：表格 660 + 左右留白 32×2
         .frame(width: 660)
-        .padding(12)
-        .background(AppTheme.card(scheme))
-        .cornerRadius(14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(AppTheme.hairline(scheme), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.15), radius: 18, y: 6)
     }
 
-    // ---- 明细表浮层：点「成交明细」按钮 toggle ----
-
-    private func toggleDetail() {
-        withAnimation(.easeInOut(duration: 0.15)) { detailRevealed.toggle() }
-    }
-
-    /// 判定并同步展开态：从外接切到内置时把可能残留的浮层收掉。
-    /// mainWindow 由 WindowChromeAccessor 异步登记，onAppear 可能早于它；未就绪时短暂重试。
-    private func refreshBuiltInState(retry: Int = 3) {
-        guard AppDelegate.current?.mainWindow != nil else {
-            if retry > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    refreshBuiltInState(retry: retry - 1)
-                }
-            }
-            return
-        }
-        let wasBuiltIn = builtInOnly
-        detectBuiltInDisplay()
-        if !wasBuiltIn && builtInOnly {
-            detailRevealed = false
-        }
-    }
-
-    /// 按窗口当前所在屏是否为内置屏决定是否收起明细表。
-    /// 取 mainWindow.screen 而非屏幕数量：双屏常连时窗口从外接移到内置也要收起；
-    /// 拿不到窗口时退回「仅一块屏」的旧口径，避免误判成外接而常驻一张宽表。
-    private func detectBuiltInDisplay() {
-        guard let window = AppDelegate.current?.mainWindow else {
-            builtInOnly = NSScreen.screens.count <= 1
-            return
-        }
-        guard let screen = window.screen else {
-            builtInOnly = true
-            return
-        }
-        builtInOnly = Self.isBuiltInScreen(screen)
-    }
-
-    /// CGDisplayIsBuiltin 识别内置屏；deviceDescription 的 NSScreenNumber 即 displayID。
-    private static func isBuiltInScreen(_ screen: NSScreen) -> Bool {
-        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-            return false
-        }
-        return CGDisplayIsBuiltin(number.uint32Value) != 0
-    }
-
-    // ---- 页顶入口工具条：隐形三区（默认全在左区），项可拖动重排 ----
+    // ---- 页顶入口工具条：最左固定「成交明细」，其余项三区可拖动重排 ----
     // 与行情工具条同款：拖动机制复用顶栏 PillStrip，布局持久化在 SimEntryOrderStore。
 
     private var entryRow: some View {
-        PillStrip(
-            lead: simEntryOrder.zoneItems(.lead),
-            center: simEntryOrder.zoneItems(.center),
-            trailing: simEntryOrder.zoneItems(.trailing),
-            content: { simEntryItemView($0) },
-            onMove: { item, zone, index in
-                simEntryOrder.move(item, to: zone, visibleIndex: index,
-                                   visibleZone: simEntryOrder.zoneItems(zone))
+        HStack(spacing: 6) {
+            // 「成交明细」固定最左、不参与拖拽排序：点击弹窗显示明细表
+            entryCapsule(
+                "成交明细",
+                systemImage: "list.bullet.rectangle",
+                iconTint: AppTheme.iconDesign(scheme),
+                height: 32
+            ) {
+                self.dialog = .detail
             }
-        )
+            PillStrip(
+                lead: simEntryOrder.zoneItems(.lead),
+                center: simEntryOrder.zoneItems(.center),
+                trailing: simEntryOrder.zoneItems(.trailing),
+                content: { simEntryItemView($0) },
+                onMove: { item, zone, index in
+                    simEntryOrder.move(item, to: zone, visibleIndex: index,
+                                       visibleZone: simEntryOrder.zoneItems(zone))
+                }
+            )
+        }
         .frame(height: 32)
     }
 
@@ -570,65 +429,37 @@ struct SimulationView: View {
             ShowTradeCapsule(scheme: scheme, isOn: $showTradeMarks,
                              systemImage: item.systemImage, iconTint: item.tint(scheme))
         } else if item == .symbol {
-            // 行情品种 + 内置显示器时的「成交明细」按钮（紧随品种之后，同款描边胶囊）
-            HStack(spacing: 6) {
-                // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
-                Button { showKlineSymbolPicker = true } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: item.systemImage)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(item.tint(scheme))
-                        Text(klineShortSymbolLabel)
-                            .font(AppTheme.dimFont)
-                            .foregroundColor(AppTheme.primary(scheme))
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: 32)
-                    .background(
-                        Capsule().fill(symbolHover ? AppTheme.sidebarHover(scheme) : Color.clear)
-                    )
-                    .overlay(
-                        Capsule().stroke(symbolHover ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-                    )
+            // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
+            Button { showKlineSymbolPicker = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: item.systemImage)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(item.tint(scheme))
+                    Text(klineShortSymbolLabel)
+                        .font(AppTheme.dimFont)
+                        .foregroundColor(AppTheme.primary(scheme))
                 }
-                .buttonStyle(.plain)
-                .pointerCursor()
-                .onHover { symbolHover = $0 }
-                // 上报品种按钮屏幕坐标（global），品种弹层用同一坐标系锚定到它下方
+                .padding(.horizontal, 14)
+                .frame(height: 32)
                 .background(
-                    GeometryReader { geo in
-                        Color.clear.preference(
-                            key: KlinePickerAnchorKey.self,
-                            value: geo.frame(in: .global)
-                        )
-                    }
+                    Capsule().fill(symbolHover ? AppTheme.sidebarHover(scheme) : Color.clear)
                 )
-                // 内置显示器时「成交明细」按钮：同款描边胶囊，点击展开/收起明细表浮层；
-                // 展开态给淡底+加深描边指示当前状态。
-                if builtInOnly {
-                    Button { toggleDetail() } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "list.bullet.rectangle")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(AppTheme.iconDesign(scheme))
-                            Text("成交明细")
-                                .font(AppTheme.dimFont)
-                                .foregroundColor(AppTheme.primary(scheme))
-                        }
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .background(
-                            Capsule().fill((hoveringDetailButton || detailRevealed) ? AppTheme.sidebarHover(scheme) : Color.clear)
-                        )
-                        .overlay(
-                            Capsule().stroke((hoveringDetailButton || detailRevealed) ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .pointerCursor()
-                    .onHover { hoveringDetailButton = $0 }
-                }
+                .overlay(
+                    Capsule().stroke(symbolHover ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
+                )
             }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .onHover { symbolHover = $0 }
+            // 上报品种按钮屏幕坐标（global），品种弹层用同一坐标系锚定到它下方
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: KlinePickerAnchorKey.self,
+                        value: geo.frame(in: .global)
+                    )
+                }
+            )
         } else {
             entryCapsule(item.title, systemImage: item.systemImage, iconTint: item.tint(scheme), height: 32) {
                 switch item {
@@ -711,7 +542,7 @@ struct SimulationView: View {
                 // 其余入口弹窗维持居中
                 ZStack {
                     dialogMask
-                    dialogCard(for: dialog)
+                    dialogCard(for: dialog, detailTableMaxHeight: max(160, proxy.size.height * 0.88 - 150))
                         .frame(maxHeight: proxy.size.height * 0.88)
                 }
             }
@@ -726,7 +557,7 @@ struct SimulationView: View {
     }
 
     @ViewBuilder
-    private func dialogCard(for dialog: SimDialog) -> some View {
+    private func dialogCard(for dialog: SimDialog, detailTableMaxHeight: CGFloat = .infinity) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Text(dialog.title)
@@ -736,14 +567,22 @@ struct SimulationView: View {
                 AppButton("关闭", variant: .secondary, size: .inline) { self.dialog = nil }
                     .keyboardShortcut(.cancelAction)
             }
-            // 历史成交弹窗四边留白统一 32（与底边对称）；账户信息沿用 24，其余 20
-            .padding(.horizontal, dialog == .trades ? 32 : (dialog == .account ? 24 : 20))
+            // 成交明细弹窗四边留白统一 32（与历史成交弹窗一致）；账户信息沿用 24，其余 20
+            .padding(.horizontal, (dialog == .trades || dialog == .detail) ? 32 : (dialog == .account ? 24 : 20))
             .padding(.top, 16)
             .padding(.bottom, 12)
 
             HairlineDivider()
 
             switch dialog {
+            case .detail:
+                // 成交明细弹窗：表格按内容定高，超出弹窗可用高度则封顶、表内滚动
+                // （GeometryReader 内部贪婪，必须给确定高度，不能用 maxHeight）
+                tradeDetailDialogContent
+                    .frame(height: min(detailNaturalHeight, detailTableMaxHeight))
+                    .padding(.horizontal, 32)
+                    .padding(.top, 12)
+                    .padding(.bottom, 32)
             case .start:
                 ScrollView {
                     startGuide
@@ -788,6 +627,7 @@ struct SimulationView: View {
 
     private func dialogWidth(_ dialog: SimDialog) -> CGFloat {
         switch dialog {
+        case .detail: return 724
         case .start: return 780
         case .account, .trades: return 860
         case .faq: return 560

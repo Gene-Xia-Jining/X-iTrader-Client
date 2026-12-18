@@ -930,6 +930,11 @@ public sealed class AppState : INotifyPropertyChanged
                         }
                     }
                     RecordsUpdated?.Invoke(recordKind, list);
+                    // 状态栏右下角的浮动盈亏跟模拟账户推送实时走（与 mac 壳同口径）
+                    if (recordKind == "sim")
+                    {
+                        SimFloatProfit = newRec.Account.FloatProfit;
+                    }
                 }
                 break;
             case "engine_start_progress":
@@ -1231,7 +1236,7 @@ public sealed class AppState : INotifyPropertyChanged
     }
 
     /// <summary>模拟账户当前浮动盈亏（TqSdk float_profit，与账户信息页同源）；未就绪为 null。
-    /// 行情图跳转标签右侧显示用。</summary>
+    /// 底部状态栏右下角显示用。</summary>
     private double? _simFloatProfit;
     public double? SimFloatProfit
     {

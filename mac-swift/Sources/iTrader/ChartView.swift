@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - 行情区（模拟页主体）：左侧 K 线图 + 右侧逐笔交易明细
+// MARK: - 行情区（模拟页主体）：K 线图 + 成交明细弹窗
 //
 // 图表无底色（透出页面毛玻璃背景）、红涨绿跌、成交量副图、
 // 左侧价格/成交量两档标注、右缘最新价/量、左上周期 / 右上缩放。
@@ -562,17 +562,6 @@ struct MarketChartView: View {
                 fitControls
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, 2)
-                // 浮动盈亏：顶部周期行的右端，只留红绿文字（无底色，与刻度标签同款）
-                if focusTimeMs == nil, let floatProfit = appState.simFloatProfit {
-                    Text("浮动盈亏 " + ChartTool.formatSigned(floatProfit))
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundColor(floatProfit >= 0 ? ChartPalette.up : ChartPalette.down)
-                        .frame(height: 32)
-                        // +8：原胶囊左右有 8pt 内边距，去掉底色后文字位置保持不变
-                        .padding(.trailing, axisWidth + 8)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .padding(.top, 2)
-                }
                 zoomControls
                     .frame(width: axisWidth, height: priceAreaHeight(for: geo.size.height))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

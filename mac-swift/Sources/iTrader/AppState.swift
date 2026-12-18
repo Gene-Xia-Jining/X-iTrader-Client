@@ -809,7 +809,7 @@ final class AppState: ObservableObject {
     /// trade_executed / trading_records_updated 到达时界面触发重取。
     @Published var simTradeHistory: [TradeRecord] = []
     /// 模拟账户当前浮动盈亏（TqSdk float_profit，与账户信息页同源）；未就绪为 nil。
-    /// 行情图跳转标签右侧显示用。
+    /// 底部状态栏右下角显示用。
     @Published var simFloatProfit: Double?
     /// 最近一次推送快照里的成交 id 集合（当日口径，仅用于判断「成交是否变化」）。
     /// nil = 还没收到过任何推送：首份快照到达时必定视为变化，触发一次初始加载。

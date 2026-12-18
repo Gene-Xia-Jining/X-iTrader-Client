@@ -256,7 +256,7 @@
             <Frame x:Name="ContentFrame" />
         </Grid>
 
-        <!-- 底部状态栏：左=服务器连通性 + 地址，右=后端版本。
+        <!-- 底部状态栏：左=服务器连通性 + 地址，右=模拟账户浮动盈亏。
              后端进程状态 / 当前页面 / 自动交易不再占位（顶栏已有对应指示）。
              配色随主题由 ApplyPalette 上色，文案由 RefreshStatusBar 刷新 -->
         <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="14,0" MinHeight="26">
@@ -285,12 +285,14 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- 右区：后端版本 -->
+                <!-- 右区：模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签） -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5"
                             HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <FontIcon FontSize="11" Glyph="&#xE946;" VerticalAlignment="Center"
-                              x:Name="StatusBarVersionIcon" />
-                    <TextBlock x:Name="StatusBarVersion" FontSize="12" VerticalAlignment="Center" />
+                    <FontIcon FontSize="11" Glyph="&#xE9D2;" VerticalAlignment="Center"
+                              x:Name="StatusBarProfitIcon" />
+                    <TextBlock Text="浮动盈亏" FontSize="12" VerticalAlignment="Center"
+                               x:Name="StatusBarProfitLabel" />
+                    <TextBlock x:Name="StatusBarProfitValue" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
             </Grid>
         </Border>
