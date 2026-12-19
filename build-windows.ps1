@@ -190,11 +190,6 @@ Copy-Item "build/backend" "$stage/Backend-Python" -Recurse -Force
 # （.NET/WASDK 已有则复用、缺则提权安装），就绪后静默拉起 X-iTrader-Shell.exe。
 # 清单只拷 JSON（C++ 引导器读取）。
 Copy-Item $setupExe "$stage/X-iTrader.exe" -Force
-# 过渡兼容副本：≤0.7.84 的旧壳自更新时，从安装根复制 Setup.exe 到 %TEMP% 执行
-# --apply（旧 UpdateService 硬编码该名）。新包不再有旧版安装器，把引导器另存一份
-# 为 Setup.exe 即可让旧壳照常升级——引导器本就带 --apply 分支，替换后旧壳拉起的
-# X-iTrader.exe 就是新版引导器。等线上旧版本都升完再删这一项。
-Copy-Item $setupExe "$stage/Setup.exe" -Force
 Copy-Item "windows-winui/bootstrap/shell-runtime-plan.json" "$stage/shell-runtime-plan.json" -Force
 Copy-Item "windows-winui/scripts/README.txt" "$stage/README.txt" -Force
 # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本

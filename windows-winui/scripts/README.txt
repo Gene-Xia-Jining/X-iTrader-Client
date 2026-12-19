@@ -24,8 +24,6 @@ Windows App SDK。
 ----------------------------------------
   X-iTrader.exe            主程序入口（引导器：检查运行环境后启动客户端）
   X-iTrader-Shell.exe      客户端界面程序（由 X-iTrader.exe 自动拉起，无需直接运行）
-  Setup.exe                兼容副本（与 X-iTrader.exe 同一份引导器，仅供旧版本客户端
-                           执行自动更新时使用，无需手动运行）
   shell-runtime-plan.json  运行环境清单（X-iTrader.exe 读取）
   Backend-Python\code\      本地后端源码（交易逻辑与行情连接）
   Backend-Python\*.json / *.txt  后端运行时清单与依赖约束
