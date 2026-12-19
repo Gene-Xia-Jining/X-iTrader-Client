@@ -421,6 +421,8 @@ public sealed partial class MainWindow : Window
             HideNativeTitleBar();
             // 清掉 WS_CAPTION 会影响非客户区，随后设置 DWM 圆角（Win11 生效、Win10 静默忽略）。
             ApplyWindowCorners(round: true);
+            // 边框色一并交给 DWM：否则它按系统默认画一圈亮白描边，深色 HUD 上很扎眼。
+            ApplyWindowBorderColor();
             SetTitleBar(TopBar);
         };
 
@@ -2021,6 +2023,8 @@ public sealed partial class MainWindow : Window
     {
         var palette = ThemeTokens.For(IsDark);
         RootGrid.RequestedTheme = IsDark ? ElementTheme.Dark : ElementTheme.Light;
+        // 窗口边框/深色模式也随主题走：切浅色时若不复位，边框会残留深色档底色
+        ApplyWindowBorderColor();
         // HUD 骨架层：半透明叠在 Acrylic 毛玻璃上，浓度对齐 mac HUDTheme
         // （background 0.30/0.66、titleBar 0.55/0.40、topBar 0.52/0.62）
         RootGrid.Background = new SolidColorBrush(WithAlpha(palette.Canvas, (byte)(IsDark ? 168 : 77)));
@@ -2153,6 +2157,30 @@ public sealed partial class MainWindow : Window
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWCP_DONOTROUND = 1;
     private const int DWMWCP_ROUND = 2;
+
+    /// <summary>设置窗口边框与深色边框：
+    /// - DWMWA_USE_IMMERSIVE_DARK_MODE=20（Win10 2004+）让 DWM 按深色画非客户区；
+    /// - DWMWA_BORDER_COLOR=34（Win11 22000+）直接把边框染成给定 COLORREF。
+    /// 扩展标题栏后 DWM 仍在客户区外描一圈边框，不设时它按系统默认取亮白——
+    /// 深色 HUD 上就是那一圈刺眼的白边。取顶栏底色，与自绘顶栏连成一片。
+    /// 属性按系统版本各取所需，不支持的版本静默忽略（Win10 只有深色模式兜底）。</summary>
+    private void ApplyWindowBorderColor()
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+        var useDark = IsDark ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int));
+        var palette = ThemeTokens.For(IsDark);
+        // COLORREF 的字节序是 0x00BBGGRR，不是 ARGB；边框不吃透明度，取实色
+        var border = palette.TitleBar.R | (palette.TitleBar.G << 8) | (palette.TitleBar.B << 16);
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
+    }
+
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_BORDER_COLOR = 34;
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute,
