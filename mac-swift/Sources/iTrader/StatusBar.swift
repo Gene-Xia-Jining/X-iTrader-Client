@@ -28,11 +28,12 @@ struct StatusBar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             // 右区：当前品种 + 策略 + 模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）。
-            // 三个图标都用彩色（色板同页顶入口胶囊：品种=仪表盘蓝、策略=手动青、盈亏=模拟绿），
-            // 与左区中性色的服务器/地址区分开。
+            // 三个图标都用彩色：品种=仪表盘蓝（square.grid.2x2，同 server 状态栏）、
+            // 策略=手动青、盈亏=固定红（数值本身仍按盈亏着色）。
             HStack(spacing: 6) {
-                // 当前品种：与 K 线图同源（appState.klineSymbol），显示「代码｜中文名」
-                statusIcon("chart.line.uptrend.xyaxis", color: AppTheme.iconDashboard(scheme))
+                // 当前品种：与 K 线图同源（appState.klineSymbol），显示「代码｜中文名」。
+                // 图标沿用 server 状态栏的 square.grid.2x2
+                statusIcon("square.grid.2x2", color: AppTheme.iconDashboard(scheme))
                 Text(appState.displaySymbol(appState.klineSymbol))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -40,7 +41,7 @@ struct StatusBar: View {
                 statusIcon("wand.and.stars", color: AppTheme.iconManual(scheme))
                 Text("策略｜\(strategyText)")
                     .lineLimit(1)
-                statusIcon("chart.line.uptrend.xyaxis", color: AppTheme.iconSim(scheme))
+                statusIcon("chart.line.uptrend.xyaxis", color: ChartPalette.up)
                 Text("浮动盈亏")
                 Text(profitText)
                     .monospacedDigit()

@@ -291,8 +291,9 @@
                      三个图标都上彩色（色板同页顶入口胶囊），与左区中性色的服务器/地址区分开 -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5"
                             HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <!-- 当前品种：与 K 线图同源（State.KlineSymbol），显示「代码｜中文名」 -->
-                    <FontIcon FontSize="11" Glyph="&#xE9D2;" VerticalAlignment="Center"
+                    <!-- 当前品种：与 K 线图同源（State.KlineSymbol），显示「代码｜中文名」。
+                         图标同 server 状态栏的 square.grid.2x2（Segoe Fluent 的 GridView） -->
+                    <FontIcon FontSize="11" Glyph="&#xF0E2;" VerticalAlignment="Center"
                               x:Name="StatusBarSymbolIcon" />
                     <TextBlock x:Name="StatusBarSymbolValue" FontSize="12" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" MaxWidth="220" />
