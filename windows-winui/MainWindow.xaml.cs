@@ -564,6 +564,8 @@ public sealed partial class MainWindow : Window
         try
         {
             AppWindow.MoveAndResize(display.WorkArea, display);
+            // 圆角区域按窗口物理像素尺寸生成，铺满后必须重设一次
+            ApplyWindowRounding(round: true);
         }
         finally
         {
@@ -1452,6 +1454,8 @@ public sealed partial class MainWindow : Window
         try
         {
             AppWindow.MoveAndResize(display.WorkArea, display);
+            // 换屏后 DPI 与尺寸都可能变，圆角区域要按新值重算
+            ApplyWindowRounding(round: true);
         }
         finally
         {
@@ -2142,7 +2146,8 @@ public sealed partial class MainWindow : Window
     private static Windows.UI.Color WithAlpha(Windows.UI.Color color, byte alpha) =>
         Windows.UI.Color.FromArgb(alpha, color.R, color.G, color.B);
 
-    /// <summary>设置窗口圆角：DWMWA_WINDOW_CORNER_PREFERENCE=33。
+    /// <summary>设置窗口圆角：先按 DWM 属性取系统圆角（DWMWA_WINDOW_CORNER_PREFERENCE=33），
+    /// 再用窗口区域裁出更大的自定义圆角（系统圆角固定 8px、观感偏方）。
     /// DWMWCP_ROUND(2)=圆角、DONOTROUND(1)=直角。仅 Windows 11（Build 22000+）生效，
     /// Win10 会静默忽略该属性、自动保持直角——与 mac 铺满普通窗口的圆角观感对齐。
     /// 只对非最大化的普通窗口有效，所以进入系统全屏时必须切回 DONOTROUND。</summary>
@@ -2152,6 +2157,7 @@ public sealed partial class MainWindow : Window
         var preference = round ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
         DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
             ref preference, sizeof(int));
+        ApplyWindowRounding(round);
     }
 
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
@@ -2181,6 +2187,79 @@ public sealed partial class MainWindow : Window
 
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_BORDER_COLOR = 34;
+
+    /// <summary>窗口圆角半径（逻辑像素）。DWM 的系统圆角固定 8px 且没有调大接口，
+    /// 要更圆只能自己按窗口区域裁剪。</summary>
+    private const double WindowCornerRadius = 16;
+
+    /// <summary>按圆角半径裁剪整个窗口区域：Win11 的 DWMWCP_ROUND 固定 8px、
+    /// 观感偏方，这里用 SetWindowRgn + 圆角矩形区域裁出更大的圆角，
+    /// 顺带把 DWM 在客户区外画的那圈边框一起裁掉。
+    /// 区域坐标是物理像素，须按窗口 DPI 换算；窗口尺寸变化后必须重设（区域不跟随缩放）。
+    /// 代价：形状窗口不再有 DWM 投影与圆角动画。</summary>
+    private void ApplyWindowRounding(bool round)
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+        if (!round)
+        {
+            // 传 IntPtr.Zero 清除区域，恢复整块矩形（真全屏时用）
+            SetWindowRgn(hwnd, IntPtr.Zero, true);
+            return;
+        }
+        // 真全屏要占满整块屏幕，裁剪圆角会在四角露出下层窗口
+        if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+        {
+            return;
+        }
+        if (!GetWindowRect(hwnd, out var rect))
+        {
+            return;
+        }
+        var dpi = GetDpiForWindow(hwnd);
+        var radius = (int)Math.Round(WindowCornerRadius * dpi / 96.0);
+        var diameter = radius * 2;
+        // CreateRoundRectRgn 的 right/bottom 是开区间，+1 才不丢最后一列像素
+        var region = CreateRoundRectRgn(0, 0, rect.Right - rect.Left + 1,
+            rect.Bottom - rect.Top + 1, diameter, diameter);
+        if (region == IntPtr.Zero)
+        {
+            return;
+        }
+        // SetWindowRgn 成功后区域所有权归系统，不能再 DeleteObject；失败才自行释放
+        if (SetWindowRgn(hwnd, region, true) == 0)
+        {
+            DeleteObject(region);
+        }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct Win32Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out Win32Rect rect);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right,
+        int bottom, int ellipseWidth, int ellipseHeight);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr hObject);
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute,
