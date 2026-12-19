@@ -880,8 +880,9 @@ internal sealed class KlineChart : Grid
                 Text = date.ToString("MM-dd", CultureInfo.InvariantCulture),
                 FontSize = 11,
                 Foreground = new SolidColorBrush(ChartPalette.AxisText(_dark)),
-                // 日期贴时间轴中线（对齐 server）：原 -5 让柱子底部到文字留白偏大
-                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 1 },
+                // 日期贴时间轴中线，文字底部到画布底边留 0.5pt（对齐 server）：
+                // 原 -5 柱底到文字留白偏大，-1 文字底部贴边，-1.5 让文字底部到边缘 0.5pt
+                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 1.5 },
             });
         }
 

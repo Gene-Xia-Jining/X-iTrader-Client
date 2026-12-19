@@ -1096,7 +1096,9 @@ struct MarketChartView: View {
                     Text(Self.labelFormatter.string(from: date))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundColor(ChartPalette.axisText(scheme)),
-                    at: CGPoint(x: x, y: height - timeAxisHeight / 2),
+                    // 中心略下移 1pt：11 号字半高渲染比 server 小，贴轴中线时文字底部到画布底边留白偏大，
+                    // 下移 1pt 让文字底部到边缘对齐 server（约 0.5pt）。
+                    at: CGPoint(x: x, y: height - timeAxisHeight / 2 + 1),
                     anchor: .center
                 )
             }
