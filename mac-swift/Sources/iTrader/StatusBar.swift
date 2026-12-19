@@ -36,12 +36,10 @@ struct StatusBar: View {
                 Text(appState.displaySymbol(appState.klineSymbol))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Divider().frame(height: 12)
                 // 当前策略：模拟账户配置的策略转别名（同页面入口/历史成交口径）
                 statusIcon("wand.and.stars", color: AppTheme.iconManual(scheme))
                 Text("策略｜\(strategyText)")
                     .lineLimit(1)
-                Divider().frame(height: 12)
                 statusIcon("chart.line.uptrend.xyaxis", color: AppTheme.iconSim(scheme))
                 Text("浮动盈亏")
                 Text(profitText)

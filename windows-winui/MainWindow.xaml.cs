@@ -2198,7 +2198,6 @@ public sealed partial class MainWindow : Window
         StatusBarSymbolValue.Text = klineSymbol.Length > 0
             ? _state.DisplaySymbol(klineSymbol)
             : "—";
-        StatusBarDivider2.Fill = muted;
         // 当前策略：模拟账户配置的策略转别名，未配置时占位
         var simStrategy = _state.Accounts.FirstOrDefault(a => a.Kind == "sim")?.Strategy ?? "";
         var strategyAlias = _state.StrategyAlias(simStrategy);
@@ -2206,7 +2205,6 @@ public sealed partial class MainWindow : Window
         StatusBarStrategyValue.Text = simStrategy.Length > 0
             ? "策略｜" + (strategyAlias.Length > 0 ? strategyAlias : simStrategy)
             : "—";
-        StatusBarDivider3.Fill = muted;
         if (_state.SimFloatProfit is { } profit)
         {
             StatusBarProfitValue.Text = ChartTool.DetailSigned(profit);
