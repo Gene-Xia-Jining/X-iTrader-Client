@@ -2186,9 +2186,12 @@ public sealed partial class MainWindow : Window
         StatusBarServerUrl.Foreground = muted;
         StatusBarServerUrl.Text = _state.Config.ServerUrl.Length > 0 ? _state.Config.ServerUrl : "—";
 
-        // 右区：当前品种 + 策略 + 模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）
-        StatusBarProfitIcon.Foreground = muted;
+        // 右区：当前品种 + 策略 + 模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）。
+        // 三个图标都上彩色（色板同页顶入口胶囊：品种=仪表盘蓝、策略=手动青、盈亏=模拟绿）
         StatusBarProfitLabel.Foreground = muted;
+        StatusBarSymbolIcon.Foreground = new SolidColorBrush(ThemeTokens.IconDashboard(IsDark));
+        StatusBarStrategyIcon.Foreground = new SolidColorBrush(ThemeTokens.IconManual(IsDark));
+        StatusBarProfitIcon.Foreground = new SolidColorBrush(ThemeTokens.IconSim(IsDark));
         // 当前品种：与 K 线图同源（KlineSymbol），有中文名时「代码｜中文」
         var klineSymbol = _state.KlineSymbol;
         StatusBarSymbolValue.Foreground = muted;
