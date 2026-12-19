@@ -403,9 +403,11 @@ public sealed partial class MainWindow : Window
         }
         AppWindow.Changed += OnAppWindowChanged;
 
-        // 整窗毛玻璃底：DesktopAcrylic 直接合成窗口后面的桌面壁纸
-        // （对齐 mac 壳的 behindWindow 玻璃；骨架半透明层在 ApplyThemeToChrome）
-        SystemBackdrop = new DesktopAcrylicBackdrop();
+        // 不挂 DesktopAcrylicBackdrop：窗口圆角改为 SetWindowRgn 自裁后不再叠毛玻璃底
+        // （用户拍板保大圆角、换纯色），窗口底色完全由 RootGrid 的不透明 Canvas 决定。
+        // SystemBackdrop 为 null 时窗口默认背景跟随 Application 主题（系统浅色），
+        // 所以 RootGrid 背景不能再半透明——否则深色主题会叠在浅色底上偏色。
+        SystemBackdrop = null;
 
         // 窗口装扮放到 Loaded：SetTitleBar 要求元素已在视觉树中，构造函数里 XamlRoot 尚未就绪；
         // DisplayArea.GetFromWindowId 也要 HWND 就绪才能拿到正确屏。
@@ -2029,9 +2031,9 @@ public sealed partial class MainWindow : Window
         RootGrid.RequestedTheme = IsDark ? ElementTheme.Dark : ElementTheme.Light;
         // 窗口边框/深色模式也随主题走：切浅色时若不复位，边框会残留深色档底色
         ApplyWindowBorderColor();
-        // HUD 骨架层：半透明叠在 Acrylic 毛玻璃上，浓度对齐 mac HUDTheme
-        // （background 0.30/0.66、titleBar 0.55/0.40、topBar 0.52/0.62）
-        RootGrid.Background = new SolidColorBrush(WithAlpha(palette.Canvas, (byte)(IsDark ? 168 : 77)));
+        // HUD 骨架层：不透明 Canvas。去掉 Acrylic 后必须不透明——半透明会叠在窗口
+        // 默认背景上，而那个背景跟随系统主题，深色模式下会被浅色底冲淡
+        RootGrid.Background = new SolidColorBrush(palette.Canvas);
         // 环境遮罩：不透明底，盖住主界面；主题切换时同步重设
         EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.Canvas, (byte)(IsDark ? 246 : 244)));
         TopBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, (byte)(IsDark ? 102 : 140)));
