@@ -1,17 +1,19 @@
-// X-iTrader Windows 一次性运行环境安装器（Setup.exe）。
+// X-iTrader Windows 引导器（根级 X-iTrader.exe）。
 //
-// 目标机首次解压后手动运行一次：检测系统已有的 .NET Desktop Runtime 与
-// Windows App SDK 运行时，缺则下载官方安装器、校验 sha256、提权静默安装，
-// 完成后提示用户双击 X-iTrader.exe。之后日常直接双击 X-iTrader.exe，
-// 不再经过本程序，也没有 cmd/PowerShell 中转。
+// 用户日常双击的入口，每次启动都先过一遍运行环境：检测系统已有的 .NET Desktop
+// Runtime 与 Windows App SDK 运行时，就绪则直接静默拉起 X-iTrader-Shell.exe
+// （WinUI 壳）；缺则下载官方安装器、校验 sha256、提权静默安装，装完同样拉起壳。
+// 这样用户永远只认一个入口，不必先单独跑一次安装器。
 //
 // 单文件、零第三方依赖：只用 Windows 系统 DLL（winhttp / bcrypt / advapi32 /
 // shell32 / user32）。JSON 用手写的最小解析器（清单结构固定，够用即可）。
 // 本机 macOS 无法编译，靠 CI（windows-latest，VS2022 MSVC）+ 真机验证。
 //
-// 编译（build-windows.ps1 内）：
+// 编译（build-windows.ps1 内）：先用 rc.exe 把 setup.rc 的图标编成 setup.res，
+// 再把 Setup.cpp 与 setup.res 一起交给 cl：
+//   rc /nologo /I windows-winui\Assets /fo build\setup\setup.res windows-winui\setup\setup.rc
 //   cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /SUBSYSTEM:WINDOWS ^
-//      /Fe:build\setup\Setup.exe windows-winui\setup\Setup.cpp ^
+//      /Fe:build\setup\X-iTrader.exe windows-winui\setup\Setup.cpp build\setup\setup.res ^
 //      shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib
 
 #define WIN32_LEAN_AND_MEAN
@@ -60,6 +62,10 @@
 #pragma comment(lib, "windowsapp.lib")
 
 namespace {
+
+// 真正的客户端主程序（WinUI 壳）文件名。引导器自身是根级 X-iTrader.exe，
+// 壳单独叫 X-iTrader-Shell.exe，避免与引导器同名（同目录不允许两个同名 exe）。
+const wchar_t* const kShellExeName = L"X-iTrader-Shell.exe";
 
 // ---------------- 通用字符串 / 路径工具 ----------------
 
@@ -148,11 +154,10 @@ std::wstring ErrorText(DWORD code) {
     return r;
 }
 
+// 引导器现在日常静默（就绪即拉起壳、不弹窗），只在出错时弹框，所以标题用
+// 「运行环境」而不是「运行环境安装」。
 void ShowError(const std::wstring& msg) {
-    MessageBoxW(nullptr, msg.c_str(), L"X-iTrader 运行环境安装", MB_ICONERROR | MB_OK);
-}
-void ShowInfo(const std::wstring& msg) {
-    MessageBoxW(nullptr, msg.c_str(), L"X-iTrader 运行环境安装", MB_ICONINFORMATION | MB_OK);
+    MessageBoxW(nullptr, msg.c_str(), L"X-iTrader 运行环境", MB_ICONERROR | MB_OK);
 }
 
 // ---------------- 最小 JSON 解析（清单结构固定，够用即可） ----------------
@@ -773,12 +778,20 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
 
 // ---------------- 全量更新替换（--apply） ----------------
 //
-// 由壳把 Setup.exe 复制到 %TEMP% 后以临时副本启动，执行替换的进程因此不在安装
-// 目录内运行——这是绕开「运行中的 exe 被系统锁定」这一 Windows 全量更新失败根因
-// 的关键。安装根由壳经 --root 显式传入（临时副本的自身位置已不在安装目录内）。
+// 由壳把引导器 X-iTrader.exe 复制到 %TEMP% 后以临时副本启动，执行替换的进程因此
+// 不在安装目录内运行——这是绕开「运行中的 exe 被系统锁定」这一 Windows 全量更新
+// 失败根因的关键。安装根由壳经 --root 显式传入（临时副本的自身位置已不在安装
+// 目录内）。
 
-// 按映像名等待旧壳进程退出（X-iTrader.exe）。超时返回 false（不阻塞替换）。
-bool WaitForShellExit(const std::wstring& imageName, DWORD timeoutMs) {
+// 等待旧客户端进程退出，直到 timeoutMs 内没有匹配的映像名。超时返回 false（不阻塞替换）。
+//
+// 要等的映像名有两个：
+//   - X-iTrader-Shell.exe：WinUI 壳（正常要等它退出）；
+//   - X-iTrader.exe：另一个引导器实例——用户手动双击根级入口时它正在检测环境、
+//     准备拉起壳，这时不该立刻替换目录。必须排除当前进程自身（--apply 临时副本
+//     就叫 X-iTrader.exe），否则等于等自己、必然死等到超时。
+bool WaitForShellExit(DWORD timeoutMs) {
+    const DWORD self = GetCurrentProcessId();
     const DWORD start = GetTickCount();
     while (GetTickCount() - start < timeoutMs) {
         bool found = false;
@@ -788,7 +801,12 @@ bool WaitForShellExit(const std::wstring& imageName, DWORD timeoutMs) {
             pe.dwSize = sizeof(pe);
             if (Process32FirstW(snap, &pe)) {
                 do {
-                    if (_wcsicmp(pe.szExeFile, imageName.c_str()) == 0) { found = true; break; }
+                    if (pe.th32ProcessID == self) continue;
+                    if (_wcsicmp(pe.szExeFile, kShellExeName) == 0 ||
+                        _wcsicmp(pe.szExeFile, L"X-iTrader.exe") == 0) {
+                        found = true;
+                        break;
+                    }
                 } while (Process32NextW(snap, &pe));
             }
             CloseHandle(snap);
@@ -843,7 +861,7 @@ bool LaunchShell(const std::wstring& exe, const std::wstring& workdir) {
     return true;
 }
 
-// --apply 主流程：等旧壳退出 → 旧安装根让位 → staging 移入 → 拉起新壳 → 清备份。
+// --apply 主流程：等旧壳退出 → 旧安装根让位 → staging 移入 → 拉起新引导器（由引导器再拉起壳）→ 清备份。
 bool RunApply(const std::wstring& stagingDirRaw, const std::wstring& installRootRaw, std::wstring& error) {
     // 旧版壳传的安装根带尾分隔符（AppContext.BaseDirectory 以 '\' 结尾），这里统一归一：
     // 带尾分隔符会让 backup 落到安装根内部，让位必然失败。
@@ -854,9 +872,14 @@ bool RunApply(const std::wstring& stagingDirRaw, const std::wstring& installRoot
         error = L"更新暂存目录不存在";
         return false;
     }
-    std::wstring stagedShell = JoinPath(stagingDir, L"X-iTrader.exe");
-    if (GetFileAttributesW(stagedShell.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    // staging 是完整新包：根级必须有引导器与壳，两个都缺就判为无效包
+    std::wstring stagedLauncher = JoinPath(stagingDir, L"X-iTrader.exe");
+    if (GetFileAttributesW(stagedLauncher.c_str()) == INVALID_FILE_ATTRIBUTES) {
         error = L"更新包中未找到 X-iTrader.exe";
+        return false;
+    }
+    if (GetFileAttributesW(JoinPath(stagingDir, kShellExeName).c_str()) == INVALID_FILE_ATTRIBUTES) {
+        error = L"更新包中未找到 X-iTrader-Shell.exe";
         return false;
     }
     if (installRoot.empty() || GetFileAttributesW(installRoot.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -864,8 +887,8 @@ bool RunApply(const std::wstring& stagingDirRaw, const std::wstring& installRoot
         return false;
     }
 
-    // 等旧壳退出（超时则继续尝试替换；仍占用会在 rename 失败时回滚）
-    WaitForShellExit(L"X-iTrader.exe", 30000);
+    // 等旧客户端退出（超时则继续尝试替换；仍占用会在 rename 失败时回滚）
+    WaitForShellExit(30000);
 
     std::wstring backup = installRoot + L".old-" + std::to_wstring(GetCurrentProcessId());
     RemoveDirTree(backup);
@@ -881,7 +904,8 @@ bool RunApply(const std::wstring& stagingDirRaw, const std::wstring& installRoot
         error = L"新版本移入失败（可能仍有进程占用）：" + ErrorText(GetLastError());
         return false;
     }
-    if (GetFileAttributesW(JoinPath(installRoot, L"X-iTrader.exe").c_str()) == INVALID_FILE_ATTRIBUTES) {
+    if (GetFileAttributesW(JoinPath(installRoot, L"X-iTrader.exe").c_str()) == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(JoinPath(installRoot, kShellExeName).c_str()) == INVALID_FILE_ATTRIBUTES) {
         // 新包不完整：回滚
         RemoveDirTree(installRoot);
         MoveFileExW(backup.c_str(), installRoot.c_str(), 0);
@@ -889,7 +913,8 @@ bool RunApply(const std::wstring& stagingDirRaw, const std::wstring& installRoot
         return false;
     }
 
-    // 拉起新壳（新版本根级 X-iTrader.exe）
+    // 拉起新引导器（新版本根级 X-iTrader.exe）：引导器会过一遍环境检测
+    // （运行时在更新中不会变，正常是本地快检）再静默拉起新版壳。
     LaunchShell(JoinPath(installRoot, L"X-iTrader.exe"), installRoot);
 
     // 旧备份尽力删除（失败留给下次启动清理，不影响运行）
@@ -930,14 +955,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
 
     if (!elevated) {
-        // 先确认包内壳程序在（旧 bootstrap.ps1 也做这一步；缺壳说明安装包不完整）。
-        std::wstring shellExe = JoinPath(dir, L"X-iTrader.exe");
+        // 先确认包内壳程序在（缺壳说明安装包不完整）。
+        std::wstring shellExe = JoinPath(dir, kShellExeName);
         if (GetFileAttributesW(shellExe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-            ShowError(L"包内缺少壳程序 X-iTrader.exe（安装包可能不完整），请重新解压。");
+            ShowError(L"包内缺少壳程序 X-iTrader-Shell.exe（安装包可能不完整），请重新解压。");
             if (comInit) winrt::uninit_apartment();
             return 1;
         }
-        // 非提权父进程：只做检测。已就绪则零下载零 UAC，直接提示。
+        // 非提权父进程：只做检测。已就绪则零下载零 UAC，静默拉起壳后退出。
         // 清单读取失败也走"检测缺失"路径（提权子进程会给出明确错误）。
         std::string text;
         bool gotPlan = ReadFileUtf8(planPath, text);
@@ -952,7 +977,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             need = !HasDotnetDesktop(dnMin) || !HasWasdkRuntime(wkPrefix, wkMin);
         }
         if (!need) {
-            ShowInfo(L"运行环境已就绪。\n\n请双击 X-iTrader.exe 启动客户端。");
+            // 运行环境就绪：静默拉起壳，不弹任何提示（用户双击 X-iTrader.exe 即启动）。
+            LaunchShell(shellExe, dir);
             if (comInit) winrt::uninit_apartment();
             return 0;
         }
@@ -972,15 +998,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         bool ok = false; std::wstring msg;
         bool gotResult = ReadResult(resultPath, ok, msg);
         bool success = gotResult && ok;
+        DeleteFileW(resultPath.c_str());
         if (!success) {
             if (!msg.empty()) ShowError(L"运行环境准备失败：\n" + msg);
             else ShowError(L"运行环境安装未完成。请重试或检查安全软件是否拦截。");
-        } else {
-            ShowInfo(L"运行环境已就绪。\n\n请双击 X-iTrader.exe 启动客户端。");
+            if (comInit) winrt::uninit_apartment();
+            return 1;
         }
-        DeleteFileW(resultPath.c_str());
+        // 安装完成：同样静默拉起壳。
+        LaunchShell(shellExe, dir);
         if (comInit) winrt::uninit_apartment();
-        return success ? 0 : 1;
+        return 0;
     }
 
     // 提权子进程：执行安装，写结果文件后退出。

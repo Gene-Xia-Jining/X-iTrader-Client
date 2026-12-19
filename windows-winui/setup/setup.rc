@@ -1,0 +1,12 @@
+// X-iTrader.exe 引导器的图标资源。
+//
+// 引导器是用户日常双击的入口（资源管理器里的程序图标），必须内嵌图标，
+// 否则显示为空白默认图标。图标与壳共用同一张 Assets/app.ico
+// （由 mac-swift/tools/generate_app_icons.swift 生成，与 mac 的 AppIcon.icns 同图）。
+//
+// 资源 ID 1 是 Explorer 取程序图标时使用的默认 ID，不要改。
+// 图标路径由 build-windows.ps1 传给 rc.exe 的 /I 指定（windows-winui\Assets），
+// 这里只写文件名，避免相对路径依赖 rc 的当前目录。
+#include <windows.h>
+
+1 ICON "app.ico"

@@ -557,7 +557,7 @@ public sealed class AppState : INotifyPropertyChanged
 
     private bool _updateInstalling;
     /// <summary>
-    /// 正在安装（壳已启动 Setup.exe 执行替换，等新壳拉起）。
+    /// 正在安装（壳已启动引导器 X-iTrader.exe 执行替换，等新壳拉起）。
     /// 弹窗据此区分「已下载待安装」与「安装中」。
     /// </summary>
     public bool UpdateInstalling
@@ -2138,7 +2138,7 @@ public sealed class AppState : INotifyPropertyChanged
         try
         {
             _updateService.ApplyAndRelaunch(staged);
-            // Setup.exe 临时副本已在等待旧壳退出、执行 swap 并拉起新壳；壳延时退出
+            // 引导器临时副本已在等待旧壳退出、执行 swap 并拉起新壳；壳延时退出
             Post(() => ConnState = ConnState.Stopped);
             await Task.Delay(1500);
             Post(() => ExitRequested?.Invoke());

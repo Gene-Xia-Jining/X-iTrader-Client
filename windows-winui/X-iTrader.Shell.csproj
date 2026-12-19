@@ -5,25 +5,29 @@
 
     部署形态：unpackaged（WindowsPackageType=None）+ 全框架依赖
     （SelfContained=false、WindowsAppSDKSelfContained=false）。
-    包体只带壳程序与一次性安装器 Setup.exe，不带 .NET / Windows App SDK 运行时；
-    用户解压后先手动运行一次 Setup.exe（检测系统已有则复用、缺则提权安装），
-    之后日常直接双击本壳。产物目录与 mac 一样保持极小。
+    包体只带壳程序与引导器 X-iTrader.exe，不带 .NET / Windows App SDK 运行时；
+    用户日常双击引导器：它检测系统已有运行时则复用、缺则提权安装，
+    就绪后静默拉起本壳。产物目录与 mac 一样保持极小。
 
     Publish 命令（CI 使用；本地 macOS 无法构建本工程；框架依赖由 csproj 的
     SelfContained=false 决定，命令行不覆盖）：
       dotnet publish -c Release -r win-x64 -p:Platform=x64
 
-    产物根级文件名必须是 X-iTrader.exe：壳侧 Core/UpdateService.cs 与
-    setup/Setup.cpp 把「安装根（含根级 X-iTrader.exe 的目录）」定位，
-    并以根级 X-iTrader.exe 作为全量更新后的重启目标。
+    产物根级文件名必须是 X-iTrader-Shell.exe：壳侧 Core/UpdateService.cs 与
+    setup/Setup.cpp 把「安装根（根级同时有 X-iTrader.exe 引导器与本壳的目录）」
+    定位，并以根级引导器 X-iTrader.exe 作为全量更新后的重启目标。
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>XTrader.Shell</RootNamespace>
-    <!-- AssemblyName 决定 apphost 文件名（X-iTrader.exe）与其查找的同名托管 dll（X-iTrader.dll） -->
-    <AssemblyName>X-iTrader</AssemblyName>
+    <!--
+      AssemblyName 决定 apphost 文件名与其查找的同名托管 dll。
+      不能叫 X-iTrader.exe：根级 X-iTrader.exe 是原生引导器（setup/Setup.cpp），
+      用户日常双击的入口；本壳命名为 X-iTrader-Shell.exe 并随引导器拉起。
+    -->
+    <AssemblyName>X-iTrader-Shell</AssemblyName>
     <!-- exe 图标（资源管理器 / 快捷方式里显示）。由 mac-swift/tools/generate_app_icons.swift 生成，
          与 mac 的 AppIcon.icns 同一张图（默认 gauge 候选），两端一致 -->
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
@@ -43,7 +47,7 @@
 
     <!--
       全框架依赖：两个开关同时为 false——.NET 运行时与 Windows App SDK 原生库
-      都不进包，由随包一次性 Setup.exe 按需安装（清单见 bootstrap/shell-runtime-plan.json）。
+      都不进包，由根级引导器 X-iTrader.exe 按需检测安装（清单见 bootstrap/shell-runtime-plan.json）。
       WindowsPackageType=None 会自动启用 WASDK bootstrapper 的 auto-initializer，
       把已安装的 Framework 包加进进程包图。
       RollForward=Major 让 8.x 及更高主版本的桌面运行时都能运行，尽量复用系统已有
@@ -55,7 +59,7 @@
     <RollForward>Major</RollForward>
 
     <!--
-      体积控制：框架依赖下运行时不进包，壳本身只有 apphost + 一次性 Setup.exe。
+      体积控制：框架依赖下运行时不进包，壳本身只有 apphost + 引导器 X-iTrader.exe。
       - SatelliteResourceLanguages：只保留中英文附属程序集，裁掉其余语言
       - 不开 PublishReadyToRun / PublishSingleFile / PublishTrimmed（同前）
       CI 不再需要 Trim mui 步骤——WASDK 原生库随系统框架包走，不在产物内。

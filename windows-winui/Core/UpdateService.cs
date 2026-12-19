@@ -19,8 +19,8 @@ namespace XTrader.Shell.Core;
 /// 更新源沿用后端旧行为——本地目录优先（默认 ~/Desktop/Dev/X-iTrader，
 /// 可用 ITRADER_UPDATE_SOURCE 覆盖），命中即返回，否则查 GitHub Releases。
 ///
-/// Windows 的替换由随包 Setup.exe 的 `--apply &lt;staging&gt;` 分支完成：壳把 Setup.exe
-/// 复制到 %TEMP% 再启动临时副本，这样执行替换的进程不在安装目录内运行，
+/// Windows 的替换由随包引导器 X-iTrader.exe 的 `--apply &lt;staging&gt;` 分支完成：壳把
+/// 引导器复制到 %TEMP% 再启动临时副本，这样执行替换的进程不在安装目录内运行，
 /// 规避「运行中的 exe 被系统锁定」这一 Windows 全量更新失败根因。
 /// </summary>
 internal sealed class UpdateService
@@ -44,8 +44,10 @@ internal sealed class UpdateService
     private const string ReleasesPage = $"https://github.com/{GithubRepo}/releases";
     private const string ReleasePage = $"{ReleasesPage}/latest";
     private const string DefaultLocalSource = "/Users/xiajining/Desktop/Dev/X-iTrader";
-    private const string ShellExe = "X-iTrader.exe";
-    private const string SetupExe = "Setup.exe";
+    /// <summary>根级引导器：用户日常双击的入口，也是 --apply 替换的执行者。</summary>
+    private const string LauncherExe = "X-iTrader.exe";
+    /// <summary>真正的壳程序（本进程）：随引导器拉起，不进日常双击路径。</summary>
+    private const string ShellExe = "X-iTrader-Shell.exe";
 
     private readonly HttpClient _http = CreateClient(TimeSpan.FromSeconds(100), allowAutoRedirect: true);
 
@@ -127,10 +129,14 @@ internal sealed class UpdateService
         Directory.CreateDirectory(extractRoot);
         ExtractZipSafely(archive, extractRoot);
 
-        // 校验解压结果：根级必须有壳 X-iTrader.exe（否则不是有效的全量包）
-        if (!File.Exists(Path.Combine(extractRoot, ShellExe)))
+        // 校验解压结果：根级必须有引导器与壳（否则不是有效的全量包）
+        if (!File.Exists(Path.Combine(extractRoot, LauncherExe)))
         {
             throw new InvalidOperationException("更新包中未找到 X-iTrader.exe");
+        }
+        if (!File.Exists(Path.Combine(extractRoot, ShellExe)))
+        {
+            throw new InvalidOperationException("更新包中未找到 X-iTrader-Shell.exe");
         }
         return extractRoot;
     }
@@ -159,8 +165,8 @@ internal sealed class UpdateService
     }
 
     /// <summary>
-    /// 启动 Setup.exe 临时副本执行替换（--apply &lt;staging&gt;），返回后调用方应尽快退出壳。
-    /// Setup.exe 会等待旧壳退出、swap 目录、拉起新壳。
+    /// 启动引导器临时副本执行替换（--apply &lt;staging&gt;），返回后调用方应尽快退出壳。
+    /// 引导器会等待旧壳退出、swap 目录、拉起新引导器（再由它静默拉起新壳）。
     /// </summary>
     internal void ApplyAndRelaunch(string stagedDir)
     {
@@ -171,23 +177,23 @@ internal sealed class UpdateService
         }
         // 尾部分隔符必须去掉：AppContext.BaseDirectory 以 '\' 结尾，拼进带引号的
         // 命令行会形成 "\\\\"，CommandLineToArgvW 把转义后的引号当作字面量，
-        // 导致 --root 参数被截断、Setup.exe 报「无法定位当前安装目录」。
+        // 导致 --root 参数被截断、引导器报「无法定位当前安装目录」。
         var installRootArg = Path.TrimEndingDirectorySeparator(installRoot);
-        var setupSrc = Path.Combine(installRoot, SetupExe);
-        if (!File.Exists(setupSrc))
+        var launcherSrc = Path.Combine(installRoot, LauncherExe);
+        if (!File.Exists(launcherSrc))
         {
-            throw new InvalidOperationException($"未找到 {SetupExe}");
+            throw new InvalidOperationException($"未找到 {LauncherExe}");
         }
 
         // 复制到 %TEMP%：执行替换的进程不在安装目录内运行，避免 Windows 锁定
         var helperDir = Path.Combine(Path.GetTempPath(), $"xtrader-update-{Guid.NewGuid():N}");
         Directory.CreateDirectory(helperDir);
-        var setupCopy = Path.Combine(helperDir, SetupExe);
-        File.Copy(setupSrc, setupCopy, overwrite: true);
+        var launcherCopy = Path.Combine(helperDir, LauncherExe);
+        File.Copy(launcherSrc, launcherCopy, overwrite: true);
 
         var psi = new ProcessStartInfo
         {
-            FileName = setupCopy,
+            FileName = launcherCopy,
             Arguments = $"--apply \"{stagedDir}\" --root \"{installRootArg}\"",
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -196,11 +202,13 @@ internal sealed class UpdateService
         Process.Start(psi);
     }
 
-    /// <summary>安装根：根级 X-iTrader.exe 所在目录（AppContext.BaseDirectory）。</summary>
+    /// <summary>安装根：根级同时有引导器与壳的目录（AppContext.BaseDirectory）。</summary>
     internal static string? InstallRoot()
     {
         var dir = AppContext.BaseDirectory;
-        return File.Exists(Path.Combine(dir, ShellExe)) ? dir : null;
+        return File.Exists(Path.Combine(dir, LauncherExe)) && File.Exists(Path.Combine(dir, ShellExe))
+            ? dir
+            : null;
     }
 
     /// <summary>当前安装根路径（公开给调用方做暂存/清理）。</summary>

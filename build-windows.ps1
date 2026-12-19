@@ -2,11 +2,12 @@
 #
 # 产物只出 Windows：../X-iTrader-Client-{version}-Windows.zip（与 mac 的 .app 同位置，
 # 本地更新源目录就是安装包所在目录，Windows 侧本地源认 zip）。
-# 包内布局：根级 X-iTrader.exe + X-iTrader.dll + 依赖 DLL + Setup.exe（一次性运行环境安装器）
-# + shell-runtime-plan.json（C++ 安装器读取的清单）+ Backend-Python\（code\ 源码 + 清单）+ Assets\ + LICENSE.txt。
-# 壳是全框架依赖：包内不带 .NET / Windows App SDK 运行时。用户解压后先手动运行一次
-# Setup.exe 检测、缺则提权安装运行时；之后日常直接双击 X-iTrader.exe，不再经任何脚本。
-# 与 CI 的 Windows 构建步骤保持同一布局（见 .github/workflows/build.yml）。
+# 包内布局：根级 X-iTrader.exe（引导器）+ X-iTrader-Shell.exe（WinUI 壳）+ X-iTrader-Shell.dll
+# + 依赖 DLL + shell-runtime-plan.json（引导器读取的清单）+ Backend-Python\（code\ 源码 + 清单）
+# + Assets\ + LICENSE.txt。
+# 壳是全框架依赖：包内不带 .NET / Windows App SDK 运行时。用户日常只双击根级
+# X-iTrader.exe：引导器检测运行环境（已有则复用、缺则提权安装），就绪后静默拉起
+# X-iTrader-Shell.exe。与 CI 的 Windows 构建步骤保持同一布局（见 .github/workflows/build.yml）。
 #
 # macOS 侧打包见 build-mac.sh（只出 .app）。
 #
@@ -68,7 +69,7 @@ foreach ($p in @(
 }
 
 Write-Host "==> 发布 WinUI 壳（dotnet publish，框架依赖）"
-# 框架依赖：.NET / Windows App SDK 运行时不进包，由随包 Setup.exe 一次性检测安装。
+# 框架依赖：.NET / Windows App SDK 运行时不进包，由根级引导器 X-iTrader.exe 每次启动检测安装。
 # -r win-x64 与 -p:Platform=x64 不能省：csproj 钉了 RuntimeIdentifier/Platforms，
 # 缺 -r 会报 NETSDK1031；不要覆盖 SelfContained（csproj 已是 false）。
 $shellOut = "build/shell"
@@ -76,11 +77,11 @@ if (Test-Path $shellOut) { Remove-Item -Recurse -Force $shellOut }
 dotnet publish windows-winui/X-iTrader.Shell.csproj `
     -c Release -r win-x64 -p:Platform=x64 -p:Version=$version --self-contained false -o $shellOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if (-not (Test-Path "$shellOut/X-iTrader.exe")) { Write-Error "未找到壳产物 $shellOut/X-iTrader.exe"; exit 1 }
-$mb = [math]::Round((Get-Item "$shellOut/X-iTrader.exe").Length / 1MB, 1)
-Write-Host "X-iTrader.exe（WinUI 框架依赖壳）: $mb MB"
+if (-not (Test-Path "$shellOut/X-iTrader-Shell.exe")) { Write-Error "未找到壳产物 $shellOut/X-iTrader-Shell.exe"; exit 1 }
+$mb = [math]::Round((Get-Item "$shellOut/X-iTrader-Shell.exe").Length / 1MB, 1)
+Write-Host "X-iTrader-Shell.exe（WinUI 框架依赖壳）: $mb MB"
 
-Write-Host "==> 编译 C++ Setup.exe（MSVC，静态 CRT）"
+Write-Host "==> 编译 C++ 引导器 X-iTrader.exe（MSVC，静态 CRT）"
 # 用 vswhere 找 VS2022 的 vcvars64.bat，经临时 bat 一次性设好 MSVC 环境再调 cl；
 # vcvars 设置的环境只在那个 cmd 进程内有效，不能在 PowerShell 里直接 call。
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -105,8 +106,10 @@ if (-not $vcvars -or $vcvars -match "[\r\n]" -or -not (Test-Path $vcvars)) {
 }
 $setupOut = "build/setup"
 New-Item -ItemType Directory -Force -Path $setupOut | Out-Null
-$setupExe = Join-Path $PWD "$setupOut\Setup.exe"
+$setupExe = Join-Path $PWD "$setupOut\X-iTrader.exe"
 $src = Join-Path $PWD "windows-winui\setup\Setup.cpp"
+# 图标资源：引导器是日常双击入口，须内嵌 app.ico（rc.exe 把 ICO 编进 exe）
+$rc = Join-Path $PWD "windows-winui\setup\setup.rc"
 $buildBat = Join-Path $PWD "$setupOut\build.bat"
 # C++/WinRT 头在 Windows SDK 的 cppwinrt 子目录下（vcvars 默认 INCLUDE 不含它），
 # 必须显式加 /I。%WindowsSdkDir%/WindowsSDKVersion 由 vcvars 设置，必须写成独立
@@ -115,13 +118,18 @@ $buildBat = Join-Path $PWD "$setupOut\build.bat"
 # 「字符串 + 数组」得到的是数组，会把一整行拆成多行写进 bat（曾把 call 行拆成
 # call " / 路径 / " 三行，cmd 报 '"' / 'C:\Program' is not recognized）。
 $callVcvarsLine = "call `"$vcvars`""
+# 先单独用 rc.exe 编资源（图标），再把 .res 交给 cl 一起链接。不走 cl 直吃 .rc：
+# cl 编 .rc 时产物落点不可控，单独 rc /fo 更明确。 /I 指向 Assets，setup.rc 里只写 app.ico。
+$assetsDir = Join-Path $PWD "windows-winui\Assets"
+$resFile = Join-Path $setupOut "setup.res"
+$rcLine = "rc /nologo /I `"$assetsDir`" /fo `"$resFile`" `"$rc`""
 # /await：C++/WinRT 的协程支持需要（配合源码里 _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
 # 避免新 STL 的 STL1011 弃用错误）。/Fo：obj 输出到 build/setup，别落仓库根。
 # /SUBSYSTEM:WINDOWS 必须放在 /link 之后（cl 不认时只报 D9002 并忽略）；
 # 源码定义了 wWinMain，即使不写也会默认 WINDOWS 子系统，这里显式放 /link 后更清楚。
 $clLine = "cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /bigobj /await /DUNICODE /D_UNICODE " +
           "/I `"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt`" " +
-          "/Fo:`"$setupOut\\`" /Fe:`"$setupExe`" `"$src`" " +
+          "/Fo:`"$setupOut\\`" /Fe:`"$setupExe`" `"$src`" `"$resFile`" " +
           "shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib ole32.lib windowsapp.lib " +
           "/link /SUBSYSTEM:WINDOWS"
 $batLines = @(
@@ -130,6 +138,8 @@ $batLines = @(
     'if errorlevel 1 (echo [bat] vcvars failed & exit /b 1)',
     'echo [bat] WindowsSdkDir=%WindowsSdkDir%',
     'echo [bat] WindowsSDKVersion=%WindowsSDKVersion%',
+    $rcLine,
+    'if errorlevel 1 (echo [bat] rc failed & exit /b 1)',
     $clLine,
     'exit /b %errorlevel%'
 )
@@ -165,9 +175,9 @@ if ($stderr) { Write-Host $stderr }
 $setupExit = $proc.ExitCode
 Remove-Item -Force $buildBat -ErrorAction SilentlyContinue
 if ($setupExit -ne 0 -or -not (Test-Path $setupExe)) {
-    Write-Error "Setup.exe 编译失败 (exit=$setupExit)"; exit 1
+    Write-Error "X-iTrader.exe（引导器）编译失败 (exit=$setupExit)"; exit 1
 }
-Write-Host "Setup.exe 编译完成: $([math]::Round((Get-Item $setupExe).Length / 1KB, 1)) KB"
+Write-Host "X-iTrader.exe（引导器）编译完成: $([math]::Round((Get-Item $setupExe).Length / 1KB, 1)) KB"
 
 Write-Host "==> 组装 Windows 程序目录（build/pkg）"
 $stage = "build/pkg"
@@ -176,19 +186,25 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 # 壳的整个 publish 输出（exe + dll + 依赖 + Assets 图标等）
 Copy-Item "$shellOut/*" $stage -Recurse -Force
 Copy-Item "build/backend" "$stage/Backend-Python" -Recurse -Force
-# 一次性运行环境安装器：用户解压后先手动跑 Setup.exe（检测/装 .NET/WASDK），
-# 之后日常直接双击 X-iTrader.exe。清单只拷 JSON（C++ 安装器读取）。
+# 根级引导器 X-iTrader.exe：用户日常双击的入口，每次启动先检测运行环境
+# （.NET/WASDK 已有则复用、缺则提权安装），就绪后静默拉起 X-iTrader-Shell.exe。
+# 清单只拷 JSON（C++ 引导器读取）。
+Copy-Item $setupExe "$stage/X-iTrader.exe" -Force
+# 过渡兼容副本：≤0.7.84 的旧壳自更新时，从安装根复制 Setup.exe 到 %TEMP% 执行
+# --apply（旧 UpdateService 硬编码该名）。新包不再有旧版安装器，把引导器另存一份
+# 为 Setup.exe 即可让旧壳照常升级——引导器本就带 --apply 分支，替换后旧壳拉起的
+# X-iTrader.exe 就是新版引导器。等线上旧版本都升完再删这一项。
 Copy-Item $setupExe "$stage/Setup.exe" -Force
 Copy-Item "windows-winui/bootstrap/shell-runtime-plan.json" "$stage/shell-runtime-plan.json" -Force
 Copy-Item "windows-winui/scripts/README.txt" "$stage/README.txt" -Force
 # AGPL-3.0 第 4 节：分发目标码时须附带许可证副本
 Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-# 自检：壳、一次性安装器、运行时清单、后端源码与清单、图标资源齐备才算可发布
+# 自检：引导器、壳、运行时清单、后端源码与清单、图标资源齐备才算可发布
 foreach ($p in @(
         "X-iTrader.exe",
-        "X-iTrader.dll",
-        "Setup.exe",
+        "X-iTrader-Shell.exe",
+        "X-iTrader-Shell.dll",
         "shell-runtime-plan.json",
         "Backend-Python/code/src/entry.py",
         "Backend-Python/runtime-plan.json",

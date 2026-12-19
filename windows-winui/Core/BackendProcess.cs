@@ -19,7 +19,8 @@ internal sealed class BackendInfo
 ///
 /// 运行时与依赖都在包外（见 RuntimeEnvironment），程序目录布局：
 /// <code>
-///   X-iTrader.exe                       壳（根级）
+///   X-iTrader.exe                       引导器（根级，用户双击入口）
+///   X-iTrader-Shell.exe                 壳（由引导器拉起）
 ///   backend\code\src\entry.py           源码入口
 ///   backend\runtime-plan.json          运行时下载清单
 ///   backend\requirements.txt           依赖的区间约束

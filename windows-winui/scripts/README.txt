@@ -1,16 +1,18 @@
 iTrader 智能交易系统 —— Windows 客户端
 ========================================
 
-一、首次使用
+一、启动
 ----------------------------------------
 1. 解压本压缩包到任意目录（不要放在 C:\Program Files 等受保护目录，
    否则自动更新可能因权限失败）。
-2. 先双击【Setup.exe】运行一次：它会检测系统是否已有可运行的 .NET 与
-   Windows App SDK 运行时，缺少时会下载并安装，可能弹出一次 Windows
-   用户账户控制（UAC）窗口，请点「是」允许；装好会提示「运行环境已就绪」。
-3. 之后日常直接双击【X-iTrader.exe】即可启动客户端，无需再运行 Setup.exe。
+2. 直接双击【X-iTrader.exe】即可启动客户端。
 
-首次运行 Setup.exe 需要联网下载运行环境（仅当系统尚未安装时）。
+首次启动时，X-iTrader.exe 会检测系统是否已有可运行的 .NET 与
+Windows App SDK 运行时：有就直接用，缺少时会下载并安装，可能弹出一次
+Windows 用户账户控制（UAC）窗口，请点「是」允许；装好后会自动启动客户端，
+不需要你额外操作。之后每次启动都走同一入口，运行时已装好时直接秒进界面。
+
+首次启动如需下载运行环境，请确保联网。
 
 二、运行环境要求
 ----------------------------------------
@@ -20,18 +22,20 @@ Windows App SDK。
 
 三、目录说明
 ----------------------------------------
-  Setup.exe                一次性运行环境安装器（首次运行一次即可）
-  X-iTrader.exe            主程序（壳），日常双击入口
-  shell-runtime-plan.json  运行环境清单（Setup.exe 读取）
+  X-iTrader.exe            主程序入口（引导器：检查运行环境后启动客户端）
+  X-iTrader-Shell.exe      客户端界面程序（由 X-iTrader.exe 自动拉起，无需直接运行）
+  Setup.exe                兼容副本（与 X-iTrader.exe 同一份引导器，仅供旧版本客户端
+                           执行自动更新时使用，无需手动运行）
+  shell-runtime-plan.json  运行环境清单（X-iTrader.exe 读取）
   Backend-Python\code\      本地后端源码（交易逻辑与行情连接）
   Backend-Python\*.json / *.txt  后端运行时清单与依赖约束
   Assets\app-icons\        应用图标候选
   README.txt               本文件
   LICENSE.txt              开源许可证（AGPL-3.0）
 
-.NET 与 Windows App SDK 运行时不在程序目录内，由 Setup.exe 装到系统共享位置；
-Python 运行时与依赖由壳首次启动时装到标准共享位置。程序目录只放代码与清单，
-因此体积很小。
+.NET 与 Windows App SDK 运行时不在程序目录内，由 X-iTrader.exe 装到系统
+共享位置；Python 运行时与依赖由客户端首次启动时装到标准共享位置。
+程序目录只放代码与清单，因此体积很小。
 
 业务数据（配置、账户、Token、日志数据库）不在程序目录，而位于：
 
@@ -48,16 +52,18 @@ Python 运行时与依赖由壳首次启动时装到标准共享位置。程序�
 
 五、常见问题
 ----------------------------------------
-Q: 双击 Setup.exe 后没反应 / 一闪而过？
-A: 请确认程序目录完整（Setup.exe、shell-runtime-plan.json 与 X-iTrader.exe
-   都在）。若杀毒软件隔离了文件，将整个目录加入白名单后重新解压。
+Q: 双击 X-iTrader.exe 后没反应 / 一闪而过？
+A: 请确认程序目录完整（X-iTrader.exe、X-iTrader-Shell.exe、
+   shell-runtime-plan.json 都在，Backend-Python\ 也在）。若杀毒软件隔离了
+   文件，将整个目录加入白名单后重新解压。
 
 Q: 弹出了 UAC 窗口，要允许吗？
-A: 运行 Setup.exe 安装运行环境需要管理员权限，请点「是」。这是安装 .NET 与
-   Windows App SDK 所需的正常提示，装好后日常启动不再弹。
+A: 首次启动安装 .NET 与 Windows App SDK 运行时需要管理员权限，请点「是」。
+   这是正常的安装提示，运行时装好后日常启动不再弹。
 
-Q: 双击 X-iTrader.exe 没反应 / 提示缺少运行时？
-A: 先运行一次 Setup.exe 装好运行环境；若已运行过仍失败，请重启电脑后重试。
+Q: 提示缺少运行时 / 运行环境准备失败？
+A: 重启电脑后再次双击 X-iTrader.exe 重试；若仍失败，请检查网络与安全软件
+   是否拦截了下载。
 
 Q: 提示"Windows 已保护你的电脑"（SmartScreen）？
 A: 点"更多信息"→"仍要运行"。本程序未做代码签名。
