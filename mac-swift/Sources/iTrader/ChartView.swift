@@ -985,8 +985,8 @@ struct MarketChartView: View {
             // ---- 成交量副图 ----
             // 顶部留 2pt 与价格区分隔（原 4pt，上移一点让量带更贴近主图）
             let volTop = priceAreaBottom + 2
-            // 底部留 8pt：量柱与时间轴日期拉开距离，避免贴字
-            let volBottom = height - timeAxisHeight - 8
+            // 底部留 11pt：量柱与时间轴日期拉开距离，避免贴字
+            let volBottom = height - timeAxisHeight - 11
             let volHeight = max(8, volBottom - volTop)
             // 最新一根的量纳入基准（右缘量标注用）；平移/跳转历史时它在视口外、标注不画，也不撑量轴
             let volMax = max(visible.compactMap { $0.volume }.max() ?? 0,
@@ -1098,8 +1098,8 @@ struct MarketChartView: View {
                     Text(Self.labelFormatter.string(from: date))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundColor(ChartPalette.axisText(scheme)),
-                    // 文字中心贴时间轴中线；再上移 4pt 随成交量柱底边一起抬升，保持量柱与日期的留白均衡
-                    at: CGPoint(x: x, y: height - timeAxisHeight / 2 - 4),
+                    // 文字中心贴时间轴中线；再上移 7pt 随成交量柱底边一起抬升，保持量柱与日期的留白均衡
+                    at: CGPoint(x: x, y: height - timeAxisHeight / 2 - 7),
                     anchor: .center
                 )
             }

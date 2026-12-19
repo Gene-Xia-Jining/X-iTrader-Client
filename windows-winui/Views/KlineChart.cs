@@ -734,8 +734,8 @@ internal sealed class KlineChart : Grid
         // ---- 成交量副图 ----
         // 顶部留 2pt 与价格区分隔（原 4pt，上移一点让量带更贴近主图）
         var volTop = priceAreaBottom + 2;
-        // 底部留 8pt：量柱与时间轴日期拉开距离，避免贴字
-        var volBottom = _plotHeight - TimeAxisHeight - 8;
+        // 底部留 11pt：量柱与时间轴日期拉开距离，避免贴字
+        var volBottom = _plotHeight - TimeAxisHeight - 11;
         var volHeight = Math.Max(8, volBottom - volTop);
         // 最新一根的量纳入基准（右缘量标注用）；平移/跳转历史时它在视口外、标注不画，也不撑量轴
         var volMax = Math.Max(
@@ -883,8 +883,8 @@ internal sealed class KlineChart : Grid
                 Text = date.ToString("MM-dd", CultureInfo.InvariantCulture),
                 FontSize = 11,
                 Foreground = new SolidColorBrush(ChartPalette.AxisText(_dark)),
-                // 日期贴时间轴中线；量柱底边抬到 -8 后文字同步上移 4pt（-1.5 → -5.5），保持量柱与日期的留白均衡
-                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 5.5 },
+                // 日期贴时间轴中线；量柱底边抬到 -11 后文字同步上移 7pt（-1.5 → -8.5），保持量柱与日期的留白均衡
+                RenderTransform = new TranslateTransform { X = x - 24, Y = _plotHeight - TimeAxisHeight - 8.5 },
             });
         }
 
