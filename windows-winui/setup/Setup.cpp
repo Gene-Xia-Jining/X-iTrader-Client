@@ -49,8 +49,12 @@
 #include <cstdlib>
 #include <cwchar>
 #include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #pragma comment(lib, "shell32.lib")
@@ -159,6 +163,181 @@ std::wstring ErrorText(DWORD code) {
 void ShowError(const std::wstring& msg) {
     MessageBoxW(nullptr, msg.c_str(), L"X-iTrader 运行环境", MB_ICONERROR | MB_OK);
 }
+
+// ---------------- 安装进度窗 ----------------
+//
+// 提权子进程要下载 ~180MB 运行时并静默安装，原本全程无界面：用户双击后只见一次
+// UAC，然后几分钟毫无反馈，很容易以为卡死而强杀。这里给提权阶段一个置顶进度窗
+// （自绘，不依赖 comctl32），显示当前子步骤与下载百分比，安装结束立即关闭。
+//
+// 窗口跑在独立线程的消息泵里，安装线程通过 progress::Set 更新文字与进度。
+// 安装期间忽略关闭按钮（WM_CLOSE 返回 0），避免用户误关导致替换半途中断。
+namespace progress {
+
+CRITICAL_SECTION g_cs;
+std::once_flag g_csOnce;
+HWND g_hwnd = nullptr;
+std::wstring g_status = L"正在准备运行环境…";
+int g_percent = -1;  // -1 = 不确定（安装阶段没有可算的百分比）
+/// 窗口是否仍可投递。Close() 之后安装线程仍可能调用 Set()，靠它在同一把锁下
+/// 与句柄一起判定，避免往已销毁的窗口发消息。
+bool g_alive = false;
+
+const UINT kMsgForceClose = WM_APP + 1;
+
+void EnsureCs() {
+    // 安装线程与窗口线程都会进来，once_flag 保证只初始化一次
+    std::call_once(g_csOnce, [] { InitializeCriticalSection(&g_cs); });
+}
+
+LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    switch (msg) {
+        case WM_CLOSE:
+            return 0;  // 安装中不允许关闭
+        case kMsgForceClose:
+            DestroyWindow(h);
+            return 0;
+        case WM_DESTROY:
+            // 必须退出消息泵：DestroyWindow 只销毁窗口，不结束循环，
+            // 缺这句线程会带着 GetMessage 永久挂住。
+            PostQuitMessage(0);
+            return 0;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC dc = BeginPaint(h, &ps);
+            RECT rc{};
+            GetClientRect(h, &rc);
+            FillRect(dc, &rc, (HBRUSH)GetStockObject(WHITE_BRUSH));
+            SetBkMode(dc, TRANSPARENT);
+            HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            HFONT old = (HFONT)SelectObject(dc, font);
+            SetTextColor(dc, RGB(0x20, 0x20, 0x20));
+
+            std::wstring status;
+            int pct;
+            EnterCriticalSection(&g_cs);
+            status = g_status;
+            pct = g_percent;
+            LeaveCriticalSection(&g_cs);
+
+            RECT tr{20, 20, rc.right - 20, 56};
+            DrawTextW(dc, status.c_str(), -1, &tr,
+                      DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+
+            // 进度条：外框 + 内部填充；不确定时画成静态空槽（不冒充进度）
+            const int barTop = rc.bottom - 40;
+            RECT outer{20, barTop, rc.right - 20, barTop + 10};
+            FillRect(dc, &outer, (HBRUSH)GetStockObject(LTGRAY_BRUSH));
+            if (pct >= 0) {
+                RECT inner = outer;
+                inner.right = outer.left + (outer.right - outer.left) * pct / 100;
+                FillRect(dc, &inner, (HBRUSH)GetStockObject(DKGRAY_BRUSH));
+            }
+
+            RECT pr{20, barTop + 16, rc.right - 20, barTop + 34};
+            std::wstring ptext = pct >= 0 ? (std::to_wstring(pct) + L"%")
+                                          : L"安装可能需要几分钟，请勿关闭";
+            SetTextColor(dc, RGB(0x60, 0x60, 0x60));
+            DrawTextW(dc, ptext.c_str(), -1, &pr, DT_LEFT | DT_SINGLELINE);
+
+            SelectObject(dc, old);
+            EndPaint(h, &ps);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+    }
+    return DefWindowProcW(h, msg, w, l);
+}
+
+void ThreadProc(HANDLE ready) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    // 复用 exe 内嵌图标（资源 ID 1），任务栏与 Alt+Tab 都显示应用图标
+    wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
+    wc.lpszClassName = L"XTraderSetupProgress";
+    RegisterClassExW(&wc);
+
+    const int w = 460, h = 160;
+    const int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+    const int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+    HWND hw = CreateWindowExW(WS_EX_TOPMOST | WS_EX_APPWINDOW, wc.lpszClassName,
+                              L"X-iTrader 运行环境", WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                              x, y, w, h, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!hw) {
+        SetEvent(ready);
+        return;
+    }
+    EnterCriticalSection(&g_cs);
+    g_hwnd = hw;
+    g_alive = true;
+    LeaveCriticalSection(&g_cs);
+    ShowWindow(hw, SW_SHOWNORMAL);
+    UpdateWindow(hw);
+    SetEvent(ready);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    // 消息泵退出：句柄即将失效，先让所有 Set() 停手
+    EnterCriticalSection(&g_cs);
+    g_alive = false;
+    g_hwnd = nullptr;
+    LeaveCriticalSection(&g_cs);
+}
+
+void Open() {
+    EnsureCs();
+    // ready 事件由窗口线程 SetEvent 后自行关闭：本线程若在超时/返回时抢先
+    // CloseHandle，窗口线程随后的 SetEvent 就是对已释放句柄操作。
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ready) return;
+    std::thread([ready] {
+        ThreadProc(ready);
+        CloseHandle(ready);
+    }).detach();
+    // 等窗口真正创建完再继续，避免第一批状态更新落到空句柄上（超时则照常继续，
+    // 只是前几条进度文字可能丢，不影响安装）
+    WaitForSingleObject(ready, 5000);
+}
+
+void Set(const std::wstring& text, int percent = -1) {
+    EnsureCs();
+    EnterCriticalSection(&g_cs);
+    g_status = text;
+    g_percent = percent;
+    bool canPost = g_alive;
+    HWND hw = g_hwnd;
+    LeaveCriticalSection(&g_cs);
+    // 只标脏、不等重绘：下载回调每 64KB 触发一次（180MB 约 2800 次），
+    // 用 UpdateWindow 跨线程同步重绘会把下载速度拖垮。窗口跑在独立消息泵里，
+    // 安装线程阻塞时它照样能重绘。
+    if (canPost && hw) InvalidateRect(hw, nullptr, FALSE);
+}
+
+void Close() {
+    EnsureCs();
+    EnterCriticalSection(&g_cs);
+    g_alive = false;
+    HWND hw = g_hwnd;
+    LeaveCriticalSection(&g_cs);
+    if (hw) PostMessageW(hw, kMsgForceClose, 0, 0);
+}
+
+/// RAII：无论从哪条路径返回（成功 / 校验失败 / 抛异常），进度窗都会关掉。
+struct Guard {
+    Guard() { Open(); }
+    ~Guard() { Close(); }
+    Guard(const Guard&) = delete;
+    Guard& operator=(const Guard&) = delete;
+};
+
+}  // namespace progress
 
 // ---------------- 最小 JSON 解析（清单结构固定，够用即可） ----------------
 //
@@ -458,7 +637,12 @@ bool HasWasdkRuntime(const std::string& prefix, const std::string& minimum) {
 
 struct HttpResult { bool ok = false; std::string body; std::wstring error; };
 
-HttpResult HttpGet(const std::wstring& url, bool toFile, const std::wstring& file) {
+// 下载进度回调（下载到文件时可选）。参数为已收字节与总字节（总字节未知时为 0）。
+// 用 std::function 而非函数指针：调用方需要捕获运行时名称来拼进度文字。
+using DownloadProgressFn = std::function<void(long long received, long long total)>;
+
+HttpResult HttpGet(const std::wstring& url, bool toFile, const std::wstring& file,
+                   DownloadProgressFn onProgress = nullptr) {
     HttpResult res;
     // 用足够的 buffer 让 WinHttpCrackUrl 填出 host + path（path 不能为 null，
     // 否则 WinHttpOpenRequest 拿不到请求路径）。
@@ -517,9 +701,21 @@ HttpResult HttpGet(const std::wstring& url, bool toFile, const std::wstring& fil
         }
     }
     BYTE buf[65536]; DWORD read = 0;
+    // 总字节数：优先 Content-Length；缺失时回退到清单声明的大小（由调用方填 0 表示未知）
+    long long total = 0;
+    {
+        DWORD cl = 0, clLen = sizeof(cl);
+        if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, &cl, &clLen, WINHTTP_NO_HEADER_INDEX)) {
+            total = cl;
+        }
+    }
+    long long received = 0;
     while (WinHttpReadData(request, buf, sizeof(buf), &read) && read > 0) {
         if (toFile) { DWORD written = 0; WriteFile(hFile, buf, read, &written, nullptr); }
         else res.body.append((char*)buf, read);
+        received += read;
+        if (toFile && onProgress) onProgress(received, total);
     }
     if (toFile) CloseHandle(hFile);
     WinHttpCloseHandle(request); WinHttpCloseHandle(connect); WinHttpCloseHandle(session);
@@ -683,13 +879,29 @@ bool DiscoverDotnet(const Plan& p, std::string& url, std::string& hash) {
 }
 
 // 下载校验安装一个运行时；失败抛 std::wstring（错误消息）。
+// name 是进度窗里显示的运行时名称（如「.NET 8 桌面运行时」）。
 void InstallOne(const std::wstring& tmpDir, const std::wstring& fileName,
                 const std::string& url, const std::string& sha, const std::string& alg,
-                long long bytes, const std::string& args, DWORD acceptExtra) {
+                long long bytes, const std::string& args, DWORD acceptExtra,
+                const std::wstring& name) {
     std::wstring target = JoinPath(tmpDir, fileName);
-    HttpResult dl = HttpGet(NarrowToWide(url), true, target);
+    progress::Set(L"正在下载" + name + L"…", -1);
+    HttpResult dl = HttpGet(NarrowToWide(url), true, target, [&name](long long received, long long total) {
+        wchar_t buf[192];
+        if (total > 0) {
+            int pct = (int)(received * 100 / total);
+            std::swprintf(buf, 192, L"正在下载%ls %d%%（%.0f / %.0f MB）",
+                          name.c_str(), pct, received / 1048576.0, total / 1048576.0);
+            progress::Set(buf, pct);
+        } else {
+            std::swprintf(buf, 192, L"正在下载%ls %.0f MB", name.c_str(), received / 1048576.0);
+            progress::Set(buf, -1);
+        }
+    });
     if (!dl.ok) throw dl.error;
+    progress::Set(L"正在校验" + name + L"…", -1);
     if (!VerifyHash(target, alg, sha, bytes)) throw std::wstring(L"安装件校验失败（哈希或大小不匹配），请检查网络后重试。");
+    progress::Set(L"正在安装" + name + L"，请稍候…", -1);
     RunResult r = RunInstaller(target, args);
     if (!r.started) throw std::wstring(L"无法启动安装程序。");
     if (r.exitCode != 0 && r.exitCode != acceptExtra) {
@@ -738,6 +950,12 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
     bool needDotnet = !HasDotnetDesktop(p.dotnetMin);
     bool needWasdk = !HasWasdkRuntime(p.wasdkPrefix, p.wasdkMin);
 
+    // 有下载/安装动作才开进度窗：本进程是提权子进程，全程无窗口时用户
+    // 只见一次 UAC 后几分钟没反应，容易误以为卡死而强杀。
+    // RAII 保证任何返回路径（成功 / 失败 / 异常）都会关闭进度窗。
+    std::unique_ptr<progress::Guard> progressGuard;
+    if (needDotnet || needWasdk) progressGuard = std::make_unique<progress::Guard>();
+
     // 临时目录：%TEMP%\xtrader-runtime-<GUID>
     wchar_t tmpRoot[MAX_PATH]; GetTempPathW(MAX_PATH, tmpRoot);
     GUID guid; CoCreateGuid(&guid);
@@ -753,15 +971,16 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
         if (needDotnet) {
             std::string url, hash, args = "/install /quiet /norestart";
             if (DiscoverDotnet(p, url, hash)) {
-                InstallOne(tmpDir, L"windowsdesktop-runtime.exe", url, hash, "SHA512", 0, args, 3010);
+                InstallOne(tmpDir, L"windowsdesktop-runtime.exe", url, hash, "SHA512", 0, args, 3010,
+                           L".NET 8 桌面运行时");
             } else {
                 InstallOne(tmpDir, L"windowsdesktop-runtime.exe", p.fbUrl, p.fbSha, "SHA256", p.fbBytes,
-                           p.fbArgs.empty() ? args : p.fbArgs, 3010);
+                           p.fbArgs.empty() ? args : p.fbArgs, 3010, L".NET 8 桌面运行时");
             }
         }
         if (needWasdk) {
             InstallOne(tmpDir, L"WindowsAppRuntimeInstall.exe", p.wasdkUrl, p.wasdkSha, "SHA256",
-                       p.wasdkBytes, p.wasdkArgs, 0);
+                       p.wasdkBytes, p.wasdkArgs, 0, L"Windows App SDK 运行时");
         }
     } catch (const std::wstring& e) {
         error = e;
@@ -770,6 +989,7 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
     }
 
     // 复检：不通过不给"假成功"
+    progress::Set(L"正在确认安装结果…", -1);
     if (!HasDotnetDesktop(p.dotnetMin)) { error = L"运行环境安装后仍未检测到 .NET，请重启电脑后重试。"; RemoveDirTree(tmpDir); return false; }
     if (!HasWasdkRuntime(p.wasdkPrefix, p.wasdkMin)) { error = L"运行环境安装后仍未检测到 Windows App SDK，请重启电脑后重试。"; RemoveDirTree(tmpDir); return false; }
     RemoveDirTree(tmpDir);
