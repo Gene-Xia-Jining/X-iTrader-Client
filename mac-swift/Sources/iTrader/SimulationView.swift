@@ -107,9 +107,8 @@ final class EntryBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v7：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/常见问题/全景/重置/显示交易。
-    private let storageKey = "sim.entryOrder.v7"
-    private let legacyKey = "sim.entryOrder.v6"
+    /// v8：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/常见问题/全景/重置/显示交易。
+    private let storageKey = "sim.entryOrder.v8"
 
     static let shared = EntryBarOrderStore()
 
@@ -130,7 +129,7 @@ final class EntryBarOrderStore: ObservableObject {
         order = clean
         leadEnd = lead
         centerEnd = center
-        // 首次播种立即落盘：不拖动也留下 v7 存档
+        // 首次播种立即落盘：不拖动也留下 v8 存档
         if seeded { save() }
     }
 

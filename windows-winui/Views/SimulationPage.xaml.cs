@@ -97,9 +97,7 @@ public sealed partial class SimulationPage : Page
     // -------- 页顶入口行：整行可拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 EntryBarOrderStore）--------
 
     /// <summary>入口项键：与 XAML 里的 Tag、mac 壳 EntryBarItem.rawValue 一致</summary>
-    private const string EntryOrderPrefKey = "sim.entryOrder.v7";
-    /// <summary>v6 旧档</summary>
-    private const string LegacyEntryOrderPrefKey = "sim.entryOrder.v6";
+    private const string EntryOrderPrefKey = "sim.entryOrder.v8";
     // 默认分区：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/常见问题/全景/重置/显示交易（与 mac 壳默认一致）
     private static readonly string[] EntryLeadKeys = ["detail", "symbol", "account", "trades"];
     private static readonly string[] EntryCenterKeys = ["period"];
@@ -1273,22 +1271,22 @@ public sealed partial class SimulationPage : Page
     // -------- 页顶入口行：拖动重排（顺序存 ShellPrefs，重启后保持）--------
 
     /// <summary>从存档恢复顺序与两个分界；缺项补到尾部、未知项丢弃（与 mac 的 EntryBarItem.sanitized 同规则）。
-    /// 只读到 v5 旧档时按迁移规则重排：旧入口胶囊相对序留在左区，成交明细补最前，周期进中区、全景/重置进右区。</summary>
+    /// 未找到存档时播种默认排布并立即落盘。</summary>
     private void LoadEntryOrder()
     {
         var saved = ShellPrefs.Get(EntryOrderPrefKey)?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
         var clean = saved.Where(EntryKeys.Contains).Distinct().ToList();
-        if (clean.Count == 0)
+        var seeded = clean.Count == 0;
+        if (seeded)
         {
-            // 迁移 v5：旧档只含六个入口胶囊
-            var legacy = ShellPrefs.Get(LegacyEntryOrderPrefKey)?
-                .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Where(EntryKeys.Contains).Distinct().ToList() ?? [];
-            clean = ["detail", .. legacy, .. EntryCenterKeys, .. EntryTrailingKeys];
+            clean = [.. EntryKeys];
         }
-        foreach (var key in EntryKeys)
+        else
         {
-            if (!clean.Contains(key)) clean.Add(key);
+            foreach (var key in EntryKeys)
+            {
+                if (!clean.Contains(key)) clean.Add(key);
+            }
         }
         _entryOrder.Clear();
         _entryOrder.AddRange(clean);
@@ -1299,7 +1297,10 @@ public sealed partial class SimulationPage : Page
         _entryCenterEnd = int.TryParse(center, out var c)
             ? Math.Clamp(c, _entryLeadEnd, clean.Count)
             : Math.Min(clean.Count, _entryLeadEnd + EntryCenterKeys.Length);
-        SaveEntryOrder();
+        if (seeded)
+        {
+            SaveEntryOrder();
+        }
     }
 
     private void SaveEntryOrder()
@@ -1347,6 +1348,7 @@ public sealed partial class SimulationPage : Page
             panel.Children.Clear();
             for (var i = from; i < to; i++)
             {
+                if (i < 0 || i >= _entryOrder.Count) break;
                 if (byKey.TryGetValue(_entryOrder[i], out var child)) panel.Children.Add(child);
             }
         }
