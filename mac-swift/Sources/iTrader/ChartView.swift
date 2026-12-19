@@ -1098,8 +1098,8 @@ struct MarketChartView: View {
                     Text(Self.labelFormatter.string(from: date))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundColor(ChartPalette.axisText(scheme)),
-                    // 与 server LiveChartView 逐字一致：文字中心贴时间轴中线
-                    at: CGPoint(x: x, y: height - timeAxisHeight / 2),
+                    // 文字中心贴时间轴中线；再上移 4pt 随成交量柱底边一起抬升，保持量柱与日期的留白均衡
+                    at: CGPoint(x: x, y: height - timeAxisHeight / 2 - 4),
                     anchor: .center
                 )
             }
