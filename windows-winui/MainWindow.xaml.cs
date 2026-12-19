@@ -34,6 +34,8 @@ public sealed partial class MainWindow : Window
     private bool _reflowing;
     /// <summary>启动预检拦截弹窗是否已弹出（避免状态刷新重复打开）</summary>
     private bool _issuesDialogOpen;
+    /// <summary>首次 Loaded 完成窗口装扮后是否已执行过初始置前激活</summary>
+    private bool _initialActivationDone;
     /// <summary>版本胶囊的瞬时提示（已是最新/更新失败）：非空时覆盖版本号</summary>
     private string? _versionHint;
     /// <summary>瞬时提示的序号：定时清除时用它判定期间是否已有新提示</summary>
@@ -426,6 +428,14 @@ public sealed partial class MainWindow : Window
             // 边框色一并交给 DWM：否则它按系统默认画一圈亮白描边，深色 HUD 上很扎眼。
             ApplyWindowBorderColor();
             SetTitleBar(TopBar);
+            // 窗口完成铺满、去标题栏（SWP_FRAMECHANGED）与圆角裁剪后再确保置前激活：
+            // 避免 Loaded 前的首次 Activate 被样式/区域重算削弱，或因引导器跨进程启动
+            // 未能成为当前活动窗口。只做一次，避免后续意外重载抢用户焦点。
+            if (!_initialActivationDone)
+            {
+                _initialActivationDone = true;
+                BringToForeground();
+            }
         };
 
         // 默认深色：仅在 ShellPrefs 无 theme_is_dark 存档（首次启动/偏好丢失）时生效；
@@ -520,7 +530,15 @@ public sealed partial class MainWindow : Window
         {
             presenter.Restore();
         }
+        BringToForeground();
+    }
+
+    /// <summary>将主窗口置为当前前台活动窗口（同步 WinUI 激活态与 Win32 前台置顶）。</summary>
+    private void BringToForeground()
+    {
         Activate();
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        WindowActivation.BringToFront(hwnd);
     }
 
     /// <summary>窗口状态/尺寸变更回调：普通窗口铺满工作区，用户拖边/双击已被 IsResizable=false

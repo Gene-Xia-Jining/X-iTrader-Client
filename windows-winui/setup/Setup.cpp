@@ -1078,7 +1078,9 @@ RunResult RunInstaller(const std::wstring& exe, const std::string& args) {
 // "已就绪则零下载零 UAC"——非提权父进程只做检测，缺东西才提权。
 bool RelaunchElevated(const std::wstring& resultPath) {
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
-    std::wstring params = L"--elevated --result \"" + resultPath + L"\"";
+    DWORD parentPid = GetCurrentProcessId();
+    std::wstring params = L"--elevated --result \"" + resultPath + L"\" --parent-pid " +
+                          std::to_wstring(parentPid);
     SHELLEXECUTEINFOW sei{}; sei.cbSize = sizeof(sei);
     sei.lpVerb = L"runas";            // 触发 UAC
     sei.lpFile = self;
@@ -1208,7 +1210,7 @@ void InstallOne(const std::wstring& tmpDir, const std::wstring& fileName,
     }
 }
 
-bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
+bool RunElevatedInstall(const std::wstring& planPath, DWORD parentPid, std::wstring& error) {
     Plan p;
     std::string text;
     if (!ReadFileUtf8(planPath, text)) { error = L"包内缺少运行时清单"; return false; }
@@ -1322,6 +1324,9 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
         if (!diagPath.empty()) error += L"\n\n诊断信息已写入：\n" + diagPath;
         RemoveDirTree(tmpDir); return false;
     }
+    // 在关闭置顶进度窗之前（此时提权子进程仍持有前台窗口）把前台激活权交还给
+    // 非提权父进程，再由父进程 LaunchShell 转交给壳，避免安装完拉起后落在后台。
+    if (parentPid != 0) AllowSetForegroundWindow(parentPid);
     RemoveDirTree(tmpDir);
     return true;
 }
@@ -1401,12 +1406,18 @@ bool MoveDirTree(const std::wstring& src, const std::wstring& dst) {
 // 拉起新壳（脱离当前进程树，正常窗口显示）。
 bool LaunchShell(const std::wstring& exe, const std::wstring& workdir) {
     STARTUPINFOW si{}; si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_SHOWNORMAL;
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\"";
     std::vector<wchar_t> buf(cmd.begin(), cmd.end()); buf.push_back(L'\0');
     if (!CreateProcessW(exe.c_str(), buf.data(), nullptr, nullptr, FALSE,
                         DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr,
                         workdir.c_str(), &si, &pi)) return false;
+    // 引导器自身无窗口、拉起子进程后即退出，且这里用了 DETACHED_PROCESS；
+    // Windows 不会把前台激活许可自动传给分离的子进程，必须显式转交。
+    // 须在 CloseHandle 之前调用，避免 PID 被复用。
+    AllowSetForegroundWindow(pi.dwProcessId);
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     return true;
 }
@@ -1689,11 +1700,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool elevated = false; std::wstring resultPath;
+    DWORD parentPid = 0;
     bool apply = false; std::wstring applyStaging, applyRoot;
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
         if (a == L"--elevated") elevated = true;
         else if (a == L"--result" && i + 1 < argc) resultPath = argv[++i];
+        else if (a == L"--parent-pid" && i + 1 < argc) {
+            wchar_t* endPtr = nullptr;
+            unsigned long parsed = std::wcstoul(argv[++i], &endPtr, 10);
+            if (endPtr && *endPtr == L'\0') parentPid = (DWORD)parsed;
+        }
         else if (a == L"--apply" && i + 1 < argc) { apply = true; applyStaging = argv[++i]; }
         else if (a == L"--root" && i + 1 < argc) applyRoot = argv[++i];
     }
@@ -1773,7 +1790,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     // 提权子进程：执行安装，写结果文件后退出。
     std::wstring error;
-    bool ok = RunElevatedInstall(planPath, error);
+    bool ok = RunElevatedInstall(planPath, parentPid, error);
     if (!resultPath.empty()) WriteResult(resultPath, ok, ok ? L"运行环境已就绪" : error);
     if (comInit) winrt::uninit_apartment();
     return ok ? 0 : 1;

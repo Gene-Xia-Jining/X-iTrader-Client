@@ -58,19 +58,9 @@ internal static class SingleInstance
         {
             return;
         }
-        // 若窗口最小化（或被托盘隐藏）先还原，再置前
-        ShowWindow(hwnd, SW_RESTORE);
-        SetForegroundWindow(hwnd);
+        WindowActivation.BringToFront(hwnd);
     }
-
-    private const int SW_RESTORE = 9;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr FindWindowW(string? className, string windowName);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
 }

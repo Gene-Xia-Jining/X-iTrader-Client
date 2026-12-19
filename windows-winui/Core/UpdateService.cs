@@ -199,8 +199,28 @@ internal sealed class UpdateService
             CreateNoWindow = true,
             WorkingDirectory = helperDir,
         };
-        Process.Start(psi);
+        var proc = Process.Start(psi);
+        if (proc is not null)
+        {
+            try
+            {
+                // 旧壳即将退出，显式把前台激活权转交给 --apply 临时副本，
+                // 再由临时副本经新引导器一路传给新版壳，避免更新重启后新窗口落在后台。
+                if (proc.Id > 0)
+                {
+                    AllowSetForegroundWindow((uint)proc.Id);
+                }
+            }
+            catch
+            {
+                // 尽力转交前台权限，失败不影响替换流程
+            }
+            proc.Dispose();
+        }
     }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool AllowSetForegroundWindow(uint dwProcessId);
 
     /// <summary>安装根：根级同时有引导器与壳的目录（AppContext.BaseDirectory）。</summary>
     internal static string? InstallRoot()
