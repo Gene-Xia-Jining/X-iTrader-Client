@@ -738,7 +738,8 @@ bool WasdkFromRegistry(const int minV[4]) {
     wchar_t sub[256] = {};
     DWORD idx = 0;
     for (;;) {
-        DWORD subLen = (DWORD)(sizeof(sub) / sizeof(wchar_t));
+        // lpcchName 是「字符数」（不含结尾 NUL），留 1 位给 NUL
+        DWORD subLen = (DWORD)(sizeof(sub) / sizeof(wchar_t) - 1);
         if (RegEnumKeyExW(hKey, idx++, sub, &subLen, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
         if (VersionDirMeets(sub, minV)) { found = true; break; }
         // 再下钻一层（major\minor\build 布局）
@@ -747,7 +748,7 @@ bool WasdkFromRegistry(const int minV[4]) {
         wchar_t sub2[256] = {};
         DWORD idx2 = 0;
         for (;;) {
-            DWORD subLen2 = (DWORD)(sizeof(sub2) / sizeof(wchar_t));
+            DWORD subLen2 = (DWORD)(sizeof(sub2) / sizeof(wchar_t) - 1);
             if (RegEnumKeyExW(hSub, idx2++, sub2, &subLen2, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
             std::wstring joined = std::wstring(sub) + L"." + sub2;
             if (VersionDirMeets(joined, minV)) { found = true; break; }
