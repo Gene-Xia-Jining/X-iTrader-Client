@@ -303,7 +303,7 @@ struct SimulationView: View {
         // 明细表不再常驻右栏：入口行最左「成交明细」按钮，点击弹窗显示。
         VStack(spacing: 0) {
             entryRow
-                .padding(.bottom, 8)
+                .padding(.bottom, 4)
             MarketChartView(appState: appState, klineStore: appState.klineStore,
                             jumpRequest: chartJumpRequest, controlRequest: chartControlRequest)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
