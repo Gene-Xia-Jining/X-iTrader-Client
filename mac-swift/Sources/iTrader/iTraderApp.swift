@@ -431,30 +431,11 @@ struct RootView: View {
     @State private var versionHintToken = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            TitleBarRow {
-                TopBar(
-                    appState: appState,
-                    selection: $selection,
-                    dark: $dark,
-                    showServerInfo: $showServerInfo,
-                    versionHint: $versionHint,
-                    awaitingUpdatePrompt: $awaitingUpdatePrompt,
-                    updateDialog: $updateDialog,
-                    onNavigate: switchRoute,
-                    onOpenDoc: { topBarSheet = $0 },
-                    onOpenSettings: { showPreferences = true },
-                    onQuit: confirmQuit
-                )
-            }
-            page
-            StatusBar(appState: appState)
-        }
-        // 运行环境未就绪时盖一层遮罩：首次启动要下载 Python 运行时并装依赖，
-        // 这期间后端不存在，直接露出主界面只会是一堆「未连接」。
-        .overlay {
-            if appState.environment.phase != .ready {
-                EnvironmentSetupOverlay(environment: appState.environment)
+        Group {
+            if appState.environment.phase == .ready {
+                mainView
+            } else {
+                StartupView(appState: appState)
             }
         }
         .hudWindowBase()
@@ -524,6 +505,28 @@ struct RootView: View {
             default:
                 break
             }
+        }
+    }
+
+    private var mainView: some View {
+        VStack(spacing: 0) {
+            TitleBarRow {
+                TopBar(
+                    appState: appState,
+                    selection: $selection,
+                    dark: $dark,
+                    showServerInfo: $showServerInfo,
+                    versionHint: $versionHint,
+                    awaitingUpdatePrompt: $awaitingUpdatePrompt,
+                    updateDialog: $updateDialog,
+                    onNavigate: switchRoute,
+                    onOpenDoc: { topBarSheet = $0 },
+                    onOpenSettings: { showPreferences = true },
+                    onQuit: confirmQuit
+                )
+            }
+            page
+            StatusBar(appState: appState)
         }
     }
 

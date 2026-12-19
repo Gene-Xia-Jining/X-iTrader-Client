@@ -161,7 +161,7 @@ struct SettingsSheet: View {
     }
 
     /// 「修复」：复用首次启动的安装流程（pip 只补缺失/超界的包），完成后重扫。
-    /// 安装期间主界面会被 EnvironmentSetupOverlay 盖住显示进度，这里只负责收尾刷新。
+    /// 安装期间切到 StartupView 显示进度，这里只负责收尾刷新。
     private func repairDependencies() {
         appState.environment.installAll()
         // 安装是异步的：轮询 phase 回到 ready 后再重扫，避免展示旧结论

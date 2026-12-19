@@ -251,7 +251,7 @@
         </Border>
 
         <!-- 主体：页面占满（导航已在顶栏中区） -->
-        <Grid Grid.Row="1">
+        <Grid x:Name="ContentArea" Grid.Row="1">
             <Frame x:Name="ContentFrame" />
         </Grid>
 
@@ -341,9 +341,23 @@
             </Border>
         </Grid>
 
-        <!-- 运行环境准备遮罩：首次启动要下载 Python 运行时并装依赖。
-             这期间后端还不存在，直接露出主界面只会是一堆「未连接」。 -->
+        <!-- 启动态：运行环境准备中（检测 / 安装 / 出错重试）。
+             运行环境就绪前，主界面不加载；就绪后自动切入主界面。对齐 X-iTrader-Server。 -->
         <Grid x:Name="EnvironmentOverlay" Grid.RowSpan="3">
+            <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Orientation="Horizontal" Spacing="6" Margin="10,8,0,0">
+                <Button x:Name="EnvQuitButton" Click="OnQuitClick" Style="{StaticResource TopBarButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Ellipse Width="10" Height="10" Fill="#FF5F57" VerticalAlignment="Center" />
+                        <TextBlock Text="退出" FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="EnvMinimizeButton" Click="OnMinimizeClick" Style="{StaticResource TopBarButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Ellipse Width="10" Height="10" Fill="#FEBC2E" VerticalAlignment="Center" />
+                        <TextBlock Text="最小化" FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="520">
                 <TextBlock Text="X-iTrader-Client" FontSize="17" FontWeight="SemiBold"
                            HorizontalAlignment="Center" />
@@ -351,17 +365,8 @@
                 <ProgressBar x:Name="EnvProgressBar" Width="320" Minimum="0" Maximum="1" />
                 <TextBlock x:Name="EnvDetailText" FontSize="12" TextWrapping="Wrap"
                            HorizontalAlignment="Center" TextAlignment="Center" />
-                <!-- 不满足项列表：逐条给出名称 / 最低 / 当前 / 最新，超出固定高度可滚 -->
-                <ScrollViewer x:Name="EnvUnmetScroll" Height="190" Visibility="Collapsed"
-                              VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="EnvUnmetList" Spacing="0" />
-                </ScrollViewer>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
-                    <Button x:Name="EnvActionButton" Content="安装最新版本" HorizontalAlignment="Center"
-                            Click="OnEnvActionClick" Visibility="Collapsed" />
-                    <Button x:Name="EnvExactButton" Content="安装已验证版本" HorizontalAlignment="Center"
-                            Click="OnEnvExactClick" Visibility="Collapsed" />
-                </StackPanel>
+                <Button x:Name="EnvActionButton" Content="一键安装" HorizontalAlignment="Center"
+                        Click="OnEnvActionClick" Visibility="Collapsed" />
             </StackPanel>
         </Grid>
     </Grid>

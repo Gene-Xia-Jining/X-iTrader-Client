@@ -1833,12 +1833,15 @@ public sealed partial class MainWindow : Window
             : new SolidColorBrush(engine.TradingActive ? palette.Success : palette.Danger);
     }
 
-    /// <summary>运行环境遮罩：未就绪时盖住主界面，就绪后自动消失。</summary>
+    /// <summary>启动态：运行环境准备中。未就绪时隐藏主界面，就绪后切入主界面。</summary>
     private void RefreshEnvironmentOverlay()
     {
         var env = _state.Environment;
         var ready = env.Phase is EnvPhase.Ready;
         EnvironmentOverlay.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+        TopBar.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+        ContentArea.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+        StatusBar.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         if (ready)
         {
             return;
@@ -1846,9 +1849,6 @@ public sealed partial class MainWindow : Window
 
         EnvProgressBar.Visibility = Visibility.Collapsed;
         EnvActionButton.Visibility = Visibility.Collapsed;
-        EnvExactButton.Visibility = Visibility.Collapsed;
-        EnvUnmetScroll.Visibility = Visibility.Collapsed;
-        EnvUnmetList.Children.Clear();
         EnvTitleText.Text = "";
         EnvDetailText.Text = env.Detail;
 
@@ -1868,21 +1868,20 @@ public sealed partial class MainWindow : Window
                 var parts = new List<string>();
                 if (setup.RuntimeBytes is { } bytes)
                 {
-                    parts.Add($"Python {RuntimeEnvironment.PythonVersion} 运行时（约 {bytes / 1024.0 / 1024.0:F1} MB）");
+                    parts.Add($"Python 运行时（约 {bytes / 1024.0 / 1024.0:F1} MB）");
                 }
-                if (setup.DepSummary is { } deps)
+                if (setup.DepSummary is { } deps && !string.IsNullOrEmpty(deps))
                 {
                     var size = env.PendingDependencyBytes > 0
-                        ? $"，约 {env.PendingDependencyBytes / 1024.0 / 1024.0:F1} MB"
+                        ? $"（约 {env.PendingDependencyBytes / 1024.0 / 1024.0:F1} MB）"
                         : "";
                     parts.Add($"{deps}{size}");
                 }
-                var what = parts.Count == 0 ? "运行依赖" : string.Join("，以及 ", parts);
-                EnvDetailText.Text = $"共 {env.UnmetItems.Count} 项不满足。缺少 {what}，"
-                    + "安装到 Python 的标准共享位置，其他使用同一运行时的应用可直接复用。";
-                FillUnmetList(env.UnmetItems);
+                var what = parts.Count == 0 ? "即将自动安装 Python 运行时与交易核心依赖" : "需安装：" + string.Join("与", parts);
+                EnvDetailText.Text = what;
+                EnvActionButton.Content = "一键安装";
+                EnvActionButton.IsEnabled = true;
                 EnvActionButton.Visibility = Visibility.Visible;
-                EnvExactButton.Visibility = Visibility.Visible;
                 break;
 
             case EnvPhase.Installing:
@@ -1903,99 +1902,29 @@ public sealed partial class MainWindow : Window
                 EnvTitleText.Text = "运行环境准备失败";
                 EnvDetailText.Text = failed.Message;
                 EnvActionButton.Content = "重试";
+                EnvActionButton.IsEnabled = true;
                 EnvActionButton.Visibility = Visibility.Visible;
-                EnvExactButton.Visibility = Visibility.Visible;
                 break;
         }
     }
 
-    /// <summary>填充不满足项列表：每行给出「名称 / 最低 / 当前 / 最新」。</summary>
-    private void FillUnmetList(IReadOnlyList<UnmetItem> items)
-    {
-        var palette = ThemeTokens.For(IsDark);
-        foreach (var item in items)
-        {
-            var row = new Grid { Padding = new Thickness(4, 4, 4, 4) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var name = new TextBlock
-            {
-                Text = item.Name,
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(palette.Ink),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            };
-            Grid.SetColumn(name, 0);
-            row.Children.Add(name);
-
-            // 顺序固定为「最低 → 当前 → 最新」：先看门槛，再看现状
-            var minimum = new TextBlock
-            {
-                Text = $"最低 {item.Minimum}",
-                FontSize = 11,
-                Foreground = new SolidColorBrush(palette.Dim),
-                Margin = new Thickness(0, 0, 10, 0),
-            };
-            Grid.SetColumn(minimum, 1);
-            row.Children.Add(minimum);
-
-            var current = new TextBlock
-            {
-                Text = $"当前 {item.Current ?? "未安装"}",
-                FontSize = 11,
-                Foreground = new SolidColorBrush(ThemeTokens.StatusRed),
-                Margin = new Thickness(0, 0, 10, 0),
-            };
-            Grid.SetColumn(current, 2);
-            row.Children.Add(current);
-
-            if (item.Note is not null)
-            {
-                var note = new TextBlock
-                {
-                    Text = item.Note,
-                    FontSize = 11,
-                    Foreground = new SolidColorBrush(ThemeTokens.StatusGreen),
-                };
-                Grid.SetColumn(note, 3);
-                row.Children.Add(note);
-            }
-            EnvUnmetList.Children.Add(row);
-        }
-        EnvUnmetScroll.Visibility = Visibility.Visible;
-    }
-
-    private void OnEnvActionClick(object sender, RoutedEventArgs e) =>
-        RunEnvInstall(exact: false, retryIfFailed: true);
-
-    private void OnEnvExactClick(object sender, RoutedEventArgs e) =>
-        RunEnvInstall(exact: true, retryIfFailed: false);
-
-    /// <summary>环境遮罩上的安装/重试按钮：按 exact 选「装最新」或「装已验证版本」。</summary>
-    private void RunEnvInstall(bool exact, bool retryIfFailed)
+    private void OnEnvActionClick(object sender, RoutedEventArgs e)
     {
         EnvActionButton.IsEnabled = false;
-        EnvExactButton.IsEnabled = false;
         _ = Task.Run(async () =>
         {
             var env = _state.Environment;
-            if (retryIfFailed && env.Phase is EnvPhase.Failed)
+            if (env.Phase is EnvPhase.Failed)
             {
                 await env.CheckAsync();
             }
             else
             {
-                await env.InstallAllAsync(exact: exact);
+                await env.InstallAllAsync(exact: false);
             }
             DispatcherQueue.TryEnqueue(() =>
             {
                 EnvActionButton.IsEnabled = true;
-                EnvExactButton.IsEnabled = true;
-                EnvActionButton.Content = "安装最新版本";
                 // 安装成功后启动连接循环
                 if (env.Phase is EnvPhase.Ready)
                 {

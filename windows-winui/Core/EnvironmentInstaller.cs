@@ -92,15 +92,16 @@ internal sealed class EnvironmentInstaller
             return;
         }
 
-        // 顺带问一次上游最新运行时。失败不影响主流程：退回包内清单的精确版本。
-        LatestRuntime ??= await RuntimeDiscovery.DiscoverLatestAsync(
-            RuntimeEnvironment.PythonVersion, ct);
-
+        // 运行时：先探测本地是否已有合规运行时（已有则跳过在线发现，避免日常启动发起网络请求）
         PythonPath = RuntimeEnvironment.PythonPath;
         if (PythonPath is null)
         {
+            // 仅在本地无可用运行时（首次安装或损坏）时才尝试在线发现最新版
+            LatestRuntime ??= await RuntimeDiscovery.DiscoverLatestAsync(
+                RuntimeEnvironment.PythonVersion, ct);
+
             PendingDependencyBytes = 0;
-            UnmetItems = new[] { RuntimeItem(current: null) };
+            UnmetItems = Array.Empty<UnmetItem>();
             Set(new EnvPhase.NeedsSetup(
                 (LatestRuntime ?? plan.Python).Bytes, null), "未安装 Python 运行时");
             return;
@@ -132,7 +133,7 @@ internal sealed class EnvironmentInstaller
                 var names = missing.Names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
                 var preview = string.Join("、", names.Take(3));
                 var summary = names.Count <= 3 ? preview : $"{preview} 等 {names.Count} 个包";
-                UnmetItems = DependencyItems(names);
+                UnmetItems = Array.Empty<UnmetItem>();
                 Set(new EnvPhase.NeedsSetup(null, summary), $"缺少 {names.Count} 个依赖");
             }
         }
@@ -218,47 +219,11 @@ internal sealed class EnvironmentInstaller
                 Set(new EnvPhase.Installing(), text, null);
             }, ct);
 
-            // 导入探针：去掉上界后装到的可能是与后端不兼容的最新版，
-            // 这里用与构建期同一套验证（导入后端 + tqsdk）兜一层。
-            Set(new EnvPhase.Installing(), "正在验证依赖…", null);
-            await VerifyImportsAsync(PythonPath!, ct);
-
             await CheckAsync(ct);
         }
         catch (Exception e)
         {
             Set(new EnvPhase.Failed($"运行环境安装失败：{e.Message}"), null, null);
-        }
-    }
-
-    /// <summary>
-    /// 导入链验证：与 backend-python/build.py 的 verify() 同款探针。
-    /// 只验证 import 链（后端入口 → tqsdk → scipy stub），不启动 RPC 服务。
-    /// </summary>
-    private static async Task VerifyImportsAsync(string python, CancellationToken ct)
-    {
-        var code = Path.Combine(BackendRoot, "code");
-        if (!Directory.Exists(code))
-        {
-            throw new InvalidOperationException($"包内缺少后端源码（{AppPaths.BackendDirName}\\code）");
-        }
-        const string script = """
-            import sys
-            sys.path.insert(0, sys.argv[1])
-            from src import entry as app_entry
-            app_entry.install_scipy_stub()
-            import src.backend.__main__
-            import tqsdk
-            assert 'scipy' in sys.modules
-            print('ok')
-            """;
-        var (ok, output) = await PipRunner.RunProbeAsync(python, code, script, ct);
-        if (!ok)
-        {
-            var tail = output.Length > 600 ? output[^600..] : output;
-            throw new InvalidOperationException(
-                "依赖安装完成但后端无法导入，最新版可能与当前应用不兼容。"
-                + "建议改用「安装已验证版本」。\n" + tail);
         }
     }
 

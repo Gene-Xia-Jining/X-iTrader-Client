@@ -100,25 +100,23 @@ public final class EnvironmentInstaller: ObservableObject {
             return
         }
 
-        // 顺带问一次上游最新运行时。失败不影响主流程：退回包内清单的精确版本。
-        if latestRuntime == nil {
-            latestRuntime = await RuntimeDiscovery.discoverLatest(
-                minimum: RuntimeEnvironment.pythonVersion)
-        }
-
-        // 运行时：缺则一次安装里会先补上，此处不再分步提示
+        // 运行时：先探测本地是否已有合规运行时（已有则跳过在线发现，避免日常启动发起网络请求）
         if let python = RuntimeEnvironment.pythonURL {
             pythonURL = python
             detail = "运行时 \(currentPythonVersion() ?? RuntimeEnvironment.pythonVersion) 已就绪"
         } else {
             pythonURL = nil
+            // 仅在本地无可用运行时（首次安装或损坏）时才尝试在线发现最新版
+            if latestRuntime == nil {
+                latestRuntime = await RuntimeDiscovery.discoverLatest(
+                    minimum: RuntimeEnvironment.pythonVersion)
+            }
         }
 
         // 依赖：没有运行时就连 pip 都没有，无法预判，先不查
         guard let python = pythonURL else {
             pendingDependencyBytes = 0
             missingDependencySummary = nil
-            unmetItems = [runtimeItem(current: nil)]
             phase = .needsSetup(
                 runtimeBytes: (latestRuntime ?? BundledPlan.runtimePlan()?.python).map { $0.expectedBytes },
                 depSummary: nil)
@@ -149,40 +147,11 @@ public final class EnvironmentInstaller: ObservableObject {
             } else {
                 pendingDependencyBytes = missing.downloadBytes
                 missingDependencySummary = missing.summary
-                unmetItems = dependencyItems(names: missing.names)
                 phase = .needsSetup(runtimeBytes: nil, depSummary: missing.summary)
                 detail = "缺少 \(missing.count) 个依赖"
             }
         } catch {
             phase = .failed("依赖检测失败：\(error.localizedDescription)")
-        }
-    }
-
-    // MARK: - 不满足项明细
-
-    private func runtimeItem(current: String?) -> UnmetItem {
-        UnmetItem(
-            id: "python",
-            kind: .runtime,
-            name: "Python",
-            minimum: RuntimeEnvironment.pythonVersion,
-            current: current,
-            note: latestRuntime.map { "最新 \($0.version)" })
-    }
-
-    /// 依赖明细：缺哪个就列哪个。最低要求取自包内清单，当前版本取自已装记录。
-    private func dependencyItems(names: [String]) -> [UnmetItem] {
-        let requirements = RuntimeInventory.loadRequirements().0
-        let installed = Dictionary(
-            uniqueKeysWithValues: RuntimeInventory
-                .scanDependencies(sitePackages: RuntimeEnvironment.userSiteRoot())
-                .map { (RuntimeInventory.Requirement.canonical($0.name), $0.version) })
-        return names.map { name in
-            let canonical = RuntimeInventory.Requirement.canonical(name)
-            let minimum = requirements.first { $0.canonicalName == canonical }?.lower ?? "—"
-            return UnmetItem(
-                id: canonical, kind: .dependency, name: name,
-                minimum: minimum, current: installed[canonical])
         }
     }
 
@@ -196,9 +165,7 @@ public final class EnvironmentInstaller: ObservableObject {
 
     /// 用户确认后一次性补齐运行环境：运行时（若缺）→ 依赖（若缺）。
     ///
-    /// `exact` 为 true 时用包内 `requirements.lock` 的精确版本（构建期验证过的
-    /// 组合），否则用 `>=` 清单让 pip 自己算最新版。每一步都先判断是否需要做，
-    /// 所以天然幂等：中途失败后重试不会重复下载。
+    /// 每一步都先判断是否需要做，所以天然幂等：中途失败后重试不会重复下载。
     public func installAll(exact: Bool = false) {
         guard let plan = BundledPlan.runtimePlan() else {
             phase = .failed("包内缺少运行时清单（backend/\(RuntimeEnvironment.manifestName)），安装包可能不完整。")
@@ -242,12 +209,7 @@ public final class EnvironmentInstaller: ObservableObject {
                     Task { @MainActor in self?.detail = text }
                 }
 
-                // 4) 导入探针：去掉上界后装到的可能是与后端不兼容的最新版，
-                //    这里用与构建期同一套验证（导入后端 + tqsdk）兜一层。
-                await MainActor.run { self.detail = "正在验证依赖…" }
-                try await self.verifyImports(python: python)
-
-                // 5) 复检收尾
+                // 4) 复检收尾
                 await self.runCheck()
             } catch {
                 await MainActor.run {
@@ -271,37 +233,10 @@ public final class EnvironmentInstaller: ObservableObject {
         return requirements
     }
 
-    /// 导入链验证：与 `backend-python/build.py` 的 verify() 同款探针。
-    ///
-    /// 只验证 import 链（后端入口 → tqsdk → scipy stub），不启动 RPC 服务。
-    /// 这是「最新版依赖是否还能跑」的最低成本判据；失败时提示用户回退到精确版本。
-    private func verifyImports(python: URL) async throws {
-        guard let code = BundledPlan.backendCodeURL else {
-            throw InstallError.missingBackendCode
-        }
-        let probe = """
-        import sys
-        sys.path.insert(0, sys.argv[1])
-        from src import entry as app_entry
-        app_entry.install_scipy_stub()
-        import src.backend.__main__
-        import tqsdk
-        assert 'scipy' in sys.modules
-        print('ok')
-        """
-        let result = try await PipRunner.runProbe(
-            python: python, code: code, script: probe)
-        guard result.ok else {
-            throw InstallError.importProbeFailed(String(result.output.suffix(600)))
-        }
-    }
-
     enum InstallError: LocalizedError {
         case runtimeUnavailable
         case missingRequirements
         case missingLock
-        case missingBackendCode
-        case importProbeFailed(String)
 
         var errorDescription: String? {
             switch self {
@@ -311,11 +246,6 @@ public final class EnvironmentInstaller: ObservableObject {
                 return "包内缺少依赖清单（backend/\(RuntimeEnvironment.requirementsName)）"
             case .missingLock:
                 return "包内缺少精确依赖清单（backend/\(RuntimeEnvironment.lockName)）"
-            case .missingBackendCode:
-                return "包内缺少后端源码（backend/code）"
-            case .importProbeFailed(let tail):
-                return "依赖安装完成但后端无法导入，最新版可能与当前应用不兼容。"
-                    + "建议改用「安装已验证版本」。\n\(tail)"
             }
         }
     }
