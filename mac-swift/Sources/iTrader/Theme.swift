@@ -269,7 +269,6 @@ struct MetricHelpButton: View {
         .buttonStyle(.plain)
         .pointerCursor()
         .onHover { isHovering = $0 }
-        .help("点击查看「\(title)」说明")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(title)

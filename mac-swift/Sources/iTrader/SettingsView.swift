@@ -68,7 +68,6 @@ struct SettingsSheet: View {
             Spacer(minLength: 12)
             AppButton("完成", variant: .primary, size: .inline) { onClose() }
                 .keyboardShortcut(.cancelAction)
-                .help("关闭")
         }
         .padding(.horizontal, 20)
         .padding(.top, 16)
@@ -393,7 +392,6 @@ private struct EnvironmentPane: View {
                     Spacer(minLength: 0)
                     if inventory.requirementsAvailable && unmet > 0 {
                         AppButton("修复", variant: .secondary, size: .inline) { onRepair() }
-                            .help("重新安装缺少或版本不符的项")
                     }
                 }
                 Text(conclusionDetail(inventory))
@@ -774,6 +772,5 @@ private struct AppIconSettingsPane: View {
         }
         .buttonStyle(.plain)
         .pointerCursor()
-        .help(candidate.title)
     }
 }

@@ -530,7 +530,6 @@ public sealed partial class AccountInfoView : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             Content = ring,
         };
-        ToolTipService.SetToolTip(button, $"点击查看「{title}」说明");
         button.PointerEntered += (s, e) =>
         {
             ring.BorderBrush = Brush(Palette.Primary);
@@ -782,11 +781,6 @@ public sealed partial class AccountInfoView : UserControl
                 };
             }
 
-            if (!string.IsNullOrEmpty(cell.ToolTip) && cell.ToolTip != "全部成交")
-            {
-                ToolTipService.SetToolTip(element, cell.ToolTip);
-            }
-
             Grid.SetColumn(element, i);
             grid.Children.Add(element);
         }
@@ -796,7 +790,6 @@ public sealed partial class AccountInfoView : UserControl
     private readonly record struct TableCell(
         string Text,
         Windows.UI.Color? Color,
-        string? ToolTip = null,
         bool IsBadge = false,
         Windows.UI.Color? BadgeBg = null,
         bool IsCapsule = false);
@@ -854,7 +847,7 @@ public sealed partial class AccountInfoView : UserControl
                 new((row.VolumeOrigin - row.VolumeLeft).ToString(CultureInfo.InvariantCulture), null),
                 new(FormatPrice(row.LimitPrice), null),
                 new(FormatPrice(row.TradePrice), null),
-                new(row.StatusText, statusColor, ToolTip: isAbnormal ? row.LastMsg : null),
+                new(row.StatusText, statusColor),
                 new(DisplaySource(row.Source), null),
             };
         }).ToList();

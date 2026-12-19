@@ -246,7 +246,6 @@ public sealed partial class AccountCard : UserControl
                 BorderBrush = new SolidColorBrush(isOn ? palette.Primary : palette.Hairline),
                 Foreground = new SolidColorBrush(isOn ? palette.PrimaryForeground : palette.Ink),
             };
-            ToolTipService.SetToolTip(button, strategy.Description.Length == 0 ? null : strategy.Description);
             // 与品种一致：单选语义，点击只换选，不取消
             button.Click += (_, _) =>
             {

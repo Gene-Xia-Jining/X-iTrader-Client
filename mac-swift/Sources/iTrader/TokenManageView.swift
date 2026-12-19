@@ -208,7 +208,6 @@ struct TokenManageView: View {
         }
         .buttonStyle(.plain)
         .foregroundColor(AppTheme.dim(scheme))
-        .help("点击查看「\(title)」含义")
 
         if let width = width {
             button.frame(width: width, alignment: .leading)
@@ -247,7 +246,6 @@ struct TokenManageView: View {
                 Text("使用中")
                     .font(AppTheme.dimFont.weight(.semibold))
                     .foregroundColor(AppTheme.success(scheme))
-                    .help("该记录对应的 Token 正在被客户端使用")
             } else {
                 switchButton(for: record)
             }
@@ -267,18 +265,11 @@ struct TokenManageView: View {
         }
         .buttonStyle(.plain)
         .disabled(!canSwitch(record) || switching)
-        .help(switchHint(record))
     }
 
     /// 只有已通过、且本地缓存或服务器仍留有明文的记录才能切过去
     private func canSwitch(_ record: TokenRecord) -> Bool {
         record.status == "approved" && (record.claimable || appState.hasCachedToken(record.id))
-    }
-
-    private func switchHint(_ record: TokenRecord) -> String {
-        if record.status != "approved" { return "只有审批通过的记录可以切换为当前使用" }
-        if canSwitch(record) { return "把这条 Token 设为当前使用" }
-        return "该记录的明文已不可获取（首次领取后服务器不再保留），无法切换"
     }
 
     private func deleteButton(for record: TokenRecord) -> some View {
@@ -293,7 +284,6 @@ struct TokenManageView: View {
         }
         .buttonStyle(.plain)
         .pointerCursor()
-        .help("删除这条申请记录")
     }
 
     /// 记录状态语义色（已通过绿 / 已拒绝红 / 待审核黄）

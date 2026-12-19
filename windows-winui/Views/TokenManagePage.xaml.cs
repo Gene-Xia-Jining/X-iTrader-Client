@@ -197,7 +197,6 @@ public sealed partial class TokenManagePage : Page
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Content = BuildHeaderContent(title),
             };
-            ToolTipService.SetToolTip(button, $"点击查看「{title}」含义");
             button.Click += async (_, _) => await ShowInfoAsync(title, help);
             Grid.SetColumn(button, i);
             grid.Children.Add(button);
@@ -282,7 +281,6 @@ public sealed partial class TokenManagePage : Page
                 Foreground = Brush(Palette.Success),
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            ToolTipService.SetToolTip(inUse, "该记录对应的 Token 正在被客户端使用");
             panel.Children.Add(inUse);
         }
         else
@@ -314,7 +312,6 @@ public sealed partial class TokenManagePage : Page
             // 而提示正是告诉用户「为什么不能切」的唯一入口
             IsTabStop = canSwitch && !_switching,
         };
-        ToolTipService.SetToolTip(button, SwitchHint(record));
         button.Click += async (_, _) =>
         {
             if (canSwitch && !_switching)
@@ -328,13 +325,6 @@ public sealed partial class TokenManagePage : Page
     /// <summary>只有已通过、且本地缓存或服务器仍留有明文的记录才能切过去</summary>
     private bool CanSwitch(TokenRecord record) =>
         record.Status == "approved" && (record.Claimable || State.HasCachedToken(record.Id));
-
-    private string SwitchHint(TokenRecord record)
-    {
-        if (record.Status != "approved") return "只有审批通过的记录可以切换为当前使用";
-        if (CanSwitch(record)) return "把这条 Token 设为当前使用";
-        return "该记录的明文已不可获取（首次领取后服务器不再保留），无法切换";
-    }
 
     private Button BuildDeleteButton(TokenRecord record)
     {
@@ -351,7 +341,6 @@ public sealed partial class TokenManagePage : Page
             Padding = new Thickness(4),
             MinWidth = 0,
         };
-        ToolTipService.SetToolTip(button, "删除这条申请记录");
         button.Click += async (_, _) => await ConfirmDeleteAsync(record);
         return button;
     }

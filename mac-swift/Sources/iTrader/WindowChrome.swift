@@ -131,7 +131,6 @@ struct BarPill: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(title)
         .pointerCursor()
     }
 
@@ -237,7 +236,6 @@ struct MoreMenuPill: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("更多")
         .pointerCursor()
     }
 
@@ -306,18 +304,25 @@ struct MoreMenuPill: View {
     /// 并用调色板配置上色。
     private func menuItem(_ title: String, symbol: String, tint: Color,
                           handler: @escaping () -> Void) -> NSMenuItem {
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(tint)]))
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        image?.isTemplate = false
-        return MenuActionItem(title: title, image: image, handler: handler)
+        makeColoredMenuItem(title, symbol: symbol, tint: tint, handler: handler)
     }
+}
+
+/// 生成带彩色 SF Symbol 的 NSMenuItem，供「⋯」更多菜单与 K 线右键菜单共用。
+/// 菜单项图标默认按模板图染色，这里显式关掉模板并用调色板配置上色。
+func makeColoredMenuItem(_ title: String, symbol: String, tint: Color,
+                         handler: @escaping () -> Void) -> NSMenuItem {
+    let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(tint)]))
+    let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(config)
+    image?.isTemplate = false
+    return MenuActionItem(title: title, image: image, handler: handler)
 }
 
 /// NSMenuItem 只能走 target/action，SwiftUI 的 View 是 struct 不能当 target，
 /// 用一个小类把闭包包住。
-private final class MenuActionItem: NSMenuItem {
+final class MenuActionItem: NSMenuItem {
     private let handler: () -> Void
 
     init(title: String, image: NSImage?, handler: @escaping () -> Void) {

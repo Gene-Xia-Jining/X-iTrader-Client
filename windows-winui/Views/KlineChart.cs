@@ -76,6 +76,8 @@ internal sealed class KlineChart : Grid
     private bool _showTradeMarks = ReadSavedShowTradeMarks();
     /// 顶栏「显示交易」切换后触发，让所有图表实例按新偏好重绘
     public static event Action? TradeMarksVisibilityChanged;
+    /// 右键菜单「回到最新」：页面据此清掉明细表选中（照 server 的 onBackToLatest）
+    public event Action? BackToLatestRequested;
     private double _plotWidth;
     private double _plotHeight;
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
@@ -194,6 +196,7 @@ internal sealed class KlineChart : Grid
         _plot.PointerReleased += OnPlotPointerReleased;
         _plot.PointerCaptureLost += OnPlotPointerCaptureLost;
         _plot.PointerExited += OnPlotPointerExited;
+        _plot.RightTapped += OnPlotRightTapped;
 
         Children.Add(chartArea);
         RefreshKlinePeriodSelection();
@@ -996,6 +999,31 @@ internal sealed class KlineChart : Grid
             Foreground = new SolidColorBrush(color),
             RenderTransform = new TranslateTransform { X = _plotWidth - width - 4, Y = y - 7 },
         });
+    }
+
+    /// <summary>K 线右键菜单（照 server）：空白处右键弹「回到最新」——视口回跟随最新，
+    /// 并通知页面清掉明细表选中与跳转焦点。</summary>
+    private void OnPlotRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        var flyout = new MenuFlyout();
+        var latest = new MenuFlyoutItem
+        {
+            Text = "回到最新",
+            Icon = new FontIcon
+            {
+                Glyph = "\uE72A",   // Forward（mac: arrow.right.to.line）
+                FontSize = 12,
+                Foreground = new SolidColorBrush(ThemeTokens.IconManual(_dark)),
+            },
+        };
+        latest.Click += (_, _) =>
+        {
+            BackToLatestRequested?.Invoke();
+            ResetView();
+        };
+        flyout.Items.Add(latest);
+        flyout.ShowAt(_plot, e.GetPosition(_plot));
+        e.Handled = true;
     }
 
     private void OnPlotPointerPressed(object sender, PointerRoutedEventArgs e)

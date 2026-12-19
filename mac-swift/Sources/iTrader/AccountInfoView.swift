@@ -1146,7 +1146,6 @@ struct AccountInfoView: View {
                             .foregroundColor(AppTheme.danger(scheme))
                     }
                 }
-                .help(tip.isEmpty ? text : tip)
             case .headerWithHelp(let title, let help):
                 HStack(spacing: 3) {
                     Text(title)

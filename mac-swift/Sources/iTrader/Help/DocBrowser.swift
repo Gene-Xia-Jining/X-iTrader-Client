@@ -79,7 +79,6 @@ struct DocItemColumn: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(item.title)
     }
 }
 

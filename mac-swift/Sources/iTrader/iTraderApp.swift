@@ -726,7 +726,6 @@ struct TopBar: View {
         ) {
             showServerInfo = true
         }
-        .help("点击查看服务器信息")
     }
 
     // ---- 自动交易胶囊 ----
@@ -781,7 +780,6 @@ struct TopBar: View {
                 .frame(width: 340, alignment: .leading)
                 .padding(12)
         }
-        .help(disabled ? "连接服务器后可用" : "点击开启或关闭自动交易；右键查看使用说明")
     }
 
     /// 启动进度填充：pct=-1（如停止操作）不填充，只显示文字。
@@ -829,7 +827,6 @@ struct TopBar: View {
                     .offset(x: -8, y: 6)
             }
         }
-        .help(versionPillTooltip)
     }
 
     private var versionPillIcon: String {
@@ -866,17 +863,6 @@ struct TopBar: View {
             return AppTheme.primary(scheme)
         default:
             return AppTheme.dim(scheme)
-        }
-    }
-
-    private var versionPillTooltip: String {
-        switch appState.updatePhase {
-        case .checking: return "正在检查更新…"
-        case .downloading: return "正在下载更新，点击取消"
-        case .ready: return "更新包已下载，安装后客户端会重启"
-        case .available(let version, _): return "发现新版本 \(version)，点击更新"
-        case .rateLimited: return "GitHub 更新接口受限，点击查看下载方式"
-        default: return "点击检查更新"
         }
     }
 
@@ -965,7 +951,6 @@ private struct NavPill: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .pointerCursor()
-        .help(title)
     }
 
     @ViewBuilder
@@ -1012,7 +997,6 @@ private struct TopBarSheetView: View {
                 Spacer()
                 AppButton("关闭", variant: .secondary, size: .inline) { onClose() }
                     .keyboardShortcut(.cancelAction)
-                    .help("关闭")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
@@ -1079,7 +1063,6 @@ private struct ServerInfoSheet: View {
                 // 关闭按钮放标题行右侧，与 Token 申请记录等弹窗一致，底部不留按钮行
                 AppButton("关闭", variant: .secondary, size: .inline) { onClose() }
                     .keyboardShortcut(.cancelAction)
-                    .help("关闭")
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)
@@ -1151,7 +1134,6 @@ private struct ServerInfoSheet: View {
         }
         .buttonStyle(.plain)
         .pointerCursor()
-        .help("修改服务器地址")
     }
 
     /// 一行「标签 + 取值」；长地址允许换行与选中复制

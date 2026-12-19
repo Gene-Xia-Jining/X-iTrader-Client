@@ -1116,6 +1116,8 @@ public sealed partial class SimulationPage : Page
         _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
         // 明细表点空白取消选中 → 图表视口回到跟随最新并清掉跳转焦点
         _tradeDetail.SelectionCleared += () => _klineChart?.ResetView();
+        // K 线右键菜单「回到最新」→ 清掉明细表选中（图表视口由 KlineChart 自己重置）
+        _klineChart.BackToLatestRequested += () => _tradeDetail?.ClearSelection();
         // 日期/排序过滤变更 → 重绘表格
         _tradeDetail.FilterChanged += () =>
         {
@@ -1254,11 +1256,11 @@ public sealed partial class SimulationPage : Page
         RefreshShowTradeLabel();
     }
 
-    /// <summary>「显示交易」文字开关文案与配色：开绿/关红（照顶栏「自动交易」胶囊）</summary>
+    /// <summary>「显示交易」文字开关文案（普通文字色，不做开/关着色）</summary>
     private void RefreshShowTradeLabel()
     {
         ShowTradeLabel.Text = _showTradeOn ? "显示交易：开" : "显示交易：关";
-        ShowTradeLabel.Foreground = Brush(_showTradeOn ? Palette.Success : Palette.Danger);
+        ShowTradeLabel.Foreground = Brush(Palette.Ink);
     }
 
     private void OnStartDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Start);
@@ -2701,7 +2703,6 @@ public sealed partial class SimulationPage : Page
             FontSize = 16,
             Foreground = new SolidColorBrush(ThemeTokens.Link),
         };
-        ToolTipService.SetToolTip(EyeButton, _passwordVisible ? "隐藏密码" : "显示密码");
     }
 
     /// <summary>
@@ -2759,7 +2760,6 @@ public sealed partial class SimulationPage : Page
                 SymbolPanel.Children.Add(BuildCapsule(
                     State.DisplaySymbol(symbol),
                     isOn: _selectedSymbol == symbol,
-                    tooltip: null,
                     onToggle: on => OnSymbolToggled(symbol, on)));
             }
             // 过滤后一个都不剩时给出行内提示（加载中 / 失败的状态行由 SymbolHint 负责）
@@ -2786,7 +2786,6 @@ public sealed partial class SimulationPage : Page
                 StrategyPanel.Children.Add(BuildCapsule(
                     strategy.Name,
                     isOn: _selectedStrategy == strategy.Id,
-                    tooltip: strategy.Description.Length == 0 ? null : strategy.Description,
                     onToggle: on => OnStrategyToggled(strategy.Id, on)));
             }
         }
@@ -2800,7 +2799,7 @@ public sealed partial class SimulationPage : Page
             : $"已选择交易品种：{State.DisplaySymbol(_selectedSymbol)}";
     }
 
-    private Button BuildCapsule(string label, bool isOn, string? tooltip, Action<bool> onToggle)
+    private Button BuildCapsule(string label, bool isOn, Action<bool> onToggle)
     {
         var button = new Button
         {
@@ -2810,10 +2809,6 @@ public sealed partial class SimulationPage : Page
             BorderBrush = new SolidColorBrush(isOn ? Palette.Primary : Palette.Hairline),
             Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink),
         };
-        if (tooltip is not null)
-        {
-            ToolTipService.SetToolTip(button, tooltip);
-        }
         // 再点已选中的胶囊取消选择（与 mac 壳一致）
         button.Click += (_, _) =>
         {

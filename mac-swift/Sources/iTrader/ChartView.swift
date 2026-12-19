@@ -370,6 +370,8 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
     // 点击图表时递增；更新时让宿主取 first responder，方向键才能到达 keyDown。
     // 点击落在内嵌 NSHostingView 上被 SwiftUI 手势消费，宿主收不到 mouseDown，只能由此驱动。
     var focusRequest: Int
+    /// 右键菜单：系统询问 menu(for:) 时回调，返回要弹出的 NSMenu（nil 表示不弹）。
+    var onContextMenu: (CGPoint) -> NSMenu?
     @ViewBuilder var content: () -> Content
 
     func makeNSView(context: Context) -> HostView {
@@ -381,6 +383,7 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
         host.onHover = onHover
         host.onHoverEnd = onHoverEnd
         host.onArrowKey = onArrowKey
+        host.onContextMenu = onContextMenu
         host.updateRootView(content())
         if host.lastFocusRequest != focusRequest {
             host.lastFocusRequest = focusRequest
@@ -395,6 +398,7 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
         var onHover: ((CGPoint) -> Void)?
         var onHoverEnd: (() -> Void)?
         var onArrowKey: ((Int) -> Void)?
+        var onContextMenu: ((CGPoint) -> NSMenu?)?
         var lastFocusRequest = -1
         private var hostingView: NSHostingView<Content>?
         private var tracking: NSTrackingArea?
@@ -443,6 +447,14 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
         override func mouseEntered(with event: NSEvent) { reportMouse(event) }
         override func mouseExited(with event: NSEvent) { onHoverEnd?() }
 
+        /// 右键菜单兜底：SwiftUI 内容（NSHostingView）不一定把右键交出来，
+        /// 系统询问视图链的 menu(for:) 时这里再给一次机会。坐标换算成
+        /// Canvas 口径（左上原点、y 向下）后交给上层生成菜单（与 server 同一做法）。
+        override func menu(for event: NSEvent) -> NSMenu? {
+            let p = convert(event.locationInWindow, from: nil)
+            return onContextMenu?(CGPoint(x: p.x, y: bounds.height - p.y))
+        }
+
         override func scrollWheel(with event: NSEvent) {
             // 只取横向分量（纵向忽略）；不调 super，滚动在本层消费不外传
             onScrollX?(CGFloat(event.scrollingDeltaX))
@@ -477,6 +489,8 @@ struct MarketChartView: View {
     var jumpRequest: ChartJumpRequest? = nil
     /// 入口行的全景 / 重置请求（周期由 appState 直接驱动，无需请求）
     var controlRequest: ChartControlRequest? = nil
+    /// 右键菜单「回到最新」：清掉明细表选中（由页面提供，与 server 的 onBackToLatest 同义）
+    var onBackToLatest: (() -> Void)? = nil
 
     // 缩放状态：蜡烛宽度（点），存档跨启动记住。全景 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = KlineBarDefaults.candleWidth
@@ -606,7 +620,8 @@ struct MarketChartView: View {
                         if !crosshairKeyboardActive { crosshairPoint = nil }
                     },
                     onArrowKey: moveCrosshair,
-                    focusRequest: chartFocusRequest
+                    focusRequest: chartFocusRequest,
+                    onContextMenu: makeChartContextMenu
                 ) {
                     canvas(size: geo.size)
                 }
@@ -1319,6 +1334,24 @@ struct MarketChartView: View {
     /// 视口右端能左移的最大根数
     private var maxEndOffset: Int {
         max(0, klineStore.bars.count - visibleCount)
+    }
+
+    /// K 线右键菜单（照 server）：空白处右键弹「回到最新」——视口回跟随最新，
+    /// 并清掉明细表选中与跳转焦点。
+    private func makeChartContextMenu(_ point: CGPoint) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        let latest = makeColoredMenuItem(
+            "回到最新", symbol: "arrow.right.to.line", tint: AppTheme.iconManual(scheme)
+        ) { [onBackToLatest] in
+            DispatchQueue.main.async {
+                onBackToLatest?()
+                resetView()
+            }
+        }
+        menu.addItem(latest)
+        return menu
     }
 
     /// 品种/周期切换后回跟随最新并清掉旧焦点

@@ -36,7 +36,6 @@ public sealed partial class MainWindow : Window
     private bool _issuesDialogOpen;
     /// <summary>版本胶囊的瞬时提示（已是最新/更新失败）：非空时覆盖版本号</summary>
     private string? _versionHint;
-    private string? _versionHintTooltip;
     /// <summary>瞬时提示的序号：定时清除时用它判定期间是否已有新提示</summary>
     private int _versionHintSerial;
     /// <summary>瞬时提示的清除定时器（持引用，避免被 GC 回收后不再触发）</summary>
@@ -46,7 +45,6 @@ public sealed partial class MainWindow : Window
     /// <summary>本次点击触发的检查是否还在等结果：只有用户主动点出来的新版本才弹确认框</summary>
     private bool _awaitingUpdatePrompt;
 
-    private const string VersionTooltip = "点击检查并更新";
 
     /// <summary>导航项（与 <see cref="_navRoutes"/> 同序），索引即路由</summary>
     private readonly List<Button> _navItems = [];
@@ -1072,7 +1070,6 @@ public sealed partial class MainWindow : Window
             CornerRadius = new CornerRadius(15),
             VerticalAlignment = VerticalAlignment.Top,
         };
-        ToolTipService.SetToolTip(editButton, "修改服务器地址");
         editButton.Click += (_, _) =>
         {
             editRequested = true;
@@ -1116,7 +1113,6 @@ public sealed partial class MainWindow : Window
             CornerRadius = new CornerRadius(8),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        ToolTipService.SetToolTip(closeButton, "关闭");
         closeButton.Click += (_, _) => dialog?.Hide();
 
         var header = new Grid { Margin = new Thickness(0, 0, 0, 14) };
@@ -1507,7 +1503,7 @@ public sealed partial class MainWindow : Window
         {
             // 下载中：点击即取消
             case UpdatePhase.Downloading:
-                SetVersionHint(null, null);
+                SetVersionHint(null);
                 _state.CancelUpdate();
                 return;
             // 下载完成即自动安装，此态通常一闪而过；若因取消竞争停在这里，
@@ -1519,17 +1515,17 @@ public sealed partial class MainWindow : Window
                 return;
             // 已知道有新版本（启动静默检查发现的）：直接问，省掉一次网络往返
             case UpdatePhase.Available available:
-                SetVersionHint(null, null);
+                SetVersionHint(null);
                 ShowUpdatePrompt(available);
                 return;
             // 已限流：再点胶囊重弹下载提示，不必重复请求接口
             case UpdatePhase.RateLimited rateLimited:
-                SetVersionHint(null, null);
+                SetVersionHint(null);
                 ShowRateLimitPrompt(rateLimited);
                 return;
         }
         // 清掉上一次的终态提示，进度文案由 RefreshVersionPill 按 phase 显示
-        SetVersionHint(null, null);
+        SetVersionHint(null);
         _awaitingUpdatePrompt = true;
         _state.CheckUpdate();
     }
@@ -1633,20 +1629,19 @@ public sealed partial class MainWindow : Window
                 break;
             case UpdatePhase.Latest latest:
                 _awaitingUpdatePrompt = false;
-                SetVersionHint("已是最新", latest.Message);
+                SetVersionHint("已是最新");
                 break;
             case UpdatePhase.Failed failed:
                 _awaitingUpdatePrompt = false;
-                SetVersionHint("更新失败", failed.Message);
+                SetVersionHint("更新失败");
                 break;
         }
     }
 
     /// <summary>设置胶囊瞬时提示；<paramref name="hint"/> 为 null 表示恢复版本号。</summary>
-    private void SetVersionHint(string? hint, string? tooltip)
+    private void SetVersionHint(string? hint)
     {
         _versionHint = hint;
-        _versionHintTooltip = tooltip;
         var serial = ++_versionHintSerial;
         RefreshVersionPill();
         if (hint is null)
@@ -1665,7 +1660,6 @@ public sealed partial class MainWindow : Window
                 return;
             }
             _versionHint = null;
-            _versionHintTooltip = null;
             RefreshVersionPill();
         };
         _versionHintTimer = timer;
@@ -1679,26 +1673,21 @@ public sealed partial class MainWindow : Window
         var phase = _state.UpdatePhase;
         string text;
         var color = palette.Dim;
-        var tooltip = _versionHintTooltip ?? VersionTooltip;
         switch (phase)
         {
             case UpdatePhase.Checking:
                 text = "检查中…";
                 break;
             case UpdatePhase.Available available:
-                // 只发现未更新：保留版本号，靠红点与 tooltip 提示，不打断阅读
                 text = VersionTextOf();
-                tooltip = $"发现新版本 {available.Version}，点击更新";
                 break;
             case UpdatePhase.RateLimited:
                 text = VersionTextOf();
                 color = palette.Warning;
-                tooltip = "GitHub 更新接口受限，点击查看下载方式";
                 break;
             case UpdatePhase.Downloading:
                 text = _state.UpdateProgress >= 0 ? $"取消 {_state.UpdateProgress}%" : "取消下载";
                 color = palette.Warning;
-                tooltip = "正在下载更新，点击取消";
                 break;
             case UpdatePhase.Ready:
                 text = "安装中…";
@@ -1726,8 +1715,6 @@ public sealed partial class MainWindow : Window
         // 不透明度恒为 0.55：版本胶囊的文字随阶段变色（不转白），走满转实色会让
         // 末段文字糊在填充里
         ApplyVersionProgress(UpdateTarget());
-
-        ToolTipService.SetToolTip(VersionButton, tooltip);
     }
 
     private string VersionTextOf() => _state.BackendVersion.Length > 0 ? _state.BackendVersion : "-";

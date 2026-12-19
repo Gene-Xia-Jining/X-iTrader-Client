@@ -86,8 +86,7 @@
                             Style="{StaticResource CapsuleButtonStyle}"
                             Click="OnMoreClick"
                             PointerEntered="OnTopBarButtonPointerEntered"
-                            PointerExited="OnTopBarButtonPointerExited"
-                            ToolTipService.ToolTip="更多：移到显示器、系统日志、设置、用户手册、系统设计">
+                            PointerExited="OnTopBarButtonPointerExited">
                         <FontIcon x:Name="MoreIcon" Glyph="&#xE712;" FontSize="12"
                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Button>
@@ -117,7 +116,6 @@
                             Click="OnAutoTradeClick"
                             PointerEntered="OnAutoTradePillPointerEntered"
                             PointerExited="OnAutoTradePillPointerExited"
-                            ToolTipService.ToolTip="点击开启或关闭自动交易"
                             SizeChanged="OnAutoTradePillSizeChanged">
                         <Grid>
                             <!-- Border 的 CornerRadius 不裁剪子元素，填充的右边缘会
@@ -174,8 +172,7 @@
                             Style="{StaticResource CapsuleButtonStyle}"
                             Click="OnServerInfoClick"
                             PointerEntered="OnServerPillPointerEntered"
-                            PointerExited="OnServerPillPointerExited"
-                            ToolTipService.ToolTip="点击查看服务器信息">
+                            PointerExited="OnServerPillPointerExited">
                         <TextBlock x:Name="ServerStatusText"
                                    Text="服务器：未连接"
                                    FontSize="12"

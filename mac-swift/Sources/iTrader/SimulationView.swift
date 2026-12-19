@@ -339,7 +339,12 @@ struct SimulationView: View {
             entryRow
                 .padding(.bottom, 4)
             MarketChartView(appState: appState, klineStore: appState.klineStore,
-                            jumpRequest: chartJumpRequest, controlRequest: chartControlRequest)
+                            jumpRequest: chartJumpRequest, controlRequest: chartControlRequest,
+                            onBackToLatest: {
+                                // 清掉明细表选中与跳转焦点（照 server 的 backToLatest）
+                                chartJumpRequest = nil
+                                clearSelectionToken += 1
+                            })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -477,7 +482,6 @@ struct SimulationView: View {
                               isSelected: (KlineDuration(rawValue: appState.klineDuration) ?? .m15) == d) {
                         appState.setKlineRequest(duration: d.rawValue)
                     }
-                    .help("切换 K 线周期")
                 }
             }
         case .fitAll:
@@ -485,15 +489,13 @@ struct SimulationView: View {
                       systemImage: item.systemImage, iconTint: item.tint(scheme)) {
                 sendChartControl(.fitAll)
             }
-            .help("全部 K 线铺满图宽")
         case .reset:
             ChartPill(title: item.title, isSelected: false,
                       systemImage: item.systemImage, iconTint: item.tint(scheme)) {
                 sendChartControl(.resetZoom)
             }
-            .help("恢复默认缩放并回到最新")
         case .showTrade:
-            // 文字开关（照顶栏「自动交易」胶囊）：开绿/关红，无描边
+            // 文字开关：图标+「显示交易：开/关」，普通文字色、无描边
             ShowTradeToggle(scheme: scheme, isOn: $showTradeMarks,
                             systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme))
         case .symbol:
@@ -1035,7 +1037,7 @@ struct SimulationView: View {
         }
     }
 
-    /// 「显示交易」文字开关：照顶栏「自动交易」胶囊——图标+文字，开绿/关红，无描边、无系统 Toggle。
+    /// 「显示交易」文字开关：图标+文字（开/关），普通文字色、无描边、无系统 Toggle。
     private struct ShowTradeToggle: View {
         let scheme: ColorScheme
         @Binding var isOn: Bool
@@ -1052,7 +1054,7 @@ struct SimulationView: View {
                         .foregroundColor(iconTint)
                     Text("显示交易：\(isOn ? "开" : "关")")
                         .font(AppTheme.dimFont)
-                        .foregroundColor(isOn ? AppTheme.success(scheme) : AppTheme.danger(scheme))
+                        .foregroundColor(AppTheme.primary(scheme))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -1064,7 +1066,6 @@ struct SimulationView: View {
             .buttonStyle(.plain)
             .pointerCursor()
             .onHover { hovering = $0 }
-            .help("控制 K 线上是否叠加成交标记")
         }
     }
 
@@ -1806,7 +1807,6 @@ struct SimulationView: View {
                             saveStrategySelection()
                         }
                     ))
-                    .help(strategy.description)
                 }
             }
             // 数量与提示文案已移入步骤 7 问号弹窗，行内只保留获取中 / 失败等瞬时状态

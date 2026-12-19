@@ -281,7 +281,6 @@ private struct AccountCardForm: View {
                             set: { if $0 { selectedStrategy = strategy.id } }
                         )
                     )
-                    .help(strategy.description)
                 }
             }
             Text(strategyHint)
