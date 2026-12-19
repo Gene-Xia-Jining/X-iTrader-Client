@@ -2053,8 +2053,9 @@ public sealed partial class MainWindow : Window
         // 默认背景上，而那个背景跟随系统主题，深色模式下会被浅色底冲淡
         RootGrid.Background = new SolidColorBrush(palette.Canvas);
         // 环境遮罩：不透明底，盖住主界面；主题切换时同步重设
-        EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.Canvas, (byte)(IsDark ? 246 : 244)));
-        TopBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, (byte)(IsDark ? 102 : 140)));
+        EnvironmentOverlay.Background = new SolidColorBrush(palette.Canvas);
+        // 顶栏走 TitleBar 档，一律不透明——与 mac/server 壳的顶栏同档，不再叠半透明
+        TopBar.Background = new SolidColorBrush(palette.TitleBar);
         TopBar.BorderBrush = new SolidColorBrush(palette.Hairline);
         // 顶栏药丸常态无描边；切主题时底色复位为透明（无描边可复位）
         ServerPill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -2096,8 +2097,10 @@ public sealed partial class MainWindow : Window
             ApplyNavItemState(tag);
         }
 
-        // 底部状态栏：底色用顶栏同档（server 的状态栏与顶栏同色）
-        StatusBar.Background = new SolidColorBrush(WithAlpha(palette.TitleBar, (byte)(IsDark ? 102 : 140)));
+        // 底部状态栏走 TopBar 档：mac/server 壳的状态栏都是 topBar 档，顶栏才是 titleBar 档。
+        // 原先这里与顶栏共用 TitleBar 的半透明淡层，两档合成后很接近所以没暴露；
+        // 改成实色后必须各归各位，否则比 mac 状态栏暗一大截
+        StatusBar.Background = new SolidColorBrush(palette.TopBar);
         StatusBar.BorderBrush = new SolidColorBrush(palette.Hairline);
         // 弹窗开着时跟着换主题（页面内部由 ThemedPage 自己刷新）
         if (TopBarDialogOverlay.Visibility == Visibility.Visible)

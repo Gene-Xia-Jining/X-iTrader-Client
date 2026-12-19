@@ -73,7 +73,7 @@ internal sealed class DocDialog : IDisposable
             Content = _itemStack,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Background = new SolidColorBrush(WithAlpha(palette.Soft, isDark ? 0.5 : 0.45)),
+            Background = new SolidColorBrush(palette.Soft),
         };
 
         _detailTitle = new TextBlock

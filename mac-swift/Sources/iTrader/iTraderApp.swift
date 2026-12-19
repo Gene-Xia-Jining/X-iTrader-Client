@@ -183,11 +183,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 必须关掉，否则拖自绘标题行时窗口会被两套拖动语义同时带走。
         window.isMovable = false
         window.isMovableByWindowBackground = false
-        // 窗口自身透明：整窗 behindWindow 毛玻璃要直接合成桌面壁纸，
-        // 窗口背景色必须先让位（否则实色盖住壁纸，玻璃效果看不见）。
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        applyWindowBackdrop(window)
         hideStandardButtons(window)
+    }
+
+    /// 窗口不透明、底色跟主题。毛玻璃已去掉，窗口底色由根视图的不透明骨架层铺满；
+    /// 这里只给系统层面的兜底色——首帧、全屏切换动画等内容尚未绘出的瞬间会露出它，
+    /// 不能留 clear（系统浅色外观下会闪白）。切主题时不另更新：内容铺满后已盖住它。
+    private func applyWindowBackdrop(_ window: NSWindow) {
+        let defaults = UserDefaults.standard
+        // 与 RootView 的 @AppStorage(theme_is_dark) 同一语义：无存档即深色
+        let dark = defaults.object(forKey: RootView.themePrefKey) == nil
+            || defaults.bool(forKey: RootView.themePrefKey)
+        window.isOpaque = true
+        window.backgroundColor = NSColor(HUDTheme.background(dark))
     }
 
     /// 露出/激活时补一遍红绿灯隐藏。这里不能碰 styleMask：这些通知在
@@ -197,8 +206,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hideStandardButtons(window)
         window.isMovable = false
         window.isMovableByWindowBackground = false
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        applyWindowBackdrop(window)
     }
 
     private func hideStandardButtons(_ window: NSWindow) {
@@ -399,7 +407,8 @@ struct RootView: View {
     @State private var selection: AppRoute = .sim
     /// 顶栏弹窗：系统日志
     @State private var topBarSheet: TopBarSheet?
-    private static let themePrefKey = "theme_is_dark"
+    /// 主题偏好存储键：AppDelegate 给窗口兜底底色时也要读它，故不加 private
+    static let themePrefKey = "theme_is_dark"
     /// 上次打开的页面：重启后恢复，不再每次都落回模拟页
     private static let lastRouteKey = "ui_last_route"
 
@@ -438,8 +447,8 @@ struct RootView: View {
                 StartupView(appState: appState)
             }
         }
-        .hudWindowBase()
-        .background(HUDTheme.hudBackground(scheme == .dark))
+        // 整窗不透明骨架色（不再叠毛玻璃与半透明）
+        .background(HUDTheme.background(scheme == .dark))
         .preferredColorScheme(dark ? .dark : .light)
         .environmentObject(TopBarOrderStore.shared)
         .sheet(isPresented: startBlockedBinding) {

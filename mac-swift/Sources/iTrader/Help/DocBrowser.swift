@@ -49,7 +49,7 @@ struct DocItemColumn: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
         }
-        .background(AppTheme.pearl(scheme).opacity(scheme == .dark ? 0.5 : 0.45))
+        .background(AppTheme.pearl(scheme))
     }
 
     private func previousGroup(of index: Int) -> String? {
@@ -152,6 +152,6 @@ struct DocTopicColumn<T: Identifiable & Equatable>: View where T.ID == String {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
-        .background(AppTheme.chrome(scheme).opacity(scheme == .dark ? 0.35 : 0.55))
+        .background(AppTheme.chrome(scheme))
     }
 }

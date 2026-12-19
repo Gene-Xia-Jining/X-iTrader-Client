@@ -38,8 +38,8 @@ struct StartupView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .hudWindowBase()
-        .background(HUDTheme.hudBackground(scheme == .dark))
+        // 不透明骨架色，与根视图铺的那层同色（原为半透明叠在毛玻璃上）
+        .background(HUDTheme.background(scheme == .dark))
     }
 }
 
