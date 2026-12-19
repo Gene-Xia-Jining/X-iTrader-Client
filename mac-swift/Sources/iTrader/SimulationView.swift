@@ -80,10 +80,10 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// 默认分区：左「成交明细/快速开始/常见问题/行情品种」，中「周期」，右「全景/重置」。
-    static let defaultLead: [EntryBarItem] = [.detail, .start, .faq, .symbol]
+    /// 默认分区：左「成交明细 / 行情品种 / 账户信息 / 历史成交」，中「周期」，右「快速开始 / 常见问题 / 全景 / 重置 / 显示交易」。
+    static let defaultLead: [EntryBarItem] = [.detail, .symbol, .account, .trades]
     static let defaultCenter: [EntryBarItem] = [.period]
-    static let defaultTrailing: [EntryBarItem] = [.fitAll, .reset]
+    static let defaultTrailing: [EntryBarItem] = [.start, .faq, .fitAll, .reset, .showTrade]
 
     static var defaultArrangement: (order: [EntryBarItem], leadEnd: Int, centerEnd: Int) {
         (defaultLead + defaultCenter + defaultTrailing,
@@ -107,10 +107,9 @@ final class EntryBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v6：整行（含成交明细 / 周期 / 全景 / 重置）都可拖动排序。
-    private let storageKey = "sim.entryOrder.v6"
-    /// v5 只排入口胶囊、成交明细固定最左；读到旧档时把旧相对序迁到新项集合里。
-    private let legacyKey = "sim.entryOrder.v5"
+    /// v7：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/常见问题/全景/重置/显示交易。
+    private let storageKey = "sim.entryOrder.v7"
+    private let legacyKey = "sim.entryOrder.v6"
 
     static let shared = EntryBarOrderStore()
 
@@ -118,18 +117,9 @@ final class EntryBarOrderStore: ObservableObject {
         self.defaults = defaults
         let restored: (order: [EntryBarItem], leadEnd: Int, centerEnd: Int)
         var seeded = false
-        var migrated = false
         if let data = defaults.data(forKey: storageKey),
            let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
             restored = (snapshot.order, snapshot.lead, snapshot.center)
-        } else if let data = defaults.data(forKey: legacyKey),
-                  let legacy = try? JSONDecoder().decode(LegacySnapshot.self, from: data) {
-            // v5 存档：保留用户拖过的入口胶囊相对序作为左区，「成交明细」补到最前，
-            // 周期补进中区、全景/重置补到右区——与本次改动的默认形态一致。
-            let lead = [EntryBarItem.detail] + legacy.order.filter { $0 != .detail }
-            restored = (lead + [.period] + [.fitAll, .reset],
-                        lead.count, lead.count + 1)
-            migrated = true
         } else {
             restored = EntryBarItem.defaultArrangement
             seeded = true
@@ -140,8 +130,8 @@ final class EntryBarOrderStore: ObservableObject {
         order = clean
         leadEnd = lead
         centerEnd = center
-        // 首次播种与旧档迁移都立即落盘：不拖动也留下 v6 存档
-        if seeded || migrated { save() }
+        // 首次播种立即落盘：不拖动也留下 v7 存档
+        if seeded { save() }
     }
 
     func zoneItems(_ zone: ToolbarZone) -> [EntryBarItem] {

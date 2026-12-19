@@ -97,13 +97,13 @@ public sealed partial class SimulationPage : Page
     // -------- 页顶入口行：整行可拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 EntryBarOrderStore）--------
 
     /// <summary>入口项键：与 XAML 里的 Tag、mac 壳 EntryBarItem.rawValue 一致</summary>
-    private const string EntryOrderPrefKey = "sim.entryOrder.v6";
-    /// <summary>v5 旧档：只排入口胶囊、成交明细固定最左（读到即迁移成 v6）</summary>
-    private const string LegacyEntryOrderPrefKey = "sim.entryOrder.v5";
-    // 默认分区：左=成交明细/快速开始/常见问题/行情品种，中=周期，右=全景/重置（与 mac 壳默认一致）
-    private static readonly string[] EntryLeadKeys = ["detail", "start", "faq", "symbol"];
+    private const string EntryOrderPrefKey = "sim.entryOrder.v7";
+    /// <summary>v6 旧档</summary>
+    private const string LegacyEntryOrderPrefKey = "sim.entryOrder.v6";
+    // 默认分区：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/常见问题/全景/重置/显示交易（与 mac 壳默认一致）
+    private static readonly string[] EntryLeadKeys = ["detail", "symbol", "account", "trades"];
     private static readonly string[] EntryCenterKeys = ["period"];
-    private static readonly string[] EntryTrailingKeys = ["fitAll", "reset"];
+    private static readonly string[] EntryTrailingKeys = ["start", "faq", "fitAll", "reset", "showTrade"];
     private static readonly string[] EntryKeys = [.. EntryLeadKeys, .. EntryCenterKeys, .. EntryTrailingKeys];
     /// <summary>当前入口全局序；配合两个分界决定控件落在哪个区</summary>
     private readonly List<string> _entryOrder = [];
