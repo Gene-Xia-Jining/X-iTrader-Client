@@ -768,32 +768,166 @@ bool WasdkFromRegistry(const int minV[4]) {
 bool HasWasdkRuntime(const std::string& prefix, const std::string& minimum) {
     int minV[4]; if (!ParseVersion(minimum, minV)) return false;
 
-    // 1. 当前用户的 Appx/MSIX 包（主证据：包真实可加载）
+    // 包名匹配：前缀命中，或「是 WindowsAppRuntime 框架包但名字形态不同」。
+    //
+    // 前缀来自清单（frameworkPackagePrefix，如 Microsoft.WindowsAppRuntime.2），
+    // 但实际包名不止这一种形态：
+    //   - 稳定版：Microsoft.WindowsAppRuntime.2
+    //   - 实验版：Microsoft.WindowsAppRuntime.2-experimental10
+    //   - 旧版本：Microsoft.WindowsAppRuntime.1.5
+    // 所以除了前缀匹配，再兜一层「名字里含 WindowsAppRuntime、但不是 Main /
+    // Singleton / DDLM 那几个非框架包」。后者是运行时套装里的其它组件，
+    // 装不全时不该被当成框架包已就绪。
+    auto nameMatches = [&](const std::wstring& name) {
+        std::string n = Lower(WideToUtf8(name));
+        std::string prefixLower = Lower(prefix);
+        if ((n == prefixLower) ||
+            (n.size() > prefixLower.size() &&
+             n.compare(0, prefixLower.size(), prefixLower) == 0 &&
+             (n[prefixLower.size()] == '-' || n[prefixLower.size()] == '.'))) {
+            return true;
+        }
+        // 兜底：含 WindowsAppRuntime 的框架包，排除非框架组件
+        if (n.find("windowsappruntime") == std::string::npos) return false;
+        if (n.find("windowsappruntime.main") != std::string::npos) return false;      // Main
+        if (n.find("windowsappruntime.singleton") != std::string::npos) return false; // Singleton
+        if (n.find("winappruntime.ddlm") != std::string::npos) return false;          // DDLM
+        if (n.find("windowsappruntime.insights") != std::string::npos) return false;  // Insights
+        if (n.find("windowsappruntimeinstall") != std::string::npos) return false;    // 安装器自身
+        return true;
+    };
+    auto versionOk = [&](const winrt::Windows::ApplicationModel::PackageVersion& v) {
+        int ver[4] = { (int)v.Major, (int)v.Minor, (int)v.Build, (int)v.Revision };
+        // 只要求「同 major 且 >= 最低版本」，不要求 minor 精确相等。
+        //
+        // 原因：Windows App SDK 的框架包版本号与发布线不是一一对应的。
+        // 包名里的数字是「发布主版本」（如 Microsoft.WindowsAppRuntime.2），
+        // 而包版本可以是 2.3.x / 2.5.x 等。硬要求 minor == 5 会在装了
+        // 合法 2.x 框架包的机器上误判为未安装（实测踩到）。
+        // bootstrapper 按 major.minor 匹配是它自己的事；这里只要确认「有可用的
+        // 2.x 框架包且不低于最低要求」，把判断权交给 bootstrapper 的初始化结果。
+        return ver[0] == minV[0] && CmpVersion(ver, minV) >= 0;
+    };
+
+    using namespace winrt;
+    using namespace winrt::Windows::ApplicationModel;
+    using namespace winrt::Windows::Management::Deployment;
+
+    // 1. 当前用户已注册的包（主证据：包真实可加载）
     try {
-        using namespace winrt;
-        using namespace winrt::Windows::Management::Deployment;
         PackageManager pm;
-        // FindPackagesForUser("") 枚举当前用户已注册的包（非提权可用）。
         for (auto const& pkg : pm.FindPackagesForUser(winrt::hstring(L""))) {
-            std::wstring name = pkg.Id().Name().c_str();
-            std::string nameAscii = WideToUtf8(name);
-            std::string nameLower = Lower(nameAscii);
-            std::string prefixLower = Lower(prefix);
-            bool match = (nameLower == prefixLower) ||
-                         (nameLower.size() > prefixLower.size() &&
-                          nameLower.compare(0, prefixLower.size(), prefixLower) == 0 &&
-                          nameLower[prefixLower.size()] == '-');
-            if (!match) continue;
-            auto v = pkg.Id().Version();
-            int ver[4] = { (int)v.Major, (int)v.Minor, (int)v.Build, (int)v.Revision };
-            if (ver[0] == minV[0] && ver[1] == minV[1] && CmpVersion(ver, minV) >= 0) return true;
+            if (nameMatches(pkg.Id().Name().c_str()) && versionOk(pkg.Id().Version())) return true;
         }
     } catch (...) {
-        // 枚举失败（权限/COM 异常）不算结论，继续走注册表兜底
+        // 枚举失败（权限/COM 异常）不算结论，继续走后续来源
     }
 
-    // 2. 机器级注册表兜底（跨用户可见）
+    // 2. 所有用户的包（含系统级 provision 的结果）。这一步需要管理员权限，
+    //    非提权会抛 AccessDeniedException——catch 掉即可，非提权时第 1 步已覆盖。
+    //
+    //    为什么需要它：WindowsAppRuntimeInstall 提权运行时走的是
+    //    ProvisionPackageForAllUsersAsync（系统级 provision）。provision 只保证
+    //    包对「今后登录的用户」生效，对**安装前就已登录**的当前用户不一定立刻
+    //    注册到其名下，此时第 1 步的 FindPackagesForUser("") 查不到，而包里确实
+    //    已经装好了。提权子进程正好有权限查全用户，用它兜住这种情况。
+    try {
+        PackageManager pm;
+        for (auto const& pkg : pm.FindPackages()) {
+            if (nameMatches(pkg.Id().Name().c_str()) && versionOk(pkg.Id().Version())) return true;
+        }
+    } catch (...) {
+        // 非提权（或系统策略限制）时查不了全用户，继续走注册表兜底
+    }
+
+    // 3. 机器级注册表兜底（跨用户可见）
     return WasdkFromRegistry(minV);
+}
+
+// 把 WASDK 检测的每条来源结果写进诊断日志，便于真机定位「装完仍检测不到」。
+// 只在失败路径调用：正常启动不该为诊断付 IO 代价。
+std::wstring WasdkDiagnostics(const std::string& prefix, const std::string& minimum) {
+    int minV[4] = { 0, 0, 0, 0 };
+    ParseVersion(minimum, minV);
+    std::ostringstream out;
+    out << "=== WASDK 检测诊断 ===\r\n";
+    out << "要求: prefix=" << prefix << " minimum=" << minimum << "\r\n";
+
+    using namespace winrt;
+    using namespace winrt::Windows::ApplicationModel;
+    using namespace winrt::Windows::Management::Deployment;
+
+    // 当前用户的所有 Appx 包（不限前缀），供人工核对实际包名
+    try {
+        PackageManager pm;
+        out << "\r\n[当前用户 Appx 包]\r\n";
+        int n = 0;
+        for (auto const& pkg : pm.FindPackagesForUser(winrt::hstring(L""))) {
+            auto id = pkg.Id();
+            std::wstring name = id.Name().c_str();
+            std::string nameLower = Lower(WideToUtf8(name));
+            // 只列可能相关的（含 WindowsAppRuntime / WinAppRuntime），避免刷屏
+            if (nameLower.find("windowsappruntime") == std::string::npos &&
+                nameLower.find("winappruntime") == std::string::npos) continue;
+            auto v = id.Version();
+            out << "  " << WideToUtf8(name) << "  "
+                << v.Major << "." << v.Minor << "." << v.Build << "." << v.Revision
+                << "\r\n";
+            ++n;
+        }
+        out << "  合计 " << n << " 个相关包\r\n";
+    } catch (const winrt::hresult_error& e) {
+        // C++/WinRT 的异常不继承 std::exception，必须单独 catch
+        out << "  枚举失败: HRESULT 0x" << std::hex << (uint32_t)e.code() << std::dec
+            << " " << WideToUtf8(std::wstring(e.message())) << "\r\n";
+    } catch (...) {
+        out << "  枚举失败: 未知异常\r\n";
+    }
+
+    // 全用户包（提权时才拿得到）
+    try {
+        PackageManager pm;
+        out << "\r\n[全用户 Appx 包]\r\n";
+        int n = 0;
+        for (auto const& pkg : pm.FindPackages()) {
+            auto id = pkg.Id();
+            std::wstring name = id.Name().c_str();
+            std::string nameLower = Lower(WideToUtf8(name));
+            if (nameLower.find(L"windowsappruntime") == std::string::npos &&
+                nameLower.find(L"winappruntime") == std::string::npos) continue;
+            auto v = id.Version();
+            out << "  " << WideToUtf8(name) << "  "
+                << v.Major << "." << v.Minor << "." << v.Build << "." << v.Revision
+                << "\r\n";
+            ++n;
+        }
+        out << "  合计 " << n << " 个相关包\r\n";
+    } catch (...) {
+        out << "  枚举失败（多半是没提权）\r\n";
+    }
+
+    // 注册表
+    out << "\r\n[注册表 HKLM\\SOFTWARE\\Microsoft\\WindowsAppRuntime\\InstalledVersions]\r\n";
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                      L"SOFTWARE\\Microsoft\\WindowsAppRuntime\\InstalledVersions",
+                      0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        wchar_t sub[256] = {};
+        DWORD idx = 0;
+        int n = 0;
+        for (;;) {
+            DWORD subLen = (DWORD)(sizeof(sub) / sizeof(wchar_t) - 1);
+            if (RegEnumKeyExW(hKey, idx++, sub, &subLen, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            out << "  " << WideToUtf8(sub) << "\r\n";
+            ++n;
+        }
+        RegCloseKey(hKey);
+        if (n == 0) out << "  （空）\r\n";
+    } else {
+        out << "  打不开该键\r\n";
+    }
+
+    return NarrowToWide(out.str());
 }
 
 // ---------------- HTTP 下载（WinHTTP，跟随重定向，TLS1.2+） ----------------
@@ -1163,10 +1297,29 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
         RemoveDirTree(tmpDir); return false;
     }
     if (!HasWasdkRuntime(p.wasdkPrefix, p.wasdkMin)) {
+        // 诊断落盘：真机上 WASDK 检测的每条来源结果都写出来，便于定位
+        // 「装了但查不到」。路径用 %LOCALAPPDATA%\X-iTrader-Client\runtime-check.log，
+        // 与业务数据根一致，用户可直接发给我们。
+        std::wstring diagPath;
+        {
+            wchar_t localApp[MAX_PATH] = {};
+            DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+            if (n > 0 && n < MAX_PATH) {
+                std::wstring dir = std::wstring(localApp) + L"\\X-iTrader-Client";
+                CreateDirectoryW(dir.c_str(), nullptr);
+                diagPath = dir + L"\\runtime-check.log";
+                std::ofstream f(diagPath.c_str(), std::ios::binary | std::ios::trunc);
+                if (f) {
+                    std::string text = WideToUtf8(WasdkDiagnostics(p.wasdkPrefix, p.wasdkMin));
+                    f.write(text.data(), (std::streamsize)text.size());
+                }
+            }
+        }
         error = L"运行环境安装后仍未检测到 Windows App SDK（" + NarrowToWide(p.wasdkMin) +
                 L" 或更高）。\n\n"
                 L"请重启电脑后重新双击 X-iTrader.exe 重试；若仍失败，可手动安装 "
                 L"Windows App Runtime 2.5.1 后再启动。";
+        if (!diagPath.empty()) error += L"\n\n诊断信息已写入：\n" + diagPath;
         RemoveDirTree(tmpDir); return false;
     }
     RemoveDirTree(tmpDir);
