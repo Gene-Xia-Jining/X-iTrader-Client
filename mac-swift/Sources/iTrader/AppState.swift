@@ -403,6 +403,13 @@ final class AppState: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     /// 常驻的定时静默更新检查任务（连接成功后立即探测，运行期间每小时再测一次）
     private var periodicUpdateCheckTask: Task<Void, Never>?
+    /// 启动进度平滑爬行任务（展示层动效，自驱推进到当前阶段上限）
+    private var startCreepTask: Task<Void, Never>?
+    /// 壳端自驱的服务器健康探测任务（每 10 秒打 /api/health，解耦后端）
+    private var serverProbeTask: Task<Void, Never>?
+    /// 壳端按需驱动的 Token 审批轮询任务
+    private var tokenPollTask: Task<Void, Never>?
+    private var tokenPollingHolders: Int = 0
 
     // -------- 启动 / 重连 --------
 
@@ -506,6 +513,7 @@ final class AppState: ObservableObject {
                 fetchSymbols(force: true)
                 fetchStrategies()
                 startPeriodicUpdateCheck()
+                startServerHealthProbe()
                 return
             } catch {
                 connState = .disconnected
@@ -657,7 +665,26 @@ final class AppState: ObservableObject {
             // 让本机顶栏显示一个不存在的进度
             guard startChecking else { break }
             startProgressText = data["text"] as? String ?? ""
-            startProgressPct = data["pct"] as? Int ?? -1
+            let pct = data["pct"] as? Int ?? -1
+            let ceil = data["ceil"] as? Int ?? -1
+            if pct >= 0 {
+                startProgressPct = max(startProgressPct, pct)
+            }
+            // 空档期平滑爬行：在未到达 ceil 之前按 0.8s 步长 +1 缓慢推进（不超过 99%）
+            startCreepTask?.cancel()
+            if ceil > startProgressPct && ceil <= 99 {
+                startCreepTask = Task { [weak self] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 800_000_000)
+                        guard let self, self.startChecking else { break }
+                        if self.startProgressPct < ceil && self.startProgressPct < 99 {
+                            self.startProgressPct += 1
+                        } else {
+                            break
+                        }
+                    }
+                }
+            }
         case "backend_stopping":
             appendLog(level: "WARNING", message: "后端正在退出（\(data["reason"] ?? "")）")
             // 后端 quit：断开并让壳一并退出，避免壳还在跑却连不上后端
@@ -683,10 +710,61 @@ final class AppState: ObservableObject {
 
     // -------- 业务动作 --------
 
-    /// 自动交易开关。开启时后端会先做启动前预检，不通过则返回问题列表：
-    /// 这里不写日志了事，而是发布到 startBlockedIssues 由顶栏弹窗展示并拦住。
+    /// 启动前账户表单本地即时校验（缺项直接 0ms 弹窗拦截，不发无效 RPC）
+    func preflightAccountIssues(kind: String?) -> [String] {
+        var issues: [String] = []
+        let enabledAccounts = accounts.filter { $0.enabled && (kind == nil || $0.kind == kind) }
+        if enabledAccounts.isEmpty {
+            if let kind {
+                let label = kind == "sim" ? "模拟" : "实盘"
+                issues.append("没有已启用或已配置的\(label)账户，请先在\(label)交易页配置并启用账户")
+            } else {
+                issues.append("没有已启用的账户，请先在模拟/实盘页启用至少一个账户")
+            }
+            return issues
+        }
+        for acc in enabledAccounts {
+            let label = acc.label.isEmpty ? acc.id : acc.label
+            if acc.tqAccount.trimmingCharacters(in: .whitespaces).isEmpty {
+                issues.append("账户「\(label)」未配置快期账号")
+            }
+            if !acc.hasTqPassword && acc.tqPasswordLength == 0 {
+                issues.append("账户「\(label)」未配置快期密码")
+            }
+            if acc.symbols.isEmpty {
+                issues.append("账户「\(label)」未选择交易品种")
+            }
+            if acc.strategy.trimmingCharacters(in: .whitespaces).isEmpty {
+                issues.append("账户「\(label)」未选择交易策略")
+            }
+            if acc.kind == "live" {
+                if acc.broker.trimmingCharacters(in: .whitespaces).isEmpty {
+                    issues.append("实盘账户「\(label)」未选择期货公司")
+                }
+                if acc.tradeAccount.trimmingCharacters(in: .whitespaces).isEmpty {
+                    issues.append("实盘账户「\(label)」未填写资金账号")
+                }
+                if !acc.hasTradePassword && acc.tradePasswordLength == 0 {
+                    issues.append("实盘账户「\(label)」未填写交易密码")
+                }
+            }
+        }
+        return issues
+    }
+
+    /// 自动交易开关。开启时前端即时预检阻断，后端做二次兜底：
+    /// 不通过则发布到 startBlockedIssues 由顶栏弹窗展示并拦住。
     func toggleTrading(_ on: Bool, kind: String? = nil) {
         guard !startChecking else { return }
+        if on {
+            let localIssues = preflightAccountIssues(kind: kind)
+            if !localIssues.isEmpty {
+                startBlockedIssues = localIssues
+                let kindLabel = kind == "sim" ? "模拟" : (kind == "live" ? "实盘" : "")
+                appendLog(level: "WARNING", message: "\(kindLabel)自动交易未启动：共 \(localIssues.count) 项检查未通过")
+                return
+            }
+        }
         startChecking = true
         startBlockedIssues = []
         startProgressText = ""
@@ -694,6 +772,8 @@ final class AppState: ObservableObject {
         Task {
             defer {
                 startChecking = false
+                startCreepTask?.cancel()
+                startCreepTask = nil
                 startProgressText = ""
                 startProgressPct = -1
             }
@@ -737,12 +817,123 @@ final class AppState: ObservableObject {
         var params: [String: Any] = [:]
         if let serverUrl { params["server_url"] = serverUrl }
         if let proxyUrl { params["proxy_url"] = proxyUrl }
-        Task { await runAction(method: "config.save", params: params) }
+        Task {
+            await runAction(method: "config.save", params: params)
+            if serverUrl != nil { await probeServerHealth() }
+        }
+    }
+
+    /// 服务器健康自驱动探测：每 10 秒直接向服务器 /api/health 发起请求（超时 5s），
+    /// 结果直接驱动顶栏服务器胶囊，解耦后端。
+    func startServerHealthProbe() {
+        serverProbeTask?.cancel()
+        serverProbeTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.probeServerHealth()
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+    }
+
+    private func probeServerHealth() async {
+        let url = config.serverUrl.trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty else {
+            if engineStatus.serverOnline {
+                engineStatus.serverOnline = false
+                engineStatus.serverError = "服务器地址未配置"
+            }
+            return
+        }
+        var normalized = url
+        if !normalized.hasPrefix("http://") && !normalized.hasPrefix("https://") {
+            normalized = "http://" + normalized
+        }
+        let base = normalized.hasSuffix("/") ? String(normalized.dropLast()) : normalized
+        guard let healthUrl = URL(string: base + "/api/health") else {
+            engineStatus.serverOnline = false
+            engineStatus.serverError = "服务器地址无效"
+            return
+        }
+        let request = URLRequest(url: healthUrl, timeoutInterval: 5)
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: request)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                if !engineStatus.serverOnline {
+                    appendLog(level: "INFO", message: "服务器已连接")
+                }
+                engineStatus.serverOnline = true
+                engineStatus.serverError = ""
+            } else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let reason = "服务器返回 HTTP \(code)"
+                if engineStatus.serverOnline || engineStatus.serverError != reason {
+                    appendLog(level: "WARNING", message: "服务器连接断开: \(base)（\(reason)）")
+                }
+                engineStatus.serverOnline = false
+                engineStatus.serverError = reason
+            }
+        } catch {
+            let reason = Self.describeServerError(error)
+            if engineStatus.serverOnline || engineStatus.serverError != reason {
+                appendLog(level: "WARNING", message: "服务器连接断开: \(base)（\(reason)）")
+            }
+            engineStatus.serverOnline = false
+            engineStatus.serverError = reason
+        }
+    }
+
+    private static func describeServerError(_ error: Error) -> String {
+        let raw = error.localizedDescription.trimmingCharacters(in: .whitespaces)
+        if raw.isEmpty { return error.localizedDescription }
+        switch error {
+        case is URLError where (error as? URLError)?.code == .timedOut:
+            return "请求超时（\(raw)）"
+        case is URLError where (error as? URLError)?.code == .cannotConnectToHost:
+            return "无法建立连接（\(raw)）"
+        case is URLError:
+            return "无法建立连接（\(raw)）"
+        default:
+            return raw
+        }
+    }
+
+    /// 品种列表本地缓存键（北京时间自然日；与后端 SQLite 缓存口径一致）
+    private static let symbolsCacheDateKey = "symbols.cacheDate"
+    private static let symbolsCachePayloadKey = "symbols.cachePayload"
+
+    /// 北京时间自然日字符串（yyyy-MM-dd，固定 UTC+8 偏移，与后端口径一致）
+    static func beijingTodayString() -> String {
+        let beijing = TimeZone(secondsFromGMT: 8 * 3600)!
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = beijing
+        return formatter.string(from: Date())
     }
 
     /// force=true 时绕过本地每日缓存，立即向服务器拉取（冷启动预热用）
     func fetchSymbols(force: Bool = false) {
         guard !symbolsFetching else { return }
+        if !force {
+            let today = Self.beijingTodayString()
+            if let cachedDate = UserDefaults.standard.string(forKey: Self.symbolsCacheDateKey), cachedDate == today,
+               let cachedSymbols = UserDefaults.standard.array(forKey: Self.symbolsCachePayloadKey) as? [[String: Any]],
+               !cachedSymbols.isEmpty {
+                var cachedNames: [String: String] = [:]
+                var cachedCodes: [String] = []
+                for item in cachedSymbols {
+                    guard let symbol = item["symbol"] as? String, !symbol.isEmpty else { continue }
+                    cachedCodes.append(symbol)
+                    if let name = item["name"] as? String, !name.isEmpty {
+                        cachedNames[symbol] = name
+                    }
+                }
+                serverSymbols = cachedCodes
+                serverSymbolNames = cachedNames
+                symbolsMessage = cachedCodes.isEmpty ? "" : "获取成功，共 \(cachedCodes.count) 个品种（本地缓存）"
+                return
+            }
+        }
         symbolsFetching = true
         Task {
             defer { symbolsFetching = false }
@@ -766,8 +957,19 @@ final class AppState: ObservableObject {
                 serverSymbols = symbols
                 serverSymbolNames = names
                 symbolsMessage = resp["message"] as? String ?? ""
+                if !symbols.isEmpty {
+                    let date = UserDefaults.standard.string(forKey: Self.symbolsCacheDateKey) ?? ""
+                    if date != Self.beijingTodayString() {
+                        UserDefaults.standard.set(Self.beijingTodayString(), forKey: Self.symbolsCacheDateKey)
+                    }
+                    UserDefaults.standard.set(symbols.map { ["symbol": $0, "name": names[$0] ?? ""] }, forKey: Self.symbolsCachePayloadKey)
+                }
             } catch {
-                symbolsMessage = "获取失败: \(error.localizedDescription)"
+                if !serverSymbols.isEmpty {
+                    symbolsMessage = "刷新失败，使用本地缓存（\(error.localizedDescription)）"
+                } else {
+                    symbolsMessage = "获取失败: \(error.localizedDescription)"
+                }
             }
         }
     }
@@ -972,12 +1174,44 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 开启 Token 状态按需轮询（弹窗打开或处于待审核状态时调用；持有者归零且非待审核时自动停止）
+    func startTokenPolling() {
+        tokenPollingHolders += 1
+        guard tokenPollTask == nil else { return }
+        tokenPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { break }
+                self.refreshTokenStatus()
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard !Task.isCancelled else { break }
+                if self.tokenPollingHolders <= 0 && (self.tokenStatus.contains("已通过") || self.tokenStatus.contains("已拒绝")) {
+                    break
+                }
+            }
+            self?.tokenPollTask = nil
+        }
+    }
+
+    /// 释放 Token 轮询持有者（弹窗关闭时调用）
+    func stopTokenPolling() {
+        tokenPollingHolders = max(0, tokenPollingHolders - 1)
+        if tokenPollingHolders == 0 {
+            if !tokenStatus.contains("待审核") && !tokenStatus.contains("已提交申请") {
+                tokenPollTask?.cancel()
+                tokenPollTask = nil
+            }
+        }
+    }
+
     /// 后端 tokens.status / token_status 事件共用：更新状态文案与申请记录
     private func applyTokenStatus(_ data: [String: Any]) {
         tokenStatus = data["status"] as? String ?? ""
         tokenRecords = (data["records"] as? [[String: Any]] ?? []).compactMap(TokenRecord.from)
         activeTokenId = data["active_token_id"] as? String
         cachedTokenIds = Set(data["cached_token_ids"] as? [String] ?? [])
+        if tokenStatus.contains("待审核") || tokenStatus.contains("已提交申请") {
+            startTokenPolling()
+        }
     }
 
     /// 该记录是否在本地留有明文缓存（后端列表的 claimable 只管服务器侧）
@@ -994,6 +1228,7 @@ final class AppState: ObservableObject {
             let resp = try await call(method: "tokens.request", params: ["description": description])
             let status = resp["status"] as? String ?? "已提交申请"
             tokenStatus = status
+            startTokenPolling()
             return status
         } catch {
             return "申请失败: \(error.localizedDescription)"

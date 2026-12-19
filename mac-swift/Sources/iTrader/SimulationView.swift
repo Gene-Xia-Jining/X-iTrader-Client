@@ -1259,7 +1259,8 @@ struct SimulationView: View {
         }
         .padding(20)
         .frame(width: 520)
-        .onAppear { appState.refreshTokenStatus() }
+        .onAppear { appState.startTokenPolling() }
+        .onDisappear { appState.stopTokenPolling() }
     }
 
     private func tokenRecordRow(index: Int, record: TokenRecord) -> some View {

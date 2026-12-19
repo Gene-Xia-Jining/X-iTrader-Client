@@ -2392,8 +2392,8 @@ public sealed partial class SimulationPage : Page
         {
             return;
         }
-        // 打开时拉一次最新审批状态，记录随状态事件刷新
-        State.RefreshTokenStatus();
+        // 打开时开启轮询并拉一次最新审批状态，记录随状态事件刷新
+        State.StartTokenPolling();
         RenderTokenRecords();
         dialog.XamlRoot = this.XamlRoot;
         _tokenRecordsDialogOpen = true;
@@ -2404,6 +2404,7 @@ public sealed partial class SimulationPage : Page
         finally
         {
             _tokenRecordsDialogOpen = false;
+            State.StopTokenPolling();
         }
     }
 

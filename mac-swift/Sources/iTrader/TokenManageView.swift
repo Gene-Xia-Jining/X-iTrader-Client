@@ -103,7 +103,8 @@ struct TokenManageView: View {
                 .padding(20)
             }
         }
-        .onAppear { appState.refreshTokenStatus() }
+        .onAppear { appState.startTokenPolling() }
+        .onDisappear { appState.stopTokenPolling() }
         .alert(item: $alert) { alert in
             switch alert {
             case .columnHelp(let help):

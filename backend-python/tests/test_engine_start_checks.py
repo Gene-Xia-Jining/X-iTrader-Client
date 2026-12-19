@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
-from src.backend.service import BackendService, EngineStartBlockedError, _ProgressCreep
+from src.backend.service import BackendService, EngineStartBlockedError
 from src.domain.entities import Account, TradingConfiguration
 
 
@@ -471,86 +471,32 @@ class EngineStartProgressTest(unittest.TestCase):
         self.assertEqual(stop, [("正在停止模拟自动交易…", -1)])
 
 
-class ProgressCreepTest(unittest.TestCase):
-    """长阶段（天勤握手）没有细粒度进度时，百分比要缓慢推进而不是停住。"""
+class StageProgressCeilTest(unittest.TestCase):
+    """启动各阶段广播真实进度 pct 与阶段上限 ceil，供壳端 UI 平滑推进。"""
 
-    def test_creep_advances_one_percent_per_tick(self):
-        emitted: list[int] = []
-        creep = _ProgressCreep(interval=0.01, step=1, emit=emitted.append)
-
-        async def run():
-            self.assertEqual(creep.report(5, 20), 5)  # 真实进度先显示出来
-            await asyncio.sleep(0.05)
-            creep.stop()
-
-        asyncio.run(run())
-        self.assertGreater(len(emitted), 1, "空档期必须有推进")
-        self.assertEqual(emitted, sorted(emitted), f"只能单调前进：{emitted}")
-        self.assertTrue(all(p > 5 for p in emitted), emitted)
-        self.assertLessEqual(max(emitted), 20, f"不能越过下一次真实节点：{emitted}")
-
-    def test_creep_never_reaches_100(self):
-        emitted: list[int] = []
-        creep = _ProgressCreep(interval=0.01, step=10, emit=emitted.append)
-
-        async def run():
-            creep.report(None, 100)  # 只给上限、没有真实进度
-            await asyncio.sleep(0.06)
-            creep.stop()
-
-        asyncio.run(run())
-        self.assertTrue(emitted, "给了上限就应当爬")
-        self.assertLessEqual(max(emitted), 99, f"爬行不能自己走满 100：{emitted}")
-
-    def test_real_progress_wins_over_creep(self):
-        """真实进度跳到爬行值之前也不会回退，反之取较大值。"""
-        creep = _ProgressCreep(interval=0.05, step=1, emit=lambda pct: None)
-        self.assertEqual(creep.report(30, 60), 30)
-        self.assertEqual(creep.report(25, 60), 30, "真实值更小时不能回退")
-        self.assertEqual(creep.report(45, 60), 45)
-
-    def test_creep_stops_at_ceiling(self):
-        emitted: list[int] = []
-        creep = _ProgressCreep(interval=0.01, step=1, emit=emitted.append)
-
-        async def run():
-            creep.report(9, 10)
-            await asyncio.sleep(0.08)
-
-        asyncio.run(run())
-        self.assertEqual(max(emitted), 10)
-        # 到顶后不再推：步长跨过上限也只能停在 10
-        self.assertEqual(emitted.count(10), 1, emitted)
-
-
-class PreflightLongStageProgressTest(unittest.TestCase):
-    """天勤握手期间没有任何真实进度事件，界面必须仍能看出在动。"""
-
-    def test_slow_handshake_keeps_progress_moving(self):
-        events: list[tuple[str, str, int]] = []
-
-        # 握手本身是阻塞网络调用；用 time.sleep 在 to_thread 里模拟天勤那
-        # 几十秒「一条真实进度都没有」的空档（不会卡住事件循环）
-        def slow_session(account, auth):
-            time.sleep(0.4)
-
-        # 爬行间隔调小，测试不必真等 1 秒 tick
-        with patch("src.backend.service._PROGRESS_CREEP_INTERVAL", 0.05), \
-             patch("src.backend.service.check_server_health", new=_health_ok), \
-             patch("src.backend.service.test_account_session", new=slow_session):
+    def test_progress_events_carry_pct_and_ceil(self):
+        events: list[dict] = []
+        with patch("src.backend.service.check_server_health", new=_health_ok), \
+             patch("src.backend.service.test_account_session", new=lambda acc, auth: None):
             service = _make_service()
             service.bootstrap.save_account(_sim_account())
             service.bootstrap.token_service.token_store.have_token = lambda: True
             service.attach_broadcast(
-                lambda name, data: events.append((data["stage"], data["text"], data["pct"]))
+                lambda name, data: events.append(data)
                 if name == "engine_start_progress" else None
             )
             with patch.object(service, "_start_engines", new=_noop):
                 asyncio.run(service.engine_start({}))
 
-        tqsdk = [pct for stage, _, pct in events if stage == "tqsdk" and pct >= 0]
-        self.assertGreaterEqual(len(tqsdk), 3, f"握手期间应有多帧进度：{events}")
-        self.assertEqual(tqsdk, sorted(tqsdk), f"只能单调前进：{tqsdk}")
+        stages = [e["stage"] for e in events]
+        self.assertIn("server", stages)
+        self.assertIn("accounts", stages)
+        self.assertIn("tqsdk", stages)
+
+        for e in events:
+            if e["stage"] != "stop":
+                self.assertIn("ceil", e)
+                self.assertGreaterEqual(e["ceil"], e["pct"])
 
 
 if __name__ == "__main__":

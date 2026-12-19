@@ -56,8 +56,14 @@ public sealed partial class TokenManagePage : Page
         {
             return;
         }
-        // 与 mac 壳一致：进入页面即刷新一次审批状态
-        State.RefreshTokenStatus();
+        // 与 mac 壳一致：进入页面即开启轮询并刷新一次审批状态
+        State.StartTokenPolling();
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        State?.StopTokenPolling();
     }
 
     private void ApplyPalette()

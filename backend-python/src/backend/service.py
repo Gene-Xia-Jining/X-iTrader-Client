@@ -123,84 +123,6 @@ _START_STAGE_WEIGHTS = {
     "engines": 30,  # 建会话 + 起信号流
 }
 
-# 进度空档期的爬行：天勤握手、更新包的本地复制与解压都拿不到细粒度进度，
-# 期间若只等真实事件，界面上的百分比会长时间停住，看上去像卡死。
-# 每秒推进 1% 是经验值——肉眼能看出在动，又不至于在真实进度到来前冲得太远。
-_PROGRESS_CREEP_INTERVAL = 1.0
-_PROGRESS_CREEP_STEP = 1
-# 爬行永远不走满 100：100 只留给真实完成事件，否则壳会在操作真正结束前
-# 就切到「已开启 / 已下载」的完成态
-_PROGRESS_CREEP_MAX = 99
-
-
-class _ProgressCreep:
-    """在真实进度事件的空档期按固定步长缓慢推进百分比。
-
-    真实进度只前进不后退（取两者较大值），所以界面上的数字始终单调；
-    爬行上限由调用方给出，走到上限即自行停下。
-    """
-
-    def __init__(self, interval: float, step: int, emit) -> None:
-        self._interval = interval
-        self._step = step
-        self._emit = emit  # fn(pct: int) -> None
-        self._pct = 0
-        self._ceiling = 0
-        self._task: Optional[asyncio.Task] = None
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-
-    def reset(self) -> None:
-        """开始一次新操作：清空进度并停掉上一次的爬行。"""
-        self._stop()
-        self._pct = 0
-        self._ceiling = 0
-
-    def report(self, pct: Optional[int], ceiling: int) -> int:
-        """记录一次真实进度，返回界面应展示的百分比。
-
-        pct 为 None 表示这一次没有真实进度（如本地复制整个 .app 时拿不到
-        字节数），只是把爬行的上限抬高后继续缓慢推进。
-        """
-        self._ceiling = max(0, min(ceiling, _PROGRESS_CREEP_MAX))
-        if pct is not None:
-            if pct > self._pct:
-                self._pct = pct
-        elif self._pct == 0 and self._ceiling > 0:
-            # 只有上限、没有真实进度时从 1% 起步：0% 的填充宽度为 0，
-            # 用户第一眼看到的是「没开始」
-            self._pct = 1
-        self._ensure_task()
-        return self._pct
-
-    def stop(self) -> None:
-        self._stop()
-
-    def _ensure_task(self) -> None:
-        if self._pct >= self._ceiling:
-            return  # 已到本次上限，没有可爬的空间
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return  # 不在事件循环里（如单测直接调用）：只报真实值，不爬行
-        if self._task is not None and not self._task.done() and self._loop is loop:
-            return
-        self._loop = loop
-        self._task = loop.create_task(self._crawl())
-
-    async def _crawl(self) -> None:
-        while True:
-            await asyncio.sleep(self._interval)
-            if self._pct >= self._ceiling:
-                return
-            self._pct = min(self._pct + self._step, self._ceiling)
-            self._emit(self._pct)
-
-    def _stop(self) -> None:
-        task, self._task = self._task, None
-        if task is not None and not task.done():
-            task.cancel()
-
-
 # LogLevel（含 SUCCESS 这种只存在于界面的级别）→ 标准 logging 级别
 _LOG_LEVELS = {
     LogLevel.INFO: logging.INFO,
@@ -237,35 +159,21 @@ class BackendService:
         # 按需懒启动；账户凭据变化时停掉旧会话，下次订阅重建
         self._kline_watcher: Optional[KlineWatcher] = None
         self._kline_lock = threading.Lock()
-        # 服务器连通性：常驻心跳任务周期探测 /api/health，启动即连、断线自动恢复
+        # 服务器连通性：状态由探测/心跳更新，随 status 事件与 engine.status 下发
         self._server_online = False
-        # 最近一次探测失败的原因（在线时为空串），随 status 事件与 engine.status 下发
+        # 最近一次探测失败的原因（在线时为空串）
         self._server_error = ""
-        self._server_watch_task: Optional[asyncio.Task] = None
-        # save_config 置位后心跳立即探测一次（新地址即时生效，不等下个周期）
-        self._server_check_now = asyncio.Event()
-        # token 领取：无本地 token 时周期轮询服务器，已批准则领取并加密落库
-        self._token_watch_task: Optional[asyncio.Task] = None
-        # 申请 token 后置位立即查一次，不等下个轮询周期
-        self._token_check_now = asyncio.Event()
-        # 已有本地 token 只需校验一次，避免每轮轮询都打服务器
+        # 已有本地 token 只需校验一次，避免每次查询都打服务器
         self._token_validated = False
         # 设备登记每次进程只尝试一次（失败也不反复打服务器）
         self._device_registered = False
 
         # RPC 广播函数由 rpc 层注入：fn(event_name, data_dict)
         self._broadcast_fn = None
-        # Token 轮询错误去重：只在错误首次/变化时记日志，避免每 5 秒刷一条
+        # Token 轮询错误去重：只在错误首次/变化时记日志
         self._last_token_error = ""
         # 本次启动各阶段在总进度里的区间，_begin_start_progress 填充
         self._start_progress_bounds: dict[str, tuple[float, float]] = {}
-        # 最近一次启动进度的阶段与文案：空档期爬行推高百分比时要沿用它们
-        self._start_progress_stage = ""
-        self._start_progress_text = ""
-        # 启动进度的空档期爬行（天勤握手等长阶段没有细粒度进度）
-        self._start_creep = _ProgressCreep(
-            _PROGRESS_CREEP_INTERVAL, _PROGRESS_CREEP_STEP, self._emit_start_creep
-        )
         # quit 完成清理后置位，主循环据此优雅退出
         self.exit_requested = asyncio.Event()
 
@@ -276,8 +184,6 @@ class BackendService:
         self._apply_proxy_env(self.bootstrap.config)
         self._subscribe_events()
         self._records_manager.sync_accounts(self.bootstrap.accounts)
-        self._server_watch_task = asyncio.create_task(self._server_watch_loop())
-        self._token_watch_task = asyncio.create_task(self._token_watch_loop())
 
     async def shutdown(self) -> None:
         await self.stop_engines()
@@ -286,35 +192,10 @@ class BackendService:
             if self._kline_watcher is not None:
                 self._kline_watcher.stop()
                 self._kline_watcher = None
-        # 进度爬行是常驻小任务，退出前收掉，避免事件循环关闭时留 pending 任务
-        self._start_creep.stop()
-        for task in (self._server_watch_task, self._token_watch_task):
-            if task is None:
-                continue
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
         await aclose_shared_client()
         await self.bootstrap.shutdown()
 
-    # -------- 服务器心跳 --------
-
-    async def _server_watch_loop(self) -> None:
-        """周期探测服务器连通性。状态变化时广播 status 事件并写日志。"""
-        while True:
-            try:
-                await self.probe_server()
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                self._log(f"服务器心跳异常: {e}", LogLevel.WARNING)
-            try:
-                await asyncio.wait_for(self._server_check_now.wait(), timeout=10)
-            except asyncio.TimeoutError:
-                pass
-            self._server_check_now.clear()
+    # -------- 服务器心跳与探测 --------
 
     async def probe_server(self) -> None:
         server_url = self.bootstrap.config.server_url
@@ -343,28 +224,6 @@ class BackendService:
             )
 
     # -------- Token 领取 --------
-
-    async def _token_watch_loop(self) -> None:
-        """周期尝试领取已批准的 token，与心跳同构的常驻任务。"""
-        while True:
-            try:
-                await self._watch_token_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                msg = str(e)
-                if msg != self._last_token_error:
-                    self._log(f"Token 轮询异常: {msg}", LogLevel.WARNING)
-                    self._last_token_error = msg
-            else:
-                if self._last_token_error:
-                    self._log("Token 轮询已恢复", LogLevel.INFO)
-                    self._last_token_error = ""
-            try:
-                await asyncio.wait_for(self._token_check_now.wait(), timeout=5)
-            except asyncio.TimeoutError:
-                pass
-            self._token_check_now.clear()
 
     async def _watch_token_once(self) -> None:
         """本地无 token 时尝试领取；领到即广播通知界面刷新。
@@ -582,11 +441,9 @@ class BackendService:
         )
         self.bootstrap.save_config(new_config)
         self._apply_proxy_env(new_config)
-        self._server_check_now.set()  # 新地址立即探测，不等下个心跳周期
         # token 客户端与校验结果都绑定旧地址，换地址后重建/重校验
         self.bootstrap.reset_token_service()
         self._token_validated = False
-        self._token_check_now.set()
         await self._on_accounts_changed()
         return {}
 
@@ -954,8 +811,6 @@ class BackendService:
         await self._request_token_with_recovery(
             params.get("description") or "iTrader 智能交易系统"
         )
-        # 立即盯一次审批，不等下个轮询周期
-        self._token_check_now.set()
         return {"status": "已提交申请，等待服务器审核"}
 
     async def _request_token_with_recovery(self, description: str) -> dict:
@@ -1062,33 +917,23 @@ class BackendService:
             bounds[stage] = (acc, acc + span)
             acc += span
         self._start_progress_bounds = bounds
-        self._start_creep.reset()
-
-    def _emit_start_creep(self, pct: int) -> None:
-        """空档期由爬行推高百分比：阶段与文案沿用最近一次真实进度。"""
-        self._broadcast(
-            "engine_start_progress",
-            {"stage": self._start_progress_stage, "text": self._start_progress_text, "pct": pct},
-        )
 
     def _start_progress(self, stage: str, text: str, done: int = 0, total: int = 0) -> None:
         """广播启动进度。engine.start 是单次 RPC 调用，过程中壳拿不到任何状态，
         只能靠事件推送。
 
-        pct 是折算到整次启动的百分比，-1 表示该阶段没有可展示的进度
+        pct 是折算到整次启动的当前真实百分比，-1 表示该阶段没有可展示的进度
         （如停止，没有细分阶段），此时壳只显示文案不画进度条。
 
-        阶段内的真实进度只会在「一项做完」时跳一格；天勤握手这类一项就要
-        几十秒的阶段，两次跳变之间界面会停住不动。因此把下一个真实节点
-        作为上限交给爬行逻辑，让百分比在空档期按 1%/秒 缓慢推进。
+        ceil 是该阶段下一个真实节点折算出的上限：阶段内的真实进度只在
+        「一项做完」时跳一格，天勤握手这类一项就要几十秒的阶段两次跳变之间
+        会停住。壳在真实进度之间按自身节律平滑推进到 ceil，空档期界面仍能看到
+        在动（爬行属展示层，不再由后端异步任务承担）。
         """
-        self._start_progress_stage = stage
-        self._start_progress_text = text
         bounds = self._start_progress_bounds.get(stage)
         if bounds is None:
-            self._start_creep.stop()
             self._broadcast(
-                "engine_start_progress", {"stage": stage, "text": text, "pct": -1}
+                "engine_start_progress", {"stage": stage, "text": text, "pct": -1, "ceil": -1}
             )
             return
         start, end = bounds
@@ -1100,9 +945,8 @@ class BackendService:
         # 下一个真实节点：再做一项（done+1）；已做满时就是阶段终点
         next_ratio = min(1.0, ((done + 1) / total) if total > 0 else 1.0)
         ceiling = max(real, int(round(start + (end - start) * next_ratio)))
-        pct = self._start_creep.report(real, ceiling)
         self._broadcast(
-            "engine_start_progress", {"stage": stage, "text": text, "pct": pct}
+            "engine_start_progress", {"stage": stage, "text": text, "pct": real, "ceil": ceiling}
         )
 
     def _enabled_account_ids(self) -> list[str]:
@@ -1173,10 +1017,8 @@ class BackendService:
                     self.set_auto_trade({"value": False})
                 raise EngineStartBlockedError([f"启动过程发生未预期错误: {e}"]) from e
             return self.engine_status()
-        finally:
-            # 本次启动已结束：停掉空档期爬行，否则它会继续用最后一条阶段文案
-            # 往后推百分比，界面看到的是一个已经结束却还在动的进度条
-            self._start_creep.stop()
+        except Exception:
+            raise
 
     async def _preflight_start_checks(
         self, target_accounts: Optional[list[Account]] = None, kind: Optional[str] = None

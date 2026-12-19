@@ -573,6 +573,12 @@ public sealed class AppState : INotifyPropertyChanged
         private set => Set(ref _lastActionError, value);
     }
 
+    private static readonly HttpClient _healthHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private CancellationTokenSource? _serverProbeCts;
+    private CancellationTokenSource? _startCreepCts;
+    private CancellationTokenSource? _tokenPollCts;
+    private int _tokenPollingHolders;
+
     // -------- 启动 / 重连 --------
 
     internal void Start()
@@ -702,6 +708,7 @@ public sealed class AppState : INotifyPropertyChanged
                 FetchStrategies();
                 // 连接成功即启动定时更新检查（首次立即静默探测，之后每小时一次）
                 Post(StartPeriodicUpdateCheck);
+                Post(StartServerHealthProbe);
                 return;
             }
             catch (OperationCanceledException)
@@ -951,7 +958,40 @@ public sealed class AppState : INotifyPropertyChanged
                 if (StartChecking)
                 {
                     StartProgressText = data["text"]?.GetValue<string>() ?? "";
-                    StartProgressPct = JsonHelpers.Int(data["pct"]) ?? -1;
+                    var pct = JsonHelpers.Int(data["pct"]) ?? -1;
+                    var ceil = JsonHelpers.Int(data["ceil"]) ?? -1;
+                    if (pct >= 0)
+                    {
+                        StartProgressPct = Math.Max(StartProgressPct, pct);
+                    }
+                    _startCreepCts?.Cancel();
+                    if (ceil > StartProgressPct && ceil <= 99)
+                    {
+                        var cts = new CancellationTokenSource();
+                        _startCreepCts = cts;
+                        _ = Task.Run(async () =>
+                        {
+                            while (!cts.Token.IsCancellationRequested)
+                            {
+                                try
+                                {
+                                    await Task.Delay(800, cts.Token);
+                                }
+                                catch (OperationCanceledException)
+                                {
+                                    break;
+                                }
+                                if (!StartChecking || cts.Token.IsCancellationRequested) break;
+                                Post(() =>
+                                {
+                                    if (StartChecking && StartProgressPct < ceil && StartProgressPct < 99)
+                                    {
+                                        StartProgressPct++;
+                                    }
+                                });
+                            }
+                        }, cts.Token);
+                    }
                 }
                 break;
             case "backend_stopping":
@@ -991,10 +1031,65 @@ public sealed class AppState : INotifyPropertyChanged
 
     // -------- 业务动作 --------
 
+    /// <summary>启动前账户表单本地即时校验（缺项直接 0ms 弹窗拦截，不发无效 RPC）</summary>
+    public IReadOnlyList<string> PreflightAccountIssues(string? kind)
+    {
+        var issues = new List<string>();
+        var enabledAccounts = Accounts.Where(a => a.Enabled && (kind == null || a.Kind == kind)).ToList();
+        if (enabledAccounts.Count == 0)
+        {
+            if (kind != null)
+            {
+                var label = kind == "sim" ? "模拟" : "实盘";
+                issues.Add($"没有已启用或已配置的{label}账户，请先在{label}交易页配置并启用账户");
+            }
+            else
+            {
+                issues.Add("没有已启用的账户，请先在模拟/实盘页启用至少一个账户");
+            }
+            return issues;
+        }
+        foreach (var acc in enabledAccounts)
+        {
+            var label = string.IsNullOrEmpty(acc.Label) ? acc.Id : acc.Label;
+            if (string.IsNullOrWhiteSpace(acc.TqAccount))
+            {
+                issues.Add($"账户「{label}」未配置快期账号");
+            }
+            if (!acc.HasTqPassword && acc.TqPasswordLength == 0)
+            {
+                issues.Add($"账户「{label}」未配置快期密码");
+            }
+            if (acc.Symbols.Count == 0)
+            {
+                issues.Add($"账户「{label}」未选择交易品种");
+            }
+            if (string.IsNullOrWhiteSpace(acc.Strategy))
+            {
+                issues.Add($"账户「{label}」未选择交易策略");
+            }
+            if (acc.Kind == "live")
+            {
+                if (string.IsNullOrWhiteSpace(acc.Broker))
+                {
+                    issues.Add($"实盘账户「{label}」未选择期货公司");
+                }
+                if (string.IsNullOrWhiteSpace(acc.TradeAccount))
+                {
+                    issues.Add($"实盘账户「{label}」未填写资金账号");
+                }
+                if (!acc.HasTradePassword && acc.TradePasswordLength == 0)
+                {
+                    issues.Add($"实盘账户「{label}」未填写交易密码");
+                }
+            }
+        }
+        return issues;
+    }
+
     /// <summary>
-    /// 自动交易开关。开启时后端先做启动前预检，不通过则返回问题列表：
-    /// 这里发布到 <see cref="StartBlockedIssues"/> 由主窗口弹窗拦住，
-    /// 而不是只写一条日志让用户猜哪里没配好。
+    /// 自动交易开关。开启时前端即时预检阻断，后端做二次兜底：
+    /// 不通过则发布到 <see cref="StartBlockedIssues"/> 由主窗口弹窗拦住。
     /// 支持按 kind 分别开关（"sim" 或 "live"）。
     /// </summary>
     internal void ToggleTrading(bool on, string? kind = null)
@@ -1002,6 +1097,17 @@ public sealed class AppState : INotifyPropertyChanged
         if (StartChecking)
         {
             return;
+        }
+        if (on)
+        {
+            var localIssues = PreflightAccountIssues(kind);
+            if (localIssues.Count > 0)
+            {
+                StartBlockedIssues = localIssues;
+                var kindLabel = kind == "sim" ? "模拟" : (kind == "live" ? "实盘" : "");
+                AppendLog("WARNING", $"{kindLabel}自动交易未启动：共 {localIssues.Count} 项检查未通过");
+                return;
+            }
         }
         StartChecking = true;
         StartBlockedIssues = [];
@@ -1044,6 +1150,8 @@ public sealed class AppState : INotifyPropertyChanged
                 Post(() =>
                 {
                     StartChecking = false;
+                    _startCreepCts?.Cancel();
+                    _startCreepCts = null;
                     ResetStartProgress();
                 });
             }
@@ -1063,7 +1171,108 @@ public sealed class AppState : INotifyPropertyChanged
         var parameters = new JsonObject();
         if (serverUrl is not null) parameters["server_url"] = serverUrl;
         if (proxyUrl is not null) parameters["proxy_url"] = proxyUrl;
-        _ = Task.Run(() => RunActionAsync("config.save", parameters));
+        _ = Task.Run(async () =>
+        {
+            await RunActionAsync("config.save", parameters);
+            if (serverUrl is not null)
+            {
+                await ProbeServerHealthAsync();
+            }
+        });
+    }
+
+    /// <summary>服务器健康自驱动探测：每 10 秒直接向服务器 /api/health 发起请求（超时 5s）</summary>
+    internal void StartServerHealthProbe()
+    {
+        _serverProbeCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _serverProbeCts = cts;
+        _ = Task.Run(async () =>
+        {
+            while (!cts.Token.IsCancellationRequested)
+            {
+                await ProbeServerHealthAsync();
+                try
+                {
+                    await Task.Delay(10000, cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }, cts.Token);
+    }
+
+    internal async Task ProbeServerHealthAsync()
+    {
+        var rawUrl = (Config.ServerUrl ?? "").Trim();
+        if (string.IsNullOrEmpty(rawUrl))
+        {
+            if (EngineStatus.ServerOnline)
+            {
+                Post(() =>
+                {
+                    EngineStatus.ServerOnline = false;
+                    EngineStatus.ServerError = "服务器地址未配置";
+                    OnPropertyChanged(nameof(EngineStatus));
+                });
+            }
+            return;
+        }
+        var normalized = rawUrl;
+        if (!normalized.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !normalized.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = "http://" + normalized;
+        }
+        normalized = normalized.TrimEnd('/');
+        try
+        {
+            using var response = await _healthHttp.GetAsync(normalized + "/api/health");
+            var is200 = response.IsSuccessStatusCode;
+            var error = is200 ? "" : $"服务器返回 HTTP {(int)response.StatusCode}";
+            UpdateServerStatus(is200, error, normalized);
+        }
+        catch (TaskCanceledException)
+        {
+            UpdateServerStatus(false, "请求超时", normalized);
+        }
+        catch (Exception ex)
+        {
+            UpdateServerStatus(false, $"无法建立连接（{ex.Message}）", normalized);
+        }
+    }
+
+    private void UpdateServerStatus(bool online, string error, string baseUrl)
+    {
+        Post(() =>
+        {
+            if (EngineStatus.ServerOnline != online || EngineStatus.ServerError != error)
+            {
+                var wasOnline = EngineStatus.ServerOnline;
+                EngineStatus.ServerOnline = online;
+                EngineStatus.ServerError = error;
+                OnPropertyChanged(nameof(EngineStatus));
+                if (!string.IsNullOrEmpty(baseUrl) && wasOnline != online)
+                {
+                    AppendLog(
+                        online ? "INFO" : "WARNING",
+                        online ? "服务器已连接" : $"服务器连接断开: {baseUrl}（{error}）"
+                    );
+                }
+            }
+        });
+    }
+
+    private const string SymbolsCacheDateKey = "symbols.cacheDate";
+    private const string SymbolsCacheDataKey = "symbols.cacheData";
+
+    private static string BeijingTodayString()
+    {
+        var beijing = TimeZoneInfo.CreateCustomTimeZone("Beijing", TimeSpan.FromHours(8), "Beijing", "Beijing");
+        var now = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, beijing);
+        return now.ToString("yyyy-MM-dd");
     }
 
     /// <summary>force=true 时绕过本地每日缓存，立即向服务器拉取（冷启动预热用）。</summary>
@@ -1072,6 +1281,51 @@ public sealed class AppState : INotifyPropertyChanged
         if (SymbolsFetching)
         {
             return;
+        }
+        if (!force)
+        {
+            var today = BeijingTodayString();
+            var cachedDate = ShellPrefs.Get(SymbolsCacheDateKey);
+            if (cachedDate == today)
+            {
+                var cachedRaw = ShellPrefs.Get(SymbolsCacheDataKey);
+                if (!string.IsNullOrEmpty(cachedRaw))
+                {
+                    try
+                    {
+                        var node = JsonNode.Parse(cachedRaw);
+                        if (node is JsonArray arr && arr.Count > 0)
+                        {
+                            var cachedSymbols = new List<string>();
+                            var cachedNames = new Dictionary<string, string>();
+                            foreach (var item in arr)
+                            {
+                                if (item is JsonObject obj)
+                                {
+                                    var sym = obj["symbol"]?.GetValue<string>() ?? "";
+                                    if (sym.Length == 0) continue;
+                                    cachedSymbols.Add(sym);
+                                    if (obj["name"]?.GetValue<string>() is { Length: > 0 } name)
+                                    {
+                                        cachedNames[sym] = name;
+                                    }
+                                }
+                            }
+                            if (cachedSymbols.Count > 0)
+                            {
+                                ServerSymbols = cachedSymbols;
+                                ServerSymbolNames = cachedNames;
+                                SymbolsMessage = $"获取成功，共 {cachedSymbols.Count} 个品种（本地缓存）";
+                                return;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // 损坏的缓存不影响，降级拉取
+                    }
+                }
+            }
         }
         SymbolsFetching = true;
         _ = Task.Run(async () =>
@@ -1111,10 +1365,32 @@ public sealed class AppState : INotifyPropertyChanged
                     ServerSymbolNames = names;
                     SymbolsMessage = resp["message"]?.GetValue<string>() ?? "";
                 });
+                if (symbols.Count > 0)
+                {
+                    var today = BeijingTodayString();
+                    var arr = new JsonArray();
+                    foreach (var sym in symbols)
+                    {
+                        names.TryGetValue(sym, out var n);
+                        arr.Add(new JsonObject { ["symbol"] = sym, ["name"] = n ?? "" });
+                    }
+                    ShellPrefs.Set(SymbolsCacheDateKey, today);
+                    ShellPrefs.Set(SymbolsCacheDataKey, arr.ToJsonString());
+                }
             }
             catch (Exception ex)
             {
-                Post(() => SymbolsMessage = $"获取失败: {ex.Message}");
+                Post(() =>
+                {
+                    if (ServerSymbols.Count > 0)
+                    {
+                        SymbolsMessage = $"刷新失败，使用本地缓存（{ex.Message}）";
+                    }
+                    else
+                    {
+                        SymbolsMessage = $"获取失败: {ex.Message}";
+                    }
+                });
             }
             finally
             {
@@ -1570,6 +1846,49 @@ public sealed class AppState : INotifyPropertyChanged
         }
     });
 
+    /// <summary>开启 Token 状态按需轮询（弹窗打开或处于待审核状态时调用；持有者归零且非待审核时自动停止）</summary>
+    internal void StartTokenPolling()
+    {
+        _tokenPollingHolders++;
+        if (_tokenPollCts != null) return;
+        var cts = new CancellationTokenSource();
+        _tokenPollCts = cts;
+        _ = Task.Run(async () =>
+        {
+            while (!cts.Token.IsCancellationRequested)
+            {
+                RefreshTokenStatus();
+                try
+                {
+                    await Task.Delay(4000, cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                if (_tokenPollingHolders <= 0 && (TokenStatus.Contains("已通过") || TokenStatus.Contains("已拒绝")))
+                {
+                    break;
+                }
+            }
+            _tokenPollCts = null;
+        }, cts.Token);
+    }
+
+    /// <summary>释放 Token 轮询持有者（弹窗关闭时调用）</summary>
+    internal void StopTokenPolling()
+    {
+        _tokenPollingHolders = Math.Max(0, _tokenPollingHolders - 1);
+        if (_tokenPollingHolders == 0)
+        {
+            if (!TokenStatus.Contains("待审核") && !TokenStatus.Contains("已提交申请"))
+            {
+                _tokenPollCts?.Cancel();
+                _tokenPollCts = null;
+            }
+        }
+    }
+
     private void ApplyTokenStatus(JsonObject data)
     {
         TokenStatus = data["status"]?.GetValue<string>() ?? "";
@@ -1578,6 +1897,10 @@ public sealed class AppState : INotifyPropertyChanged
         var active = data["active_token_id"]?.GetValue<string>();
         ActiveTokenId = string.IsNullOrEmpty(active) ? null : active;
         CachedTokenIds = JsonHelpers.StringList(data["cached_token_ids"]).ToHashSet(StringComparer.Ordinal);
+        if (TokenStatus.Contains("待审核") || TokenStatus.Contains("已提交申请"))
+        {
+            StartTokenPolling();
+        }
     }
 
     internal void RequestToken(string description) => _ = Task.Run(async () =>
@@ -1585,7 +1908,11 @@ public sealed class AppState : INotifyPropertyChanged
         try
         {
             var resp = await CallAsync("tokens.request", new JsonObject { ["description"] = description });
-            Post(() => TokenStatus = resp["status"]?.GetValue<string>() ?? "");
+            Post(() =>
+            {
+                TokenStatus = resp["status"]?.GetValue<string>() ?? "";
+                StartTokenPolling();
+            });
         }
         catch (Exception ex)
         {
@@ -1600,7 +1927,11 @@ public sealed class AppState : INotifyPropertyChanged
         {
             var resp = await CallAsync("tokens.request", new JsonObject { ["description"] = description });
             var status = resp["status"]?.GetValue<string>() ?? "已提交申请";
-            Post(() => TokenStatus = status);
+            Post(() =>
+            {
+                TokenStatus = status;
+                StartTokenPolling();
+            });
             return status;
         }
         catch (Exception ex)
