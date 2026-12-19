@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using System.Globalization;
 using Windows.ApplicationModel.DataTransfer;
 using XTrader.Shell.Core;
 using XTrader.Shell.State;
@@ -91,16 +92,27 @@ public sealed partial class SimulationPage : Page
     private KlineChart? _klineChart;
     private TradeDetailTable? _tradeDetail;
 
-    // -------- 页顶入口行：拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 SimEntryItem）--------
+    // -------- 页顶入口行：整行可拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 EntryBarOrderStore）--------
 
-    /// <summary>入口项键：与 XAML 里的 Tag、mac 壳 SimEntryItem.rawValue 一致</summary>
-    private const string EntryOrderPrefKey = "sim.entryOrder.v5";
-    // 默认顺序：快速开始/常见问题 → 账户信息/历史成交/显示交易 → 行情品种（与 mac 壳默认分区一致）
-    private static readonly string[] EntryKeys = ["start", "faq", "account", "trades", "showTrade", "symbol"];
-    /// <summary>当前入口顺序；也是重排 StackPanel.Children 的唯一依据</summary>
-    private readonly List<string> _entryOrder;
+    /// <summary>入口项键：与 XAML 里的 Tag、mac 壳 EntryBarItem.rawValue 一致</summary>
+    private const string EntryOrderPrefKey = "sim.entryOrder.v6";
+    /// <summary>v5 旧档：只排入口胶囊、成交明细固定最左（读到即迁移成 v6）</summary>
+    private const string LegacyEntryOrderPrefKey = "sim.entryOrder.v5";
+    // 默认分区：左=成交明细/快速开始/常见问题/行情品种，中=周期，右=全景/重置（与 mac 壳默认一致）
+    private static readonly string[] EntryLeadKeys = ["detail", "start", "faq", "symbol"];
+    private static readonly string[] EntryCenterKeys = ["period"];
+    private static readonly string[] EntryTrailingKeys = ["fitAll", "reset"];
+    private static readonly string[] EntryKeys = [.. EntryLeadKeys, .. EntryCenterKeys, .. EntryTrailingKeys];
+    /// <summary>当前入口全局序；配合两个分界决定控件落在哪个区</summary>
+    private readonly List<string> _entryOrder = [];
+    private int _entryLeadEnd;
+    private int _entryCenterEnd;
     /// <summary>拖拽中的入口项键</summary>
     private string? _draggingEntry;
+    /// <summary>已挂过 Drop 的控件（SetupEntryDrag 会重复调用，避免重复绑定）</summary>
+    private readonly HashSet<FrameworkElement> _dropHandlersAttached = [];
+    /// <summary>三区容器的 Drop 只挂一次</summary>
+    private bool _zonePanelsDropReady;
 
     // -------- 常见问题（弹窗内只列问题，点问题弹窗看详细）--------
 
@@ -279,7 +291,7 @@ public sealed partial class SimulationPage : Page
         InitializeComponent();
         ShowTradeToggle.IsOn = KlineChart.ReadSavedShowTradeMarks();
         _theme = new ThemedPage(this, ApplyPalette, OnStateChanged);
-        _entryOrder = LoadEntryOrder();
+        LoadEntryOrder();   // 只恢复顺序与分界；行情区的周期/全景/重置控件建成后再 ApplyEntryOrder
         ApplyEntryOrder();
         SetupEntryDrag();
         BuildDownloadDialog();
@@ -1095,9 +1107,16 @@ public sealed partial class SimulationPage : Page
         }
         _klineChart = new KlineChart(State, Host.IsDark);
         KlineChartHost.Child = _klineChart;
-        // 周期 / 全景 / 重置按钮组由 KlineChart 构建，容器挂到页顶入口行（与「成交明细」同一行）
-        PeriodToolbarHost.Children.Add(_klineChart.PeriodToolbar);
-        FitToolbarHost.Children.Add(_klineChart.FitToolbar);
+        // 周期 / 全景 / 重置由 KlineChart 构建，插进页顶入口行（整行可拖拽，顺序按存档分配）。
+        // Tag 与 mac 壳 EntryBarItem.rawValue 一致，随后重排一次并补挂拖拽绑定。
+        _klineChart.PeriodItem.Tag = "period";
+        _klineChart.FitAllItem.Tag = "fitAll";
+        _klineChart.ResetItem.Tag = "reset";
+        EntryLeadPanel.Children.Add(_klineChart.PeriodItem);
+        EntryLeadPanel.Children.Add(_klineChart.FitAllItem);
+        EntryLeadPanel.Children.Add(_klineChart.ResetItem);
+        ApplyEntryOrder();
+        SetupEntryDrag();
 
         _tradeDetail = new TradeDetailTable(Host.IsDark)
         {
@@ -1257,104 +1276,232 @@ public sealed partial class SimulationPage : Page
 
     // -------- 页顶入口行：拖动重排（顺序存 ShellPrefs，重启后保持）--------
 
-    /// <summary>从存档恢复顺序；缺项补到尾部、未知项丢弃（与 mac 的 SimEntryItem.sanitized 同规则）</summary>
-    private static List<string> LoadEntryOrder()
+    /// <summary>从存档恢复顺序与两个分界；缺项补到尾部、未知项丢弃（与 mac 的 EntryBarItem.sanitized 同规则）。
+    /// 只读到 v5 旧档时按迁移规则重排：旧入口胶囊相对序留在左区，成交明细补最前，周期进中区、全景/重置进右区。</summary>
+    private void LoadEntryOrder()
     {
         var saved = ShellPrefs.Get(EntryOrderPrefKey)?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
         var clean = saved.Where(EntryKeys.Contains).Distinct().ToList();
+        if (clean.Count == 0)
+        {
+            // 迁移 v5：旧档只含六个入口胶囊
+            var legacy = ShellPrefs.Get(LegacyEntryOrderPrefKey)?
+                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Where(EntryKeys.Contains).Distinct().ToList() ?? [];
+            clean = ["detail", .. legacy, .. EntryCenterKeys, .. EntryTrailingKeys];
+        }
         foreach (var key in EntryKeys)
         {
             if (!clean.Contains(key)) clean.Add(key);
         }
-        return clean;
+        _entryOrder.Clear();
+        _entryOrder.AddRange(clean);
+
+        var lead = ShellPrefs.Get(EntryOrderPrefKey + ".lead");
+        var center = ShellPrefs.Get(EntryOrderPrefKey + ".center");
+        _entryLeadEnd = int.TryParse(lead, out var l) ? Math.Clamp(l, 0, clean.Count) : EntryLeadKeys.Length;
+        _entryCenterEnd = int.TryParse(center, out var c)
+            ? Math.Clamp(c, _entryLeadEnd, clean.Count)
+            : Math.Min(clean.Count, _entryLeadEnd + EntryCenterKeys.Length);
+        SaveEntryOrder();
     }
 
-    /// <summary>按当前顺序重排入口行的 Children（控件本身不重建，事件绑定不受影响）</summary>
+    private void SaveEntryOrder()
+    {
+        ShellPrefs.Set(EntryOrderPrefKey, string.Join(',', _entryOrder));
+        ShellPrefs.Set(EntryOrderPrefKey + ".lead", _entryLeadEnd.ToString(CultureInfo.InvariantCulture));
+        ShellPrefs.Set(EntryOrderPrefKey + ".center", _entryCenterEnd.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private List<string> ZoneKeys(int from, int to) => _entryOrder.GetRange(from, Math.Max(0, to - from));
+
+    private (int from, int to) ZoneRangeOf(FrameworkElement control)
+    {
+        var zone = ZoneNameOf(control);
+        return zone switch
+        {
+            "center" => (_entryLeadEnd, _entryCenterEnd),
+            "trailing" => (_entryCenterEnd, _entryOrder.Count),
+            _ => (0, _entryLeadEnd),
+        };
+    }
+
+    /// <summary>按当前顺序与分界，把控件分到左 / 中 / 右三个 StackPanel（控件不重建，事件绑定不受影响）</summary>
     private void ApplyEntryOrder()
     {
-        var panel = EntryRowPanel;
-        var byKey = panel.Children.OfType<FrameworkElement>()
-            .ToDictionary(c => c.Tag as string ?? "");
-        foreach (var key in _entryOrder)
+        var all = new[] { EntryLeadPanel, EntryCenterPanel, EntryTrailingPanel }
+            .SelectMany(p => p.Children.OfType<FrameworkElement>())
+            .Where(c => c.Tag is string)
+            .ToList();
+        var byKey = new Dictionary<string, FrameworkElement>();
+        foreach (var child in all)
         {
-            if (byKey.TryGetValue(key, out var child))
+            var key = (string)child.Tag!;
+            if (byKey.ContainsKey(key)) continue;
+            byKey[key] = child;
+            // 先全部摘下，再按目标区顺序插回（同区同容器内 Remove/Insert 也可，但跨区必须换容器）
+            foreach (var panel in new[] { EntryLeadPanel, EntryCenterPanel, EntryTrailingPanel })
             {
-                panel.Children.Remove(child);
-                panel.Children.Add(child);
+                if (panel.Children.Contains(child)) panel.Children.Remove(child);
             }
         }
-        // 「成交明细」固定最左：它不参与拖拽排序，但重排后要复位到最前
-        if (byKey.TryGetValue("detail", out var detail))
+
+        void Fill(StackPanel panel, int from, int to)
         {
-            panel.Children.Remove(detail);
-            panel.Children.Insert(0, detail);
+            panel.Children.Clear();
+            for (var i = from; i < to; i++)
+            {
+                if (byKey.TryGetValue(_entryOrder[i], out var child)) panel.Children.Add(child);
+            }
+        }
+        Fill(EntryLeadPanel, 0, _entryLeadEnd);
+        Fill(EntryCenterPanel, _entryLeadEnd, _entryCenterEnd);
+        Fill(EntryTrailingPanel, _entryCenterEnd, _entryOrder.Count);
+    }
+
+    /// <summary>给三区每个控件（含周期 / 全景 / 重置）挂可拖 / 可落，落位时按区内序插到目标位并持久化。
+    /// 可重复调用：行情区建成后把 KlineChart 的控件插进来，再调一次即可补齐拖拽绑定。</summary>
+    private void SetupEntryDrag()
+    {
+        foreach (var control in EntryLeadPanel.Children.OfType<FrameworkElement>()
+                     .Concat(EntryCenterPanel.Children.OfType<FrameworkElement>())
+                     .Concat(EntryTrailingPanel.Children.OfType<FrameworkElement>()))
+        {
+            if (control.Tag is not string key || key == "") continue;
+            if (!control.AllowDrop)   // 只挂一次
+            {
+                control.CanDrag = true;
+                control.AllowDrop = true;
+                control.DragStarting += (_, args) =>
+                {
+                    _draggingEntry = (string)control.Tag!;
+                    args.Data.RequestedOperation = DataPackageOperation.Move;
+                    args.Data.SetText(_draggingEntry);
+                    control.Opacity = 0.5;
+                };
+                control.DropCompleted += (_, _) =>
+                {
+                    // 拖拽取消（Esc）不会走 Drop，这里兜底清掉状态与不透明度
+                    _draggingEntry = null;
+                    ResetEntryDragVisuals();
+                };
+            }
+            AttachDropHandlers(control);
+        }
+        // 三区容器本身也可落（拖到区内空白 → 追加到该区末尾）
+        if (!_zonePanelsDropReady)
+        {
+            _zonePanelsDropReady = true;
+            foreach (var panel in new[] { EntryLeadPanel, EntryCenterPanel, EntryTrailingPanel })
+            {
+                panel.AllowDrop = true;
+                panel.DragOver += (_, args) =>
+                {
+                    if (_draggingEntry is not null) args.AcceptedOperation = DataPackageOperation.Move;
+                    args.Handled = true;
+                };
+                panel.Drop += (_, args) =>
+                {
+                    args.Handled = true;
+                    var source = _draggingEntry;
+                    _draggingEntry = null;
+                    ResetEntryDragVisuals();
+                    if (source is null) return;
+                    var (from, to) = ZoneRangeOf(panel);
+                    MoveEntry(source, ZoneNameOf(panel), ZoneKeys(from, to).Where(k => k != source).Count(), from, to);
+                };
+            }
         }
     }
 
-    /// <summary>给每个入口控件挂可拖 / 可落，并落位时交换顺序持久化</summary>
-    private void SetupEntryDrag()
+    /// <summary>元素所在区：容器本身按引用比对；控件按其父容器判定</summary>
+    private string ZoneNameOf(FrameworkElement element)
     {
-        foreach (var control in EntryRowPanel.Children.OfType<FrameworkElement>())
+        var container = element.Parent as FrameworkElement ?? element;
+        return ReferenceEquals(container, EntryCenterPanel) ? "center"
+            : ReferenceEquals(container, EntryTrailingPanel) ? "trailing"
+            : "lead";
+    }
+
+    /// <summary>拖到某个控件上：按指针落在该项左/右半决定插到它之前还是之后</summary>
+    private void AttachDropHandlers(FrameworkElement control)
+    {
+        if (control.Tag is not string target || target == "") return;
+        if (_dropHandlersAttached.Contains(control)) return;
+        _dropHandlersAttached.Add(control);
+
+        control.DragEnter += (_, args) =>
         {
-            // 「成交明细」不参与拖拽排序：它固定最左
-            if ((control.Tag as string) == "detail")
+            if (_draggingEntry is not null && _draggingEntry != target)
+                args.AcceptedOperation = DataPackageOperation.Move;
+        };
+        control.DragOver += (_, args) =>
+        {
+            if (_draggingEntry is not null && _draggingEntry != target)
+                args.AcceptedOperation = DataPackageOperation.Move;
+            args.Handled = true;
+        };
+        control.Drop += (_, args) =>
+        {
+            args.Handled = true;
+            var source = _draggingEntry;
+            _draggingEntry = null;
+            ResetEntryDragVisuals();
+            if (source is null || source == target) return;
+
+            var (from, to) = ZoneRangeOf(control);
+            var visible = ZoneKeys(from, to).Where(k => k != source).ToList();
+            var idx = visible.IndexOf(target);
+            if (idx < 0) idx = visible.Count;
+            else
             {
-                continue;
+                // 指针落在目标右半 → 插到目标之后
+                var pos = args.GetPosition(control);
+                if (pos.X > control.ActualWidth / 2) idx += 1;
             }
-            control.CanDrag = true;
-            control.AllowDrop = true;
+            MoveEntry(source, ZoneNameOf(control), idx, from, to);
+        };
+    }
 
-            control.DragStarting += (_, args) =>
-            {
-                _draggingEntry = control.Tag as string;
-                args.Data.RequestedOperation = DataPackageOperation.Move;
-                args.Data.SetText(_draggingEntry ?? "");
-                control.Opacity = 0.5;
-            };
-            control.DragEnter += (_, args) =>
-            {
-                if (_draggingEntry is not null && _draggingEntry != (control.Tag as string))
-                {
-                    args.AcceptedOperation = DataPackageOperation.Move;
-                }
-            };
-            control.DragOver += (_, args) =>
-            {
-                if (_draggingEntry is not null && _draggingEntry != (control.Tag as string))
-                {
-                    args.AcceptedOperation = DataPackageOperation.Move;
-                }
-                args.Handled = true;
-            };
-            control.Drop += (_, args) =>
-            {
-                args.Handled = true;
-                var source = _draggingEntry;
-                _draggingEntry = null;
-                ResetEntryDragVisuals();
-                var target = control.Tag as string;
-                if (source is null || target is null || source == target) return;
+    /// <summary>把 source 落到目标区可见序的 visibleIndex（不含自身），更新分界并持久化（与 mac 的 move 同逻辑）</summary>
+    private void MoveEntry(string source, string zone, int visibleIndex, int zoneFrom, int zoneTo)
+    {
+        var anchors = ZoneKeys(zoneFrom, zoneTo).Where(k => k != source).ToList();
+        var oldPos = _entryOrder.IndexOf(source);
+        if (oldPos < 0) return;
+        var next = new List<string>(_entryOrder);
+        next.RemoveAt(oldPos);
+        var lead = _entryLeadEnd - (oldPos < _entryLeadEnd ? 1 : 0);
+        var center = _entryCenterEnd - (oldPos < _entryCenterEnd ? 1 : 0);
 
-                var from = _entryOrder.IndexOf(source);
-                var to = _entryOrder.IndexOf(target);
-                if (from < 0 || to < 0) return;
+        int insertAt;
+        if (visibleIndex < anchors.Count && next.IndexOf(anchors[visibleIndex]) is var pos && pos >= 0)
+            insertAt = pos;
+        else if (anchors.Count > 0 && next.IndexOf(anchors[^1]) is var last && last >= 0)
+            insertAt = last + 1;
+        else
+            insertAt = zone switch { "center" => center, "trailing" => next.Count, _ => lead };
 
-                (_entryOrder[from], _entryOrder[to]) = (_entryOrder[to], _entryOrder[from]);
-                ShellPrefs.Set(EntryOrderPrefKey, string.Join(',', _entryOrder));
-                ApplyEntryOrder();
-            };
-            control.DropCompleted += (_, _) =>
-            {
-                // 拖拽取消（Esc）不会走 Drop，这里兜底清掉状态与不透明度
-                _draggingEntry = null;
-                ResetEntryDragVisuals();
-            };
+        switch (zone)
+        {
+            case "lead": lead += 1; center += 1; break;
+            case "center": center += 1; break;
         }
+        next.Insert(Math.Clamp(insertAt, 0, next.Count), source);
+
+        _entryOrder.Clear();
+        _entryOrder.AddRange(next);
+        _entryLeadEnd = Math.Clamp(lead, 0, next.Count);
+        _entryCenterEnd = Math.Clamp(center, _entryLeadEnd, next.Count);
+        SaveEntryOrder();
+        ApplyEntryOrder();
     }
 
     private void ResetEntryDragVisuals()
     {
-        foreach (var control in EntryRowPanel.Children.OfType<FrameworkElement>())
+        foreach (var control in EntryLeadPanel.Children.OfType<FrameworkElement>()
+                     .Concat(EntryCenterPanel.Children.OfType<FrameworkElement>())
+                     .Concat(EntryTrailingPanel.Children.OfType<FrameworkElement>()))
         {
             control.Opacity = 1.0;
         }

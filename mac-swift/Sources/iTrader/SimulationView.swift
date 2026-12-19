@@ -25,14 +25,19 @@ private struct FaqPickerAnchorKey: PreferenceKey {
 
 // MARK: - 页顶入口工具条（隐形三区：项可拖动重排，布局存 UserDefaults）
 
-/// 页顶入口胶囊项。rawValue 直接落 JSON，新增项由 sanitized 补齐。
-enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
-    case start, symbol, showTrade, account, trades, faq
+/// 页顶入口行的可拖项：入口胶囊 + 「成交明细」+ 周期组 + 全景/重置。
+/// 整行所有按钮都能拖动、都能记住顺序（rawValue 直接落 JSON，新增项由 sanitized 补齐）。
+enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
+    case detail, period, fitAll, reset, start, symbol, showTrade, account, trades, faq
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .detail: return "成交明细"
+        case .period: return "周期"
+        case .fitAll: return "全景"
+        case .reset: return "重置"
         case .start: return "快速开始"
         case .symbol: return "行情品种"
         case .showTrade: return "显示交易"
@@ -43,8 +48,11 @@ enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
     }
 
     /// 入口胶囊的彩色图标：复用顶栏药丸那套 12 号 SF Symbol + 色板槽位（每项一个辨识色）。
-    var systemImage: String {
+    /// 周期组 / 全景 / 重置是纯文字胶囊，无图标。
+    var systemImage: String? {
         switch self {
+        case .detail: return "list.bullet.rectangle"
+        case .period, .fitAll, .reset: return nil
         case .start: return "play.circle"
         case .symbol: return "chart.line.uptrend.xyaxis"
         case .showTrade: return "eye"
@@ -56,6 +64,8 @@ enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
 
     func tint(_ s: ColorScheme) -> Color {
         switch self {
+        case .detail: return AppTheme.iconDesign(s)
+        case .period, .fitAll, .reset: return AppTheme.primary(s)
         case .start: return AppTheme.iconSim(s)
         case .symbol: return AppTheme.iconDashboard(s)
         case .showTrade: return AppTheme.iconManual(s)
@@ -65,60 +75,71 @@ enum SimEntryItem: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// 默认分区：左「快速开始/常见问题」，中「账户信息/历史成交/显示交易」，右「行情品种」。
-    static let defaultLead: [SimEntryItem] = [.start, .faq]
-    static let defaultCenter: [SimEntryItem] = [.account, .trades, .showTrade]
-    static let defaultTrailing: [SimEntryItem] = [.symbol]
+    /// 默认分区：左「成交明细/快速开始/常见问题/行情品种」，中「周期」，右「全景/重置」。
+    static let defaultLead: [EntryBarItem] = [.detail, .start, .faq, .symbol]
+    static let defaultCenter: [EntryBarItem] = [.period]
+    static let defaultTrailing: [EntryBarItem] = [.fitAll, .reset]
 
-    static var defaultArrangement: (order: [SimEntryItem], leadEnd: Int, centerEnd: Int) {
+    static var defaultArrangement: (order: [EntryBarItem], leadEnd: Int, centerEnd: Int) {
         (defaultLead + defaultCenter + defaultTrailing,
          defaultLead.count, defaultLead.count + defaultCenter.count)
     }
 
     /// 去重 + 补缺失：旧档缺项追加到尾部（与顶栏 TopBarPill.sanitized 同规则）。
-    static func sanitized(_ order: [SimEntryItem]) -> [SimEntryItem] {
-        var seen = Set<SimEntryItem>()
+    static func sanitized(_ order: [EntryBarItem]) -> [EntryBarItem] {
+        var seen = Set<EntryBarItem>()
         var clean = order.filter { seen.insert($0).inserted }
         for item in allCases where !seen.contains(item) { clean.append(item) }
         return clean
     }
 }
 
-/// 页顶入口工具条三区顺序仓库：照顶栏 TopBarOrderStore（一份全局序 + 两个分界）。
+/// 页顶入口行三区顺序仓库：照顶栏 TopBarOrderStore（一份全局序 + 两个分界）。
 @MainActor
-final class SimEntryOrderStore: ObservableObject {
-    @Published private(set) var order: [SimEntryItem]
+final class EntryBarOrderStore: ObservableObject {
+    @Published private(set) var order: [EntryBarItem]
     @Published private(set) var leadEnd: Int
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v5：默认分区（左快速开始/常见问题、中账户信息/历史成交/显示交易、右行情品种）。
-    /// 只改默认值不升键：已有存档（用户拖过的排列）保持原样，新装用户按这里的默认分区。
-    private let storageKey = "sim.entryOrder.v5"
+    /// v6：整行（含成交明细 / 周期 / 全景 / 重置）都可拖动排序。
+    private let storageKey = "sim.entryOrder.v6"
+    /// v5 只排入口胶囊、成交明细固定最左；读到旧档时把旧相对序迁到新项集合里。
+    private let legacyKey = "sim.entryOrder.v5"
 
-    static let shared = SimEntryOrderStore()
+    static let shared = EntryBarOrderStore()
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let restored: (order: [SimEntryItem], leadEnd: Int, centerEnd: Int)
+        let restored: (order: [EntryBarItem], leadEnd: Int, centerEnd: Int)
         var seeded = false
+        var migrated = false
         if let data = defaults.data(forKey: storageKey),
            let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
             restored = (snapshot.order, snapshot.lead, snapshot.center)
+        } else if let data = defaults.data(forKey: legacyKey),
+                  let legacy = try? JSONDecoder().decode(LegacySnapshot.self, from: data) {
+            // v5 存档：保留用户拖过的入口胶囊相对序作为左区，「成交明细」补到最前，
+            // 周期补进中区、全景/重置补到右区——与本次改动的默认形态一致。
+            let lead = [EntryBarItem.detail] + legacy.order.filter { $0 != .detail }
+            restored = (lead + [.period] + [.fitAll, .reset],
+                        lead.count, lead.count + 1)
+            migrated = true
         } else {
-            restored = SimEntryItem.defaultArrangement
+            restored = EntryBarItem.defaultArrangement
             seeded = true
         }
-        let clean = SimEntryItem.sanitized(restored.order)
+        let clean = EntryBarItem.sanitized(restored.order)
         let lead = min(max(restored.leadEnd, 0), clean.count)
         let center = min(max(restored.centerEnd, lead), clean.count)
         order = clean
         leadEnd = lead
         centerEnd = center
-        if seeded { save() } // 默认顺序立即落盘，不拖动也留下存档
+        // 首次播种与旧档迁移都立即落盘：不拖动也留下 v6 存档
+        if seeded || migrated { save() }
     }
 
-    func zoneItems(_ zone: ToolbarZone) -> [SimEntryItem] {
+    func zoneItems(_ zone: ToolbarZone) -> [EntryBarItem] {
         switch zone {
         case .lead: return Array(order.prefix(leadEnd))
         case .center: return Array(order.dropFirst(leadEnd).prefix(centerEnd - leadEnd))
@@ -127,7 +148,7 @@ final class SimEntryOrderStore: ObservableObject {
     }
 
     /// 把 item 落到目标区可见项的第 visibleIndex 位（与 TopBarOrderStore.move 同逻辑）。
-    func move(_ item: SimEntryItem, to zone: ToolbarZone, visibleIndex: Int, visibleZone: [SimEntryItem]) {
+    func move(_ item: EntryBarItem, to zone: ToolbarZone, visibleIndex: Int, visibleZone: [EntryBarItem]) {
         let anchors = visibleZone.filter { $0 != item }
         guard let oldPos = order.firstIndex(of: item) else { return }
         var next = order
@@ -169,7 +190,14 @@ final class SimEntryOrderStore: ObservableObject {
     }
 
     private struct Snapshot: Codable {
-        var order: [SimEntryItem]
+        var order: [EntryBarItem]
+        var lead: Int
+        var center: Int
+    }
+
+    /// v5 旧档结构：只有六个入口胶囊项。
+    private struct LegacySnapshot: Codable {
+        var order: [EntryBarItem]
         var lead: Int
         var center: Int
     }
@@ -293,8 +321,9 @@ struct SimulationView: View {
     @State private var klinePickerAnchor: CGRect = .zero
     /// 「常见问题」入口胶囊的屏幕坐标（由 preference 上报），供弹窗锚定到按钮下方
     @State private var faqPickerAnchor: CGRect = .zero
-    // 页顶入口工具条：四颗入口胶囊同款三区可拖（见文件头部 SimEntryItem / SimEntryOrderStore）
-    @ObservedObject private var simEntryOrder = SimEntryOrderStore.shared
+    // 页顶入口工具条：整行按钮（成交明细 / 入口胶囊 / 周期 / 全景 / 重置）三区可拖，
+    // 顺序存 UserDefaults（见文件头部 EntryBarItem / EntryBarOrderStore）
+    @ObservedObject private var entryBarOrder = EntryBarOrderStore.shared
     /// 入口行「全景 / 重置」按钮的请求（值传递给图表；seq 自增保证重复点击也触发）
     @State private var chartControlRequest: ChartControlRequest?
     @State private var chartControlSeq = 0
@@ -403,48 +432,20 @@ struct SimulationView: View {
         .frame(width: 660)
     }
 
-    // ---- 页顶入口工具条：最左固定「成交明细」，其余项三区可拖动重排 ----
-    // 与行情工具条同款：拖动机制复用顶栏 PillStrip，布局持久化在 SimEntryOrderStore。
+    // ---- 页顶入口工具条：整行三区可拖动重排（成交明细 / 入口胶囊 / 周期 / 全景 / 重置）----
+    // 拖动机制复用顶栏 PillStrip，布局持久化在 EntryBarOrderStore。
 
     private var entryRow: some View {
-        HStack(spacing: 6) {
-            // 「成交明细」固定最左、不参与拖拽排序：点击弹窗显示明细表
-            entryCapsule(
-                "成交明细",
-                systemImage: "list.bullet.rectangle",
-                iconTint: AppTheme.iconDesign(scheme),
-                height: 32
-            ) {
-                self.dialog = .detail
+        PillStrip(
+            lead: entryBarOrder.zoneItems(.lead),
+            center: entryBarOrder.zoneItems(.center),
+            trailing: entryBarOrder.zoneItems(.trailing),
+            content: { entryBarItemView($0) },
+            onMove: { item, zone, index in
+                entryBarOrder.move(item, to: zone, visibleIndex: index,
+                                   visibleZone: entryBarOrder.zoneItems(zone))
             }
-            PillStrip(
-                lead: simEntryOrder.zoneItems(.lead),
-                center: simEntryOrder.zoneItems(.center),
-                trailing: simEntryOrder.zoneItems(.trailing),
-                content: { simEntryItemView($0) },
-                onMove: { item, zone, index in
-                    simEntryOrder.move(item, to: zone, visibleIndex: index,
-                                       visibleZone: simEntryOrder.zoneItems(zone))
-                }
-            )
-            .fixedSize()
-            // 周期占中区：吃掉剩余宽度并把内容居中；入口项与全景/重置按内容定宽不被压缩
-            HStack(spacing: 2) {
-                ForEach(KlineDuration.allCases) { d in
-                    ChartPill(title: d.rawValue.uppercased(),
-                              isSelected: (KlineDuration(rawValue: appState.klineDuration) ?? .m15) == d) {
-                        appState.setKlineRequest(duration: d.rawValue)
-                    }
-                    .help("切换 K 线周期")
-                }
-            }
-            .frame(maxWidth: .infinity)
-            HStack(spacing: 2) {
-                ChartPill(title: "全景", isSelected: false) { sendChartControl(.fitAll) }
-                ChartPill(title: "重置", isSelected: false) { sendChartControl(.resetZoom) }
-            }
-            .fixedSize()
-        }
+        )
         .frame(height: 32)
     }
 
@@ -455,16 +456,40 @@ struct SimulationView: View {
     }
 
     @ViewBuilder
-    private func simEntryItemView(_ item: SimEntryItem) -> some View {
-        if item == .showTrade {
+    private func entryBarItemView(_ item: EntryBarItem) -> some View {
+        switch item {
+        case .detail:
+            // 成交明细：点开明细表弹窗
+            entryCapsule(item.title, systemImage: item.systemImage ?? "list.bullet.rectangle",
+                         iconTint: item.tint(scheme), height: 32) {
+                self.dialog = .detail
+            }
+        case .period:
+            // 周期组：五档平铺直接点选，整组作为一项参与拖动（不拆散分段选择）
+            HStack(spacing: 2) {
+                ForEach(KlineDuration.allCases) { d in
+                    ChartPill(title: d.rawValue.uppercased(),
+                              isSelected: (KlineDuration(rawValue: appState.klineDuration) ?? .m15) == d) {
+                        appState.setKlineRequest(duration: d.rawValue)
+                    }
+                    .help("切换 K 线周期")
+                }
+            }
+        case .fitAll:
+            ChartPill(title: item.title, isSelected: false) { sendChartControl(.fitAll) }
+                .help("全部 K 线铺满图宽")
+        case .reset:
+            ChartPill(title: item.title, isSelected: false) { sendChartControl(.resetZoom) }
+                .help("恢复默认缩放并回到最新")
+        case .showTrade:
             // 描边胶囊（同「快速开始」入口样式），内部保留缩小开关；整体 hover 淡底
             ShowTradeCapsule(scheme: scheme, isOn: $showTradeMarks,
-                             systemImage: item.systemImage, iconTint: item.tint(scheme))
-        } else if item == .symbol {
+                             systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme))
+        case .symbol:
             // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
             Button { showKlineSymbolPicker = true } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: item.systemImage)
+                    Image(systemName: item.systemImage ?? "chart.line.uptrend.xyaxis")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(item.tint(scheme))
                     Text(klineShortSymbolLabel)
@@ -492,14 +517,15 @@ struct SimulationView: View {
                     )
                 }
             )
-        } else {
-            entryCapsule(item.title, systemImage: item.systemImage, iconTint: item.tint(scheme), height: 32) {
+        case .start, .account, .trades, .faq:
+            entryCapsule(item.title, systemImage: item.systemImage ?? "circle",
+                         iconTint: item.tint(scheme), height: 32) {
                 switch item {
                 case .start: self.dialog = .start
                 case .account: self.dialog = .account
                 case .trades: self.dialog = .trades
                 case .faq: self.dialog = .faq
-                case .showTrade, .symbol: break
+                default: break
                 }
             }
             // 上报「常见问题」按钮屏幕坐标（global），与品种弹窗同款：弹层用同一坐标系换算

@@ -45,14 +45,8 @@ internal sealed class KlineChart : Grid
     private readonly List<Button> _klinePeriodButtons = new();
     private readonly List<Button> _fitButtons = new();
     private readonly List<Button> _zoomButtons = new();
-    // 周期 / 全景 / 重置按钮组：构建与样式维护留在本类，父容器交给页面入口行承载
-    private readonly StackPanel _fitGroup = new()
-    {
-        Orientation = Orientation.Horizontal,
-        Spacing = 2,
-        HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Center,
-    };
+    // 周期 / 全景 / 重置：构建与样式维护留在本类，控件本身交给页面入口行承载
+    // （入口行整行可拖拽排序，所以这里暴露的是「项」而不是固定容器）
     private readonly StackPanel _periodGroup = new()
     {
         Orientation = Orientation.Horizontal,
@@ -60,11 +54,15 @@ internal sealed class KlineChart : Grid
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
     };
+    private Button? _fitAllButton;
+    private Button? _resetButton;
 
-    /// <summary>入口行周期按钮容器（由页面挂到页顶工具条中区）</summary>
-    public Panel PeriodToolbar => _periodGroup;
-    /// <summary>入口行全景 / 重置按钮容器（由页面挂到页顶工具条最右）</summary>
-    public Panel FitToolbar => _fitGroup;
+    /// <summary>入口行周期项（五档整组作为一个可拖项）</summary>
+    public FrameworkElement PeriodItem => _periodGroup;
+    /// <summary>入口行「全景」项</summary>
+    public Button FitAllItem => _fitAllButton!;
+    /// <summary>入口行「重置」项</summary>
+    public Button ResetItem => _resetButton!;
     private readonly TextBlock _overlayText = new()
     {
         FontSize = 12,
@@ -144,14 +142,12 @@ internal sealed class KlineChart : Grid
         TradeMarksVisibilityChanged += onMarksChanged;
         Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
 
-        // 全景 / 重置组与周期组：按钮构建与配色留在本类，容器挂到页顶入口行
-        // （见 PeriodToolbar / FitToolbar），与「成交明细」同一行。
-        var fitAll = PeriodChip("全景", FitAllBars);
-        var reset = PeriodChip("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; });
-        _fitButtons.Add(fitAll);
-        _fitButtons.Add(reset);
-        _fitGroup.Children.Add(fitAll);
-        _fitGroup.Children.Add(reset);
+        // 全景 / 重置与周期组：按钮构建与配色留在本类，控件本身交给页顶入口行
+        // （整行可拖拽排序，见 PeriodItem / FitAllItem / ResetItem）
+        _fitAllButton = PeriodChip("全景", FitAllBars);
+        _resetButton = PeriodChip("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; });
+        _fitButtons.Add(_fitAllButton);
+        _fitButtons.Add(_resetButton);
 
         foreach (var duration in KlineDuration.All)
         {

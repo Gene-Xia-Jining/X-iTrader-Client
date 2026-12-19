@@ -84,20 +84,22 @@
                 </Grid.RowDefinitions>
 
                 <!--
-                  入口工具条：所有入口项在同一行，可拖动重排，顺序持久化到 ShellPrefs
-                  （对齐 mac 壳的 SimEntryOrderStore）；胶囊高 32、圆角 16、水平内边距 14、
-                  项间距 6，与 mac 壳一致。Tag 与 mac 壳 SimEntryItem.rawValue 一致，
-                  存档顺序按 Tag 读写。「成交明细」固定最左、不参与拖拽排序。
+                  入口工具条：整行所有按钮（成交明细 / 快速开始 / 常见问题 / 行情品种 / 账户信息 /
+                  历史成交 / 显示交易 / 周期 / 全景 / 重置）都可拖动重排，顺序持久化到 ShellPrefs
+                  （对齐 mac 壳的 EntryBarOrderStore）；胶囊高 32、圆角 16、水平内边距 14、
+                  项间距 6，与 mac 壳一致。Tag 与 mac 壳 EntryBarItem.rawValue 一致，存档按 Tag 读写。
+                  三区（左/中/右）：启动时 ApplyEntryOrder 按存档把控件分配到三个 StackPanel；
+                  周期 / 全景 / 重置的控件由 KlineChart 提供，在 EnsureMarketArea 中插入。
                 -->
-                <!-- 三列：入口项（可拖拽） / 周期中区 / 全景重置右区。周期与全景重置容器由 KlineChart 提供，在 EnsureMarketArea 中挂入。 -->
                 <Grid x:Name="ChartControlRow" Grid.Row="0" Height="32">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                <StackPanel x:Name="EntryRowPanel" Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <!-- 成交明细：固定最左，点击弹窗显示明细表（不参与拖拽排序） -->
+                    <!-- 控件初始都定义在左区，ApplyEntryOrder 启动时按存档重排到三区 -->
+                    <StackPanel x:Name="EntryLeadPanel" Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <!-- 成交明细：点击弹窗显示明细表 -->
                     <Button x:Name="TradeDetailRevealButton" Tag="detail" Click="OnTradeDetailDialogClick"
                             Style="{StaticResource SymbolEntryButtonStyle}"
                             CornerRadius="16" MinHeight="32" Padding="14,0" BorderThickness="1">
@@ -157,9 +159,11 @@
                         </StackPanel>
                     </Button>
                 </StackPanel>
-                    <!-- 周期中区：KlineChart.PeriodToolbar 挂到这里；全景/重置：KlineChart.FitToolbar 挂到最右 -->
-                    <Grid x:Name="PeriodToolbarHost" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    <Grid x:Name="FitToolbarHost" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    <!-- 周期中区 / 全景重置右区：控件由 ApplyEntryOrder 按存档分配 -->
+                    <StackPanel x:Name="EntryCenterPanel" Grid.Column="1" Orientation="Horizontal" Spacing="6"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <StackPanel x:Name="EntryTrailingPanel" Grid.Column="2" Orientation="Horizontal" Spacing="6"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" />
                 </Grid>
 
                 <!-- 实时行情 K 线图 -->

@@ -119,7 +119,7 @@ private enum FallbackIcon {
 
 /// 应用图标偏好：rawValue 存 `UserDefaults`，非法值回退默认。
 ///
-/// 与 `TopBarOrderStore` / `SimEntryOrderStore` 同一套约定：键带版本后缀、
+/// 与 `TopBarOrderStore` / `EntryBarOrderStore` 同一套约定：键带版本后缀、
 /// 字符串 rawValue 便于向后兼容，候选增删靠回退默认兜底。
 @MainActor
 final class AppIconStore: ObservableObject {
