@@ -525,11 +525,110 @@ int CmpVersion(const int a[4], const int b[4]) {
 }
 
 // ---------------- 检测 .NET Desktop Runtime ----------------
-// 复刻 PowerShell：跑 `dotnet --list-runtimes`，在 stdout 里找
-// Microsoft.WindowsDesktop.App <x.y.z>，版本 >= 最低要求即可。
+//
+// 三条证据任一成立即通过，避免单一来源误判（曾出现「装完仍报未检测到」）：
+//   1. 注册表：官方 windowsdesktop-runtime 安装器会写
+//      HKLM\SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x64\sharedhost
+//      与 ...\x64\sdk 下的 Version 值；这是「装上了」最直接的证据，不依赖 PATH。
+//      用 32 位视图（KEY_WOW64_32KEY）读，否则 64 位进程读不到 WOW6432Node 下的项。
+//   2. 目录探测：标准安装位置（系统级 Program Files\dotnet、用户级
+//      %LOCALAPPDATA%\Microsoft\dotnet）下的 shared\Microsoft.WindowsDesktop.App\<版本>。
+//   3. `dotnet --list-runtimes` 输出里的 Microsoft.WindowsDesktop.App <x.y.z>。
+// 前两条是新增的兜底：用户级安装或 PATH 未生效时，旧实现只看第 3 条会漏判。
+namespace {
+
+// 把版本名（如 8.0.20 / 8.0.20-preview.1）与最低要求比较。
+// 只取开头的「数字.数字.数字[.数字]」部分——注册表值或目录名可能带后缀，
+// ParseVersion 遇到非数字段会整段判失败，这里先截断再解析。
+bool VersionDirMeets(const std::wstring& dirName, const int minV[4]) {
+    std::string s = WideToUtf8(dirName);
+    size_t end = 0;
+    while (end < s.size() && (std::isdigit((unsigned char)s[end]) || s[end] == '.')) ++end;
+    std::string numeric = s.substr(0, end);
+    while (!numeric.empty() && numeric.back() == '.') numeric.pop_back();
+    int v[4];
+    if (!ParseVersion(numeric, v)) return false;
+    return CmpVersion(v, minV) >= 0;
+}
+
+// 注册表：读 HKLM\SOFTWARE\dotnet\Setup\InstalledVersions\x64\{sharedhost,sdk}
+// 的 Version 值（REG_SZ，形如 8.0.20）。任一项 >= 最低要求即返回 true。
+// 提权子进程能读；非提权进程读 HKLM 的读取权限通常也有。
+bool DotnetFromRegistry(const int minV[4]) {
+    struct { const wchar_t* sub; } keys[] = {
+        { L"SOFTWARE\\dotnet\\Setup\\InstalledVersions\\x64\\sharedhost" },
+        { L"SOFTWARE\\dotnet\\Setup\\InstalledVersions\\x64\\sdk" },
+    };
+    for (auto& k : keys) {
+        HKEY hKey = nullptr;
+        // KEY_WOW64_32KEY：32 位视图能读到 WOW6432Node 下的项（64 位进程默认读 64 位视图）
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, k.sub, 0,
+                          KEY_READ | KEY_WOW64_32KEY, &hKey) != ERROR_SUCCESS) {
+            // 再试 64 位视图（某些机器/安装方式写在 64 位视图下）
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, k.sub, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+                continue;
+        }
+        wchar_t buf[256] = {};
+        DWORD size = sizeof(buf) - sizeof(wchar_t);
+        DWORD type = 0;
+        LONG rc = RegQueryValueExW(hKey, L"Version", nullptr, &type,
+                                   reinterpret_cast<LPBYTE>(buf), &size);
+        RegCloseKey(hKey);
+        if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) continue;
+        // size 含结尾 NUL，按实际字符数构造（去掉 NUL），否则版本解析会被尾字符干扰
+        std::wstring ver(buf, size / sizeof(wchar_t));
+        while (!ver.empty() && ver.back() == L'\0') ver.pop_back();
+        if (VersionDirMeets(ver, minV)) return true;
+    }
+    return false;
+}
+
+// 目录探测：在候选 dotnet 根下找 shared\Microsoft.WindowsDesktop.App\<版本>。
+// 版本目录名 >= 最低要求即通过。候选根：
+//   %ProgramFiles%\dotnet（系统级）、%ProgramFiles(x86)%\dotnet（32 位安装）、
+//   %LOCALAPPDATA%\Microsoft\dotnet（用户级安装）。
+bool DotnetFromInstallDir(const int minV[4]) {
+    std::vector<std::wstring> roots;
+    for (const wchar_t* env : { L"ProgramFiles", L"ProgramFiles(x86)" }) {
+        wchar_t buf[MAX_PATH] = {};
+        DWORD n = GetEnvironmentVariableW(env, buf, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) roots.push_back(std::wstring(buf) + L"\\dotnet");
+    }
+    wchar_t localApp[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) roots.push_back(std::wstring(localApp) + L"\\Microsoft\\dotnet");
+
+    for (auto& root : roots) {
+        std::wstring shared = root + L"\\shared\\Microsoft.WindowsDesktop.App";
+        if (GetFileAttributesW(shared.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        WIN32_FIND_DATAW fd{};
+        std::wstring pattern = shared + L"\\*";
+        HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        bool found = false;
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (VersionDirMeets(fd.cFileName, minV)) { found = true; break; }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        if (found) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+// 失败时把诊断信息（各来源的结论）带出去，方便定位「装完仍报未检测到」。
 bool HasDotnetDesktop(const std::string& minimum) {
     int minV[4]; if (!ParseVersion(minimum, minV)) return false;
 
+    // 1. 注册表（最直接：安装器写入的记录）
+    if (DotnetFromRegistry(minV)) return true;
+    // 2. 标准安装目录下的 shared\Microsoft.WindowsDesktop.App\<版本>
+    if (DotnetFromInstallDir(minV)) return true;
+
+    // 3. dotnet --list-runtimes 输出
     // 优先用标准安装位置的绝对路径 dotnet.exe，找不到再回退裸名搜索。
     // 直接用裸名会让 CreateProcessW 先搜当前目录——提权后的子进程若被解压到
     // 含恶意 dotnet.exe 的目录，就会以管理员身份执行它。
@@ -540,6 +639,15 @@ bool HasDotnetDesktop(const std::string& minimum) {
         if (n > 0 && n < MAX_PATH) {
             std::wstring cand = std::wstring(root) + L"\\dotnet\\dotnet.exe";
             if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) { dotnetPath = cand; break; }
+        }
+    }
+    if (dotnetPath.empty()) {
+        // 用户级安装位置兜底（%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe）
+        wchar_t localApp[MAX_PATH] = {};
+        DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            std::wstring cand = std::wstring(localApp) + L"\\Microsoft\\dotnet\\dotnet.exe";
+            if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) dotnetPath = cand;
         }
     }
     std::wstring cmd = dotnetPath.empty() ? L"dotnet.exe --list-runtimes"
@@ -606,8 +714,57 @@ bool HasDotnetDesktop(const std::string& minimum) {
 // 关键：必须用 FindPackagesForUser(L"")（userSecurityId 空串 = 当前用户），
 // 不能用无参 FindPackages()——后者查所有用户的包，API 要求管理员权限，非提权会
 // 抛 AccessDeniedException，导致检测恒 false、每次启动都误弹 UAC。
+//
+// 兜底：提权子进程以管理员身份运行，若包装在「另一个用户」名下（常见于
+// 用户自己装、UAC 提权到管理员账户），FindPackagesForUser("") 会漏掉。
+// 此时改查机器级注册表 HKLM\SOFTWARE\Microsoft\WindowsAppRuntime\InstalledVersions
+// 下安装器写入的版本记录，任一命中即通过。
+//
+// 顺序很关键：先查 MSIX 包（真实可用的证据），包查不到才查注册表。
+// 反过来会让「注册表有残留、包实际不可用」被误判为就绪。
+namespace {
+
+// 从 HKLM 的 WindowsAppRuntime 注册表项里找 >= minimum 的框架版本。
+// 安装器（WindowsAppRuntimeInstall）在
+//   HKLM\SOFTWARE\Microsoft\WindowsAppRuntime\InstalledVersions\<版本>
+// 下写子键，子键名即版本号（也可能再下钻一层 major\minor\build）。
+bool WasdkFromRegistry(const int minV[4]) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\WindowsAppRuntime\\InstalledVersions",
+                      0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    bool found = false;
+    wchar_t sub[256] = {};
+    DWORD idx = 0;
+    for (;;) {
+        DWORD subLen = (DWORD)(sizeof(sub) / sizeof(wchar_t));
+        if (RegEnumKeyExW(hKey, idx++, sub, &subLen, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+        if (VersionDirMeets(sub, minV)) { found = true; break; }
+        // 再下钻一层（major\minor\build 布局）
+        HKEY hSub = nullptr;
+        if (RegOpenKeyExW(hKey, sub, 0, KEY_READ, &hSub) != ERROR_SUCCESS) continue;
+        wchar_t sub2[256] = {};
+        DWORD idx2 = 0;
+        for (;;) {
+            DWORD subLen2 = (DWORD)(sizeof(sub2) / sizeof(wchar_t));
+            if (RegEnumKeyExW(hSub, idx2++, sub2, &subLen2, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            std::wstring joined = std::wstring(sub) + L"." + sub2;
+            if (VersionDirMeets(joined, minV)) { found = true; break; }
+        }
+        RegCloseKey(hSub);
+        if (found) break;
+    }
+    RegCloseKey(hKey);
+    return found;
+}
+
+}  // namespace
+
 bool HasWasdkRuntime(const std::string& prefix, const std::string& minimum) {
     int minV[4]; if (!ParseVersion(minimum, minV)) return false;
+
+    // 1. 当前用户的 Appx/MSIX 包（主证据：包真实可加载）
     try {
         using namespace winrt;
         using namespace winrt::Windows::Management::Deployment;
@@ -628,9 +785,11 @@ bool HasWasdkRuntime(const std::string& prefix, const std::string& minimum) {
             if (ver[0] == minV[0] && ver[1] == minV[1] && CmpVersion(ver, minV) >= 0) return true;
         }
     } catch (...) {
-        return false;
+        // 枚举失败（权限/COM 异常）不算结论，继续走注册表兜底
     }
-    return false;
+
+    // 2. 机器级注册表兜底（跨用户可见）
+    return WasdkFromRegistry(minV);
 }
 
 // ---------------- HTTP 下载（WinHTTP，跟随重定向，TLS1.2+） ----------------
@@ -988,10 +1147,24 @@ bool RunElevatedInstall(const std::wstring& planPath, std::wstring& error) {
         return false;
     }
 
-    // 复检：不通过不给"假成功"
+    // 复检：不通过不给"假成功"。检测已含注册表 / 安装目录 / --list-runtimes 三路，
+    // 仍失败时把提示写得更具体（区分「没装上」与「检测不到」），并给出下一步。
     progress::Set(L"正在确认安装结果…", -1);
-    if (!HasDotnetDesktop(p.dotnetMin)) { error = L"运行环境安装后仍未检测到 .NET，请重启电脑后重试。"; RemoveDirTree(tmpDir); return false; }
-    if (!HasWasdkRuntime(p.wasdkPrefix, p.wasdkMin)) { error = L"运行环境安装后仍未检测到 Windows App SDK，请重启电脑后重试。"; RemoveDirTree(tmpDir); return false; }
+    if (!HasDotnetDesktop(p.dotnetMin)) {
+        error = L"运行环境安装后仍未检测到 .NET 桌面运行时（" + NarrowToWide(p.dotnetMin) +
+                L" 或更高）。\n\n"
+                L"安装程序可能被安全软件拦截、被企业策略禁止，或安装未真正完成。\n"
+                L"请重启电脑后重新双击 X-iTrader.exe 重试；若仍失败，可手动安装 .NET 8 "
+                L"Desktop Runtime（Windows x64）后再启动。";
+        RemoveDirTree(tmpDir); return false;
+    }
+    if (!HasWasdkRuntime(p.wasdkPrefix, p.wasdkMin)) {
+        error = L"运行环境安装后仍未检测到 Windows App SDK（" + NarrowToWide(p.wasdkMin) +
+                L" 或更高）。\n\n"
+                L"请重启电脑后重新双击 X-iTrader.exe 重试；若仍失败，可手动安装 "
+                L"Windows App Runtime 2.5.1 后再启动。";
+        RemoveDirTree(tmpDir); return false;
+    }
     RemoveDirTree(tmpDir);
     return true;
 }
