@@ -1411,6 +1411,155 @@ bool LaunchShell(const std::wstring& exe, const std::wstring& workdir) {
     return true;
 }
 
+// ---------------- 让位：占用重试 + 逐条目退路 ----------------
+//
+// Windows 改名目录要求整棵子树里没有未带 FILE_SHARE_DELETE 的句柄，否则
+// MoveFileExW 直接回「拒绝访问」。能占住安装目录的外部程序很多：资源管理器正停在
+// 目录里、以它为当前目录的命令行、杀毒 / 搜索索引扫描、壳刚退出时还没来得及
+// 释放的句柄。原来整目录只试一次，撞上就更新失败。
+
+// 整目录让位 / 单个条目让位各自的占用重试窗口（毫秒）。两段都只有「当前被占的
+// 那一个」会等满，其余条目一次就过。
+const DWORD kDirRetryMs = 5000;
+const DWORD kEntryRetryMs = 5000;
+
+// --apply 诊断日志：%LOCALAPPDATA%\X-iTrader-Client\update-apply.log（UTF-8，追加）。
+// 全量替换全程无界面、只在失败时弹一个框；「让位被拒」到底是谁占着、重试了多少
+// 次、卡在哪个条目，没有日志就无从查起（同 runtime-check.log 的取舍）。
+// 写日志失败一律忽略，不能反过来影响替换本身。
+std::wstring ApplyLogPath() {
+    wchar_t localApp[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return {};
+    return std::wstring(localApp) + L"\\X-iTrader-Client\\update-apply.log";
+}
+
+void ApplyLog(const std::wstring& line) {
+    const std::wstring path = ApplyLogPath();
+    if (path.empty()) return;
+    CreateDirectoryW(DirName(path).c_str(), nullptr);
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    wchar_t ts[40];
+    std::swprintf(ts, 40, L"%04d-%02d-%02d %02d:%02d:%02d ", st.wYear, st.wMonth, st.wDay,
+                  st.wHour, st.wMinute, st.wSecond);
+    std::ofstream f(path.c_str(), std::ios::binary | std::ios::app);
+    if (!f) return;
+    const std::string text = WideToUtf8(ts + line) + "\n";
+    f.write(text.data(), (std::streamsize)text.size());
+}
+
+// FormatMessage 给的系统错误文本以 \r\n 结尾，直接拼进多行提示会多出空行。
+std::wstring ErrorLine(DWORD code) {
+    std::wstring r = ErrorText(code);
+    while (!r.empty() && (r.back() == L'\r' || r.back() == L'\n' || r.back() == L' ')) r.pop_back();
+    return r;
+}
+
+// 改名让位，遇到占用（拒绝访问 / 共享冲突）时在 retryMs 内重试，其它错误立即放弃。
+// 一次不成不代表真被占死：壳刚退出时句柄释放有延迟，杀毒 / 索引也只是扫一下。
+bool RenameWithRetry(const std::wstring& from, const std::wstring& to, DWORD retryMs,
+                     DWORD& lastError, int& attempts) {
+    const DWORD start = GetTickCount();
+    attempts = 0;
+    for (;;) {
+        ++attempts;
+        if (MoveFileExW(from.c_str(), to.c_str(), 0)) return true;
+        lastError = GetLastError();
+        if (lastError != ERROR_ACCESS_DENIED && lastError != ERROR_SHARING_VIOLATION) return false;
+        if (GetTickCount() - start >= retryMs) return false;
+        Sleep(300);
+    }
+}
+
+// 逐级建目录（已存在视为成功）。
+void EnsureDir(const std::wstring& dir) {
+    if (dir.empty() || GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+    EnsureDir(DirName(dir));
+    CreateDirectoryW(dir.c_str(), nullptr);
+}
+
+// 清空目录内容但保留目录本身（RemoveDirTree 会连目录一起删）。
+void ClearDirContents(const std::wstring& dir) {
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        const std::wstring child = dir + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) ClearDirContents(child);
+            RemoveDirectoryW(child.c_str());
+        } else {
+            SetFileAttributesW(child.c_str(), FILE_ATTRIBUTE_NORMAL);
+            DeleteFileW(child.c_str());
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+// 整目录让位被拒时的退路：安装根目录名不动，把里面的条目逐个挪进备份目录。
+//
+// 占住目录本身的句柄——资源管理器停在目录里、以它为当前目录的进程——只锁目录名、
+// 不锁内容，逐条目改名就能过；子目录自己被占（用户点进了子目录）时再下钻一层。
+// moved 按挪走顺序记条目的相对路径（回滚时据此挪回）；stuck / stuckError 带出
+// 挪不动的那一个。
+bool MoveOutTree(const std::wstring& src, const std::wstring& dst, const std::wstring& rel,
+                 std::vector<std::wstring>& moved, std::wstring& stuck, DWORD& stuckError) {
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((src + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) { stuckError = GetLastError(); return false; }
+    bool ok = true;
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        const std::wstring name = fd.cFileName;
+        const std::wstring childRel = rel.empty() ? name : rel + L"\\" + name;
+        DWORD err = 0; int attempts = 0;
+        if (RenameWithRetry(src + L"\\" + name, dst + L"\\" + name, kEntryRetryMs, err, attempts)) {
+            moved.push_back(childRel);
+            continue;
+        }
+        const bool plainDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                              !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+        if (plainDir) {
+            // 子目录自己被占：备份里建同名目录，下钻挪它的内容
+            CreateDirectoryW((dst + L"\\" + name).c_str(), nullptr);
+            if (MoveOutTree(src + L"\\" + name, dst + L"\\" + name, childRel, moved, stuck, stuckError)) {
+                // 原处只剩空目录：删得掉就删，删不掉（仍被占）留着也不碍事
+                RemoveDirectoryW((src + L"\\" + name).c_str());
+                continue;
+            }
+            if (stuck.empty()) { stuck = childRel; stuckError = err; }
+        } else {
+            stuck = childRel; stuckError = err;
+        }
+        ok = false;
+        break;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return ok;
+}
+
+// 把 MoveOutTree 挪走的条目按原相对路径逆序挪回安装根。深层条目的父目录在下钻时
+// 可能已删掉，挪回前补建。挪不动只记日志并返回 false（调用方据此保留备份目录）。
+bool MoveBackTree(const std::wstring& backup, const std::wstring& installRoot,
+                  const std::vector<std::wstring>& moved) {
+    bool ok = true;
+    for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
+        const std::wstring target = installRoot + L"\\" + *it;
+        EnsureDir(DirName(target));
+        if (MoveFileExW((backup + L"\\" + *it).c_str(), target.c_str(), 0)) continue;
+        ok = false;
+        ApplyLog(L"  回滚失败（" + *it + L"）：" + ErrorLine(GetLastError()));
+    }
+    return ok;
+}
+
+// 让位失败的统一建议：--apply 的临时副本不在安装目录内，能占住目录的只有外部程序。
+const wchar_t* const kOccupiedHint =
+    L"\n\n请关闭打开了程序目录的资源管理器窗口、命令行窗口，或等安全软件扫描结束后，"
+    L"重新打开 X-iTrader.exe 再检查更新。";
+
 // --apply 主流程：等旧壳退出 → 旧安装根让位 → staging 移入 → 拉起新引导器（由引导器再拉起壳）→ 清备份。
 bool RunApply(const std::wstring& stagingDirRaw, const std::wstring& installRootRaw, std::wstring& error) {
     // 旧版壳传的安装根带尾分隔符（AppContext.BaseDirectory 以 '\' 结尾），这里统一归一：
@@ -1437,37 +1586,92 @@ bool RunApply(const std::wstring& stagingDirRaw, const std::wstring& installRoot
         return false;
     }
 
-    // 等旧客户端退出（超时则继续尝试替换；仍占用会在 rename 失败时回滚）
-    WaitForShellExit(30000);
+    ApplyLog(L"--apply 开始：staging=" + stagingDir + L"，installRoot=" + installRoot);
 
-    std::wstring backup = installRoot + L".old-" + std::to_wstring(GetCurrentProcessId());
+    // 等旧客户端退出（超时也继续：让位带重试，仍不行就回滚）
+    const DWORD waitStart = GetTickCount();
+    const bool shellGone = WaitForShellExit(30000);
+    ApplyLog(std::wstring(L"等待旧壳退出：") + (shellGone ? L"已退出" : L"30 秒超时") +
+             L"，耗时 " + std::to_wstring(GetTickCount() - waitStart) + L" ms");
+
+    const std::wstring backup = installRoot + L".old-" + std::to_wstring(GetCurrentProcessId());
     RemoveDirTree(backup);
 
-    if (!MoveFileExW(installRoot.c_str(), backup.c_str(), 0)) {
-        error = L"旧版本目录让位失败（可能仍有进程占用）：" + ErrorText(GetLastError());
-        return false;
+    // 让位优先整目录改名：同卷 rename，一步到位，也能整体回滚。
+    DWORD lastError = 0; int attempts = 0;
+    const bool wholeDir = RenameWithRetry(installRoot, backup, kDirRetryMs, lastError, attempts);
+    std::vector<std::wstring> moved;
+    if (wholeDir) {
+        ApplyLog(L"整目录让位成功（第 " + std::to_wstring(attempts) + L" 次）");
+    } else {
+        ApplyLog(L"整目录让位失败（第 " + std::to_wstring(attempts) + L" 次）：" + ErrorLine(lastError) +
+                 L"；改逐条目让位");
+        std::wstring stuck; DWORD stuckError = 0;
+        if (!MoveOutTree(installRoot, backup, L"", moved, stuck, stuckError)) {
+            ApplyLog(L"逐条目让位失败：卡在「" + stuck + L"」：" + ErrorLine(stuckError) + L"；已挪走 " +
+                     std::to_wstring(moved.size()) + L" 项，回滚");
+            // 没挪走的旧条目原样还在：这里只把已挪走的挪回去，绝不能清空目录
+            if (!MoveBackTree(backup, installRoot, moved)) {
+                error = L"旧版本目录让位失败（可能仍有进程占用），且自动回滚不完整。" +
+                        std::wstring(kOccupiedHint) + L"\n\n未挪回的旧文件保留在：" + backup;
+                return false;
+            }
+            RemoveDirTree(backup);
+            ApplyLog(L"回滚完成，安装目录未改动");
+            if (!shellGone) {
+                error = L"旧版本目录让位失败：客户端未在 30 秒内退出。\n\n旧版本未被改动。"
+                        L"请在任务管理器结束 X-iTrader-Shell.exe 后，重新打开 X-iTrader.exe 再检查更新。";
+            } else {
+                error = L"旧版本目录让位失败（可能仍有进程占用）：" +
+                        (stuck.empty() ? std::wstring() : stuck + L"：") + ErrorLine(stuckError) + L"。";
+                error += L"\n\n旧版本未被改动。" + std::wstring(kOccupiedHint);
+            }
+            return false;
+        }
+        ApplyLog(L"逐条目让位成功：" + std::to_wstring(moved.size()) + L" 项");
     }
-    if (!MoveDirTree(stagingDir, installRoot)) {
-        // 回滚：新包没移成功就把旧的移回来
-        RemoveDirTree(installRoot);
-        MoveFileExW(backup.c_str(), installRoot.c_str(), 0);
-        error = L"新版本移入失败（可能仍有进程占用）：" + ErrorText(GetLastError());
-        return false;
-    }
-    if (GetFileAttributesW(JoinPath(installRoot, L"X-iTrader.exe").c_str()) == INVALID_FILE_ATTRIBUTES ||
-        GetFileAttributesW(JoinPath(installRoot, kShellExeName).c_str()) == INVALID_FILE_ATTRIBUTES) {
-        // 新包不完整：回滚
-        RemoveDirTree(installRoot);
-        MoveFileExW(backup.c_str(), installRoot.c_str(), 0);
-        error = L"新版本不完整，已回滚";
+
+    const bool movedIn = MoveDirTree(stagingDir, installRoot);
+    // 错误码必须在回滚前取：回滚里的调用会把它冲掉
+    const DWORD moveError = GetLastError();
+    const bool complete = movedIn &&
+        GetFileAttributesW(JoinPath(installRoot, L"X-iTrader.exe").c_str()) != INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesW(JoinPath(installRoot, kShellExeName).c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (!complete) {
+        if (movedIn) {
+            ApplyLog(L"新包移入后不完整，回滚");
+        } else {
+            ApplyLog(L"新版本移入失败：" + ErrorLine(moveError) + L"，回滚");
+        }
+        // 回滚到替换前：整目录路径把备份改回原名；逐条目路径先清掉已移入的新内容，
+        // 再把旧条目挪回。回滚本身失败时备份就是唯一的旧版本，绝不能删。
+        bool restored;
+        if (wholeDir) {
+            RemoveDirTree(installRoot);
+            restored = MoveFileExW(backup.c_str(), installRoot.c_str(), 0) != 0;
+        } else {
+            ClearDirContents(installRoot);
+            restored = MoveBackTree(backup, installRoot, moved);
+            if (restored) RemoveDirTree(backup);
+        }
+        if (!restored) ApplyLog(L"回滚不完整，备份保留在 " + backup);
+        if (movedIn) {
+            error = L"新版本不完整，已回滚";
+        } else {
+            error = L"新版本移入失败（可能仍有进程占用）：" + ErrorLine(moveError);
+        }
+        // 回滚没做完整时用户得知道旧版本还留在哪
+        if (!restored) error += L"\n\n旧版本备份保留在：" + backup;
         return false;
     }
 
     // 拉起新引导器（新版本根级 X-iTrader.exe）：引导器会过一遍环境检测
     // （运行时在更新中不会变，正常是本地快检）再静默拉起新版壳。
     LaunchShell(JoinPath(installRoot, L"X-iTrader.exe"), installRoot);
+    ApplyLog(wholeDir ? L"替换成功（整目录让位），已拉起新引导器"
+                      : L"替换成功（逐条目让位），已拉起新引导器");
 
-    // 旧备份尽力删除（失败留给下次启动清理，不影响运行）
+    // 旧备份尽力删除（失败会留在安装目录旁，不影响运行）
     RemoveDirTree(backup);
     return true;
 }
@@ -1498,8 +1702,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // 全量更新替换分支（由壳启动的临时副本执行，不需要 UAC）：先于运行环境检测。
     if (apply) {
         std::wstring err;
-        bool ok = RunApply(applyStaging, applyRoot, err);
-        if (!ok) ShowError(L"安装更新失败：\n" + err);
+        const bool ok = RunApply(applyStaging, applyRoot, err);
+        if (!ok) {
+            ApplyLog(L"失败：" + err);
+            std::wstring msg = L"安装更新失败：\n" + err;
+            const std::wstring log = ApplyLogPath();
+            if (!log.empty()) msg += L"\n\n诊断信息已写入：\n" + log;
+            ShowError(msg);
+        }
         if (comInit) winrt::uninit_apartment();
         return ok ? 0 : 1;
     }
