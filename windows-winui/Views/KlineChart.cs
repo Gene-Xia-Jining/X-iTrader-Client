@@ -31,6 +31,8 @@ internal sealed class KlineChart : Grid
     private const double RightInset = 8;  // 蜡烛区右缘留白（右标注区内侧）
 
     private const double DefaultCandleWidth = 4.343;
+    // 价格区上下留白：原 6pt 顶部显得空，收到 2pt 让蜡烛更贴近顶部刻度线（与 mac 端一致）
+    private const double PriceTopInset = 2;
     // 下限 0.2：让「全景」能把全部 4000 根铺进图宽（约 0.31/根），与 mac 端一致；
     // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
     private const double MinCandleWidth = 0.2;
@@ -395,7 +397,7 @@ internal sealed class KlineChart : Grid
         priceHigh += pad;
         priceLow -= pad;
 
-        double PriceY(double p) => 6 + (priceHigh - p) / (priceHigh - priceLow) * (priceAreaBottom - 12);
+        double PriceY(double p) => PriceTopInset + (priceHigh - p) / (priceHigh - priceLow) * (priceAreaBottom - PriceTopInset * 2);
         double X(int i) => plotLeft + i * _candleWidth + _candleWidth / 2;
         // 缓存当前值域，供悬停吸附（PriceForCrosshair）用同一口径换算价格
         _crossPriceHigh = priceHigh;
@@ -469,7 +471,7 @@ internal sealed class KlineChart : Grid
         // 持仓区间横贯视口时端点在画布外（x 可为负或超右缘），而 Canvas 不裁剪子元素，
         // 会渗入左右轴区并越过首尾 K 线——形状各自带绘图区 Clip，只画到首尾 K 线为止
         double XGlobal(int idx) => X(idx - start);
-        Rect PlotRect() => new Rect(plotLeft, 6, plotWidth, priceAreaBottom - 12);
+        Rect PlotRect() => new Rect(plotLeft, PriceTopInset, plotWidth, priceAreaBottom - PriceTopInset * 2);
         if (_showTradeMarks)
         {
             foreach (var line in lines)
@@ -1168,7 +1170,7 @@ internal sealed class KlineChart : Grid
     private double _crossPriceHigh, _crossPriceLow, _crossPriceAreaBottom;
     private double PriceForCrosshair(double p) =>
         _crossPriceHigh > _crossPriceLow
-            ? 6 + (_crossPriceHigh - p) / (_crossPriceHigh - _crossPriceLow) * (_crossPriceAreaBottom - 12)
+            ? PriceTopInset + (_crossPriceHigh - p) / (_crossPriceHigh - _crossPriceLow) * (_crossPriceAreaBottom - PriceTopInset * 2)
             : 0;
 
     /// <summary>视口右端能左移的最大根数</summary>

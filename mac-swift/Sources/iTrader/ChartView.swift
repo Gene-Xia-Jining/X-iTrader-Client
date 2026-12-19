@@ -748,8 +748,9 @@ struct MarketChartView: View {
             priceHigh += pad
             priceLow -= pad
 
-            let priceTop: CGFloat = 6
-            let priceHeight = priceAreaBottom - priceTop - 6
+            // 价格区上下各留 2pt（原 6pt）：顶部留白过多显得空，收到 2 后蜡烛更贴近顶部刻度线
+            let priceTop: CGFloat = 2
+            let priceHeight = priceAreaBottom - priceTop - 2
 
             func yPrice(_ p: Double) -> CGFloat {
                 priceTop + (priceHigh - CGFloat(p)) / (priceHigh - priceLow) * priceHeight
