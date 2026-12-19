@@ -130,7 +130,7 @@ $rcLine = "rc /nologo /I `"$assetsDir`" /fo `"$resFile`" `"$rc`""
 $clLine = "cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /bigobj /await /DUNICODE /D_UNICODE " +
           "/I `"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt`" " +
           "/Fo:`"$setupOut\\`" /Fe:`"$setupExe`" `"$src`" `"$resFile`" " +
-          "shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib ole32.lib windowsapp.lib " +
+          "shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib gdi32.lib ole32.lib windowsapp.lib " +
           "/link /SUBSYSTEM:WINDOWS"
 $batLines = @(
     '@echo off',

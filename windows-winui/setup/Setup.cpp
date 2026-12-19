@@ -14,7 +14,7 @@
 //   rc /nologo /I windows-winui\Assets /fo build\setup\setup.res windows-winui\setup\setup.rc
 //   cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /SUBSYSTEM:WINDOWS ^
 //      /Fe:build\setup\X-iTrader.exe windows-winui\setup\Setup.cpp build\setup\setup.res ^
-//      shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib
+//      shell32.lib advapi32.lib winhttp.lib bcrypt.lib user32.lib gdi32.lib ole32.lib windowsapp.lib
 
 #define WIN32_LEAN_AND_MEAN
 // WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 需要 >= Win8.1（0x0603）；目标机要求 Win10。
@@ -62,6 +62,9 @@
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "user32.lib")
+// 进度窗用 GDI 自绘文字与进度条（FillRect / DrawTextW / SelectObject / GetStockObject / SetTextColor / SetBkMode），
+// 这些符号在 gdi32 里，缺了会 LNK2019 unresolved external（0.7.88 CI 实测）。
+#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "windowsapp.lib")
 
