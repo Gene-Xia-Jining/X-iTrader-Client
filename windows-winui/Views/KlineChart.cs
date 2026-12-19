@@ -734,7 +734,8 @@ internal sealed class KlineChart : Grid
         // ---- 成交量副图 ----
         // 顶部留 2pt 与价格区分隔（原 4pt，上移一点让量带更贴近主图）
         var volTop = priceAreaBottom + 2;
-        var volBottom = _plotHeight - TimeAxisHeight - 4;
+        // 底部留 8pt：量柱与时间轴日期拉开距离，避免贴字
+        var volBottom = _plotHeight - TimeAxisHeight - 8;
         var volHeight = Math.Max(8, volBottom - volTop);
         // 最新一根的量纳入基准（右缘量标注用）；平移/跳转历史时它在视口外、标注不画，也不撑量轴
         var volMax = Math.Max(
