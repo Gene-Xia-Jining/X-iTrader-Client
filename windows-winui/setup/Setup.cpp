@@ -89,6 +89,19 @@ std::wstring JoinPath(const std::wstring& dir, const std::wstring& name) {
     return dir + (dir.back() == L'\\' || dir.back() == L'/' ? L"" : L"\\") + name;
 }
 
+// 归一化目录参数：旧版壳（≤0.7.82）用 AppContext.BaseDirectory 拼 --root，路径尾分隔符
+// 会把 \" 变成「反斜杠 + 字面引号」，CommandLineToArgvW 于是给出 "...X-iTrader-Client\"" ——
+// 值里多一个尾引号且引号不闭合。这里同时剥掉尾部引号与分隔符，让旧壳也能升上来。
+std::wstring TrimTrailingSeparators(const std::wstring& path) {
+    std::wstring out = path;
+    while (!out.empty() && (out.back() == L'"' || out.back() == L'\\' || out.back() == L'/')) {
+        // "D:\" 是盘符根，不能再截
+        if (out.size() == 3 && out[1] == L':') break;
+        out.pop_back();
+    }
+    return out;
+}
+
 // 递归删除目录（跳过重解析点/符号链接，避免误删），用于清理下载安装件所在的临时目录。
 // 非递归的 RemoveDirectoryW 删不掉含文件的目录，会每次安装泄漏 ~180MB 安装包。
 void RemoveDirTree(const std::wstring& dir) {
@@ -831,7 +844,11 @@ bool LaunchShell(const std::wstring& exe, const std::wstring& workdir) {
 }
 
 // --apply 主流程：等旧壳退出 → 旧安装根让位 → staging 移入 → 拉起新壳 → 清备份。
-bool RunApply(const std::wstring& stagingDir, const std::wstring& installRoot, std::wstring& error) {
+bool RunApply(const std::wstring& stagingDirRaw, const std::wstring& installRootRaw, std::wstring& error) {
+    // 旧版壳传的安装根带尾分隔符（AppContext.BaseDirectory 以 '\' 结尾），这里统一归一：
+    // 带尾分隔符会让 backup 落到安装根内部，让位必然失败。
+    const std::wstring stagingDir = TrimTrailingSeparators(stagingDirRaw);
+    const std::wstring installRoot = TrimTrailingSeparators(installRootRaw);
     // 校验 staging 与安装根
     if (GetFileAttributesW(stagingDir.c_str()) == INVALID_FILE_ATTRIBUTES) {
         error = L"更新暂存目录不存在";

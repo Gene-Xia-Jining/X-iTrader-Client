@@ -169,6 +169,10 @@ internal sealed class UpdateService
         {
             throw new InvalidOperationException("无法定位当前安装位置");
         }
+        // 尾部分隔符必须去掉：AppContext.BaseDirectory 以 '\' 结尾，拼进带引号的
+        // 命令行会形成 "\\\\"，CommandLineToArgvW 把转义后的引号当作字面量，
+        // 导致 --root 参数被截断、Setup.exe 报「无法定位当前安装目录」。
+        var installRootArg = Path.TrimEndingDirectorySeparator(installRoot);
         var setupSrc = Path.Combine(installRoot, SetupExe);
         if (!File.Exists(setupSrc))
         {
@@ -184,7 +188,7 @@ internal sealed class UpdateService
         var psi = new ProcessStartInfo
         {
             FileName = setupCopy,
-            Arguments = $"--apply \"{stagedDir}\" --root \"{installRoot}\"",
+            Arguments = $"--apply \"{stagedDir}\" --root \"{installRootArg}\"",
             UseShellExecute = false,
             CreateNoWindow = true,
             WorkingDirectory = helperDir,
