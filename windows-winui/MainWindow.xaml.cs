@@ -2186,9 +2186,24 @@ public sealed partial class MainWindow : Window
         StatusBarServerUrl.Foreground = muted;
         StatusBarServerUrl.Text = _state.Config.ServerUrl.Length > 0 ? _state.Config.ServerUrl : "—";
 
-        // 右区：模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）
+        // 右区：当前品种 + 策略 + 模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）
         StatusBarProfitIcon.Foreground = muted;
         StatusBarProfitLabel.Foreground = muted;
+        // 当前品种：与 K 线图同源（KlineSymbol），有中文名时「代码｜中文」
+        var klineSymbol = _state.KlineSymbol;
+        StatusBarSymbolValue.Foreground = muted;
+        StatusBarSymbolValue.Text = klineSymbol.Length > 0
+            ? _state.DisplaySymbol(klineSymbol)
+            : "—";
+        StatusBarDivider2.Fill = muted;
+        // 当前策略：模拟账户配置的策略转别名，未配置时占位
+        var simStrategy = _state.Accounts.FirstOrDefault(a => a.Kind == "sim")?.Strategy ?? "";
+        var strategyAlias = _state.StrategyAlias(simStrategy);
+        StatusBarStrategyValue.Foreground = muted;
+        StatusBarStrategyValue.Text = simStrategy.Length > 0
+            ? "策略｜" + (strategyAlias.Length > 0 ? strategyAlias : simStrategy)
+            : "—";
+        StatusBarDivider3.Fill = muted;
         if (_state.SimFloatProfit is { } profit)
         {
             StatusBarProfitValue.Text = ChartTool.DetailSigned(profit);

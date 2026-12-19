@@ -27,9 +27,18 @@ struct StatusBar: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // 右区：模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）
+            // 右区：当前品种 + 策略 + 模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）
             HStack(spacing: 6) {
                 statusIcon("chart.line.uptrend.xyaxis", color: HUDTheme.mutedForeground(dark))
+                // 当前品种：与 K 线图同源（appState.klineSymbol），显示「代码｜中文名」
+                Text(appState.displaySymbol(appState.klineSymbol))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Divider().frame(height: 12)
+                // 当前策略：模拟账户配置的策略转别名（同页面入口/历史成交口径）
+                Text("策略｜\(strategyText)")
+                    .lineLimit(1)
+                Divider().frame(height: 12)
                 Text("浮动盈亏")
                 Text(profitText)
                     .monospacedDigit()
@@ -66,6 +75,15 @@ struct StatusBar: View {
     private var profitText: String {
         guard let profit = appState.simFloatProfit else { return "—" }
         return ChartTool.formatSigned(profit)
+    }
+
+    /// 当前策略：取模拟账户配置的策略并转别名（如 supertrend → 1003），
+    /// 未配置时显示占位，避免出现空的「策略｜」
+    private var strategyText: String {
+        guard let sim = appState.accounts.first(where: { $0.kind == "sim" }),
+              !sim.strategy.isEmpty else { return "—" }
+        let alias = appState.strategyAlias(sim.strategy)
+        return alias.isEmpty ? sim.strategy : alias
     }
 
     private var profitColor: Color? {

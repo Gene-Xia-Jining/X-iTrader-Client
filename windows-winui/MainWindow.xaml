@@ -287,11 +287,19 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- 右区：模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签） -->
+                <!-- 右区：当前品种 + 策略 + 模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签） -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5"
                             HorizontalAlignment="Right" VerticalAlignment="Center">
                     <FontIcon FontSize="11" Glyph="&#xE9D2;" VerticalAlignment="Center"
                               x:Name="StatusBarProfitIcon" />
+                    <!-- 当前品种：与 K 线图同源（State.KlineSymbol），显示「代码｜中文名」 -->
+                    <TextBlock x:Name="StatusBarSymbolValue" FontSize="12" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                    <Rectangle x:Name="StatusBarDivider2" Width="1" Height="12" VerticalAlignment="Center" />
+                    <!-- 当前策略：模拟账户配置的策略转别名 -->
+                    <TextBlock x:Name="StatusBarStrategyValue" FontSize="12" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxWidth="180" />
+                    <Rectangle x:Name="StatusBarDivider3" Width="1" Height="12" VerticalAlignment="Center" />
                     <TextBlock Text="浮动盈亏" FontSize="12" VerticalAlignment="Center"
                                x:Name="StatusBarProfitLabel" />
                     <TextBlock x:Name="StatusBarProfitValue" FontSize="12" VerticalAlignment="Center" />
