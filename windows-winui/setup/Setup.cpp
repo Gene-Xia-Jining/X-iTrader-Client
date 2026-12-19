@@ -893,8 +893,8 @@ std::wstring WasdkDiagnostics(const std::string& prefix, const std::string& mini
             auto id = pkg.Id();
             std::wstring name = id.Name().c_str();
             std::string nameLower = Lower(WideToUtf8(name));
-            if (nameLower.find(L"windowsappruntime") == std::string::npos &&
-                nameLower.find(L"winappruntime") == std::string::npos) continue;
+            if (nameLower.find("windowsappruntime") == std::string::npos &&
+                nameLower.find("winappruntime") == std::string::npos) continue;
             auto v = id.Version();
             out << "  " << WideToUtf8(name) << "  "
                 << v.Major << "." << v.Minor << "." << v.Build << "." << v.Revision
