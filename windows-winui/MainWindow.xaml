@@ -345,13 +345,15 @@
              运行环境就绪前，主界面不加载；就绪后自动切入主界面。对齐 X-iTrader-Server。 -->
         <Grid x:Name="EnvironmentOverlay" Grid.RowSpan="3">
             <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Orientation="Horizontal" Spacing="6" Margin="10,8,0,0">
-                <Button x:Name="EnvQuitButton" Click="OnQuitClick" Style="{StaticResource TopBarButtonStyle}">
+                <Button x:Name="EnvQuitButton" Click="OnQuitClick" Style="{StaticResource TopBarButtonStyle}"
+                        PointerEntered="OnTopBarButtonPointerEntered" PointerExited="OnTopBarButtonPointerExited">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <Ellipse Width="10" Height="10" Fill="#FF5F57" VerticalAlignment="Center" />
                         <TextBlock Text="退出" FontSize="12" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="EnvMinimizeButton" Click="OnMinimizeClick" Style="{StaticResource TopBarButtonStyle}">
+                <Button x:Name="EnvMinimizeButton" Click="OnMinimizeClick" Style="{StaticResource TopBarButtonStyle}"
+                        PointerEntered="OnTopBarButtonPointerEntered" PointerExited="OnTopBarButtonPointerExited">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <Ellipse Width="10" Height="10" Fill="#FEBC2E" VerticalAlignment="Center" />
                         <TextBlock Text="最小化" FontSize="12" VerticalAlignment="Center" />

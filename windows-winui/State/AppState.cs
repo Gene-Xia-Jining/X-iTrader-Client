@@ -2192,6 +2192,11 @@ public sealed class AppState : INotifyPropertyChanged
         return true;
     }
 
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
+
     // ---- 成交来源展示（历史成交表 / 行情明细双击弹窗共用）----
 
     /// <summary>策略别名：服务器策略目录匹配 id/name/alias 后取 alias，兜底 supertrend → 1003</summary>

@@ -239,7 +239,6 @@ public sealed partial class SimulationPage : Page
 
     private readonly Dictionary<SymbolFilter, Button> _klineSymbolFilterButtons = [];
     private SymbolFilter _klineSymbolFilter = SymbolFilter.All;
-    private double _klineSymbolMaxListHeight;
 
     // -------- 第 1 步的下载链接弹窗（控件在代码里构建，对应 mac 壳的 downloadLinks）--------
 
