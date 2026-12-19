@@ -102,7 +102,7 @@
                     <!-- 成交明细：点击弹窗显示明细表 -->
                     <Button x:Name="TradeDetailRevealButton" Tag="detail" Click="OnTradeDetailDialogClick"
                             Style="{StaticResource SymbolEntryButtonStyle}"
-                            CornerRadius="16" MinHeight="32" Padding="14,0" BorderThickness="1">
+                            CornerRadius="16" MinHeight="32" Padding="14,0">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <FontIcon x:Name="TradeDetailRevealIcon" Glyph="&#xEA37;" FontSize="12" VerticalAlignment="Center" />
                             <TextBlock x:Name="TradeDetailRevealLabel" Text="成交明细" FontSize="12" VerticalAlignment="Center" />
@@ -139,18 +139,15 @@
                             <TextBlock x:Name="TradesEntryLabel" Text="历史成交" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <!-- 显示交易开关：描边胶囊（同快速开始），内部保留开关 -->
-                    <Border x:Name="ShowTradeCapsule" Tag="showTrade" CornerRadius="16" MinHeight="32" Padding="14,0"
-                            BorderThickness="1" VerticalAlignment="Center">
+                    <!-- 显示交易：文字开关（照顶栏「自动交易」胶囊），开绿/关红，无描边无 ToggleSwitch -->
+                    <Button x:Name="ShowTradeToggle" Tag="showTrade" Click="OnShowTradeClick"
+                            Style="{StaticResource SymbolEntryButtonStyle}"
+                            CornerRadius="16" MinHeight="32" Padding="14,0">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <FontIcon x:Name="ShowTradeIcon" Glyph="&#xE890;" FontSize="12" VerticalAlignment="Center" />
-                            <ToggleSwitch x:Name="ShowTradeToggle" Tag="showTrade"
-                                          OnContent="显示交易" OffContent="显示交易"
-                                          MinWidth="0" MinHeight="0" FontSize="12"
-                                          VerticalAlignment="Center"
-                                          Toggled="OnShowTradeToggled" />
+                            <TextBlock x:Name="ShowTradeLabel" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
-                    </Border>
+                    </Button>
                     <Button x:Name="FaqEntryButton" Tag="faq" Click="OnFaqDialogClick"
                             CornerRadius="16" MinHeight="32" Padding="14,0">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">

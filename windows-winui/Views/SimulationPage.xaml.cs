@@ -91,6 +91,8 @@ public sealed partial class SimulationPage : Page
     /// <summary>行情区：K 线图与逐笔明细表（控件在构造时建，事件驱动重绘）</summary>
     private KlineChart? _klineChart;
     private TradeDetailTable? _tradeDetail;
+    /// <summary>「显示交易」文字开关当前状态（与 K 线图共用 kline.showTradeMarks 偏好）</summary>
+    private bool _showTradeOn;
 
     // -------- 页顶入口行：整行可拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 EntryBarOrderStore）--------
 
@@ -289,7 +291,7 @@ public sealed partial class SimulationPage : Page
     public SimulationPage()
     {
         InitializeComponent();
-        ShowTradeToggle.IsOn = KlineChart.ReadSavedShowTradeMarks();
+        _showTradeOn = KlineChart.ReadSavedShowTradeMarks();
         _theme = new ThemedPage(this, ApplyPalette, OnStateChanged);
         LoadEntryOrder();   // 只恢复顺序与分界；行情区的周期/全景/重置控件建成后再 ApplyEntryOrder
         ApplyEntryOrder();
@@ -306,28 +308,12 @@ public sealed partial class SimulationPage : Page
         SetupCapsuleHover(AccountCapsule);
         SetupCapsuleHover(TokenCapsule);
         SetupCapsuleHover(SymbolCapsule);
-        // 行情品种入口胶囊：默认模板的 PointerOver 会盖掉主题灰底，这里自己管底色与描边
-        KlineSymbolEntryButton.PointerEntered += (_, _) =>
+        // 页顶入口行按钮：无描边，仅悬停淡底（默认模板的 PointerOver 会盖掉主题灰底，这里自己管）
+        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton,
+                                       TradesEntryButton, FaqEntryButton, TradeDetailRevealButton, ShowTradeToggle })
         {
-            KlineSymbolEntryButton.Background = Brush(Palette.SidebarHover);
-            KlineSymbolEntryButton.BorderBrush = Brush(Palette.Dim);
-        };
-        KlineSymbolEntryButton.PointerExited += (_, _) =>
-        {
-            KlineSymbolEntryButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            KlineSymbolEntryButton.BorderBrush = Brush(Palette.Hairline);
-        };
-        // 成交明细入口胶囊（固定最左）：同款 hover 淡底
-        TradeDetailRevealButton.PointerEntered += (_, _) =>
-        {
-            TradeDetailRevealButton.Background = Brush(Palette.SidebarHover);
-            TradeDetailRevealButton.BorderBrush = Brush(Palette.Dim);
-        };
-        TradeDetailRevealButton.PointerExited += (_, _) =>
-        {
-            TradeDetailRevealButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            TradeDetailRevealButton.BorderBrush = Brush(Palette.Hairline);
-        };
+            SetupEntryButtonHover(button);
+        }
 
         ServerBox.LostFocus += (_, _) => SaveServerIfChanged();
         ServerBox.KeyDown += (_, e) =>
@@ -1260,10 +1246,19 @@ public sealed partial class SimulationPage : Page
 
     // -------- 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）--------
 
-    /// <summary>「显示交易」开关：写偏好并通知图表按新显隐重绘</summary>
-    private void OnShowTradeToggled(object sender, RoutedEventArgs e)
+    /// <summary>「显示交易」文字开关：点一下切换，写偏好并通知图表按新显隐重绘</summary>
+    private void OnShowTradeClick(object sender, RoutedEventArgs e)
     {
-        KlineChart.SetTradeMarksVisibility(ShowTradeToggle.IsOn);
+        _showTradeOn = !_showTradeOn;
+        KlineChart.SetTradeMarksVisibility(_showTradeOn);
+        RefreshShowTradeLabel();
+    }
+
+    /// <summary>「显示交易」文字开关文案与配色：开绿/关红（照顶栏「自动交易」胶囊）</summary>
+    private void RefreshShowTradeLabel()
+    {
+        ShowTradeLabel.Text = _showTradeOn ? "显示交易：开" : "显示交易：关";
+        ShowTradeLabel.Foreground = Brush(_showTradeOn ? Palette.Success : Palette.Danger);
     }
 
     private void OnStartDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Start);
@@ -1657,20 +1652,27 @@ public sealed partial class SimulationPage : Page
         };
     }
 
+    /// <summary>页顶入口行按钮悬停淡底（无描边，同 mac 入口胶囊）</summary>
+    private void SetupEntryButtonHover(Button button)
+    {
+        button.PointerEntered += (_, _) => button.Background = Brush(Palette.SidebarHover);
+        button.PointerExited += (_, _) =>
+            button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
     private void ApplyPalette()
     {
         // 先切主题再上色：RequestedTheme 会重算模板资源，后设颜色才不会被覆盖
         this.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
 
-        // 页顶入口胶囊：透明底描边（无选中态，点开即弹窗）
-        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton, TradesEntryButton, FaqEntryButton, TradeDetailRevealButton })
+        // 页顶入口胶囊：无描边（只有悬停淡底，同 mac）
+        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton, TradesEntryButton, FaqEntryButton, TradeDetailRevealButton, ShowTradeToggle })
         {
             button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            button.BorderBrush = Brush(Palette.Hairline);
-            button.BorderThickness = new Thickness(1);
+            button.BorderThickness = new Thickness(0);
             button.Foreground = Brush(Palette.Ink);
         }
-        // 入口胶囊彩色图标：与 mac 壳 SimEntryItem.tint 同一组辨识色（深浅两档）
+        // 入口胶囊彩色图标：与 mac 壳 EntryBarItem.tint 同一组辨识色（深浅两档）
         StartEntryIcon.Foreground = Brush(ThemeTokens.IconSim(Host.IsDark));
         KlineSymbolEntryIcon.Foreground = Brush(ThemeTokens.IconDashboard(Host.IsDark));
         AccountEntryIcon.Foreground = Brush(ThemeTokens.IconLive(Host.IsDark));
@@ -1684,9 +1686,8 @@ public sealed partial class SimulationPage : Page
         {
             label.Foreground = Brush(Palette.Ink);
         }
-        // 显示交易：同款描边胶囊（内部保留开关）
-        ShowTradeCapsule.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        ShowTradeCapsule.BorderBrush = Brush(Palette.Hairline);
+        // 显示交易：文字开关文案与开/关配色随主题刷新
+        RefreshShowTradeLabel();
 
         // 入口弹窗卡片：外观随主题
         DialogCard.Background = Brush(Palette.Card);

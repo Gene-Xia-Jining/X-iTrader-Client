@@ -56,10 +56,13 @@ enum ChartPalette {
     static let down = Color(red: 0.306, green: 0.722, blue: 0.478)
 }
 
-/// 行情图区通用药丸：周期档位与明细表过滤条共用（高 32、12 号字、选中/悬停淡底、胶囊）
+/// 行情图区通用药丸：周期档位与明细表过滤条共用（高 32、12 号字、选中/悬停淡底、胶囊）。
+/// 可选彩色图标（全景 / 重置带图标，周期档位与过滤条不带）。
 struct ChartPill: View {
     let title: String
     let isSelected: Bool
+    var systemImage: String? = nil
+    var iconTint: Color? = nil
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -67,19 +70,26 @@ struct ChartPill: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
-                .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 13)
-                .frame(height: 32)
-                .background(
-                    Capsule().fill(isSelected || hovering
-                        ? HUDTheme.foreground(scheme == .dark).opacity(0.06)
-                        : Color.clear)
-                )
-                .contentShape(Capsule())
+            HStack(spacing: 5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(iconTint ?? HUDTheme.mutedForeground(scheme == .dark))
+                }
+                Text(title)
+                    .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
+                    .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 32)
+            .background(
+                Capsule().fill(isSelected || hovering
+                    ? HUDTheme.foreground(scheme == .dark).opacity(0.06)
+                    : Color.clear)
+            )
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }

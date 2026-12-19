@@ -143,9 +143,11 @@ internal sealed class KlineChart : Grid
         Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
 
         // 全景 / 重置与周期组：按钮构建与配色留在本类，控件本身交给页顶入口行
-        // （整行可拖拽排序，见 PeriodItem / FitAllItem / ResetItem）
-        _fitAllButton = PeriodChip("全景", FitAllBars);
-        _resetButton = PeriodChip("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; });
+        // （整行可拖拽排序，见 PeriodItem / FitAllItem / ResetItem）。
+        // 全景 / 重置带彩色图标（对齐 mac：全景=青、重置=靛）；周期档位组保持纯文字。
+        _fitAllButton = PeriodChip("全景", FitAllBars, "\uE740", ThemeTokens.IconManual(_dark));   // 全屏扩展
+        _resetButton = PeriodChip("重置", () => { SetCandleWidth(DefaultCandleWidth); _endOffset = 0; },
+                                  "\uE72C", ThemeTokens.IconDesign(_dark));                        // 刷新/重置
         _fitButtons.Add(_fitAllButton);
         _fitButtons.Add(_resetButton);
 
@@ -1216,14 +1218,33 @@ internal sealed class KlineChart : Grid
         _state.SetKlineRequest(duration: code);
     }
 
-    /// <summary>顶部全景/重置胶囊：与周期药丸同款样式，但不参与选中态</summary>
-    private Button PeriodChip(string text, Action action)
+    /// <summary>顶部全景/重置胶囊：与周期药丸同款样式，但不参与选中态。
+    /// 可选彩色图标（全景 / 重置带图标；周期档位组是分段选择、保持纯文字）。</summary>
+    private Button PeriodChip(string text, Action action, string? glyph = null, Color? iconTint = null)
     {
-        var chip = new Button
+        var content = new StackPanel
         {
-            Content = new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
-            MinHeight = 32,
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
         };
+        if (glyph is not null)
+        {
+            content.Children.Add(new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = new SolidColorBrush(iconTint ?? ChartPalette.DimText(_dark)),
+            });
+        }
+        content.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var chip = new Button { Content = content, MinHeight = 32 };
         chip.Click += (_, _) => { action(); Redraw(); };
         chip.PointerEntered += (_, _) => SetupKlinePeriodChip(chip, false, true);
         chip.PointerExited += (_, _) => SetupKlinePeriodChip(chip, false, false);
@@ -1250,7 +1271,19 @@ internal sealed class KlineChart : Grid
         chip.CornerRadius = new CornerRadius(16);
         chip.Padding = new Thickness(13, 0, 13, 0);
         chip.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
-        if (chip.Content is TextBlock label)
+        if (chip.Content is StackPanel stack)
+        {
+            foreach (var child in stack.Children)
+            {
+                if (child is TextBlock label)
+                {
+                    label.FontWeight = selected
+                        ? Microsoft.UI.Text.FontWeights.SemiBold
+                        : Microsoft.UI.Text.FontWeights.Normal;
+                }
+            }
+        }
+        else if (chip.Content is TextBlock label)
         {
             label.FontWeight = selected
                 ? Microsoft.UI.Text.FontWeights.SemiBold

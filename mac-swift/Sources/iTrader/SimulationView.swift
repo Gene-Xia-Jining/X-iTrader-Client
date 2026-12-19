@@ -48,11 +48,13 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
     }
 
     /// 入口胶囊的彩色图标：复用顶栏药丸那套 12 号 SF Symbol + 色板槽位（每项一个辨识色）。
-    /// 周期组 / 全景 / 重置是纯文字胶囊，无图标。
+    /// 周期档位组是分段选择，保持纯文字无图标（对齐 server）；全景 / 重置带图标。
     var systemImage: String? {
         switch self {
         case .detail: return "list.bullet.rectangle"
-        case .period, .fitAll, .reset: return nil
+        case .period: return nil
+        case .fitAll: return "arrow.up.left.and.arrow.down.right"
+        case .reset: return "arrow.counterclockwise"
         case .start: return "play.circle"
         case .symbol: return "chart.line.uptrend.xyaxis"
         case .showTrade: return "eye"
@@ -65,7 +67,10 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
     func tint(_ s: ColorScheme) -> Color {
         switch self {
         case .detail: return AppTheme.iconDesign(s)
-        case .period, .fitAll, .reset: return AppTheme.primary(s)
+        case .period: return AppTheme.primary(s)
+        // 全景 / 重置配色对齐 server：全景=青、重置=靛
+        case .fitAll: return AppTheme.iconManual(s)
+        case .reset: return AppTheme.iconDesign(s)
         case .start: return AppTheme.iconSim(s)
         case .symbol: return AppTheme.iconDashboard(s)
         case .showTrade: return AppTheme.iconManual(s)
@@ -476,15 +481,21 @@ struct SimulationView: View {
                 }
             }
         case .fitAll:
-            ChartPill(title: item.title, isSelected: false) { sendChartControl(.fitAll) }
-                .help("全部 K 线铺满图宽")
+            ChartPill(title: item.title, isSelected: false,
+                      systemImage: item.systemImage, iconTint: item.tint(scheme)) {
+                sendChartControl(.fitAll)
+            }
+            .help("全部 K 线铺满图宽")
         case .reset:
-            ChartPill(title: item.title, isSelected: false) { sendChartControl(.resetZoom) }
-                .help("恢复默认缩放并回到最新")
+            ChartPill(title: item.title, isSelected: false,
+                      systemImage: item.systemImage, iconTint: item.tint(scheme)) {
+                sendChartControl(.resetZoom)
+            }
+            .help("恢复默认缩放并回到最新")
         case .showTrade:
-            // 描边胶囊（同「快速开始」入口样式），内部保留缩小开关；整体 hover 淡底
-            ShowTradeCapsule(scheme: scheme, isOn: $showTradeMarks,
-                             systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme))
+            // 文字开关（照顶栏「自动交易」胶囊）：开绿/关红，无描边
+            ShowTradeToggle(scheme: scheme, isOn: $showTradeMarks,
+                            systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme))
         case .symbol:
             // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
             Button { showKlineSymbolPicker = true } label: {
@@ -500,9 +511,6 @@ struct SimulationView: View {
                 .frame(height: 32)
                 .background(
                     Capsule().fill(symbolHover ? AppTheme.sidebarHover(scheme) : Color.clear)
-                )
-                .overlay(
-                    Capsule().stroke(symbolHover ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)
@@ -1022,16 +1030,13 @@ struct SimulationView: View {
             .padding(.trailing, helpText == nil ? 14 : 10)
             .frame(minHeight: height)
             .background(hovering ? AppTheme.sidebarHover(scheme) : Color.clear)
-            .overlay(
-                Capsule().stroke(hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-            )
             .cornerRadius(height / 2)
             .onHover { hovering = $0 }
         }
     }
 
-    /// 「显示交易」入口：外观同快速开始等描边胶囊，内部保留缩小开关
-    private struct ShowTradeCapsule: View {
+    /// 「显示交易」文字开关：照顶栏「自动交易」胶囊——图标+文字，开绿/关红，无描边、无系统 Toggle。
+    private struct ShowTradeToggle: View {
         let scheme: ColorScheme
         @Binding var isOn: Bool
         /// 彩色图标（与其他入口胶囊同款 12 号 SF Symbol）
@@ -1040,29 +1045,26 @@ struct SimulationView: View {
         @State private var hovering = false
 
         var body: some View {
-            HStack(spacing: 8) {
+            Button { isOn.toggle() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: systemImage)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(iconTint)
-                    Text("显示交易")
+                    Text("显示交易：\(isOn ? "开" : "关")")
                         .font(AppTheme.dimFont)
-                        .foregroundColor(AppTheme.primary(scheme))
+                        .foregroundColor(isOn ? AppTheme.success(scheme) : AppTheme.danger(scheme))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                Toggle("", isOn: $isOn)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .scaleEffect(0.75)
-                    .frame(width: 32, height: 18)
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(hovering ? AppTheme.sidebarHover(scheme) : Color.clear)
+                .contentShape(Capsule())
             }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 32)
-            .background(hovering ? AppTheme.sidebarHover(scheme) : Color.clear)
-            .overlay(
-                Capsule().stroke(hovering ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-            )
-            .cornerRadius(16)
+            .buttonStyle(.plain)
+            .pointerCursor()
             .onHover { hovering = $0 }
+            .help("控制 K 线上是否叠加成交标记")
         }
     }
 
