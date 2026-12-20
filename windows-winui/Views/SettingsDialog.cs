@@ -281,9 +281,11 @@ internal sealed class SettingsDialog : IDisposable
     }
 
     /// <summary>毛玻璃开关切换：落偏好并立即应用到主窗口（Acrylic 与骨架层半透明一起切）。</summary>
-    private static void OnGlassToggled(object sender, ToggledRoutedEventArgs e)
+    private void OnGlassToggled(object sender, RoutedEventArgs e)
     {
-        ShellPrefs.Set(MainWindow.GlassPrefKey, e.On ? "1" : "0");
+        // ToggleSwitch.Toggled 的事件参数是 RoutedEventArgs（没有 On 字段），开关状态从控件读
+        var isOn = sender is ToggleSwitch toggle && toggle.IsOn;
+        ShellPrefs.Set(MainWindow.GlassPrefKey, isOn ? "1" : "0");
         if (Application.Current is App app)
         {
             app.ApplyGlassEffect();
