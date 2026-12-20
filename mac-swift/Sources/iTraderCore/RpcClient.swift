@@ -47,7 +47,9 @@ private final class OnceBox: @unchecked Sendable {
 /// 请求不设客户端超时——各端点在服务端均有界（网络探测 5s、TqApi 登录数秒、
 /// 更新下载走事件推送），断连时所有挂起请求统一失败。
 public actor RpcClient {
-    public typealias EventHandler = @Sendable (_ name: String, _ data: [String: Any]) -> Void
+    /// 事件载荷标 `sending`：RPC 的 JSON 一律用 [String: Any] 装（不是 Sendable），
+    /// 跨隔离域时靠所有权交接通过 Swift 6 检查——actor 把刚解析出的值交出去后不再碰它。
+    public typealias EventHandler = @Sendable (_ name: String, _ data: sending [String: Any]) -> Void
     public typealias DisconnectHandler = @Sendable () -> Void
 
     private let port: UInt16
@@ -114,7 +116,8 @@ public actor RpcClient {
 
     // -------- 请求 --------
 
-    public func call(method: String, params: [String: Any] = [:]) async throws -> [String: Any] {
+    /// params 所有权转入、result 所有权转出（见 EventHandler 的说明）。
+    public func call(method: String, params: sending [String: Any] = [:]) async throws -> sending [String: Any] {
         guard let conn = connection, !closed else { throw RpcError.connectionClosed }
         let id = nextID
         nextID += 1
@@ -160,14 +163,22 @@ public actor RpcClient {
         while let range = buffer.range(of: Data([0x0A])) {
             let lineData = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
             buffer.removeSubrange(buffer.startIndex...range.lowerBound)
-            guard !lineData.isEmpty,
-                  let obj = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any]
-            else { continue }
+            guard !lineData.isEmpty, let obj = Self.parseLine(lineData) else { continue }
             handleLine(obj)
         }
     }
 
-    private func handleLine(_ obj: [String: Any]) {
+    /// 一行 NDJSON → 字典。刻意是 nonisolated：解析结果得是脱离 actor 隔离域的新值，
+    /// 才能以 `sending` 交给 handleLine 再分发出去（在隔离方法里就地解析会被
+    /// 判定成 actor 隔离值外流）。
+    nonisolated private static func parseLine(_ lineData: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any]
+    }
+
+    /// `sending`：obj 是刚从网络数据解析出的新值，所有权转入本方法后，其中的
+    /// result / data 才能再经 continuation 与事件回调交出去（[String: Any] 本身
+    /// 不是 Sendable，不标 sending 的话 Swift 6 判定为 actor 隔离值外流）。
+    private func handleLine(_ obj: sending [String: Any]) {
         // 握手应答优先（连接早期，无 id/event）
         if let cont = handshakeContinuation {
             handshakeContinuation = nil

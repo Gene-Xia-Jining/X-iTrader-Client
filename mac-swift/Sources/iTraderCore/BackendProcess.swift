@@ -1,7 +1,7 @@
 import Foundation
 
 /// data/backend.json 的内容：后端启动后写入，壳据此连接。
-public struct BackendInfo: Codable {
+public struct BackendInfo: Codable, Sendable {
     public let port: Int
     public let token: String
     public let pid: Int
@@ -16,6 +16,10 @@ public struct BackendInfo: Codable {
 ///   ~/.X-iTrader-Client（后端自行 chdir 到同一路径，data/ 与 app 位置无关）。
 /// - 源码开发态：从本文件编译位置向上查找 src/backend/__main__.py 所在仓库根，
 ///   为 python 模式：.venv/bin/python -m src.backend。
+///
+/// 主线程隔离：进程句柄、info 与退出回调只在主线程读写。`Process.terminationHandler`
+/// 在后台线程触发，内部跳回主线程再改状态，避免它和主线程同时动 `process`。
+@MainActor
 public final class BackendProcess {
     public enum BackendError: LocalizedError, Sendable {
         case layoutNotFound
@@ -62,7 +66,8 @@ public final class BackendProcess {
     public var workdir: URL { workdirOverride ?? plan.workdir }
     public var infoURL: URL { workdir.appendingPathComponent("data/backend.json") }
 
-    /// 崩溃/退出回调（主线程外触发）
+    /// 崩溃/退出回调。`terminationHandler` 在后台线程触发，内部跳回主线程后再调，
+    /// 所以 onExit 恒在主线程执行。
     public var onExit: (() -> Void)?
 
     /// workdirOverride：测试用临时目录隔离 data/；生产环境用默认
@@ -107,7 +112,7 @@ public final class BackendProcess {
     ///
     /// -X pycache_prefix 把字节码缓存引到数据根：往签过名的包里写 .pyc 会让签名
     /// 失效。它只能放在解释器启动参数上——-E 会忽略 PYTHONPYCACHEPREFIX 环境变量。
-    static func packagedArguments(entry: String, workdir: URL) -> [String] {
+    nonisolated static func packagedArguments(entry: String, workdir: URL) -> [String] {
         let pycache = workdir.appendingPathComponent("pycache").path
         return ["-E", "-X", "pycache_prefix=\(pycache)", entry]
     }
@@ -137,8 +142,11 @@ public final class BackendProcess {
             proc.standardError = FileHandle.nullDevice
         }
         proc.terminationHandler = { [weak self] _ in
-            self?.process = nil
-            self?.onExit?()
+            // 后台线程触发：process 与 onExit 都归主线程，跳回去再动
+            Task { @MainActor [weak self] in
+                self?.process = nil
+                self?.onExit?()
+            }
         }
         try proc.run()
         process = proc
@@ -178,7 +186,7 @@ public final class BackendProcess {
         return info
     }
 
-    public static func isPidAlive(_ pid: Int) -> Bool {
+    nonisolated public static func isPidAlive(_ pid: Int) -> Bool {
         kill(pid_t(pid), 0) == 0
     }
 

@@ -5,7 +5,7 @@ import CoreGraphics
 /// 行情品种按钮的屏幕坐标（.global），供品种弹层锚定到按钮下方。
 /// 用 global 而非命名坐标系：弹层 overlay 不在页面命名坐标系内，读命名坐标会恒为 .zero。
 private struct KlinePickerAnchorKey: PreferenceKey {
-    static var defaultValue: CGRect = .zero
+    static let defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         // PillStrip 的 dragLayer 会再渲染一份 content（未布局，frame 为 .zero），
         // 若这份零值覆盖真实按钮坐标，弹层会落到窗口左上角。忽略零值副本。
@@ -16,7 +16,7 @@ private struct KlinePickerAnchorKey: PreferenceKey {
 
 /// 「常见问题」入口胶囊的屏幕坐标（.global），供常见问题弹窗锚定到按钮下方。
 private struct FaqPickerAnchorKey: PreferenceKey {
-    static var defaultValue: CGRect = .zero
+    static let defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
         if next != .zero { value = next }
@@ -351,9 +351,9 @@ struct SimulationView: View {
             // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
             appState.refreshTokenStatus()
         }
-        .onChange(of: appState.accounts) { _ in fillFromAccount() }
-        .onChange(of: appState.config) { _ in fillServerUrl() }
-        .onChange(of: showAccountEditor) { presented in
+        .onChange(of: appState.accounts) { _, _ in fillFromAccount() }
+        .onChange(of: appState.config) { _, _ in fillServerUrl() }
+        .onChange(of: showAccountEditor) { _, presented in
             // 弹窗被 Esc 等非按钮方式关闭时输入框不会失焦，补一次保存
             if !presented { saveAccountIfChanged() }
         }
@@ -1416,7 +1416,7 @@ struct SimulationView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(AppTheme.hairline(scheme), lineWidth: 1)
         )
-        .onChange(of: passwordFocused) { focused in
+        .onChange(of: passwordFocused) { _, focused in
             // 失焦同样视为输入完成
             if !focused { saveAccountIfChanged() }
         }
@@ -1879,7 +1879,7 @@ struct SimulationView: View {
                     lineWidth: 1
                 )
         )
-        .onChange(of: multiplierFocused) { isFocused in
+        .onChange(of: multiplierFocused) { _, isFocused in
             if !isFocused { saveMultiplierIfChanged() }
         }
     }
@@ -2163,7 +2163,7 @@ enum SymbolFilter: String, CaseIterable, Identifiable {
 
 /// 收集换行后品种胶囊列表的真实高度
 private struct SymbolListHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
     }

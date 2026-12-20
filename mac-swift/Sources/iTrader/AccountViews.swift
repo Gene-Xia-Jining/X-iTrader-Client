@@ -100,7 +100,7 @@ struct AccountView: View {
                 )
             }
         }
-        .onChange(of: tab) { value in
+        .onChange(of: tab) { _, value in
             UserDefaults.standard.set(value.rawValue, forKey: Self.tabKey)
         }
     }
@@ -175,7 +175,7 @@ private struct AccountCardForm: View {
             .padding(.vertical, 14)
         }
         .onAppear(perform: fill)
-        .onChange(of: account) { _ in fill() }
+        .onChange(of: account) { _, _ in fill() }
         .alert(item: $alert) { alert in
             Alert(
                 title: Text(alert.title),

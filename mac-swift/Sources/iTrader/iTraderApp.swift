@@ -183,20 +183,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 必须关掉，否则拖自绘标题行时窗口会被两套拖动语义同时带走。
         window.isMovable = false
         window.isMovableByWindowBackground = false
-        applyWindowBackdrop(window)
+        // 窗口自身透明：整窗 behindWindow 毛玻璃要直接合成桌面壁纸，
+        // 窗口背景色必须先让位（否则实色盖住壁纸，玻璃效果看不见）。
+        window.isOpaque = false
+        window.backgroundColor = .clear
         hideStandardButtons(window)
-    }
-
-    /// 窗口不透明、底色跟主题。毛玻璃已去掉，窗口底色由根视图的不透明骨架层铺满；
-    /// 这里只给系统层面的兜底色——首帧、全屏切换动画等内容尚未绘出的瞬间会露出它，
-    /// 不能留 clear（系统浅色外观下会闪白）。切主题时不另更新：内容铺满后已盖住它。
-    private func applyWindowBackdrop(_ window: NSWindow) {
-        let defaults = UserDefaults.standard
-        // 与 RootView 的 @AppStorage(theme_is_dark) 同一语义：无存档即深色
-        let dark = defaults.object(forKey: RootView.themePrefKey) == nil
-            || defaults.bool(forKey: RootView.themePrefKey)
-        window.isOpaque = true
-        window.backgroundColor = NSColor(HUDTheme.background(dark))
     }
 
     /// 露出/激活时补一遍红绿灯隐藏。这里不能碰 styleMask：这些通知在
@@ -206,7 +197,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hideStandardButtons(window)
         window.isMovable = false
         window.isMovableByWindowBackground = false
-        applyWindowBackdrop(window)
+        window.isOpaque = false
+        window.backgroundColor = .clear
     }
 
     private func hideStandardButtons(_ window: NSWindow) {
@@ -407,8 +399,7 @@ struct RootView: View {
     @State private var selection: AppRoute = .sim
     /// 顶栏弹窗：系统日志
     @State private var topBarSheet: TopBarSheet?
-    /// 主题偏好存储键：AppDelegate 给窗口兜底底色时也要读它，故不加 private
-    static let themePrefKey = "theme_is_dark"
+    private static let themePrefKey = "theme_is_dark"
     /// 上次打开的页面：重启后恢复，不再每次都落回模拟页
     private static let lastRouteKey = "ui_last_route"
 
@@ -424,6 +415,8 @@ struct RootView: View {
     // 默认深色：仅在 UserDefaults 无 theme_is_dark 存档（首次启动/偏好丢失）时生效；
     // 用户手动切换后按存档走，不再跟随系统外观。
     @AppStorage(Self.themePrefKey) private var dark: Bool = true
+    /// 「毛玻璃效果」偏好：整窗底与骨架层随它切换（设置 → 外观）
+    @ObservedObject private var preferences = Preferences.shared
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
     /// 设置弹窗（顶栏「⋯」菜单「设置…」/ ⌘,）
@@ -447,8 +440,8 @@ struct RootView: View {
                 StartupView(appState: appState)
             }
         }
-        // 整窗不透明骨架色（不再叠毛玻璃与半透明）
-        .background(HUDTheme.background(scheme == .dark))
+        .hudWindowBase()
+        .background(HUDTheme.hudBackground(scheme == .dark, glass: preferences.isGlassEnabled))
         .preferredColorScheme(dark ? .dark : .light)
         .environmentObject(TopBarOrderStore.shared)
         .sheet(isPresented: startBlockedBinding) {
@@ -496,7 +489,7 @@ struct RootView: View {
                 )
             }
         }
-        .onChange(of: appState.updatePhase) { phase in
+        .onChange(of: appState.updatePhase) { _, phase in
             switch phase {
             case .available(let version, _):
                 guard awaitingUpdatePrompt else { break }
@@ -1242,7 +1235,7 @@ private struct ServerEditSheet: View {
         .frame(width: 480)
         .background(AppTheme.canvas(scheme))
         .onAppear(perform: fillFromConfig)
-        .onChange(of: appState.config) { _ in fillFromConfig() }
+        .onChange(of: appState.config) { _, _ in fillFromConfig() }
         .alert(item: $alert) { alert in
             Alert(
                 title: Text(alert.title),

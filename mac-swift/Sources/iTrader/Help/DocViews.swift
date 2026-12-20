@@ -46,7 +46,7 @@ struct HelpView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         // 切节时清空条目选中，正文回到该节第一条
-        .onChange(of: selectedTopic) { _ in pickedItemID = nil }
+        .onChange(of: selectedTopic) { _, _ in pickedItemID = nil }
     }
 }
 
@@ -92,6 +92,6 @@ struct SystemDesignView: View {
             DocDetailColumn(item: selectedItem)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onChange(of: selectedTopic) { _ in pickedItemID = nil }
+        .onChange(of: selectedTopic) { _, _ in pickedItemID = nil }
     }
 }

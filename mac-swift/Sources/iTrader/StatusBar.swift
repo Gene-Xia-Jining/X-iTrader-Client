@@ -9,6 +9,7 @@ struct StatusBar: View {
     @ObservedObject var appState: AppState
 
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var preferences = Preferences.shared
 
     var body: some View {
         HStack(spacing: 0) {
@@ -53,7 +54,7 @@ struct StatusBar: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .frame(height: 32)
-        .background(HUDTheme.topBar(dark))
+        .background(HUDTheme.hudTopBar(dark, glass: preferences.isGlassEnabled))
         .overlay(alignment: .top) {
             Rectangle().fill(HUDTheme.border(dark)).frame(height: 1)
         }

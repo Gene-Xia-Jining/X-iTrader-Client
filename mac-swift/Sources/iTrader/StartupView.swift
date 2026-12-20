@@ -8,6 +8,7 @@ struct StartupView: View {
     @ObservedObject var appState: AppState
 
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var preferences = Preferences.shared
 
     private var environment: EnvironmentInstaller {
         appState.environment
@@ -38,8 +39,8 @@ struct StartupView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // 不透明骨架色，与根视图铺的那层同色（原为半透明叠在毛玻璃上）
-        .background(HUDTheme.background(scheme == .dark))
+        .hudWindowBase()
+        .background(HUDTheme.hudBackground(scheme == .dark, glass: preferences.isGlassEnabled))
     }
 }
 

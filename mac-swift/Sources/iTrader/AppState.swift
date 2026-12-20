@@ -463,7 +463,10 @@ final class AppState: ObservableObject {
             signal(sig, SIG_IGN)  // 屏蔽默认终止行为，交给 DispatchSource
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
             source.setEventHandler { [weak self] in
-                self?.backend?.terminate()
+                // 队列是主队列：BackendProcess 主线程隔离，在这里同步执行是安全的
+                MainActor.assumeIsolated {
+                    self?.backend?.terminate()
+                }
                 exit(0)
             }
             source.resume()
@@ -543,7 +546,9 @@ final class AppState: ObservableObject {
 
     // -------- RPC 封装 --------
 
-    func call(method: String, params: [String: Any] = [:]) async throws -> [String: Any] {
+    /// params 所有权转给 RPC actor，返回值随之转回主线程：RPC 的 JSON 用 [String: Any] 装
+    /// （不是 Sendable），跨隔离域靠所有权交接通过 Swift 6 检查。
+    func call(method: String, params: sending [String: Any] = [:]) async throws -> [String: Any] {
         guard let rpc = client else { throw RpcError.connectionClosed }
         return try await rpc.call(method: method, params: params)
     }

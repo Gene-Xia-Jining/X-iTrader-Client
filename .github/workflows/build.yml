@@ -42,7 +42,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # mac 用 xcode-27 镜像（macos-27-arm64-Readme）：mac-swift 部署目标是 macOS 27，
+        # macos-latest（macOS 26 / Xcode 26.6）编不了。各步骤的区分仍用 runner.os。
+        os: [xcode-27, windows-latest]
 
     steps:
       - uses: actions/checkout@v4

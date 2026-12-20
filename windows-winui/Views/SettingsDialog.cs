@@ -16,9 +16,11 @@ namespace XTrader.Shell.Views;
 /// <summary>
 /// 设置弹窗：左侧分类导航 + 右侧内容，由托盘右键菜单「设置…」弹出。
 ///
-/// 两个分类：
+/// 四个分类：
 /// - 通用：代理服务器配置（原「偏好设置」页内容）；
-/// - 运行环境：解释器与已装依赖的清单（只读展示）。
+/// - 外观：毛玻璃效果开关；
+/// - 运行环境：解释器与已装依赖的清单（只读展示）；
+/// - 应用图标：从 20 枚候选里挑一枚。
 ///
 /// 服务器地址与测试连接在顶栏服务器弹窗（点击服务器状态胶囊）；
 /// 软件更新在顶栏版本胶囊（点击即检查更新）。
@@ -34,8 +36,10 @@ internal sealed class SettingsDialog : IDisposable
     private readonly RadioButton _custom;
     private readonly TextBox _proxyBox;
     private readonly StackPanel _generalPanel;
+    private readonly ScrollViewer _appearancePanel;
     private readonly Grid _environmentPanel;
     private readonly ScrollViewer _appIconPanel;
+    private readonly ToggleSwitch _glassToggle;
     private readonly TextBlock _envTitle;
     private readonly TextBlock _envDetail;
     private readonly StackPanel _envStack;
@@ -56,7 +60,7 @@ internal sealed class SettingsDialog : IDisposable
     public ContentDialog Dialog { get; }
 
     /// <summary>设置分类（与 mac 壳 SettingsSheet.Tab 一一对应）。</summary>
-    private enum Tab { General, Environment, AppIcon }
+    private enum Tab { General, Appearance, Environment, AppIcon }
 
     /// <summary>导航按钮的可刷新外观引用。</summary>
     private sealed class NavButton
@@ -119,6 +123,16 @@ internal sealed class SettingsDialog : IDisposable
         _system.Checked += (_, _) => OnProxyModeChecked(ProxyMode.System);
         _custom.Checked += (_, _) => OnProxyModeChecked(ProxyMode.Custom);
 
+        // ---- 外观：毛玻璃效果开关 ----
+        _glassToggle = new ToggleSwitch
+        {
+            // 先设初值再订阅：初值来自已落库的偏好，不能反向写库
+            IsOn = MainWindow.ReadGlassPreference(),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _glassToggle.Toggled += OnGlassToggled;
+        _appearancePanel = BuildAppearancePanel(palette);
+
         // ---- 运行环境：解释器与依赖清单 ----
         _envTitle = new TextBlock { Text = "正在读取运行环境…", Foreground = new SolidColorBrush(palette.Dim), FontSize = 12 };
         _envDetail = new TextBlock { Text = "", Foreground = new SolidColorBrush(palette.Dim), FontSize = 11, TextWrapping = TextWrapping.Wrap };
@@ -180,6 +194,7 @@ internal sealed class SettingsDialog : IDisposable
             Margin = new Thickness(20, 16, 20, 0),
         };
         panes.Children.Add(generalScroll);
+        panes.Children.Add(_appearancePanel);
         panes.Children.Add(_environmentPanel);
         panes.Children.Add(_appIconPanel);
         contentCol.Children.Add(panes);
@@ -208,6 +223,71 @@ internal sealed class SettingsDialog : IDisposable
 
         _state.PropertyChanged += OnStateChanged;
         FillFromConfig();
+    }
+
+    /// <summary>
+    /// 外观面板：目前只有「毛玻璃效果」一张卡（与 mac 壳 AppearanceSettingsPane 同款布局）：
+    /// 图标 + 标题与说明 + 右侧系统开关。开启后窗口合成桌面壁纸，顶栏 / 状态栏 / 窗口底
+    /// 呈半透明；关闭后全部为不透明实色。切换即时生效并落偏好。
+    /// </summary>
+    private ScrollViewer BuildAppearancePanel(Palette palette)
+    {
+        var icon = new FontIcon
+        {
+            Glyph = "\uE790",   // Color（调色板）
+            FontSize = 14,
+            Foreground = new SolidColorBrush(palette.Dim),
+            Width = 24,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var texts = new StackPanel { Spacing = 2 };
+        texts.Children.Add(new TextBlock
+        {
+            Text = "毛玻璃效果",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(palette.Ink),
+        });
+        texts.Children.Add(new TextBlock
+        {
+            Text = "开启后窗口合成桌面壁纸；默认关闭，保证文字与表格清晰。",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(palette.Dim),
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        // 三列网格而不是水平 StackPanel：说明文字要拿到确定的剩余宽度才能正确换行
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(icon);
+        texts.Margin = new Thickness(12, 0, 12, 0);
+        row.Children.Add(texts);
+        Grid.SetColumn(texts, 1);
+        row.Children.Add(_glassToggle);
+        Grid.SetColumn(_glassToggle, 2);
+
+        var inner = new StackPanel { Margin = new Thickness(14) };
+        inner.Children.Add(row);
+        var content = new StackPanel();
+        content.Children.Add(MakeCardBorder(inner, palette));
+        return new ScrollViewer
+        {
+            Content = content,
+            Margin = new Thickness(20, 16, 20, 0),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+    }
+
+    /// <summary>毛玻璃开关切换：落偏好并立即应用到主窗口（Acrylic 与骨架层半透明一起切）。</summary>
+    private static void OnGlassToggled(object sender, ToggledRoutedEventArgs e)
+    {
+        ShellPrefs.Set(MainWindow.GlassPrefKey, e.On ? "1" : "0");
+        if (Application.Current is App app)
+        {
+            app.ApplyGlassEffect();
+        }
     }
 
     /// <summary>
@@ -319,13 +399,14 @@ internal sealed class SettingsDialog : IDisposable
         return stack;
     }
 
-    /// <summary>左栏导航：通用 / 运行环境 / 应用图标。宽度随内容自适应，选中项实底高亮。</summary>
+    /// <summary>左栏导航：通用 / 外观 / 运行环境 / 应用图标。宽度随内容自适应，选中项实底高亮。</summary>
     private StackPanel BuildNav()
     {
         // 顶部留白对齐右列内容的起始位置（标题栏由 ContentDialog 拉通，这里不再重复「设置」）
         var nav = new StackPanel { Spacing = 2, Margin = new Thickness(0, 16, 0, 0) };
 
         nav.Children.Add(MakeNavButton("通用", "\uE8A8", Tab.General));
+        nav.Children.Add(MakeNavButton("外观", "\uE790", Tab.Appearance));
         nav.Children.Add(MakeNavButton("运行环境", "\uE8B8", Tab.Environment));
         nav.Children.Add(MakeNavButton("应用图标", "\uE8B7", Tab.AppIcon));
         return nav;
@@ -404,6 +485,7 @@ internal sealed class SettingsDialog : IDisposable
             border.Background = new SolidColorBrush(selected ? _palette.Soft : Microsoft.UI.Colors.Transparent);
         }
         _generalPanel.Visibility = tab == Tab.General ? Visibility.Visible : Visibility.Collapsed;
+        _appearancePanel.Visibility = tab == Tab.Appearance ? Visibility.Visible : Visibility.Collapsed;
         _environmentPanel.Visibility = tab == Tab.Environment ? Visibility.Visible : Visibility.Collapsed;
         _appIconPanel.Visibility = tab == Tab.AppIcon ? Visibility.Visible : Visibility.Collapsed;
         if (tab == Tab.Environment && !_envScanned)

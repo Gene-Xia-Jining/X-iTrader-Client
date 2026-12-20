@@ -384,11 +384,21 @@ public sealed partial class MainWindow : Window
     /// <summary>主题偏好存储键：持久化到 ShellPrefs，重启后保持</summary>
     private const string ThemePrefKey = "theme_is_dark";
 
+    /// <summary>「毛玻璃效果」偏好存储键（与 mac 壳 Preferences.glassKey 同名）</summary>
+    internal const string GlassPrefKey = "window.glassEffect.v1";
+
     /// <summary>当前是否深色（页面据此取色）</summary>
     public bool IsDark { get; private set; }
 
+    /// <summary>当前是否开启毛玻璃效果：开 = Acrylic 毛玻璃底 + 半透明骨架层，
+    /// 关 = 全部不透明实色（对齐 mac 壳的 Preferences.isGlassEnabled）</summary>
+    public bool IsGlass { get; private set; }
+
     /// <summary>主题变化通知（页面订阅）</summary>
     public event Action? ThemeChanged;
+
+    /// <summary>从偏好读取毛玻璃开关：无存档即关闭（与 mac 壳同一默认）</summary>
+    internal static bool ReadGlassPreference() => ShellPrefs.Get(GlassPrefKey) is "1" or "true";
 
     public MainWindow(AppState state)
     {
@@ -405,11 +415,8 @@ public sealed partial class MainWindow : Window
         }
         AppWindow.Changed += OnAppWindowChanged;
 
-        // 不挂 DesktopAcrylicBackdrop：窗口圆角改为 SetWindowRgn 自裁后不再叠毛玻璃底
-        // （用户拍板保大圆角、换纯色），窗口底色完全由 RootGrid 的不透明 Canvas 决定。
-        // SystemBackdrop 为 null 时窗口默认背景跟随 Application 主题（系统浅色），
-        // 所以 RootGrid 背景不能再半透明——否则深色主题会叠在浅色底上偏色。
-        SystemBackdrop = null;
+        // 整窗底（DesktopAcrylic 毛玻璃 / 不透明实色）随「毛玻璃效果」开关切换，
+        // 与骨架层一起在 ApplyThemeToChrome 里按 IsGlass 设置
 
         // 窗口装扮放到 Loaded：SetTitleBar 要求元素已在视觉树中，构造函数里 XamlRoot 尚未就绪；
         // DisplayArea.GetFromWindowId 也要 HWND 就绪才能拿到正确屏。
@@ -444,6 +451,8 @@ public sealed partial class MainWindow : Window
         IsDark = savedTheme is not null
             ? savedTheme is "1" or "true"
             : true;
+        // 毛玻璃效果默认关闭：只有偏好里显式存了开启才开（与 mac 壳一致）
+        IsGlass = ReadGlassPreference();
         BuildNav();
         SetupTopBarOrder();
         ApplyThemeToChrome();
@@ -922,6 +931,14 @@ public sealed partial class MainWindow : Window
         ShellPrefs.Set(ThemePrefKey, IsDark ? "1" : "0");
         ApplyThemeToChrome();
         ThemeChanged?.Invoke();
+    }
+
+    /// <summary>「毛玻璃效果」开关变更（设置 → 外观）：重读偏好并重铺整窗底与骨架层。
+    /// 由设置弹窗经 App 转交，即时生效；不触发 ThemeChanged——页面配色不随此开关变。</summary>
+    public void ApplyGlassEffect()
+    {
+        IsGlass = ReadGlassPreference();
+        ApplyThemeToChrome();
     }
 
     /// <summary>顶栏药丸 hover 淡底：对齐 mac 的 foreground.opacity(0.06)——
@@ -2049,13 +2066,21 @@ public sealed partial class MainWindow : Window
         RootGrid.RequestedTheme = IsDark ? ElementTheme.Dark : ElementTheme.Light;
         // 窗口边框/深色模式也随主题走：切浅色时若不复位，边框会残留深色档底色
         ApplyWindowBorderColor();
-        // HUD 骨架层：不透明 Canvas。去掉 Acrylic 后必须不透明——半透明会叠在窗口
-        // 默认背景上，而那个背景跟随系统主题，深色模式下会被浅色底冲淡
-        RootGrid.Background = new SolidColorBrush(palette.Canvas);
+        // 整窗底与骨架层随「毛玻璃效果」开关走（对齐 mac 壳）：开 = DesktopAcrylic
+        // 毛玻璃 + 半透明骨架层；关 = 全部不透明实色。
+        // 关的时候 RootGrid 必须不透明：SystemBackdrop 为 null 时窗口默认背景跟随
+        // Application 主题（系统浅色），半透明深色叠上去会被浅色底冲淡。
+        SystemBackdrop = IsGlass ? new DesktopAcrylicBackdrop() : null;
+        // HUD 骨架层：开时半透明浓度对齐 mac HUDTheme（深/浅）
+        // （background 0.66/0.30、titleBar 0.40/0.55、topBar 0.62/0.52）
+        RootGrid.Background = new SolidColorBrush(IsGlass
+            ? WithAlpha(palette.Canvas, (byte)(IsDark ? 168 : 77))
+            : palette.Canvas);
         // 环境遮罩：不透明底，盖住主界面；主题切换时同步重设
-        EnvironmentOverlay.Background = new SolidColorBrush(palette.Canvas);
-        // 顶栏走 TitleBar 档，一律不透明——与 mac/server 壳的顶栏同档，不再叠半透明
-        TopBar.Background = new SolidColorBrush(palette.TitleBar);
+        EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.Canvas, (byte)(IsDark ? 246 : 244)));
+        TopBar.Background = new SolidColorBrush(IsGlass
+            ? WithAlpha(palette.TitleBar, (byte)(IsDark ? 102 : 140))
+            : palette.TitleBar);
         TopBar.BorderBrush = new SolidColorBrush(palette.Hairline);
         // 顶栏药丸常态无描边；切主题时底色复位为透明（无描边可复位）
         ServerPill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -2097,10 +2122,11 @@ public sealed partial class MainWindow : Window
             ApplyNavItemState(tag);
         }
 
-        // 底部状态栏走 TopBar 档：mac/server 壳的状态栏都是 topBar 档，顶栏才是 titleBar 档。
-        // 原先这里与顶栏共用 TitleBar 的半透明淡层，两档合成后很接近所以没暴露；
-        // 改成实色后必须各归各位，否则比 mac 状态栏暗一大截
-        StatusBar.Background = new SolidColorBrush(palette.TopBar);
+        // 底部状态栏走 TopBar 档（对齐 mac/server 壳：状态栏 topBar、顶栏 titleBar）。
+        // 开毛玻璃时浓度对齐 mac（深 0.62 / 浅 0.52），关闭时为不透明实色
+        StatusBar.Background = new SolidColorBrush(IsGlass
+            ? WithAlpha(palette.TopBar, (byte)(IsDark ? 158 : 133))
+            : palette.TopBar);
         StatusBar.BorderBrush = new SolidColorBrush(palette.Hairline);
         // 弹窗开着时跟着换主题（页面内部由 ThemedPage 自己刷新）
         if (TopBarDialogOverlay.Visibility == Visibility.Visible)

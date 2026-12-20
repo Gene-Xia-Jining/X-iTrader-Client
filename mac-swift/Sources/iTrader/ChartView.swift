@@ -537,26 +537,26 @@ struct MarketChartView: View {
             }
             // 连接就绪时的补拉：onAppear 可能早于后端连接建立（此时 call 会失败，
             // 明细与三角形会一直空着），连上后补一次；K 线同理
-            .onChange(of: appState.connState) { state in
+            .onChange(of: appState.connState) { _, state in
                 guard state == .connected else { return }
                 if klineStore.bars.isEmpty { appState.subscribeKlines() }
                 if appState.simTradeHistory.isEmpty { appState.fetchSimTradeHistory() }
             }
             // 成交集合变化时补拉全历史；AppState 只在推送快照的成交 id 变化时
             // 递增 simTradesRevision，资金 tick 不触发，故不会每个 tick 都查全历史
-            .onChange(of: appState.simTradesRevision) { _ in
+            .onChange(of: appState.simTradesRevision) { _, _ in
                 appState.fetchSimTradeHistory()
             }
             // 成交集合或品种变化时重算标记（含时间字符串解析，避免每次 body 重建）
-            .onChange(of: marksKey) { _ in refreshMarks() }
+            .onChange(of: marksKey) { _, _ in refreshMarks() }
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧焦点。
             // 监听有效合约（跟随持仓合约）：用户选的品种不变但持仓合约变了也要重置
-            .onChange(of: appState.effectiveKlineSymbol) { _ in resetView() }
-            .onChange(of: appState.klineDuration) { _ in resetView() }
+            .onChange(of: appState.effectiveKlineSymbol) { _, _ in resetView() }
+            .onChange(of: appState.klineDuration) { _, _ in resetView() }
             // 明细表单击 → 目标 K 线移到视口中央并高亮。
             // 用 newValue 参数读本次请求：target 与 seq 在同一帧更新时，闭包捕获到的 jumpRequest 是旧值，
             // 直接观察整个请求用 newValue 才能拿到刚点的那一行（seq 递增保证同一行重复点击也触发）。
-            .onChange(of: jumpRequest) { newRequest in
+            .onChange(of: jumpRequest) { _, newRequest in
                 guard let request = newRequest else {
                     // 明细表取消选中：视口回到跟随最新并清掉跳转焦点
                     resetView()
@@ -565,7 +565,7 @@ struct MarketChartView: View {
                 jump(to: request.timeMs, price: request.price)
             }
             // 入口行的全景 / 重置请求（值传递，读 newValue 拿本次请求）
-            .onChange(of: controlRequest) { request in
+            .onChange(of: controlRequest) { _, request in
                 guard let request else { return }
                 switch request.kind {
                 case .fitAll: fitAllBars()
@@ -637,7 +637,7 @@ struct MarketChartView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .onAppear { chartSize = geo.size }
-            .onChange(of: geo.size) { chartSize = $0 }
+            .onChange(of: geo.size) { _, newSize in chartSize = newSize }
         }
         .clipped()
     }
@@ -713,6 +713,8 @@ struct MarketChartView: View {
 
     private func canvas(size: CGSize) -> some View {
         Canvas { ctx, canvasSize in
+            // 下面的嵌套函数不继承主线程隔离：先把 @State 取成局部常量再给它们捕获
+            let candleWidth = candleWidth
             let width = canvasSize.width
             let height = canvasSize.height
             // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
@@ -1459,7 +1461,8 @@ extension KlineDuration {
 /// 表格各段（过滤条 / 表头 / 统计栏）的实际高度，供表格整体高度封顶计算。
 /// 不硬编码高度：字号或边距调整后仍能算准，表格不会多留或少留空白。
 private struct TradeDetailSectionHeightKey: PreferenceKey {
-    static var defaultValue: [String: CGFloat] = [:]
+    // 计算属性而非存储属性：存储的 static var 是共享可变状态，Swift 6 不允许
+    static var defaultValue: [String: CGFloat] { [:] }
     static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
         value.merge(nextValue()) { _, new in new }
     }
@@ -1468,7 +1471,7 @@ private struct TradeDetailSectionHeightKey: PreferenceKey {
 /// 明细表整体自然所需高度（过滤条 + 间距 + 表格本体），供浮层容器定高。
 /// 表格内部是 GeometryReader（贪婪），浮层若只给 maxHeight 会被撑满，故由表格上报所需高度。
 struct TradeDetailNaturalHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
     }
@@ -1594,7 +1597,7 @@ struct TradeDetailTable: View {
         // 浮层按内容定高：上报自然高度（过滤条 + 间距 + 表格本体），封顶交给外层
         .preference(key: TradeDetailNaturalHeightKey.self, value: naturalHeight(rows: displayRows))
         .onPreferenceChange(TradeDetailSectionHeightKey.self) { sectionHeights = $0 }
-        .onChange(of: clearSelectionToken) { _ in clearSelection() }
+        .onChange(of: clearSelectionToken) { _, _ in clearSelection() }
         .sheet(item: $detailTrade) { trade in
             tradeDetailSheet(trade)
         }

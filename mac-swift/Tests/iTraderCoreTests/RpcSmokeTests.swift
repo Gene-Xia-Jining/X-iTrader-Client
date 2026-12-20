@@ -4,6 +4,8 @@ import XCTest
 /// 真实集成冒烟：spawn Python 后端 → 握手 → 请求 → 事件 → 优雅退出。
 /// workdir 用临时目录隔离，不触碰仓库 data/。
 final class RpcSmokeTests: XCTestCase {
+    /// BackendProcess 是主线程隔离的（对齐 server），创建与调用都要在主线程
+    @MainActor
     func testConnectCallEventsQuit() async throws {
         let tempWorkdir = FileManager.default.temporaryDirectory
             .appendingPathComponent("itrader-shell-test-\(UUID().uuidString)")

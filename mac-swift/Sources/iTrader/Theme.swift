@@ -550,7 +550,7 @@ struct AppTextField: View {
         .disabled(disabled)
         .focused($focused)
         .onSubmit { onCommit?() }
-        .onChange(of: focused) { isFocused in
+        .onChange(of: focused) { _, isFocused in
             // 失焦同样视为输入完成；未提供回调时保持纯展示
             if !isFocused { onCommit?() }
         }

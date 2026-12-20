@@ -5,8 +5,9 @@ import AppKit
 // 系统标题栏与红绿灯全部隐藏，顶栏换成一条自绘标题行：所有按钮都是
 // 「图标 + 文字」药丸，可拖动排序；区之间空白拖窗。窗口尺寸锁死在当前屏
 // 可视区（拖边/双击均不缩放），换屏与退出全屏后自动重新铺满，见 AppDelegate。
-// 整窗底是不透明的骨架色，不叠毛玻璃、不带半透明（双端一致，WinUI 侧同为纯色）。
-// 窗口装扮（fullSizeContentView / 藏红绿灯 / 关系统拖动 / 不透明底色）在
+// 整窗底与骨架层随「毛玻璃效果」偏好切换：开 = behindWindow 毛玻璃合成桌面壁纸
+// + 半透明骨架色；关 = 全部不透明实色（见 Preferences 与 WindowBackdrop）。
+// 窗口装扮（fullSizeContentView / 藏红绿灯 / 关系统拖动 / 透明背景）在
 // AppDelegate.applyWindowChrome，本文件只负责视图侧的入口、配色与手势。
 
 // MARK: - HUD 配色（语义色值与 X-iTrader-Server 的 Palette 逐项一致）
@@ -56,6 +57,96 @@ enum HUDTheme {
     static let trafficRed = Color(red: 1.00, green: 0.373, blue: 0.341)
     static let trafficYellow = Color(red: 0.996, green: 0.737, blue: 0.180)
     static let trafficGreen = Color(red: 0.157, green: 0.784, blue: 0.251)
+
+    /// HUD 骨架层浓度：越往上越稀，透出壁纸。
+    static func titleBarOpacity(_ dark: Bool) -> Double { dark ? 0.40 : 0.55 }
+    static func topBarOpacity(_ dark: Bool) -> Double { dark ? 0.62 : 0.52 }
+    static func backgroundOpacity(_ dark: Bool) -> Double { dark ? 0.66 : 0.30 }
+    static func cardOpacity(_ dark: Bool) -> Double { dark ? 0.52 : 0.48 }
+
+    /// 骨架层取色：开毛玻璃时按浓度半透明、透出壁纸；关闭时直接用不透明实色——
+    /// 没有毛玻璃就没有东西可透，半透明只会让下层内容透出来。
+    static func hudTitleBar(_ dark: Bool, glass: Bool) -> Color {
+        glass ? titleBar(dark).opacity(titleBarOpacity(dark)) : titleBar(dark)
+    }
+    static func hudTopBar(_ dark: Bool, glass: Bool) -> Color {
+        glass ? topBar(dark).opacity(topBarOpacity(dark)) : topBar(dark)
+    }
+    static func hudBackground(_ dark: Bool, glass: Bool) -> Color {
+        glass ? background(dark).opacity(backgroundOpacity(dark)) : background(dark)
+    }
+    static func hudCard(_ dark: Bool) -> Color { card(dark).opacity(cardOpacity(dark)) }
+}
+
+// MARK: - 壳侧偏好（毛玻璃效果）
+
+/// 壳自身的界面偏好（仅壳内使用，落 UserDefaults，与后端配置无关）。
+/// 目前只有「毛玻璃效果」一项（照搬 X-iTrader-Server 的 Preferences）：控制整窗
+/// 是否合成桌面壁纸。默认关闭，避免透明窗口叠壁纸导致文字/表格可读性下降；
+/// 老用户无存档时一律关闭。
+///
+/// 与 server 的差别：server 关闭时只有整窗底换成实色、骨架层仍半透明；
+/// 这里骨架层一并跟着开关走（关闭时顶栏 / 状态栏 / 窗口底全为实色）。
+@MainActor
+final class Preferences: ObservableObject {
+    static let shared = Preferences()
+
+    /// UserDefaults 键；Windows 壳 ShellPrefs 用同名键
+    static let glassKey = "window.glassEffect.v1"
+
+    @Published var isGlassEnabled: Bool {
+        didSet { UserDefaults.standard.set(isGlassEnabled, forKey: Self.glassKey) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        // object(forKey:) 区分「从未存过」与显式 false，默认值必须是 false。
+        isGlassEnabled = defaults.object(forKey: Self.glassKey) as? Bool ?? false
+    }
+}
+
+// MARK: - 整窗毛玻璃底
+
+/// behindWindow 毛玻璃：直接合成窗口后面的桌面壁纸（控制中心/HUD 同款）。
+/// SwiftUI 的 .regularMaterial 是 window-local 模糊，骨架实色铺满时透不出壁纸；
+/// 前置条件是窗口自身透明（isOpaque=false + clear 背景，见 applyWindowChrome）。
+private struct BehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .underWindowBackground
+        view.state = .active
+        view.blendingMode = .behindWindow
+        view.wantsLayer = true
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = .underWindowBackground
+        view.state = .active
+        view.blendingMode = .behindWindow
+    }
+}
+
+/// 整窗背景：开毛玻璃时铺 behindWindow 模糊；关掉时必须铺不透明实底——
+/// 窗口自身是透明的（applyWindowChrome），不铺底会直接露出清晰壁纸，文字不可读。
+private struct WindowBackdrop<Content: View>: View {
+    @ObservedObject private var preferences = Preferences.shared
+    @Environment(\.colorScheme) private var scheme
+    let content: Content
+
+    var body: some View {
+        if preferences.isGlassEnabled {
+            content.background(BehindWindowBlur())
+        } else {
+            content.background(HUDTheme.background(scheme == .dark))
+        }
+    }
+}
+
+extension View {
+    /// 整窗 HUD 底：是否铺毛玻璃由「毛玻璃效果」偏好决定；调用方再叠骨架色。
+    func hudWindowBase() -> some View {
+        WindowBackdrop(content: self)
+    }
 }
 
 // MARK: - 标题行药丸（高 32、12 号字、图标+文字、悬停浮现）
@@ -119,6 +210,8 @@ struct BarPill: View {
 /// 系统的「窗口 → 移到」在本项目的主窗口上恒为灰色：AppDelegate 为了掐掉
 /// titlebar 拖动语义把窗口设成了 `isMovable = false`，AppKit 校验菜单项时
 /// 就按这一位判不可用。这里自建一份，直接摆窗口。
+/// 主线程隔离：NSWindow / NSScreen 的属性与方法都归主线程。
+@MainActor
 enum WindowDisplayMover {
     /// 窗口被搬到另一块显示器后发出。窗口锁死不可拖，只有这里能跨屏，
     /// 模拟页据此按新所在屏重算明细表显隐（setFrame 不发 didMoveNotification）。
@@ -323,10 +416,11 @@ struct TitleBarRow<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var preferences = Preferences.shared
 
     var body: some View {
         ZStack(alignment: .leading) {
-            Rectangle().fill(HUDTheme.titleBar(scheme == .dark))
+            Rectangle().fill(HUDTheme.hudTitleBar(scheme == .dark, glass: preferences.isGlassEnabled))
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)

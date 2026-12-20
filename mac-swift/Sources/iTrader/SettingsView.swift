@@ -3,9 +3,11 @@ import iTraderCore
 
 /// 设置弹窗：左侧分类导航 + 右侧内容（由应用菜单「设置…」(⌘,) 弹出）。
 ///
-/// 两个分类：
+/// 分类：
 /// - 通用：代理服务器配置（原「偏好设置」页内容）；
-/// - 运行环境：解释器与已装依赖的清单（只读展示）。
+/// - 外观：毛玻璃效果开关；
+/// - 运行环境：解释器与已装依赖的清单（只读展示）；
+/// - 应用图标：从 20 枚候选里挑一枚。
 ///
 /// 服务器地址与测试连接在顶栏服务器弹窗（点击服务器状态胶囊）；
 /// 软件更新在顶栏版本胶囊（点击即检查更新）。
@@ -17,13 +19,14 @@ struct SettingsSheet: View {
 
     /// 设置分类（声明顺序即左栏顺序）
     enum Tab: String, CaseIterable, Identifiable {
-        case general, environment, appIcon
+        case general, appearance, environment, appIcon
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .general: return "通用"
+            case .appearance: return "外观"
             case .environment: return "运行环境"
             case .appIcon: return "应用图标"
             }
@@ -32,6 +35,7 @@ struct SettingsSheet: View {
         var systemImage: String {
             switch self {
             case .general: return "gearshape"
+            case .appearance: return "paintpalette"
             case .environment: return "shippingbox"
             case .appIcon: return "app.badge"
             }
@@ -137,6 +141,8 @@ struct SettingsSheet: View {
         switch tab {
         case .general:
             GeneralSettingsPane(appState: appState)
+        case .appearance:
+            AppearanceSettingsPane()
         case .environment:
             EnvironmentPane(
                 inventory: inventory,
@@ -222,7 +228,7 @@ private struct GeneralSettingsPane: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear(perform: fillFromConfig)
-        .onChange(of: appState.config) { _ in fillFromConfig() }
+        .onChange(of: appState.config) { _, _ in fillFromConfig() }
     }
 
     private func formLabel(_ text: String) -> some View {
@@ -697,6 +703,53 @@ private struct MasonryLayout: Layout {
             index = i
         }
         return index
+    }
+}
+
+// MARK: - 外观：毛玻璃效果开关
+
+/// 外观设置页。目前只有「毛玻璃效果」一项（照搬 X-iTrader-Server 的偏好设置）：
+/// 开启后整窗合成桌面壁纸，顶栏 / 状态栏 / 窗口底呈半透明；关闭后全部为不透明实色。
+/// 开关即时生效并持久化，无需重启（见 Preferences 与 WindowBackdrop）。
+private struct AppearanceSettingsPane: View {
+    @ObservedObject private var preferences = Preferences.shared
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                glassCard
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// 开关卡片：图标 + 标题与说明 + 系统开关（与 server 偏好设置同款布局）。
+    private var glassCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "sparkles.rectangle.stack")
+                .font(.system(size: 16))
+                .foregroundColor(AppTheme.dim(scheme))
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("毛玻璃效果")
+                    .font(AppTheme.bodyFont)
+                    .foregroundColor(AppTheme.ink(scheme))
+                Text("开启后窗口合成桌面壁纸；默认关闭，保证文字与表格清晰。")
+                    .font(AppTheme.smallFont)
+                    .foregroundColor(AppTheme.dim(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: $preferences.isGlassEnabled)
+                .toggleStyle(.switch)
+                .labelsHidden()
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 8).fill(AppTheme.card(scheme)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppTheme.border(scheme), lineWidth: 1))
     }
 }
 

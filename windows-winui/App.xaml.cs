@@ -62,6 +62,9 @@ public partial class App : Application
     /// <summary>应用图标切换：由设置页转发到主窗口（任务栏 + 托盘一起换）。</summary>
     internal void ApplyAppIcon(string id) => _window?.ApplyAppIcon(id);
 
+    /// <summary>毛玻璃效果开关：由设置页转发到主窗口（整窗底与骨架层一起切换）。</summary>
+    internal void ApplyGlassEffect() => _window?.ApplyGlassEffect();
+
     /// <summary>壳正常退出前收尾：停止后端、释放单实例。</summary>
     internal void OnExiting()
     {

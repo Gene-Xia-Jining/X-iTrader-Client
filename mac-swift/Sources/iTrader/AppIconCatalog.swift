@@ -61,20 +61,26 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
     }
 
     /// Dock 用大图标（深底圆角 + 彩色符号）。
+    @MainActor
     var dockImage: NSImage { Self.load(resource: rawValue, fallback: .drawPlate) }
 
     /// 菜单栏用 glyph（透明底白色符号）。菜单栏图标固定按 template 渲染，
     /// 深浅色下都由系统自动染成黑/白，不能靠调色板保色。
+    @MainActor
     var menuBarImage: NSImage {
         Self.load(resource: "\(rawValue)-glyph", fallback: .drawGlyph)
     }
 
     private enum FallbackDrawing { case drawPlate, drawGlyph }
 
+    /// 图像缓存与读写它的方法都在主线程：NSCache 不是并发安全类型
+    /// （对齐 server 壳的 AppIconRenderer）。
+    @MainActor
     private static let imageCache = NSCache<NSString, NSImage>()
 
     /// 从 bundle 资源加载；开发态（资源未拷贝）退回内置绘制。
     /// 缓存原始实例；调用方若要改 size/isTemplate，需先 copy（见 AppDelegate）。
+    @MainActor
     private static func load(resource: String, fallback: FallbackDrawing) -> NSImage {
         if let cached = imageCache.object(forKey: resource as NSString) {
             return cached
