@@ -1469,8 +1469,16 @@ public sealed partial class MainWindow : Window
         var current = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
         var result = new List<(string, DisplayArea)>();
         var index = 0;
-        foreach (var display in DisplayArea.FindAll())
+        // 必须按索引访问，不能 foreach：FindAll() 返回的是 C#-WinRT 的
+        // IReadOnlyList<DisplayArea> 投影，枚举时 GetEnumerator 会去 As<IEnumerable>
+        // 拿底层 IVectorView 的投影接口，unpackaged 下取不到，抛
+        // InvalidCastException（ClassFactory 无法供应请求的类）。异常被
+        // App.UnhandledException 吞掉，表现为「⋯」点了没反应——菜单还没 ShowAt
+        // 就在这里断掉了。索引器走 IReadOnlyList 的 Count/this[]，不碰那条路径。
+        var displays = DisplayArea.FindAll();
+        for (var i = 0; i < displays.Count; i++)
         {
+            var display = displays[i];
             index += 1;
             var title = display.IsPrimary ? "主显示器" : $"显示器 {index}";
             if (current is not null && display.Equals(current))
