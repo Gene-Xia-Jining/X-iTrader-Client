@@ -1102,6 +1102,14 @@ public sealed partial class SimulationPage : Page
         ApplyEntryOrder();
         SetupEntryDrag();
         HookTradeDetailPanel();
+        // 周期 / 全景 / 重置的点击处理在 KlineChart 内部：这里补一层冒泡订阅，
+        // 点它们时先收起成交明细浮层（与 mac 侧入口按钮互斥收起一致）。
+        // 用 AddHandler 带 handledEventsToo，避免 KlineChart 自己标记已处理后收不到。
+        foreach (var item in new FrameworkElement[] { _klineChart.PeriodItem, _klineChart.FitAllItem, _klineChart.ResetItem })
+        {
+            item.AddHandler(UIElement.PointerPressedEvent,
+                new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => HideTradeDetailPanel()), true);
+        }
 
         _tradeDetail = new TradeDetailTable(Host.IsDark)
         {
@@ -1215,13 +1223,18 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>页顶入口行品种胶囊 → 行情品种选择弹层（与 K 线图共用弹层）</summary>
-    private void OnKlineSymbolChipClick(object sender, RoutedEventArgs e) => ShowKlineSymbolDialog();
+    private void OnKlineSymbolChipClick(object sender, RoutedEventArgs e)
+    {
+        HideTradeDetailPanel();
+        ShowKlineSymbolDialog();
+    }
 
     // -------- 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）--------
 
     /// <summary>「显示交易」文字开关：点一下切换，写偏好并通知图表按新显隐重绘</summary>
     private void OnShowTradeClick(object sender, RoutedEventArgs e)
     {
+        HideTradeDetailPanel();
         _showTradeOn = !_showTradeOn;
         KlineChart.SetTradeMarksVisibility(_showTradeOn);
         RefreshShowTradeLabel();

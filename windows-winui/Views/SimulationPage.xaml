@@ -336,12 +336,16 @@
           水平以按钮中心对齐并钳进窗口内；无遮罩变暗、无标题行与关闭按钮，
           点浮层外空白收起。宽度 660（表格 636 + 内边距 12×2）。
         -->
-        <Grid x:Name="DetailOverlay" Visibility="Collapsed">
+        <!--
+          IsHitTestVisible=False：浮层根 Grid 铺满页面，若参与命中会拦住入口行按钮的点击
+          （WinUI 里透明 Grid 默认可命中），导致工具条点不动。命中只交给下面的 scrim 与卡片。
+        -->
+        <Grid x:Name="DetailOverlay" Visibility="Collapsed" IsHitTestVisible="False">
             <!-- 捕获层：覆盖卡片以下区域，点浮层外空白收起（无遮罩变暗，照 server） -->
-            <Grid x:Name="DetailScrim" Background="Transparent" />
+            <Grid x:Name="DetailScrim" Background="Transparent" IsHitTestVisible="True" />
             <Border x:Name="DetailCard" BorderThickness="1" CornerRadius="14"
                     HorizontalAlignment="Left" VerticalAlignment="Top"
-                    Width="660" Padding="12">
+                    Width="660" Padding="12" IsHitTestVisible="True">
                 <StackPanel Spacing="12">
                     <!-- 过滤条（日期/最新在前）在表格之上，表格随内容收缩 -->
                     <Border x:Name="TradeDetailFilterHost" Height="34" />

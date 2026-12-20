@@ -388,16 +388,16 @@ struct SimulationView: View {
         .sheet(isPresented: $showTokenRecords) {
             tokenRecordsDialog
         }
-        // 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）
-        .overlay {
-            if let dialog {
-                dialogContainer(for: dialog)
-            }
-        }
         // 成交明细浮层：贴「成交明细」按钮下方弹出（照 server），无遮罩变暗、无标题行
         .overlay {
             if showTradeDetail {
                 tradeDetailOverlay()
+            }
+        }
+        // 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）：声明在浮层之后，盖住浮层
+        .overlay {
+            if let dialog {
+                dialogContainer(for: dialog)
             }
         }
         // 步骤 6 用自绘弹层而非 sheet：macOS 的 sheet 点空白处不会关闭。
@@ -485,11 +485,14 @@ struct SimulationView: View {
             let layout = tradeDetailPanelLayout(in: proxy.size, anchor: tradeDetailLocalAnchor(in: proxy))
             ZStack(alignment: .topLeading) {
                 // 点浮层外空白收起：捕获层只盖按钮所在行以下（与 server signalPanelTopInset 同思路），
-                // 不挡住同一行的其他入口按钮
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { closeTradeDetail() }
-                    .padding(.top, max(0, layout.top - Self.tradeDetailPanelGap))
+                // 不挡住同一行的其他入口按钮。用 Button + 透明 Color 而不是 Rectangle+onTapGesture：
+                // 后者在本页的 overlay 层级里命中不可靠（点了没反应），与 dialogMask 同款写法才稳定。
+                Button { closeTradeDetail() } label: {
+                    Color.black.opacity(0.0001)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, max(0, layout.top - Self.tradeDetailPanelGap))
+                .zIndex(1)
                 tradeDetailPanel(maxHeight: layout.maxHeight)
                     .padding(.leading, layout.leading)
                     .padding(.top, layout.top)
@@ -581,6 +584,7 @@ struct SimulationView: View {
                 ForEach(KlineDuration.allCases) { d in
                     ChartPill(title: d.rawValue.uppercased(),
                               isSelected: (KlineDuration(rawValue: appState.klineDuration) ?? .m15) == d) {
+                        closeTradeDetail()
                         appState.setKlineRequest(duration: d.rawValue)
                     }
                 }
@@ -588,20 +592,26 @@ struct SimulationView: View {
         case .fitAll:
             ChartPill(title: item.title, isSelected: false,
                       systemImage: item.systemImage, iconTint: item.tint(scheme)) {
+                closeTradeDetail()
                 sendChartControl(.fitAll)
             }
         case .reset:
             ChartPill(title: item.title, isSelected: false,
                       systemImage: item.systemImage, iconTint: item.tint(scheme)) {
+                closeTradeDetail()
                 sendChartControl(.resetZoom)
             }
         case .showTrade:
             // 文字开关：图标+「显示交易：开/关」，普通文字色、无描边
             ShowTradeToggle(scheme: scheme, isOn: $showTradeMarks,
-                            systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme))
+                            systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme),
+                            onTap: { closeTradeDetail() })
         case .symbol:
             // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
-            Button { showKlineSymbolPicker = true } label: {
+            Button {
+                closeTradeDetail()
+                showKlineSymbolPicker = true
+            } label: {
                 HStack(spacing: 6) {
                     Image(systemName: item.systemImage ?? "chart.line.uptrend.xyaxis")
                         .font(.system(size: 12, weight: .medium))
@@ -631,6 +641,7 @@ struct SimulationView: View {
         case .start, .account, .trades, .faq:
             entryCapsule(item.title, systemImage: item.systemImage ?? "circle",
                          iconTint: item.tint(scheme), height: 32) {
+                closeTradeDetail()
                 switch item {
                 case .start: self.dialog = .start
                 case .account: self.dialog = .account
@@ -1136,10 +1147,15 @@ struct SimulationView: View {
         /// 彩色图标（与其他入口胶囊同款 12 号 SF Symbol）
         let systemImage: String
         let iconTint: Color
+        /// 点击时回调（在切换前）：供页面收起成交明细浮层
+        var onTap: (() -> Void)? = nil
         @State private var hovering = false
 
         var body: some View {
-            Button { isOn.toggle() } label: {
+            Button {
+                onTap?()
+                isOn.toggle()
+            } label: {
                 HStack(spacing: 6) {
                     Image(systemName: systemImage)
                         .font(.system(size: 12, weight: .medium))
