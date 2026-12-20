@@ -318,13 +318,6 @@
                         </ScrollViewer>
                     </Border>
 
-                    <!-- 成交明细：过滤条（日期/最新在前）在表格之上，表格随内容收缩 -->
-                    <StackPanel x:Name="DetailPanel" Spacing="12" Visibility="Collapsed">
-                        <Border x:Name="TradeDetailFilterHost" Height="34" />
-                        <Border x:Name="TradeDetailHost" BorderThickness="1" CornerRadius="14"
-                                VerticalAlignment="Top" />
-                    </StackPanel>
-
                     <!-- 账户信息 / 历史成交：与实盘交易页同一份实现，只取模拟账户 -->
                     <StackPanel x:Name="RecordsPanel" Spacing="16" Visibility="Collapsed" />
                     <StackPanel x:Name="TradesPanel" Spacing="16" Visibility="Collapsed" />
@@ -334,6 +327,25 @@
                                   HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                         <StackPanel x:Name="FaqBody" Spacing="0" />
                     </ScrollViewer>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!--
+          成交明细浮层（照 server signalTablePanel）：贴「成交明细」按钮下方 8pt 弹出，
+          水平以按钮中心对齐并钳进窗口内；无遮罩变暗、无标题行与关闭按钮，
+          点浮层外空白收起。宽度 660（表格 636 + 内边距 12×2）。
+        -->
+        <Grid x:Name="DetailOverlay" Visibility="Collapsed">
+            <!-- 捕获层：覆盖卡片以下区域，点浮层外空白收起（无遮罩变暗，照 server） -->
+            <Grid x:Name="DetailScrim" Background="Transparent" />
+            <Border x:Name="DetailCard" BorderThickness="1" CornerRadius="14"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Width="660" Padding="12">
+                <StackPanel Spacing="12">
+                    <!-- 过滤条（日期/最新在前）在表格之上，表格随内容收缩 -->
+                    <Border x:Name="TradeDetailFilterHost" Height="34" />
+                    <Border x:Name="TradeDetailHost" VerticalAlignment="Top" />
                 </StackPanel>
             </Border>
         </Grid>

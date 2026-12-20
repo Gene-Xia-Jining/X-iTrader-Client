@@ -76,12 +76,13 @@ public sealed partial class SimulationPage : Page
     private string _symbolKey = "";
     private string _strategyKey = "";
 
-    // -------- 五个入口弹窗：成交明细 / 快速开始（原 7 步引导）/ 账户信息 / 历史成交 / 常见问题--------
+    // -------- 入口弹层：快速开始（原 7 步引导）/ 账户信息 / 历史成交 / 常见问题 --------
+    // 成交明细不走这里：照 server 做成贴按钮下方弹出的浮层（见 ToggleTradeDetailPanel）
 
     /// <summary>当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）</summary>
     private DialogKind? _activeDialog;
 
-    private enum DialogKind { Detail, Start, Account, Trades, Faq }
+    private enum DialogKind { Start, Account, Trades, Faq }
 
     /// <summary>「账户信息」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
     private AccountInfoView? _recordsView;
@@ -1100,6 +1101,7 @@ public sealed partial class SimulationPage : Page
         EntryLeadPanel.Children.Add(_klineChart.ResetItem);
         ApplyEntryOrder();
         SetupEntryDrag();
+        HookTradeDetailPanel();
 
         _tradeDetail = new TradeDetailTable(Host.IsDark)
         {
@@ -1144,11 +1146,11 @@ public sealed partial class SimulationPage : Page
             if (args.PropertyName == nameof(AppState.SimTradeHistory))
             {
                 _tradeDetail?.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
-                // 弹窗开着时成交变化会改变行数：重算卡片高度上限（同步更新已打开表格）
-                if (_activeDialog == DialogKind.Detail)
+                // 浮层开着时成交变化会改变行数：重算卡片高度上限（同步更新已打开表格）
+                if (_detailShown)
                 {
-                    DialogOverlay.UpdateLayout();
-                    FitTradeDetailInDialog();
+                    DetailOverlay.UpdateLayout();
+                    FitTradeDetailInDetailPanel();
                 }
             }
             // 持仓快照变化要重绘本单三角形与开仓价线
@@ -1180,34 +1182,6 @@ public sealed partial class SimulationPage : Page
             source = VisualTreeHelper.GetParent(element);
         }
         return false;
-    }
-
-    /// <summary>
-    /// 「成交明细」弹窗打开时让表格按卡片可用高度封顶：先把可用高度放到无限大量出
-    /// 卡片自然高度，超出遮罩高度 88% 就把超出部分从表格可用高度里扣掉（表格内部滚动）。
-    /// </summary>
-    private void FitTradeDetailInDialog()
-    {
-        if (_tradeDetail is null) return;
-        _tradeDetail.SetAvailableHeight(double.MaxValue);
-        DialogCard.MaxHeight = double.PositiveInfinity;
-        DialogCard.UpdateLayout();
-
-        var hostHeight = DialogOverlay.ActualHeight > 0
-            ? DialogOverlay.ActualHeight
-            : (DialogOverlay.XamlRoot?.Size.Height ?? 0);
-        var allowed = hostHeight * 0.88;
-        var natural = DialogCard.ActualHeight;
-        var tableNatural = _tradeDetail.ActualHeight;
-        if (allowed > 0 && natural > allowed && tableNatural > 0)
-        {
-            var overhead = natural - tableNatural;
-            _tradeDetail.SetAvailableHeight(Math.Max(0, allowed - overhead));
-        }
-        if (allowed > 0)
-        {
-            DialogCard.MaxHeight = allowed;
-        }
     }
 
     // -------- 页顶入口行品种胶囊文案 --------
@@ -1507,13 +1481,12 @@ public sealed partial class SimulationPage : Page
 
     private void OnDialogCloseClick(object sender, RoutedEventArgs e) => HideDialog();
 
-    /// <summary>点「成交明细」按钮：打开明细表弹窗</summary>
-    private void OnTradeDetailDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Detail);
+    /// <summary>点「成交明细」按钮：贴按钮下方弹出明细浮层（照 server，无遮罩、无标题行）</summary>
+    private void OnTradeDetailDialogClick(object sender, RoutedEventArgs e) => ToggleTradeDetailPanel();
 
     /// <summary>入口弹窗宽度：与 mac 壳 SimulationView.dialogWidth 逐项一致。</summary>
     private static double DialogWidthOf(DialogKind kind) => kind switch
     {
-        DialogKind.Detail => 724,
         DialogKind.Start => 780,
         DialogKind.Account or DialogKind.Trades => 860,
         DialogKind.Faq => 560,
@@ -1524,10 +1497,11 @@ public sealed partial class SimulationPage : Page
     {
         // 切弹窗时收起品种弹层，避免遮罩叠在记录列表上
         HideSymbolDialog();
+        // 成交明细走独立浮层，开其他入口弹窗时一并收起
+        HideTradeDetailPanel();
         _activeDialog = kind;
         DialogTitle.Text = kind switch
         {
-            DialogKind.Detail => "成交明细",
             DialogKind.Start => "快速开始",
             DialogKind.Account => "账户信息",
             DialogKind.Trades => "历史成交",
@@ -1535,27 +1509,18 @@ public sealed partial class SimulationPage : Page
             _ => "",
         };
         Card.Visibility = kind == DialogKind.Start ? Visibility.Visible : Visibility.Collapsed;
-        DetailPanel.Visibility = kind == DialogKind.Detail ? Visibility.Visible : Visibility.Collapsed;
         RecordsPanel.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
         TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
         FaqScroll.Visibility = kind == DialogKind.Faq ? Visibility.Visible : Visibility.Collapsed;
-        // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：成交明细 724、快速开始 780、账户/历史 860、常见问题 560。
+        // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户/历史 860、常见问题 560。
         DialogCard.Width = DialogWidthOf(kind);
-        // 成交明细/历史成交弹窗四边留白统一 32（与底边对称、表格整体往里收），其余弹窗沿用 XAML 的 20
-        DialogCard.Padding = kind is DialogKind.Detail or DialogKind.Trades
+        // 历史成交弹窗四边留白统一 32（与底边对称、表格整体往里收），其余弹窗沿用 XAML 的 20
+        DialogCard.Padding = kind is DialogKind.Trades
             ? new Thickness(32, 20, 32, 32)
             : new Thickness(20);
         DialogOverlay.Visibility = Visibility.Visible;
         PositionDialogCard(kind);
-        if (kind == DialogKind.Detail)
-        {
-            // 明细表弹窗：先按自然高度渲染并量出卡片高度，再按遮罩 88% 封顶（表内滚动）
-            _tradeDetail?.SetAvailableHeight(double.MaxValue);
-            _tradeDetail?.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
-            DialogOverlay.UpdateLayout();
-            FitTradeDetailInDialog();
-        }
-        else if (kind == DialogKind.Account)
+        if (kind == DialogKind.Account)
         {
             // 账户信息每次打开都重新取数（TqSdk 只给当日快照）
             EnsureRecordsView();
@@ -1567,6 +1532,112 @@ public sealed partial class SimulationPage : Page
             _tradesView?.Reload();
         }
         DialogClose.Focus(FocusState.Programmatic);
+    }
+
+    // ---- 成交明细浮层（照 server signalTablePanel）----
+
+    /// <summary>浮层是否展开（成交明细不走 DialogKind，独立状态）</summary>
+    private bool _detailShown;
+
+    /// <summary>浮层宽度与 mac 壳 tradeDetailPanelWidth 一致：表格 636 + 内边距 12×2</summary>
+    private const double DetailPanelWidth = 660;
+    /// <summary>浮层与「成交明细」按钮的竖直间距（server signalPanelGap）</summary>
+    private const double DetailPanelGap = 8;
+
+    private void HookTradeDetailPanel()
+    {
+        // 点浮层外空白收起：只处理命中的是捕获层本身（点到卡片不算）
+        DetailScrim.Tapped += (_, args) =>
+        {
+            if (ReferenceEquals(args.OriginalSource, DetailScrim))
+            {
+                HideTradeDetailPanel();
+            }
+        };
+        // 窗口尺寸变化后按钮位置会变：浮层开着时重新贴边
+        DetailOverlay.SizeChanged += (_, _) =>
+        {
+            if (_detailShown)
+            {
+                PositionDetailCard();
+                FitTradeDetailInDetailPanel();
+            }
+        };
+    }
+
+    private void ToggleTradeDetailPanel()
+    {
+        if (_detailShown)
+        {
+            HideTradeDetailPanel();
+            return;
+        }
+        // 同一时刻只开一个弹层：收起入口弹窗与品种弹层
+        HideDialog();
+        HideSymbolDialog();
+        _detailShown = true;
+        _tradeDetail?.ClearSelection();
+        _tradeDetail?.SetAvailableHeight(double.MaxValue);
+        _tradeDetail?.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+        DetailOverlay.Visibility = Visibility.Visible;
+        DetailOverlay.UpdateLayout();
+        PositionDetailCard();
+        FitTradeDetailInDetailPanel();
+    }
+
+    private void HideTradeDetailPanel()
+    {
+        if (!_detailShown) return;
+        _detailShown = false;
+        DetailOverlay.Visibility = Visibility.Collapsed;
+        _tradeDetail?.ClearSelection();
+    }
+
+    /// <summary>
+    /// 浮层定位：贴着「成交明细」按钮下方 8pt 弹出，水平以按钮中心对齐并钳进窗口内
+    /// （按钮被拖到哪就跟到哪，靠左/靠右时自然贴边收住）。
+    /// 捕获层顶边同步下移到卡片上沿，避免盖住按钮所在的入口行。
+    /// </summary>
+    private void PositionDetailCard()
+    {
+        var hostSize = DetailOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
+            DetailOverlay.ActualWidth, DetailOverlay.ActualHeight);
+        var transform = TradeDetailRevealButton.TransformToVisual(DetailOverlay);
+        var button = transform.TransformBounds(new Windows.Foundation.Rect(
+            0, 0, TradeDetailRevealButton.ActualWidth, TradeDetailRevealButton.ActualHeight));
+        var left = Math.Clamp(button.Left + button.Width / 2 - DetailPanelWidth / 2,
+            16, Math.Max(16, hostSize.Width - 24 - DetailPanelWidth));
+        _detailCardTop = button.Bottom + DetailPanelGap;
+        // 捕获层顶边让出入口行，避免挡住「成交明细」按钮本身
+        DetailScrim.Margin = new Thickness(0, _detailCardTop, 0, 0);
+        DetailCard.Margin = new Thickness(left, _detailCardTop, 0, 0);
+    }
+
+    /// <summary>卡片上沿（相对窗口），高度封顶计算要用</summary>
+    private double _detailCardTop;
+
+    /// <summary>
+    /// 浮层打开时让表格按可用高度封顶：先放到无限高量出自然高度，
+    /// 超出「按钮下方到窗口底」可用高度就从表格可用高度里扣掉（表内滚动）。
+    /// </summary>
+    private void FitTradeDetailInDetailPanel()
+    {
+        if (_tradeDetail is null) return;
+        _tradeDetail.SetAvailableHeight(double.MaxValue);
+        DetailOverlay.UpdateLayout();
+
+        var hostHeight = DetailOverlay.XamlRoot?.Size.Height ?? 0;
+        if (hostHeight <= 0) hostHeight = DetailOverlay.ActualHeight + _detailCardTop;
+        // 可用高度 = 窗口高 − 卡片顶边 − 页底留白 16 − 卡片内边距 12×2
+        var allowed = Math.Max(200, hostHeight - _detailCardTop - 16 - 24);
+        var natural = DetailCard.ActualHeight;
+        var tableNatural = _tradeDetail.ActualHeight;
+        if (natural > allowed && tableNatural > 0)
+        {
+            var overhead = natural - tableNatural;
+            _tradeDetail.SetAvailableHeight(Math.Max(0, allowed - overhead));
+        }
+        DetailCard.MaxHeight = allowed + 24;
     }
 
     /// <summary>
@@ -1700,6 +1771,10 @@ public sealed partial class SimulationPage : Page
         DialogClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         DialogClose.BorderBrush = Brush(Palette.Hairline);
         DialogDivider.Fill = Brush(Palette.Divider);
+
+        // 成交明细浮层卡片：与入口弹窗同一套卡片外观（照 server signalTablePanel）
+        DetailCard.Background = Brush(Palette.Card);
+        DetailCard.BorderBrush = Brush(Palette.Hairline);
 
         Card.Background = Brush(Palette.Card);
         Card.BorderBrush = Brush(Palette.Hairline);

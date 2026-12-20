@@ -23,6 +23,16 @@ private struct FaqPickerAnchorKey: PreferenceKey {
     }
 }
 
+/// 「成交明细」入口胶囊的屏幕坐标（.global），供明细浮层锚定到按钮下方（照 server signalTablePanel）。
+private struct TradeDetailAnchorKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        // PillStrip 的 dragLayer 会再渲染一份未布局副本（frame 为 .zero），忽略零值
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
 // MARK: - 页顶入口工具条（隐形三区：项可拖动重排，布局存 UserDefaults）
 
 /// 页顶入口行的可拖项：入口胶囊 + 「成交明细」+ 周期组 + 全景/重置。
@@ -203,14 +213,14 @@ struct SimulationView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.colorScheme) private var scheme
 
-    /// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）
+    /// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）。
+    /// 成交明细不走这里：它照 server 做成贴按钮下方弹出的浮层（无遮罩、无标题行）。
     private enum SimDialog: String, Identifiable {
-        case detail, start, account, trades, faq
+        case start, account, trades, faq
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .detail: return "成交明细"
             case .start: return "快速开始"
             case .account: return "账户信息"
             case .trades: return "历史成交"
@@ -305,8 +315,12 @@ struct SimulationView: View {
     @State private var detailDateRange = "all"
     @State private var detailNewestFirst = false
 
-    /// 明细表按内容算出的自然高度，弹窗据此定高（避免表格内部的 GeometryReader 把卡片撑满）
+    /// 明细表按内容算出的自然高度，浮层据此定高（避免表格内部的 GeometryReader 把卡片撑满）
     @State private var detailNaturalHeight: CGFloat = 260
+    /// 成交明细浮层显隐（照 server：贴「成交明细」按钮下方弹出，无遮罩变暗）
+    @State private var showTradeDetail = false
+    /// 「成交明细」按钮的屏幕坐标（由 preference 上报），供浮层锚定到按钮下方
+    @State private var tradeDetailAnchor: CGRect = .zero
 
     @State private var showKlineSymbolPicker = false
     /// 品种按钮悬停淡底（与入口胶囊同款 hover 反馈）
@@ -380,6 +394,12 @@ struct SimulationView: View {
                 dialogContainer(for: dialog)
             }
         }
+        // 成交明细浮层：贴「成交明细」按钮下方弹出（照 server），无遮罩变暗、无标题行
+        .overlay {
+            if showTradeDetail {
+                tradeDetailOverlay()
+            }
+        }
         // 步骤 6 用自绘弹层而非 sheet：macOS 的 sheet 点空白处不会关闭。
         // 声明在入口弹窗之后：快速开始弹窗里再开品种弹层时它要盖在卡片上面
         .overlay {
@@ -400,16 +420,101 @@ struct SimulationView: View {
                 )
             }
         }
-        // 明细表上报的自然高度：弹窗按内容定高（表格内部 GeometryReader 贪婪，不由它撑高卡片）。
-        // 必须挂在入口弹窗 overlay 之后：preference 只向上传播，挂在 overlay 之前收不到
-        // overlay 内 TradeDetailTable 的上报（且首帧以 defaultValue 0 覆盖初始高度 → 弹窗塌陷）。
-        // 弹窗关闭时 overlay 移除、上报归 0，忽略 0 保留上次高度，避免下次打开先抖一帧。
+        // 明细表上报的自然高度：浮层按内容定高（表格内部 GeometryReader 贪婪，不由它撑高卡片）。
+        // 必须挂在成交明细浮层之后：preference 只向上传播，挂在 overlay 之前收不到
+        // overlay 内 TradeDetailTable 的上报（且首帧以 defaultValue 0 覆盖初始高度 → 浮层塌陷）。
+        // 浮层关闭时 overlay 移除、上报归 0，忽略 0 保留上次高度，避免下次打开先抖一帧。
         .onPreferenceChange(TradeDetailNaturalHeightKey.self) { height in
             if height > 0 { detailNaturalHeight = height }
         }
+        .onPreferenceChange(TradeDetailAnchorKey.self) { tradeDetailAnchor = $0 }
     }
 
-    // ---- 成交明细弹窗：表格按内容定高，封顶到页面可用高度、表内滚动 ----
+    // ---- 成交明细浮层：照 server signalTablePanel，贴按钮下方弹出、无遮罩变暗 ----
+
+    /// 浮层宽度：表格 636 + 内边距 12×2 = 660（与 server signalPanelWidth 一致）
+    private static let tradeDetailPanelWidth: CGFloat = 660
+    /// 浮层与「成交明细」按钮的竖直间距（server signalPanelGap）
+    private static let tradeDetailPanelGap: CGFloat = 8
+    /// 页级统一外边距（与 body 的 padding 16 一致）
+    private static let tradeDetailPageInset: CGFloat = 16
+
+    /// 浮层位置：贴着按钮下方 8pt 弹出，水平以按钮中心对齐并钳进窗口内；
+    /// 按钮坐标还没上报（首帧）时退回右上角。返回整页坐标系下的 top / leading 与高度上限。
+    private func tradeDetailPanelLayout(in size: CGSize, anchor: CGRect) -> (top: CGFloat, leading: CGFloat, maxHeight: CGFloat) {
+        let sideInset = Self.tradeDetailPageInset + 8
+        let maxLeading = max(Self.tradeDetailPageInset,
+                             size.width - sideInset - Self.tradeDetailPanelWidth)
+        let top: CGFloat
+        let leading: CGFloat
+        if anchor.isEmpty {
+            top = Self.tradeDetailPageInset + 44
+            leading = maxLeading
+        } else {
+            top = anchor.maxY + Self.tradeDetailPanelGap
+            leading = min(max(anchor.midX - Self.tradeDetailPanelWidth / 2, Self.tradeDetailPageInset),
+                          maxLeading)
+        }
+        let maxHeight = max(200, size.height - top - Self.tradeDetailPageInset - 8)
+        return (top, leading, maxHeight)
+    }
+
+    /// 浮层卡片：照 server——圆角 14 卡片 + 细描边 + 投影，内边距 12，无标题行与关闭按钮。
+    /// 高度按内容自适应（行少贴合内容、行多封顶后表内滚动）。
+    private func tradeDetailPanel(maxHeight: CGFloat) -> some View {
+        // 面板内边距 12×2 = 24；自然高度来自表格上报，封顶到可用高度内
+        let innerHeight = min(max(detailNaturalHeight, 120), maxHeight - 24)
+        return tradeDetailDialogContent
+            .frame(width: Self.tradeDetailPanelWidth - 24, height: innerHeight)
+            .padding(12)
+            .background(AppTheme.card(scheme))
+            .cornerRadius(14)
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(AppTheme.hairline(scheme), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.15), radius: 18, y: 6)
+            // 卡片整块吃掉点击：点在留白处不穿透到遮罩层
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .onTapGesture {}
+    }
+
+    /// 成交明细浮层（含点浮层外空白收起）。独立于入口弹窗：不开遮罩变暗、不居中。
+    private func tradeDetailOverlay() -> some View {
+        GeometryReader { proxy in
+            let layout = tradeDetailPanelLayout(in: proxy.size, anchor: tradeDetailLocalAnchor(in: proxy))
+            ZStack(alignment: .topLeading) {
+                // 点浮层外空白收起：捕获层只盖按钮所在行以下（与 server signalPanelTopInset 同思路），
+                // 不挡住同一行的其他入口按钮
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { closeTradeDetail() }
+                    .padding(.top, max(0, layout.top - Self.tradeDetailPanelGap))
+                tradeDetailPanel(maxHeight: layout.maxHeight)
+                    .padding(.leading, layout.leading)
+                    .padding(.top, layout.top)
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+        }
+    }
+
+    /// 把按钮的屏幕坐标换算到浮层 overlay 的本地坐标（overlay 铺满页面，与页面同原点）
+    private func tradeDetailLocalAnchor(in proxy: GeometryProxy) -> CGRect {
+        guard !tradeDetailAnchor.isEmpty else { return .zero }
+        let g = proxy.frame(in: .global)
+        return CGRect(x: tradeDetailAnchor.minX - g.minX,
+                      y: tradeDetailAnchor.minY - g.minY,
+                      width: tradeDetailAnchor.width,
+                      height: tradeDetailAnchor.height)
+    }
+
+    private func closeTradeDetail() {
+        withAnimation(.easeInOut(duration: 0.15)) { showTradeDetail = false }
+        clearSelectionToken += 1
+    }
+
+    // ---- 成交明细浮层内容：表格按内容定高，封顶到浮层可用高度、表内滚动 ----
 
     private var tradeDetailDialogContent: some View {
         TradeDetailTable(
@@ -427,8 +532,7 @@ struct SimulationView: View {
             clearSelectionToken: $clearSelectionToken,
             sourceFormatter: { appState.displaySource($0, kind: "sim") }
         )
-        // 弹窗卡片宽度：表格 660 + 左右留白 32×2
-        .frame(width: 660)
+        // 宽度由浮层卡片给出（660 − 12×2 内边距），这里不再自定宽
     }
 
     // ---- 页顶入口工具条：整行三区可拖动重排（成交明细 / 入口胶囊 / 周期 / 全景 / 重置）----
@@ -458,11 +562,19 @@ struct SimulationView: View {
     private func entryBarItemView(_ item: EntryBarItem) -> some View {
         switch item {
         case .detail:
-            // 成交明细：点开明细表弹窗
+            // 成交明细：贴按钮下方弹出明细浮层（照 server），按钮被拖到哪就跟着到哪
             entryCapsule(item.title, systemImage: item.systemImage ?? "list.bullet.rectangle",
                          iconTint: item.tint(scheme), height: 32) {
-                self.dialog = .detail
+                withAnimation(.easeInOut(duration: 0.15)) { showTradeDetail.toggle() }
             }
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: TradeDetailAnchorKey.self,
+                        value: geo.frame(in: .global)
+                    )
+                }
+            )
         case .period:
             // 周期组：五档平铺直接点选，整组作为一项参与拖动（不拆散分段选择）
             HStack(spacing: 2) {
@@ -610,7 +722,7 @@ struct SimulationView: View {
                 // 其余入口弹窗维持居中
                 ZStack {
                     dialogMask
-                    dialogCard(for: dialog, detailTableMaxHeight: max(160, proxy.size.height * 0.88 - 150))
+                    dialogCard(for: dialog)
                         .frame(maxHeight: proxy.size.height * 0.88)
                 }
             }
@@ -625,7 +737,7 @@ struct SimulationView: View {
     }
 
     @ViewBuilder
-    private func dialogCard(for dialog: SimDialog, detailTableMaxHeight: CGFloat = .infinity) -> some View {
+    private func dialogCard(for dialog: SimDialog) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Text(dialog.title)
@@ -635,22 +747,14 @@ struct SimulationView: View {
                 AppButton("关闭", variant: .secondary, size: .inline) { self.dialog = nil }
                     .keyboardShortcut(.cancelAction)
             }
-            // 成交明细弹窗四边留白统一 32（与历史成交弹窗一致）；账户信息沿用 24，其余 20
-            .padding(.horizontal, (dialog == .trades || dialog == .detail) ? 32 : (dialog == .account ? 24 : 20))
+            // 入口弹窗左右留白：历史成交 32、账户信息 24、其余 20（成交明细已改为独立浮层）
+            .padding(.horizontal, (dialog == .trades) ? 32 : (dialog == .account ? 24 : 20))
             .padding(.top, 16)
             .padding(.bottom, 12)
 
             HairlineDivider()
 
             switch dialog {
-            case .detail:
-                // 成交明细弹窗：表格按内容定高，超出弹窗可用高度则封顶、表内滚动
-                // （GeometryReader 内部贪婪，必须给确定高度，不能用 maxHeight）
-                tradeDetailDialogContent
-                    .frame(height: min(detailNaturalHeight, detailTableMaxHeight))
-                    .padding(.horizontal, 32)
-                    .padding(.top, 12)
-                    .padding(.bottom, 32)
             case .start:
                 ScrollView {
                     startGuide
@@ -695,7 +799,6 @@ struct SimulationView: View {
 
     private func dialogWidth(_ dialog: SimDialog) -> CGFloat {
         switch dialog {
-        case .detail: return 724
         case .start: return 780
         case .account, .trades: return 860
         case .faq: return 560
