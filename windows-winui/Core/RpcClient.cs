@@ -66,23 +66,32 @@ internal sealed class RpcClient : IAsyncDisposable
         }
 
         var client = new TcpClient();
-        await client.ConnectAsync("127.0.0.1", _port, ct);
-        _client = client;
-        _stream = client.GetStream();
-
-        // 握手：服务端校验 token 后回 ok/version/pid，失败断开
-        var handshake = new JsonObject { ["v"] = 1, ["token"] = _token };
-        await SendLineAsync(handshake, ct);
-
-        var line = await ReadLineAsync(ct)
-            ?? throw new RpcException("后端握手无响应，连接已关闭");
-        var obj = Parse(line);
-        if (obj?["ok"]?.GetValue<bool>() != true)
+        try
         {
-            var err = obj?["error"]?.GetValue<string>() ?? "未知错误";
+            await client.ConnectAsync("127.0.0.1", _port, ct);
+            _client = client;
+            _stream = client.GetStream();
+
+            // 握手：服务端校验 token 后回 ok/version/pid，失败断开
+            var handshake = new JsonObject { ["v"] = 1, ["token"] = _token };
+            await SendLineAsync(handshake, ct);
+
+            var line = await ReadLineAsync(ct)
+                ?? throw new RpcException("后端握手无响应，连接已关闭");
+            var obj = Parse(line);
+            if (obj?["ok"]?.GetValue<bool>() != true)
+            {
+                var err = obj?["error"]?.GetValue<string>() ?? "未知错误";
+                throw new RpcException($"后端握手失败: {err}");
+            }
+        }
+        catch
+        {
             _closed = true;
-            client.Close();
-            throw new RpcException($"后端握手失败: {err}");
+            try { client.Close(); } catch { }
+            _stream = null;
+            _client = null;
+            throw;
         }
 
         // 握手后开始常驻读取循环

@@ -1217,6 +1217,13 @@ public sealed partial class SimulationPage : Page
                 _klineChart?.ResetView();
                 _klineChart?.OnKlineRequestChanged();
             }
+            // 冷启动进入页面时连接尚未就绪，OnNavigatedTo 里的订阅会被跳过；
+            // 连接建立后补订阅 K 线与历史成交（对齐 mac ChartView）
+            else if (args.PropertyName == nameof(AppState.ConnState) && State.ConnState == ConnState.Connected)
+            {
+                State.SubscribeKlines();
+                State.FetchSimTradeHistory();
+            }
         };
         RefreshKlineSymbolLabel();
         _klineChart.Redraw();

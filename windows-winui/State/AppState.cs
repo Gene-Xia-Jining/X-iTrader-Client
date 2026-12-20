@@ -684,8 +684,20 @@ public sealed class AppState : INotifyPropertyChanged
                 rpc.EventReceived += (name, data) => Post(() => HandleEvent(name, data));
                 rpc.Disconnected += () => Post(HandleDisconnect);
 
-                await rpc.ConnectAsync(ct);
-                _client = rpc;
+                try
+                {
+                    await rpc.ConnectAsync(ct);
+                }
+                catch
+                {
+                    _ = rpc.DisposeAsync();
+                    throw;
+                }
+                var previous = Interlocked.Exchange(ref _client, rpc);
+                if (previous is not null)
+                {
+                    _ = previous.DisposeAsync();
+                }
 
                 Post(() =>
                 {
@@ -747,7 +759,11 @@ public sealed class AppState : INotifyPropertyChanged
 
     private void HandleDisconnect()
     {
-        _client = null;
+        var previous = Interlocked.Exchange(ref _client, null);
+        if (previous is not null)
+        {
+            _ = previous.DisposeAsync();
+        }
         if (ConnState == ConnState.Stopped)
         {
             return;
@@ -1271,6 +1287,8 @@ public sealed class AppState : INotifyPropertyChanged
 
     private const string SymbolsCacheDateKey = "symbols.cacheDate";
     private const string SymbolsCacheDataKey = "symbols.cacheData";
+    private int _symbolsFetchingFlag;
+    private int _strategiesFetchingFlag;
 
     private static string BeijingTodayString()
     {
@@ -1282,56 +1300,25 @@ public sealed class AppState : INotifyPropertyChanged
     /// <summary>force=true 时绕过本地每日缓存，立即向服务器拉取（冷启动预热用）。</summary>
     internal void FetchSymbols(bool force = false)
     {
-        if (SymbolsFetching)
+        // 原子防重入：ConnectLoopAsync（后台线程）与 NavigateTo（UI 线程）可能在冷启动并发调用
+        if (Interlocked.CompareExchange(ref _symbolsFetchingFlag, 1, 0) != 0)
         {
             return;
         }
-        if (!force)
+        if (!force && TryReadSymbolsCache(out var cachedSymbols, out var cachedNames))
         {
-            var today = BeijingTodayString();
-            var cachedDate = ShellPrefs.Get(SymbolsCacheDateKey);
-            if (cachedDate == today)
+            Volatile.Write(ref _symbolsFetchingFlag, 0);
+            Post(() =>
             {
-                var cachedRaw = ShellPrefs.Get(SymbolsCacheDataKey);
-                if (!string.IsNullOrEmpty(cachedRaw))
-                {
-                    try
-                    {
-                        var node = JsonNode.Parse(cachedRaw);
-                        if (node is JsonArray arr && arr.Count > 0)
-                        {
-                            var cachedSymbols = new List<string>();
-                            var cachedNames = new Dictionary<string, string>();
-                            foreach (var item in arr)
-                            {
-                                if (item is JsonObject obj)
-                                {
-                                    var sym = obj["symbol"]?.GetValue<string>() ?? "";
-                                    if (sym.Length == 0) continue;
-                                    cachedSymbols.Add(sym);
-                                    if (obj["name"]?.GetValue<string>() is { Length: > 0 } name)
-                                    {
-                                        cachedNames[sym] = name;
-                                    }
-                                }
-                            }
-                            if (cachedSymbols.Count > 0)
-                            {
-                                ServerSymbols = cachedSymbols;
-                                ServerSymbolNames = cachedNames;
-                                SymbolsMessage = $"获取成功，共 {cachedSymbols.Count} 个品种（本地缓存）";
-                                return;
-                            }
-                        }
-                    }
-                    catch
-                    {
-                        // 损坏的缓存不影响，降级拉取
-                    }
-                }
-            }
+                ServerSymbols = cachedSymbols;
+                ServerSymbolNames = cachedNames;
+                SymbolsMessage = $"获取成功，共 {cachedSymbols.Count} 个品种（本地缓存）";
+            });
+            return;
         }
-        SymbolsFetching = true;
+        // 所有 PropertyChanged 必须切回 UI 线程触发：在后台线程直接赋值会同步调用
+        // 视图刷新访问 XAML 控件，抛出 RPC_E_WRONG_THREAD 并把 Fetching 标志永久卡死
+        Post(() => SymbolsFetching = true);
         _ = Task.Run(async () =>
         {
             try
@@ -1398,18 +1385,63 @@ public sealed class AppState : INotifyPropertyChanged
             }
             finally
             {
+                Volatile.Write(ref _symbolsFetchingFlag, 0);
                 Post(() => SymbolsFetching = false);
             }
         });
     }
 
+    private static bool TryReadSymbolsCache(out List<string> symbols, out Dictionary<string, string> names)
+    {
+        symbols = [];
+        names = [];
+        var today = BeijingTodayString();
+        if (ShellPrefs.Get(SymbolsCacheDateKey) != today)
+        {
+            return false;
+        }
+        var cachedRaw = ShellPrefs.Get(SymbolsCacheDataKey);
+        if (string.IsNullOrEmpty(cachedRaw))
+        {
+            return false;
+        }
+        try
+        {
+            if (JsonNode.Parse(cachedRaw) is not JsonArray arr || arr.Count == 0)
+            {
+                return false;
+            }
+            foreach (var item in arr)
+            {
+                if (item is JsonObject obj)
+                {
+                    var sym = obj["symbol"]?.GetValue<string>() ?? "";
+                    if (sym.Length == 0) continue;
+                    symbols.Add(sym);
+                    if (obj["name"]?.GetValue<string>() is { Length: > 0 } name)
+                    {
+                        names[sym] = name;
+                    }
+                }
+            }
+            return symbols.Count > 0;
+        }
+        catch
+        {
+            // 损坏的缓存不影响，降级拉取
+            symbols = [];
+            names = [];
+            return false;
+        }
+    }
+
     internal void FetchStrategies()
     {
-        if (StrategiesFetching)
+        if (Interlocked.CompareExchange(ref _strategiesFetchingFlag, 1, 0) != 0)
         {
             return;
         }
-        StrategiesFetching = true;
+        Post(() => StrategiesFetching = true);
         _ = Task.Run(async () =>
         {
             try
@@ -1448,6 +1480,7 @@ public sealed class AppState : INotifyPropertyChanged
             }
             finally
             {
+                Volatile.Write(ref _strategiesFetchingFlag, 0);
                 Post(() => StrategiesFetching = false);
             }
         });
