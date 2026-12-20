@@ -21,9 +21,9 @@ internal static class ChartPalette
     /// <summary>固定色：绿跌（开空/亏损为绿）</summary>
     internal static Color Down { get; } = Hex(0x4EB87A);
 
-    /// <summary>明细表底 / 跳转标签文字底（深色沿用原深灰蓝）</summary>
+    /// <summary>明细表底 / 跳转标签文字底（深色跟随暖棕黑阶梯，对齐 mac 壳）</summary>
     internal static Color Background(bool dark) => dark
-        ? Hex(0x2A2E39)
+        ? Hex(0x30302E)
         : ThemeTokens.For(dark).Card;
 
     /// <summary>表头 / 信息行主文字</summary>

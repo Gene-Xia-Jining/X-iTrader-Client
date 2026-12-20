@@ -1,7 +1,7 @@
 import SwiftUI
 
 // MARK: - 设计令牌（照搬 X-iTrader-Server 的 Theme.swift：HUD 明暗两套）
-// 浅色=暖羊皮卷、深色=蓝灰石板；主色刻意取中性色（浅近黑 / 深浅灰），
+// 浅色=暖羊皮卷、深色=暖棕黑；主色刻意取中性色（浅近黑 / 深浅灰），
 // 对齐系统工具的 primary。API 名与旧 Apple 风格令牌一致，视图层无需改动。
 
 enum AppTheme {
@@ -33,17 +33,18 @@ enum AppTheme {
     /// 区块容器底（与标题行同档，比内容区浅一档）
     static func chrome(_ s: ColorScheme) -> Color { HUDTheme.topBar(s == .dark) }
     static func background(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.278, green: 0.302, blue: 0.349)
+        // 深色档跟随整窗底改为暖棕黑阶梯（对齐 server）：整窗 #3E3D3B，页面层亮一档
+        s == .dark ? Color(red: 0.298, green: 0.290, blue: 0.282)
                    : Color(red: 0.969, green: 0.949, blue: 0.894)
     }
     /// 卡片底（亮于内容一档）
     static func card(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.313, green: 0.337, blue: 0.384)
+        s == .dark ? Color(red: 0.337, green: 0.333, blue: 0.322)
                    : Color(red: 0.984, green: 0.972, blue: 0.937)
     }
     /// 表头/软底/选中态（暗于内容一档）
     static func pearl(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.234, green: 0.258, blue: 0.305)
+        s == .dark ? Color(red: 0.184, green: 0.180, blue: 0.176)
                    : Color(red: 0.925, green: 0.898, blue: 0.827)
     }
     static func hairline(_ s: ColorScheme) -> Color { border(s) }

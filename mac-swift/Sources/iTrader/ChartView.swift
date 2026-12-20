@@ -9,9 +9,9 @@ import SwiftUI
 /// 行情图配色：底色与文字随深浅主题走（主图画布透明透出页面底，明细表自带底色），
 /// K 线红涨绿跌沿用国内看盘固定色，不随主题切换。
 enum ChartPalette {
-    /// 明细表底 / 跳转标签文字底色（深色档沿用原深灰蓝）
+    /// 明细表底 / 跳转标签文字底色（深色档跟随暖棕黑阶梯，对齐 server）
     static func background(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.165, green: 0.180, blue: 0.222)
+        s == .dark ? Color(red: 0.188, green: 0.188, blue: 0.180)
                    : AppTheme.card(s)
     }
     /// 表头、信息行主文字（深色档沿用原值，浅底换深字）

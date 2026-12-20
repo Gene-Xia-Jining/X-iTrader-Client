@@ -6,16 +6,15 @@ namespace XTrader.Shell.Theme;
 /// <summary>
 /// 设计令牌（对应 mac 壳的 Theme.swift：照搬 X-iTrader-Server 的 HUD 明暗两套）。
 ///
-/// 浅色=暖羊皮卷、深色=蓝灰石板；主色刻意取中性色（浅近黑 / 深浅灰）。
+/// 浅色=暖羊皮卷、深色=暖棕黑；主色刻意取中性色（浅近黑 / 深浅灰）。
 /// 这里是 C# 侧的单一来源：视图通过 <see cref="Palette"/> 按当前深浅色取色。
 /// 值与 Swift 侧逐项对齐，保证两端观感一致。
 /// </summary>
 public sealed class Palette
 {
     public required Color Canvas { get; init; }
-    /// <summary>整窗底（RootGrid 与环境遮罩）：深色档跟随 server 的淡棕黑 #3E3D3B，
-    /// 与 Canvas（页面层底，仍为蓝灰石板 #474D59）分开，对齐 mac 壳 HUDTheme.background
-    /// 与 AppTheme.background 的分工。</summary>
+    /// <summary>整窗底（RootGrid 与环境遮罩）：深色档 #3E3D3B，与页面层 Canvas（#4C4A48）
+    /// 分开，对齐 mac 壳 HUDTheme.background 与 AppTheme.background 的分工。</summary>
     public required Color WindowBase { get; init; }
     /// <summary>标题行底（mac TitleBarRow 的 titleBar 档，比侧栏暗一档）</summary>
     public required Color TitleBar { get; init; }
@@ -81,14 +80,14 @@ internal static class ThemeTokens
 
     private static readonly Palette Dark = new()
     {
-        // 整窗底（RootGrid/环境遮罩）跟随 server / mac HUDTheme.background 的深色档：
-        // 淡棕黑 #3E3D3B（与页面层 Canvas 的蓝灰石板 #474D59 分开，对齐 mac 分工）
-        Canvas = Hex(0x474D59),
+        // 深色整族对齐 server / mac：暖棕黑阶梯，整窗底 #3E3D3B、页面层 #4C4A48、
+        // card #565552、软底 #2F2E2D、顶栏 #252523、标题行 #1B1A19
+        Canvas = Hex(0x4C4A48),
         WindowBase = Hex(0x3E3D3B),
-        TitleBar = Hex(0x1A1E25),
-        Chrome = Hex(0x2E333E),
-        TopBar = Hex(0x2E333E),
-        Card = Hex(0x505662),
+        TitleBar = Hex(0x1B1A19),
+        Chrome = Hex(0x252523),
+        TopBar = Hex(0x252523),
+        Card = Hex(0x565552),
         Hairline = Color.FromArgb(26, 255, 255, 255),
         Divider = Color.FromArgb(26, 255, 255, 255),
         Ink = Hex(0xD8DADE),
@@ -99,11 +98,11 @@ internal static class ThemeTokens
         Danger = Hex(0xE16F6F),
         Success = Hex(0x4AC975),
         SuccessHover = Hex(0x4ABD72),
-        InputBg = Hex(0x505662),
-        SidebarHover = Hex(0x3C424E),
+        InputBg = Hex(0x565552),
+        SidebarHover = Hex(0x2F2E2D),
         SidebarSelected = Hex(0xDEE2E8),
-        LogBg = Hex(0x3C424E),
-        Soft = Hex(0x3C424E),
+        LogBg = Hex(0x2F2E2D),
+        Soft = Hex(0x2F2E2D),
         Warning = Hex(0xFACC4A),
     };
 

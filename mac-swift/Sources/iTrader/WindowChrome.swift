@@ -13,14 +13,15 @@ import AppKit
 // MARK: - HUD 配色（语义色值与 X-iTrader-Server 的 Palette 逐项一致）
 
 /// 对齐系统工具 Palette 的四层骨架色与文字色。
-/// 浅色=暖羊皮卷，深色=蓝灰石板（从上到下由深到浅）。
+/// 浅色=暖羊皮卷，深色=暖棕黑（从上到下由深到浅）。
 enum HUDTheme {
     static func titleBar(_ dark: Bool) -> Color {
-        dark ? Color(red: 0.102, green: 0.116, blue: 0.144)
+        // 深色档整族与整窗底同色相的暖棕黑阶梯（对齐 server 0.4.63）
+        dark ? Color(red: 0.106, green: 0.102, blue: 0.098)
              : Color(red: 0.831, green: 0.792, blue: 0.702)
     }
     static func topBar(_ dark: Bool) -> Color {
-        dark ? Color(red: 0.180, green: 0.200, blue: 0.243)
+        dark ? Color(red: 0.145, green: 0.145, blue: 0.137)
              : Color(red: 0.878, green: 0.845, blue: 0.764)
     }
     static func background(_ dark: Bool) -> Color {
@@ -41,7 +42,7 @@ enum HUDTheme {
         dark ? Color.white.opacity(0.10) : Color(red: 0.845, green: 0.815, blue: 0.745)
     }
     static func card(_ dark: Bool) -> Color {
-        dark ? Color(red: 0.313, green: 0.337, blue: 0.384)
+        dark ? Color(red: 0.337, green: 0.333, blue: 0.322)
              : Color(red: 0.984, green: 0.972, blue: 0.937)
     }
     static func destructive(_ dark: Bool) -> Color {
