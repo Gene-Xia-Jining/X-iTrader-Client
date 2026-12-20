@@ -212,18 +212,21 @@ internal sealed class SettingsDialog : IDisposable
             CloseButtonText = "完成",
             DefaultButton = ContentDialogButton.Close,
         };
-        // 尺寸对齐 mac 壳 SettingsSheet：宽固定 720，高 = 主窗口可用高度 - 100（下限 420）。
+        // 尺寸对齐 mac 壳 SettingsSheet：宽固定 720 居中，高 = 主窗口内容区高度 - 100（下限 420）。
         //
-        // ContentDialog 的外框高不是 Height 属性说了算——模板按内容实测再夹在
-        // MinHeight/MaxHeight 之间，所以这里锁 Min=Max，把高度夹成定值；宽度同理。
+        // 必须覆盖主题资源 ContentDialogMin/MaxWidth/Height，不能设 ContentDialog 自身的
+        // MinWidth/MaxWidth/MinHeight/MaxHeight 属性：模板把外框（BackgroundElement）的尺寸
+        // 直接绑在 ThemeResource 上（默认 320/548/184/756），不读控件属性——设属性等于没设，
+        // 弹窗仍按内容自然尺寸排、高度被 756 夹住。锁 Min=Max 把宽高都夹成定值。
+        //
         // 内容区（body）不设显式高度：模板给内容的约束就是「弹窗高 - 标题栏 - 按钮区」，
         // body 里的 Grid 自动吃满，内部 ScrollViewer 才拿得到确定高度去滚动（与 mac 一致）。
         const double targetWidth = 720;
         var targetHeight = Math.Max(420, xamlRoot.Size.Height - 100);
-        Dialog.MinWidth = targetWidth;
-        Dialog.MaxWidth = targetWidth;
-        Dialog.MinHeight = targetHeight;
-        Dialog.MaxHeight = targetHeight;
+        Dialog.Resources["ContentDialogMinWidth"] = targetWidth;
+        Dialog.Resources["ContentDialogMaxWidth"] = targetWidth;
+        Dialog.Resources["ContentDialogMinHeight"] = targetHeight;
+        Dialog.Resources["ContentDialogMaxHeight"] = targetHeight;
         // 内容区必须显式 Stretch：ContentDialog 模板的 ContentPresenter 按
         // VerticalContentAlignment 对齐，默认 Top，内容会按自然高度排、底部留一大块空白。
         Dialog.VerticalContentAlignment = VerticalAlignment.Stretch;
