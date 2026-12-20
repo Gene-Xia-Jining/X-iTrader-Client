@@ -212,12 +212,21 @@ internal sealed class SettingsDialog : IDisposable
             CloseButtonText = "完成",
             DefaultButton = ContentDialogButton.Close,
         };
-        // 内容宽：左导航 + 右内容，覆盖默认的最大宽度
-        Dialog.Resources["ContentDialogMaxWidth"] = 760.0;
-        Dialog.Resources["ContentDialogMinWidth"] = 720.0;
-        // 高度吃满主窗口可用高度（上下留白），内容超长时由内部 ScrollViewer 滚动
-        var windowHeight = xamlRoot.Size.Height;
-        body.Height = Math.Max(420, windowHeight - 100);
+        // 尺寸对齐 mac 壳 SettingsSheet：宽固定 720，高 = 主窗口可用高度 - 100（下限 420）。
+        //
+        // ContentDialog 的外框高不是 Height 属性说了算——模板按内容实测再夹在
+        // MinHeight/MaxHeight 之间，所以这里锁 Min=Max，把高度夹成定值；宽度同理。
+        // 内容区（body）不设显式高度：模板给内容的约束就是「弹窗高 - 标题栏 - 按钮区」，
+        // body 里的 Grid 自动吃满，内部 ScrollViewer 才拿得到确定高度去滚动（与 mac 一致）。
+        const double targetWidth = 720;
+        var targetHeight = Math.Max(420, xamlRoot.Size.Height - 100);
+        Dialog.MinWidth = targetWidth;
+        Dialog.MaxWidth = targetWidth;
+        Dialog.MinHeight = targetHeight;
+        Dialog.MaxHeight = targetHeight;
+        // 内容区必须显式 Stretch：ContentDialog 模板的 ContentPresenter 按
+        // VerticalContentAlignment 对齐，默认 Top，内容会按自然高度排、底部留一大块空白。
+        Dialog.VerticalContentAlignment = VerticalAlignment.Stretch;
 
         SelectTab(Tab.General);
 
