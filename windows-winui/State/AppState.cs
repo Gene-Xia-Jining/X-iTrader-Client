@@ -373,6 +373,10 @@ public sealed class AppState : INotifyPropertyChanged
     public event Action<string, IReadOnlyList<AccountRecords>>? RecordsUpdated;
     private readonly Dictionary<string, List<AccountRecords>> _cachedRecords = [];
 
+    /// <summary>上次推送快照里的模拟账户成交 id 集合。null 表示还没收到过推送：
+    /// 首份快照到达即触发一次全历史补拉（对齐 mac 的 _lastPushedTradeIds）。</summary>
+    private HashSet<string>? _lastPushedSimTradeIds;
+
     public IReadOnlyList<AccountRecords> GetCachedRecords(string kind)
     {
         lock (_cachedRecords)
@@ -961,6 +965,16 @@ public sealed class AppState : INotifyPropertyChanged
                     if (recordKind == "sim")
                     {
                         SimFloatProfit = newRec.Account.FloatProfit;
+                        // 推送快照的成交集合变了（含首份快照，_lastPushedSimTradeIds 为 null）
+                        // 才补拉全历史：冷启动时壳连上后端时监听会话可能尚未就绪、拉到的
+                        // 是空快照，之后没有这条链路就永远停在「暂无成交记录」（对齐 mac）。
+                        // 资金 tick 占绝大多数推送，成交 id 集合不变时不该反复查全历史。
+                        var incomingIds = new HashSet<string>(newRec.Trades.Select(t => t.Id));
+                        if (_lastPushedSimTradeIds is null || !incomingIds.SetEquals(_lastPushedSimTradeIds))
+                        {
+                            _lastPushedSimTradeIds = incomingIds;
+                            FetchSimTradeHistory();
+                        }
                         // 本单三角形必须看真实持仓，不能依赖「最后一笔成交是开仓」的启发式
                         //（换月残仓 / 多合约持仓时该启发式会误判）。持仓没变就不赋值，避免每 tick 触发重绘
                         if (SimPositionsKey(SimPositions) != SimPositionsKey(newRec.Positions))
@@ -1754,9 +1768,12 @@ public sealed class AppState : INotifyPropertyChanged
                     SyncEffectiveKlineSymbol();
                 });
             }
-            catch
+            catch (Exception ex)
             {
-                // 取数失败保留旧数据；下一次成交事件或进入页面时重试
+                // 取数失败保留旧数据；清掉推送基线（UI 线程，与 HandleEvent 同线程），
+                // 下一次成交推送会再次触发补拉
+                Post(() => _lastPushedSimTradeIds = null);
+                AppendLog("ERROR", $"拉取模拟成交历史失败: {ex.Message}");
             }
         });
     }
