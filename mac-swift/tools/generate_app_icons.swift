@@ -225,7 +225,7 @@ final class Painter {
 ///
 /// plate=true：深色圆角底 + 彩色符号，用于 Dock / 任务栏大图标；
 /// plate=false：透明底 + 白色符号，用于 mac 菜单栏（作为 template 图按 alpha
-/// 自动染成黑白）与 Windows 托盘（小尺寸下深底方块太笨重）。
+/// 自动染成黑白）。Windows 没有 template 染色，托盘与任务栏一律用 plate=true。
 func render(size: Int, shape: String, colorHex: String, plate: Bool = true) -> CGImage {
     let scale = CGFloat(size) / CANVAS
     let ctx = makeContext(size, size)
@@ -634,8 +634,10 @@ func main() {
         // 设置页预览用带底板的 PNG
         writePNG(render(size: 256, shape: icon.shape, colorHex: icon.color),
                  to: ICO_DIR.appendingPathComponent("\(icon.id).png"))
-        // ICO 内含多尺寸；深底方块在 16px 下过重，故用无底板透明版做主图
-        let master = render(size: 256, shape: icon.shape, colorHex: icon.color, plate: false)
+        // ICO 供 Windows 任务栏 / 标题栏 / Alt-Tab / 托盘（HICON）使用，必须带底板：
+        // 无底板的白色符号只适合 mac 菜单栏（系统按 alpha 染成黑白），Windows 不染色，
+        // 白符号落在浅色任务栏上等于看不见。
+        let master = render(size: 256, shape: icon.shape, colorHex: icon.color)
         writeICO(to: icoPath, master: master, sizes: [16, 32, 48, 64, 128, 256])
         print("生成 \(icon.id): \(pngPath.lastPathComponent), \(icoPath.lastPathComponent)")
     }
