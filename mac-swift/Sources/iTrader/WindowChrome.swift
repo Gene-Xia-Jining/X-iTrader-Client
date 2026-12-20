@@ -24,7 +24,9 @@ enum HUDTheme {
              : Color(red: 0.878, green: 0.845, blue: 0.764)
     }
     static func background(_ dark: Bool) -> Color {
-        dark ? Color(red: 0.278, green: 0.302, blue: 0.349)
+        // 深色整窗底与 server 一致：淡棕黑 #3E3D3B。原蓝灰石板 #474D59 在关毛玻璃时
+        // 铺不透明实底会发白；近中性带极弱暖意，比顶栏更亮、观感轻。
+        dark ? Color(red: 0.243, green: 0.239, blue: 0.231)
              : Color(red: 0.969, green: 0.949, blue: 0.894)
     }
     static func foreground(_ dark: Bool) -> Color {

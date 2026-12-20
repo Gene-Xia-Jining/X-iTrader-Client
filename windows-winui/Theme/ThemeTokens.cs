@@ -13,6 +13,10 @@ namespace XTrader.Shell.Theme;
 public sealed class Palette
 {
     public required Color Canvas { get; init; }
+    /// <summary>整窗底（RootGrid 与环境遮罩）：深色档跟随 server 的淡棕黑 #3E3D3B，
+    /// 与 Canvas（页面层底，仍为蓝灰石板 #474D59）分开，对齐 mac 壳 HUDTheme.background
+    /// 与 AppTheme.background 的分工。</summary>
+    public required Color WindowBase { get; init; }
     /// <summary>标题行底（mac TitleBarRow 的 titleBar 档，比侧栏暗一档）</summary>
     public required Color TitleBar { get; init; }
     /// <summary>区块容器底（mac Theme.swift 的 chrome=topBar 档）</summary>
@@ -52,6 +56,7 @@ internal static class ThemeTokens
     private static readonly Palette Light = new()
     {
         Canvas = Hex(0xF7F2E4),
+        WindowBase = Hex(0xF7F2E4),
         TitleBar = Hex(0xD4CAB3),
         Chrome = Hex(0xE0D8C3),
         TopBar = Hex(0xE0D8C3),
@@ -76,7 +81,10 @@ internal static class ThemeTokens
 
     private static readonly Palette Dark = new()
     {
+        // 整窗底（RootGrid/环境遮罩）跟随 server / mac HUDTheme.background 的深色档：
+        // 淡棕黑 #3E3D3B（与页面层 Canvas 的蓝灰石板 #474D59 分开，对齐 mac 分工）
         Canvas = Hex(0x474D59),
+        WindowBase = Hex(0x3E3D3B),
         TitleBar = Hex(0x1A1E25),
         Chrome = Hex(0x2E333E),
         TopBar = Hex(0x2E333E),

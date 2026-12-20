@@ -2073,11 +2073,12 @@ public sealed partial class MainWindow : Window
         SystemBackdrop = IsGlass ? new DesktopAcrylicBackdrop() : null;
         // HUD 骨架层：开时半透明浓度对齐 mac HUDTheme（深/浅）
         // （background 0.66/0.30、titleBar 0.40/0.55、topBar 0.62/0.52）
+        // 整窗底走 WindowBase（对应 mac HUDTheme.background，与页面层 Canvas 分开）
         RootGrid.Background = new SolidColorBrush(IsGlass
-            ? WithAlpha(palette.Canvas, (byte)(IsDark ? 168 : 77))
-            : palette.Canvas);
+            ? WithAlpha(palette.WindowBase, (byte)(IsDark ? 168 : 77))
+            : palette.WindowBase);
         // 环境遮罩：不透明底，盖住主界面；主题切换时同步重设
-        EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.Canvas, (byte)(IsDark ? 246 : 244)));
+        EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.WindowBase, (byte)(IsDark ? 246 : 244)));
         TopBar.Background = new SolidColorBrush(IsGlass
             ? WithAlpha(palette.TitleBar, (byte)(IsDark ? 102 : 140))
             : palette.TitleBar);
