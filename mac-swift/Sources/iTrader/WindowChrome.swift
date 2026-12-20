@@ -31,11 +31,11 @@ enum HUDTheme {
              : Color(red: 0.969, green: 0.949, blue: 0.894)
     }
     static func foreground(_ dark: Bool) -> Color {
-        dark ? Color(red: 0.846, green: 0.856, blue: 0.872)
+        dark ? Color(red: 0.867, green: 0.855, blue: 0.827)
              : Color(red: 0.09, green: 0.082, blue: 0.07)
     }
     static func mutedForeground(_ dark: Bool) -> Color {
-        dark ? Color(red: 0.642, green: 0.656, blue: 0.676)
+        dark ? Color(red: 0.667, green: 0.655, blue: 0.635)
              : Color(red: 0.43, green: 0.408, blue: 0.365)
     }
     static func border(_ dark: Bool) -> Color {

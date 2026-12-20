@@ -26,19 +26,19 @@ internal static class ChartPalette
         ? Hex(0x30302E)
         : ThemeTokens.For(dark).Card;
 
-    /// <summary>表头 / 信息行主文字</summary>
+    /// <summary>表头 / 信息行主文字（深色档暖化，与暖棕黑底同色相）</summary>
     internal static Color InfoText(bool dark) => dark
-        ? Hex(0xD8DCE6)
+        ? Hex(0xDFDCD4)
         : ThemeTokens.For(dark).Ink;
 
-    /// <summary>次要文字（盈亏空值、统计栏、详情标签）</summary>
+    /// <summary>次要文字（盈亏空值、统计栏、详情标签；深色档暖化）</summary>
     internal static Color DimText(bool dark) => dark
-        ? Hex(0x8A919E)
+        ? Hex(0x93908C)
         : ThemeTokens.For(dark).Dim;
 
     /// <summary>轴标注（浅色档比旧值 0x615A52 再深一档：暖米底上旧值偏灰发虚）</summary>
     internal static Color AxisText(bool dark) => dark
-        ? Hex(0x9AA1AC)
+        ? Hex(0xA3A09B)
         : Color.FromArgb(0xFF, 0x4A, 0x44, 0x3A);
 
     /// <summary>网格线（浅色档不用 Hairline——与毛玻璃米底几乎同亮度、对比仅 1.35:1，

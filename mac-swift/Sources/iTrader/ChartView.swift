@@ -14,18 +14,18 @@ enum ChartPalette {
         s == .dark ? Color(red: 0.188, green: 0.188, blue: 0.180)
                    : AppTheme.card(s)
     }
-    /// 表头、信息行主文字（深色档沿用原值，浅底换深字）
+    /// 表头、信息行主文字（深色档暖化，与暖棕黑底同色相）
     static func infoText(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.847, green: 0.862, blue: 0.898) : AppTheme.ink(s)
+        s == .dark ? Color(red: 0.875, green: 0.863, blue: 0.831) : AppTheme.ink(s)
     }
-    /// 次要文字（盈亏空值、统计栏、详情标签；深色档沿用原值）
+    /// 次要文字（盈亏空值、统计栏、详情标签；深色档暖化）
     static func dimText(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.541, green: 0.569, blue: 0.620) : AppTheme.dim(s)
+        s == .dark ? Color(red: 0.576, green: 0.565, blue: 0.549) : AppTheme.dim(s)
     }
     /// 轴标注（深浅两套都保证在各自底色上可读）。
     /// 浅色档比旧值（#615A52）再深一档：暖米色底上旧值偏灰发虚，11 号刻度读不清
     static func axisText(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.604, green: 0.631, blue: 0.678)
+        s == .dark ? Color(red: 0.639, green: 0.627, blue: 0.608)
                    : Color(red: 0.29, green: 0.267, blue: 0.227)
     }
     /// 缩放圆钮实心底：取前景色淡底替代原空心细描边，悬停提亮一档

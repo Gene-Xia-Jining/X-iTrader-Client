@@ -7,24 +7,25 @@ import SwiftUI
 enum AppTheme {
     // ---- 主色：primary 实底 / 描边 / 激活态通用 ----
     static func primary(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.87, green: 0.885, blue: 0.91)
+        // 深色档暖化：原 #DEE2E8 偏蓝，与暖棕黑底不搭；亮度保持不变
+        s == .dark ? Color(red: 0.898, green: 0.882, blue: 0.855)
                    : Color(red: 0.14, green: 0.125, blue: 0.10)
     }
     /// 主色 hover：系统工具用 primary/90
     static func primaryHover(_ s: ColorScheme) -> Color { primary(s).opacity(0.9) }
     /// 主色底上的文字
     static func primaryForeground(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.115, green: 0.128, blue: 0.150)
+        s == .dark ? Color(red: 0.129, green: 0.129, blue: 0.125)
                    : Color(red: 0.955, green: 0.945, blue: 0.92)
     }
 
     // ---- 文本 ----
     static func ink(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.846, green: 0.856, blue: 0.872)
+        s == .dark ? Color(red: 0.867, green: 0.855, blue: 0.827)
                    : Color(red: 0.09, green: 0.082, blue: 0.07)
     }
     static func dim(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(red: 0.642, green: 0.656, blue: 0.676)
+        s == .dark ? Color(red: 0.667, green: 0.655, blue: 0.635)
                    : Color(red: 0.43, green: 0.408, blue: 0.365)
     }
 

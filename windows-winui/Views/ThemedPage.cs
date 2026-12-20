@@ -127,7 +127,7 @@ public sealed class ThemedPage
         "ERROR" => dark ? Hex(0xE16F6F) : Hex(0xDB2624),
         "WARNING" => dark ? Hex(0xFACC4A) : Hex(0xE59E0A),
         "SUCCESS" => dark ? Hex(0x4AC975) : Hex(0x218C54),
-        _ => dark ? Hex(0xD8DADE) : Hex(0x171512),
+        _ => dark ? Hex(0xDDDAD3) : Hex(0x171512),
     };
 
     public static Windows.UI.Color Hex(uint value) => Windows.UI.Color.FromArgb(
