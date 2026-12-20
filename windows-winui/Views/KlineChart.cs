@@ -905,13 +905,15 @@ internal sealed class KlineChart : Grid
             var snapY = snapPrice.HasValue ? PriceY(snapPrice.Value) : (double?)null;
 
             var crossBrush = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.8 };
-            var dash = new DoubleCollection { 3, 3 };
+            // WinUI 的 DoubleCollection 是 DependencyObject，不能共享给多个 Shape：
+            // 第二根线赋同一个实例会抛 ArgumentException，导致 Redraw 中断、光标读数与标签全部画不出来
+            DoubleCollection Dash() => new() { 3, 3 };
             // 竖线顶部留出周期按钮（顶部居中、高 32 + margin）与光标的距离，避免压在按钮上
             const double crossTopY = 40;
             _plot.Children.Add(new Line
             {
                 X1 = snapX, Y1 = crossTopY, X2 = snapX, Y2 = _plotHeight - TimeAxisHeight,
-                Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = dash,
+                Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = Dash(),
             });
             // 水平线从竖线起、连到价格文字左缘前（与最新价指示线同款，字到线留 5pt）
             if (snapPrice is { } hPrice && snapY is { } hy)
@@ -920,18 +922,18 @@ internal sealed class KlineChart : Grid
                 {
                     X1 = snapX, Y1 = hy,
                     X2 = _plotWidth - LabelW(ChartTool.FormatPrice(hPrice)) - 5, Y2 = hy,
-                    Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = dash,
+                    Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = Dash(),
                 });
             }
             // 成交量水平线：从竖线起、连到成交量文字左缘前（与最新量指示线同款）
-            if (volMax > 0 && bar.Volume is { } volume)
+            if (volMax > 0 && bar.Volume is { } volume && volume > 0)
             {
                 var vy = volBottom - volHeight * volume / volMax;
                 _plot.Children.Add(new Line
                 {
                     X1 = snapX, Y1 = vy,
                     X2 = _plotWidth - LabelW(ChartTool.FormatVolume(volume)) - 5, Y2 = vy,
-                    Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = dash,
+                    Stroke = crossBrush, StrokeThickness = 1, StrokeDashArray = Dash(),
                 });
             }
 
