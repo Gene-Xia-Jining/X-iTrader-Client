@@ -1418,45 +1418,25 @@ public sealed partial class MainWindow : Window
         var destinations = DisplayDestinations();
         if (destinations.Count > 1)
         {
-            var group = new MenuFlyoutSubItem { Text = "移到显示器" };
+            var group = new MenuFlyoutSubItem { Text = "移到显示器", FontSize = 12 };
             foreach (var (title, displayArea) in destinations)
             {
-                var entry = new MenuFlyoutItem { Text = title };
+                var entry = new MenuFlyoutItem { Text = title, FontSize = 12 };
                 entry.Click += (_, _) => MoveToDisplay(displayArea);
                 group.Items.Add(entry);
             }
             flyout.Items.Add(group);
             flyout.Items.Add(new MenuFlyoutSeparator());
         }
-        var log = new MenuFlyoutItem
-        {
-            Text = "系统日志",
-            Icon = MenuIcon("\uE8A5", ThemeTokens.IconLog(IsDark)),      // Document（mac: doc.text）
-        };
-        log.Click += (_, _) => ShowTopBarDialog("log");
-        var settings = new MenuFlyoutItem
-        {
-            Text = "设置",
-            Icon = MenuIcon("\uE713", ThemeTokens.IconSettings(IsDark)), // Settings（mac: gearshape）
-        };
-        settings.Click += (_, _) => ShowPreferences();
-        var manual = new MenuFlyoutItem
-        {
-            Text = "用户手册",
-            Icon = MenuIcon("\uE736", ThemeTokens.IconManual(IsDark)),   // ReadingMode（mac: book）
-        };
-        manual.Click += (_, _) => ShowDoc(design: false);
-        var design = new MenuFlyoutItem
-        {
-            Text = "系统设计",
-            Icon = MenuIcon("\uE81E", ThemeTokens.IconDesign(IsDark)),   // MapLayers（mac: square.3.layers.3d）
-        };
-        design.Click += (_, _) => ShowDoc(design: true);
-        flyout.Items.Add(log);
-        flyout.Items.Add(settings);
+        flyout.Items.Add(MenuEntry("系统日志", "\uE8A5", ThemeTokens.IconLog(IsDark),  // Document（mac: doc.text）
+            () => ShowTopBarDialog("log")));
+        flyout.Items.Add(MenuEntry("设置", "\uE713", ThemeTokens.IconSettings(IsDark), // Settings（mac: gearshape）
+            ShowPreferences));
         flyout.Items.Add(new MenuFlyoutSeparator());
-        flyout.Items.Add(manual);
-        flyout.Items.Add(design);
+        flyout.Items.Add(MenuEntry("用户手册", "\uE736", ThemeTokens.IconManual(IsDark), // ReadingMode（mac: book）
+            () => ShowDoc(design: false)));
+        flyout.Items.Add(MenuEntry("系统设计", "\uE81E", ThemeTokens.IconDesign(IsDark), // MapLayers（mac: square.3.layers.3d）
+            () => ShowDoc(design: true)));
         flyout.ShowAt(MoreButton);
     }
 
@@ -1515,6 +1495,25 @@ public sealed partial class MainWindow : Window
         FontSize = 12,
         Foreground = new SolidColorBrush(color),
     };
+
+    /// <summary>
+    /// 「⋯」菜单条目：图标 + 文字 + 点击处理。字号显式给 12——菜单模板默认用系统
+    /// 正文字号（14），比顶栏胶囊（12，对齐 mac 菜单的 .system(size: 12)）大一号，
+    /// 同一颗按钮点出来的菜单文字比按钮本身粗一截。逐项设而不是在 MenuFlyout 上设：
+    /// 子菜单的条目不受父级 FontSize 继承。
+    /// </summary>
+    private static MenuFlyoutItem MenuEntry(
+        string text, string glyph, Windows.UI.Color iconColor, Action onClick)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = text,
+            FontSize = 12,
+            Icon = MenuIcon(glyph, iconColor),
+        };
+        item.Click += (_, _) => onClick();
+        return item;
+    }
 
     /// <summary>打开一份应用内文档（三栏下钻）。</summary>
     private async void ShowDoc(bool design)
