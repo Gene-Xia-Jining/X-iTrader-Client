@@ -308,7 +308,11 @@ internal sealed class SettingsDialog : IDisposable
         };
     }
 
-    /// <summary>单枚图标卡：预览 + 名称，复用 WrapPanel 的 CapsuleStyle 去掉默认按钮底。</summary>
+    /// <summary>
+    /// 单枚图标卡：预览 + 名称。不能用 SidebarNavItemStyle —— 那个样式把 Button 固定成
+    /// 高 32 的胶囊，会把 56px 预览图与名称整块裁掉（只剩底板外形）。这里用自带的
+    /// 不裁切模板，只保留透明底与圆角焦点框。
+    /// </summary>
     private Button AppIconCard(AppIconCatalog.Candidate candidate, bool selected, Palette palette)
     {
         var image = new Image
@@ -348,7 +352,7 @@ internal sealed class SettingsDialog : IDisposable
             HorizontalContentAlignment = HorizontalAlignment.Center,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
-        if (Application.Current?.Resources.TryGetValue("SidebarNavItemStyle", out var style) == true)
+        if (Application.Current?.Resources.TryGetValue("IconCardButtonStyle", out var style) == true)
         {
             btn.Style = style as Style;
         }
