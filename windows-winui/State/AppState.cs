@@ -702,6 +702,10 @@ public sealed class AppState : INotifyPropertyChanged
                     }
                 });
                 await RefreshAllAsync(ct);
+                // 连接建立后补拉 Token 审批状态：页面进入时的首次拉取可能发生在
+                // RPC 连接建立之前（失败静默），若不在此处补拉，已批准的 Token
+                // 在壳启动前就已领取、广播事件早已丢失，界面会一直停在「未申请」。
+                RefreshTokenStatus();
                 // 冷启动预热品种/策略：品种强制绕过当日缓存，取服务器当天的最新列表
                 // （新上架/下架品种无需等跨天）；拉取失败时后端会回退旧缓存，不会白屏。
                 FetchSymbols(force: true);
