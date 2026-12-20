@@ -600,7 +600,8 @@ public sealed partial class SimulationPage : Page
         {
             SymbolDialogCard.MaxWidth = Math.Max(args.NewSize.Width - 48, 320);
             // 149 = 上下遮罩边距（48）+ 卡片内边距（40）+ 顶栏（36）+ 分隔线（1）+ 两处间距（24）
-            SymbolScroll.MaxHeight = Math.Clamp(args.NewSize.Height - 149, 120, 460);
+            // 上限跟随窗口可用高度（对齐 server），不再额外压 460：窗口够高时卡片能放下更多品种
+            SymbolScroll.MaxHeight = Math.Max(args.NewSize.Height - 149, 120);
             UpdateSymbolDialogPlacement();
         };
         // 弹层没有独立窗口，Esc 由遮罩层接管（打开时焦点在「关闭」按钮上，事件冒泡到遮罩）
@@ -757,14 +758,21 @@ public sealed partial class SimulationPage : Page
         KlineSymbolDialogClose.Focus(FocusState.Programmatic);
     }
 
-    /// <summary>把品种弹层锚定到入口行品种按钮正下方（贴左缘；放不下时左收，高度按剩余空间收缩）</summary>
+    /// <summary>
+    /// 把品种弹层锚定到入口行品种按钮下方（对齐 server SymbolPickerOverlay.overlayLayout）：
+    /// 横向左边先与按钮左边对齐、右侧放不下时改为右边对齐并钳回视口内；
+    /// 竖直优先挂按钮下方，下方装不下整张卡片且上方空间更大时翻到按钮上方。
+    /// 卡片高度随胶囊内容收缩（不再固定 480），只有超出可用空间才由列表内滚动。
+    /// </summary>
     private void PositionKlineSymbolDialog()
     {
         const double cardWidth = 640;
-        const double maxCardHeight = 480;
-        const double minCardHeight = 280;
         const double gap = 8;
         const double margin = 16;
+        // 卡片非列表部分的固定高度：上下内边距 40 + 顶栏 36 + 分隔线 1 + 两处间距 24
+        const double chromeHeight = 101;
+        // 列表区最矮也放一行，避免极端窄窗口下卡片塌掉
+        const double minList = 31;
 
         var transform = KlineSymbolEntryButton.TransformToVisual(KlineSymbolOverlay);
         var button = transform.TransformBounds(
@@ -772,17 +780,52 @@ public sealed partial class SimulationPage : Page
 
         var hostSize = KlineSymbolOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
             KlineSymbolOverlay.ActualWidth, KlineSymbolOverlay.ActualHeight);
-        var hostWidth = hostSize.Width;
-        var hostHeight = hostSize.Height;
 
-        var left = Math.Clamp(button.Left, margin, Math.Max(margin, hostWidth - cardWidth - margin));
-        // 始终放在按钮下方：高度按按钮下方剩余空间收缩，不再翻到按钮上方
-        var available = hostHeight - button.Bottom - gap - margin;
-        var cardHeight = Math.Clamp(available, minCardHeight, maxCardHeight);
-        var top = Math.Min(button.Bottom + gap, hostHeight - cardHeight - margin);
+        // 横向：先按左对齐，右侧放不下再改右对齐，最后钳回视口内
+        var left = button.Left;
+        if (left + cardWidth > hostSize.Width - margin)
+        {
+            left = button.Right - cardWidth;
+        }
+        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+
+        // 内容高度：先放开 MaxHeight 量一次胶囊列表的自然高度
         KlineSymbolDialogCard.Width = cardWidth;
-        KlineSymbolDialogCard.Height = cardHeight;
-        KlineSymbolDialogCard.Margin = new Thickness(left, Math.Max(margin, top), 0, 0);
+        KlineSymbolDialogCard.MaxHeight = double.PositiveInfinity;
+        KlineSymbolScroll.MaxHeight = double.PositiveInfinity;
+        KlineSymbolDialogBody.UpdateLayout();
+        var naturalList = Math.Max(KlineSymbolDialogBody.ActualHeight, minList);
+        var cardNeeded = naturalList + chromeHeight;
+
+        var belowSpace = hostSize.Height - margin - (button.Bottom + gap);
+        var aboveSpace = button.Top - gap - margin;
+        var maxListTotal = Math.Max(hostSize.Height - margin * 2 - chromeHeight, minList);
+
+        double top;
+        double maxList;
+        if (belowSpace < cardNeeded && aboveSpace > belowSpace && aboveSpace >= minList + chromeHeight)
+        {
+            // 翻到按钮上方：卡片底边贴按钮上缘（顶边由卡片实际高度反推）
+            maxList = Math.Max(aboveSpace - chromeHeight, minList);
+            maxList = Math.Min(maxList, maxListTotal);
+            var listHeight = Math.Min(naturalList, maxList);
+            var cardHeight = listHeight + chromeHeight;
+            KlineSymbolScroll.MaxHeight = listHeight;
+            KlineSymbolDialogCard.MaxHeight = cardHeight;
+            top = Math.Max(button.Top - gap - cardHeight, margin);
+        }
+        else
+        {
+            // 挂在按钮下方：列表高度 = 按钮以下到视口底部的剩余空间
+            maxList = Math.Max(belowSpace - chromeHeight, minList);
+            maxList = Math.Min(maxList, maxListTotal);
+            var listHeight = Math.Min(naturalList, maxList);
+            KlineSymbolScroll.MaxHeight = listHeight;
+            KlineSymbolDialogCard.MaxHeight = listHeight + chromeHeight;
+            top = Math.Max(button.Bottom + gap, margin);
+        }
+
+        KlineSymbolDialogCard.Margin = new Thickness(left, top, 0, 0);
     }
 
     private void OnKlineSymbolDialogCloseClick(object sender, RoutedEventArgs e) => HideKlineSymbolDialog();
@@ -1522,7 +1565,7 @@ public sealed partial class SimulationPage : Page
             _ => "",
         };
         Card.Visibility = kind == DialogKind.Start ? Visibility.Visible : Visibility.Collapsed;
-        RecordsPanel.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
+        RecordsScroll.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
         TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
         FaqScroll.Visibility = kind == DialogKind.Faq ? Visibility.Visible : Visibility.Collapsed;
         // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户/历史 860、常见问题 560。
@@ -1615,11 +1658,15 @@ public sealed partial class SimulationPage : Page
     {
         var hostSize = DetailOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
             DetailOverlay.ActualWidth, DetailOverlay.ActualHeight);
+        // 卡片宽度跟随表格内容宽（客户端 8 列合计会超过 server 基准 660，
+        // 固定宽会把右侧 12 内边距挤没）：取「server 基准」与「表格内容宽 + 内边距 24」的较大者
+        var panelWidth = Math.Max(DetailPanelWidth, (_tradeDetail?.ContentWidth ?? 636) + 24);
+        DetailCard.Width = panelWidth;
         var transform = TradeDetailRevealButton.TransformToVisual(DetailOverlay);
         var button = transform.TransformBounds(new Windows.Foundation.Rect(
             0, 0, TradeDetailRevealButton.ActualWidth, TradeDetailRevealButton.ActualHeight));
-        var left = Math.Clamp(button.Left + button.Width / 2 - DetailPanelWidth / 2,
-            16, Math.Max(16, hostSize.Width - 24 - DetailPanelWidth));
+        var left = Math.Clamp(button.Left + button.Width / 2 - panelWidth / 2,
+            16, Math.Max(16, hostSize.Width - 24 - panelWidth));
         _detailCardTop = button.Bottom + DetailPanelGap;
         // 捕获层顶边让出入口行，避免挡住「成交明细」按钮本身
         DetailScrim.Margin = new Thickness(0, _detailCardTop, 0, 0);
@@ -1654,12 +1701,19 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 入口弹窗卡片定位：常见问题锚定到「常见问题」按钮下方（窗口矮时收缩卡片高度，
-    /// 不把顶边上推到按钮上方），其余入口维持水平居中靠上。
+    /// 入口弹窗卡片定位：常见问题 / 账户信息锚定到各自入口按钮下方（窗口矮时收缩卡片高度，
+    /// 不把顶边上推到按钮上方），快速开始 / 历史成交内容高且宽，维持水平居中靠上。
+    /// 与 mac 壳 anchoredDialogLayout 同口径。
     /// </summary>
     private void PositionDialogCard(DialogKind kind)
     {
-        if (kind != DialogKind.Faq)
+        var anchorButton = kind switch
+        {
+            DialogKind.Faq => FaqEntryButton,
+            DialogKind.Account => AccountEntryButton,
+            _ => null,
+        };
+        if (anchorButton is null)
         {
             DialogCard.HorizontalAlignment = HorizontalAlignment.Center;
             DialogCard.Margin = new Thickness(0, 24, 0, 24);
@@ -1669,23 +1723,32 @@ public sealed partial class SimulationPage : Page
 
         const double gap = 8;
         const double margin = 16;
-        // 宽度与 ShowDialog 给卡片设的值一致（FAQ=560），否则锚定会按旧宽度算左边界
-        var cardWidth = DialogWidthOf(DialogKind.Faq);
         const double minCardHeight = 220;
-        const double maxCardHeight = 620;
+        // 宽度与 ShowDialog 给卡片设的值一致，否则锚定会按旧宽度算左边界
+        var cardWidth = DialogWidthOf(kind);
+        // 账户信息内容比常见问题高，上限放宽到 700；常见问题封顶 620（问题列表可滚）
+        var maxCardHeight = kind == DialogKind.Faq ? 620 : 700;
 
-        var transform = FaqEntryButton.TransformToVisual(DialogOverlay);
+        var transform = anchorButton.TransformToVisual(DialogOverlay);
         var button = transform.TransformBounds(
-            new Windows.Foundation.Rect(0, 0, FaqEntryButton.ActualWidth, FaqEntryButton.ActualHeight));
+            new Windows.Foundation.Rect(0, 0, anchorButton.ActualWidth, anchorButton.ActualHeight));
         var hostSize = DialogOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
             DialogOverlay.ActualWidth, DialogOverlay.ActualHeight);
 
-        var left = Math.Clamp(button.Left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
-        // 顶边贴按钮下方；窗口矮时收缩卡片高度，至少保留最小可见高度
-        var top = button.Bottom + gap;
+        // 左缘先与按钮左缘对齐，右侧放不下再改右对齐，最后钳回视口内
+        var left = button.Left;
+        if (left + cardWidth > hostSize.Width - margin)
+        {
+            left = button.Right - cardWidth;
+        }
+        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+
+        // 顶边贴按钮下方；窗口矮到连最小高度都放不下时上收，保证卡片整块留在视口内
+        var top = Math.Min(button.Bottom + gap,
+            Math.Max(margin, hostSize.Height - minCardHeight - margin));
         var maxHeight = Math.Clamp(hostSize.Height - top - margin, minCardHeight, maxCardHeight);
         DialogCard.HorizontalAlignment = HorizontalAlignment.Left;
-        DialogCard.Margin = new Thickness(left, Math.Max(margin, top), 0, 0);
+        DialogCard.Margin = new Thickness(left, top, 0, 0);
         DialogCard.MaxHeight = maxHeight;
     }
 

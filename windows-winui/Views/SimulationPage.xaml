@@ -318,8 +318,13 @@
                         </ScrollViewer>
                     </Border>
 
-                    <!-- 账户信息 / 历史成交：与实盘交易页同一份实现，只取模拟账户 -->
-                    <StackPanel x:Name="RecordsPanel" Spacing="16" Visibility="Collapsed" />
+                    <!-- 账户信息 / 历史成交：与实盘交易页同一份实现，只取模拟账户。
+                         账户信息锚定在按钮下方、卡片高度受限，内容放 ScrollViewer 里表内滚动 -->
+                    <ScrollViewer x:Name="RecordsScroll" Visibility="Collapsed"
+                                  HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="RecordsPanel" Spacing="16" />
+                    </ScrollViewer>
                     <StackPanel x:Name="TradesPanel" Spacing="16" Visibility="Collapsed" />
 
                     <!-- 常见问题：只列问题，点问题弹答案详情（ContentDialog） -->
@@ -363,7 +368,7 @@
             <!-- 顶边固定（代码里按「全部品种」那一档算 Margin），切换过滤器只让下边距变化 -->
             <Border x:Name="SymbolDialogCard" BorderThickness="1" CornerRadius="14"
                     Padding="20" HorizontalAlignment="Center" VerticalAlignment="Top"
-                    Width="620">
+                    Width="640">
                 <StackPanel Spacing="12">
                     <!-- 顶栏：左侧品类过滤器胶囊（全部品种 / 国内商品 / 股指 / 国债，单选），右侧关闭 -->
                     <Grid ColumnSpacing="12">
@@ -390,14 +395,16 @@
 
         <!-- 行情品种选择弹层（与交易品种弹层同形态，选中即切换 K 线订阅；代码构建内容） -->
         <Grid x:Name="KlineSymbolOverlay" Visibility="Collapsed" Background="#33000000">
+            <!-- 高度不固定：随品种胶囊内容收缩（对齐 server 双卡片幽灵量高的效果），
+                 上限由代码按「按钮下方可用空间」设 MaxHeight，超出则列表内滚动 -->
             <Border x:Name="KlineSymbolDialogCard" BorderThickness="1" CornerRadius="14"
                     Padding="20" HorizontalAlignment="Left" VerticalAlignment="Top"
-                    Width="640" Height="480">
+                    Width="640">
                 <Grid RowSpacing="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -411,8 +418,10 @@
                                 Padding="14,0" CornerRadius="8" VerticalAlignment="Center" />
                     </Grid>
                     <Rectangle x:Name="KlineSymbolDialogDivider" Grid.Row="1" Height="1" />
-                    <ScrollViewer Grid.Row="2" HorizontalScrollMode="Disabled"
-                                  HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer x:Name="KlineSymbolScroll" Grid.Row="2"
+                                  HorizontalScrollMode="Disabled"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="KlineSymbolDialogBody" Spacing="6" />
                     </ScrollViewer>
                 </Grid>

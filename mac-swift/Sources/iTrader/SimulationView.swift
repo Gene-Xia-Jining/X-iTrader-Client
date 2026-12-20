@@ -14,12 +14,13 @@ private struct KlinePickerAnchorKey: PreferenceKey {
     }
 }
 
-/// 「常见问题」入口胶囊的屏幕坐标（.global），供常见问题弹窗锚定到按钮下方。
-private struct FaqPickerAnchorKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if next != .zero { value = next }
+/// 「常见问题 / 账户信息」入口胶囊的屏幕坐标（.global），供对应弹窗锚定到按钮下方。
+/// 一个键按项 id 收集多份坐标：弹窗定位时按自己的按钮取，避免再开一套 PreferenceKey。
+private struct EntryCapsuleAnchorKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        // PillStrip 的 dragLayer 会再渲染一份未布局副本（frame 为 .zero），忽略零值
+        for (id, frame) in nextValue() where frame != .zero { value[id] = frame }
     }
 }
 
@@ -227,6 +228,15 @@ struct SimulationView: View {
             case .faq: return "常见问题"
             }
         }
+
+        /// 对应的页顶入口项：有值说明这个弹窗锚定到该按钮下方弹出，nil 则居中
+        var entryItem: EntryBarItem? {
+            switch self {
+            case .account: return .account
+            case .faq: return .faq
+            case .start, .trades: return nil
+            }
+        }
     }
 
     @State private var dialog: SimDialog?
@@ -317,6 +327,8 @@ struct SimulationView: View {
 
     /// 明细表按内容算出的自然高度，浮层据此定高（避免表格内部的 GeometryReader 把卡片撑满）
     @State private var detailNaturalHeight: CGFloat = 260
+    /// 明细表按内容算出的自然宽度，浮层据此定宽（客户端 8 列会比 server 基准 636 宽）
+    @State private var detailNaturalWidth: CGFloat = 0
     /// 成交明细浮层显隐（照 server：贴「成交明细」按钮下方弹出，无遮罩变暗）
     @State private var showTradeDetail = false
     /// 「成交明细」按钮的屏幕坐标（由 preference 上报），供浮层锚定到按钮下方
@@ -327,8 +339,8 @@ struct SimulationView: View {
     @State private var symbolHover = false
     /// 品种按钮在页面坐标系里的 frame（由 preference 上报），供弹层锚定到按钮附近
     @State private var klinePickerAnchor: CGRect = .zero
-    /// 「常见问题」入口胶囊的屏幕坐标（由 preference 上报），供弹窗锚定到按钮下方
-    @State private var faqPickerAnchor: CGRect = .zero
+    /// 需要锚定弹出的入口胶囊（常见问题 / 账户信息）的屏幕坐标，按 EntryBarItem.rawValue 索引
+    @State private var entryCapsuleAnchors: [String: CGRect] = [:]
     // 页顶入口工具条：整行按钮（成交明细 / 入口胶囊 / 周期 / 全景 / 重置）三区可拖，
     // 顺序存 UserDefaults（见文件头部 EntryBarItem / EntryBarOrderStore）
     @ObservedObject private var entryBarOrder = EntryBarOrderStore.shared
@@ -358,7 +370,7 @@ struct SimulationView: View {
         .contentShape(Rectangle())
         .onTapGesture { clearSelectionToken += 1 }
         .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
-        .onPreferenceChange(FaqPickerAnchorKey.self) { faqPickerAnchor = $0 }
+        .onPreferenceChange(EntryCapsuleAnchorKey.self) { entryCapsuleAnchors = $0 }
         .onAppear {
             fillFromAccount()
             fillServerUrl()
@@ -427,24 +439,33 @@ struct SimulationView: View {
         .onPreferenceChange(TradeDetailNaturalHeightKey.self) { height in
             if height > 0 { detailNaturalHeight = height }
         }
+        .onPreferenceChange(TradeDetailNaturalWidthKey.self) { width in
+            if width > 0 { detailNaturalWidth = width }
+        }
         .onPreferenceChange(TradeDetailAnchorKey.self) { tradeDetailAnchor = $0 }
     }
 
     // ---- 成交明细浮层：照 server signalTablePanel，贴按钮下方弹出、无遮罩变暗 ----
 
-    /// 浮层宽度：表格 636 + 内边距 12×2 = 660（与 server signalPanelWidth 一致）
+    /// 浮层最小宽度（server signalPanelWidth）：表格内容更窄时按这个兜底
     private static let tradeDetailPanelWidth: CGFloat = 660
     /// 浮层与「成交明细」按钮的竖直间距（server signalPanelGap）
     private static let tradeDetailPanelGap: CGFloat = 8
     /// 页级统一外边距（与 body 的 padding 16 一致）
     private static let tradeDetailPageInset: CGFloat = 16
 
+    /// 浮层实际宽度：表格上报的内容宽（各列宽之和）与 server 基准宽取大者。
+    /// 客户端 8 列在长合约码下会比 636 宽，固定宽会把右侧 12pt 内边距挤没。
+    private var tradeDetailPanelActualWidth: CGFloat {
+        max(Self.tradeDetailPanelWidth, detailNaturalWidth + 24)
+    }
+
     /// 浮层位置：贴着按钮下方 8pt 弹出，水平以按钮中心对齐并钳进窗口内；
     /// 按钮坐标还没上报（首帧）时退回右上角。返回整页坐标系下的 top / leading 与高度上限。
     private func tradeDetailPanelLayout(in size: CGSize, anchor: CGRect) -> (top: CGFloat, leading: CGFloat, maxHeight: CGFloat) {
+        let panelWidth = tradeDetailPanelActualWidth
         let sideInset = Self.tradeDetailPageInset + 8
-        let maxLeading = max(Self.tradeDetailPageInset,
-                             size.width - sideInset - Self.tradeDetailPanelWidth)
+        let maxLeading = max(Self.tradeDetailPageInset, size.width - sideInset - panelWidth)
         let top: CGFloat
         let leading: CGFloat
         if anchor.isEmpty {
@@ -452,8 +473,7 @@ struct SimulationView: View {
             leading = maxLeading
         } else {
             top = anchor.maxY + Self.tradeDetailPanelGap
-            leading = min(max(anchor.midX - Self.tradeDetailPanelWidth / 2, Self.tradeDetailPageInset),
-                          maxLeading)
+            leading = min(max(anchor.midX - panelWidth / 2, Self.tradeDetailPageInset), maxLeading)
         }
         let maxHeight = max(200, size.height - top - Self.tradeDetailPageInset - 8)
         return (top, leading, maxHeight)
@@ -463,9 +483,10 @@ struct SimulationView: View {
     /// 高度按内容自适应（行少贴合内容、行多封顶后表内滚动）。
     private func tradeDetailPanel(maxHeight: CGFloat) -> some View {
         // 面板内边距 12×2 = 24；自然高度来自表格上报，封顶到可用高度内
+        let innerWidth = tradeDetailPanelActualWidth - 24
         let innerHeight = min(max(detailNaturalHeight, 120), maxHeight - 24)
         return tradeDetailDialogContent
-            .frame(width: Self.tradeDetailPanelWidth - 24, height: innerHeight)
+            .frame(width: innerWidth, height: innerHeight)
             .padding(12)
             .background(AppTheme.card(scheme))
             .cornerRadius(14)
@@ -650,12 +671,15 @@ struct SimulationView: View {
                 default: break
                 }
             }
-            // 上报「常见问题」按钮屏幕坐标（global），与品种弹窗同款：弹层用同一坐标系换算
+            // 上报需要锚定弹出的胶囊屏幕坐标（global），与品种弹窗同款：弹层用同一坐标系换算。
+            // 锚定弹出的入口在 anchoredDialogs 里登记，其余项上报空字典
             .background(
                 GeometryReader { geo in
                     Color.clear.preference(
-                        key: FaqPickerAnchorKey.self,
-                        value: item == .faq ? geo.frame(in: .global) : .zero
+                        key: EntryCapsuleAnchorKey.self,
+                        value: Self.hasAnchoredDialog(item)
+                            ? [item.rawValue: geo.frame(in: .global)]
+                            : [:]
                     )
                 }
             )
@@ -709,28 +733,20 @@ struct SimulationView: View {
     @ViewBuilder
     private func dialogContainer(for dialog: SimDialog) -> some View {
         GeometryReader { proxy in
-            if dialog == .faq {
-                // 常见问题弹窗锚定到「常见问题」按钮下方：与品种弹层同款用 global 锚点
-                // 换算到 overlay 本地坐标，再用 .position 绝对定位
-                let cardWidth = dialogWidth(.faq)
-                let g = proxy.frame(in: .global)
-                let local = CGRect(
-                    x: faqPickerAnchor.minX - g.minX,
-                    y: faqPickerAnchor.minY - g.minY,
-                    width: faqPickerAnchor.width,
-                    height: faqPickerAnchor.height
+            if let entryItem = dialog.entryItem {
+                // 常见问题 / 账户信息：锚定到各自入口胶囊下方（与品种弹层同款用 global 锚点
+                // 换算到 overlay 本地坐标），按钮被拖到哪就跟着到哪
+                let layout = anchoredDialogLayout(
+                    in: proxy, dialog: dialog, anchor: entryCapsuleAnchors[entryItem.rawValue] ?? .zero
                 )
-                let left = min(max(local.minX, 16), max(16, proxy.size.width - cardWidth - 16))
-                let cardHeight = faqCardMaxHeight(in: proxy, anchorY: local.maxY)
-                let top = min(local.maxY + 8, max(16, proxy.size.height - cardHeight - 16))
                 ZStack {
                     dialogMask
                     dialogCard(for: dialog)
-                        .frame(width: cardWidth, height: cardHeight, alignment: .top)
-                        .position(x: left + cardWidth / 2, y: top + cardHeight / 2)
+                        .frame(width: layout.width, height: layout.height, alignment: .top)
+                        .position(x: layout.left + layout.width / 2, y: layout.top + layout.height / 2)
                 }
             } else {
-                // 其余入口弹窗维持居中
+                // 快速开始 / 历史成交内容高且宽，维持居中
                 ZStack {
                     dialogMask
                     dialogCard(for: dialog)
@@ -740,12 +756,37 @@ struct SimulationView: View {
         }
     }
 
-    /// 常见问题卡片高度：顶边贴按钮下方后不超出底边，至少保留最小可见高度
-    private func faqCardMaxHeight(in proxy: GeometryProxy, anchorY: CGFloat) -> CGFloat {
-        let top = min(anchorY + 8, max(16, proxy.size.height - 220 - 16))
-        let available = proxy.size.height - top - 16
-        return min(max(available, 220), 620)
+    /// 锚定弹窗的几何量：贴按钮下方，水平与按钮左缘对齐（右侧放不下改右对齐）后钳进视口；
+    /// 窗口矮时收缩卡片高度，至少保留最小可见高度
+    private func anchoredDialogLayout(
+        in proxy: GeometryProxy, dialog: SimDialog, anchor: CGRect
+    ) -> (left: CGFloat, top: CGFloat, width: CGFloat, height: CGFloat) {
+        let g = proxy.frame(in: .global)
+        let local = CGRect(x: anchor.minX - g.minX, y: anchor.minY - g.minY,
+                           width: anchor.width, height: anchor.height)
+        let width = dialogWidth(dialog)
+        let rightLimit = proxy.size.width - 16
+        var left = local.minX
+        if left + width > rightLimit { left = local.maxX - width }
+        left = min(max(left, 16), max(16, rightLimit - width))
+
+        let maxHeight = dialog == .faq ? Self.faqCardMaxHeight : Self.accountCardMaxHeight
+        // 窗口矮到按钮下方连最小高度都放不下时，顶边上收让整张卡片留在视口内
+        let top = min(local.maxY + 8, max(16, proxy.size.height - Self.anchoredDialogMinHeight - 16))
+        let height = min(max(proxy.size.height - top - 16, Self.anchoredDialogMinHeight), maxHeight)
+        return (left, top, width, height)
     }
+
+    /// 锚定到按钮下方弹出的入口：快速开始 7 步引导与历史成交表格较高，保持居中弹窗。
+    /// 与 SimDialog.entryItem 保持一致（那边决定弹窗形态，这边决定是否上报锚点）
+    private static func hasAnchoredDialog(_ item: EntryBarItem) -> Bool {
+        item == .faq || item == .account
+    }
+    /// 锚定弹窗的高度上下限：常见问题卡片原来封顶 620（问题列表可滚），
+    /// 账户信息内容较高，上限放宽到 700（对齐 WinUI DialogCard MaxHeight）
+    private static let anchoredDialogMinHeight: CGFloat = 220
+    private static let faqCardMaxHeight: CGFloat = 620
+    private static let accountCardMaxHeight: CGFloat = 700
 
     @ViewBuilder
     private func dialogCard(for dialog: SimDialog) -> some View {
@@ -772,15 +813,18 @@ struct SimulationView: View {
                         .padding(16)
                 }
             case .account:
-                AccountInfoView(
-                    kind: .sim,
-                    mode: .info,
-                    notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
-                )
-                // 弹窗里内容要与标题行对齐；AccountInfoView 自身不内缩，实盘页 tab 仍直接铺满
-                .padding(.horizontal, 24)
-                .padding(.top, 12)
-                .padding(.bottom, 16)
+                // 锚定在按钮下方，窗口矮时卡片高度受限：内容放 ScrollView 里表内滚动
+                ScrollView {
+                    AccountInfoView(
+                        kind: .sim,
+                        mode: .info,
+                        notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
+                    )
+                    // 弹窗里内容要与标题行对齐；AccountInfoView 自身不内缩，实盘页 tab 仍直接铺满
+                    .padding(.horizontal, 24)
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
+                }
             case .trades:
                 AccountInfoView(
                     kind: .sim,
@@ -2280,8 +2324,9 @@ enum SymbolFilter: String, CaseIterable, Identifiable {
 
 // MARK: - 品种列表高度（弹窗自适应用）
 
-/// 收集换行后品种胶囊列表的真实高度
-private struct SymbolListHeightKey: PreferenceKey {
+/// 收集换行后品种胶囊列表的真实高度（弹窗据此自适应高度）。
+/// 模拟页两个品种弹层（快速开始第 6 步 / 行情品种）共用。
+struct SymbolListHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())

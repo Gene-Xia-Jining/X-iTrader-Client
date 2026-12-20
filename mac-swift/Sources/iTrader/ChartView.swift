@@ -1477,6 +1477,16 @@ struct TradeDetailNaturalHeightKey: PreferenceKey {
     }
 }
 
+/// 明细表内容所需宽度（各列宽之和 + 行左右内边距），供浮层容器定宽。
+/// 客户端 8 列合计会超过 server 的固定 636，硬编码宽度会把右侧内边距挤没，
+/// 故由表格按实际列宽上报，卡片跟着内容走。
+struct TradeDetailNaturalWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 把自身高度以 key 上报，供 TradeDetailTable 计算表格总高
 private extension View {
     func measuringSectionHeight(_ key: String) -> some View {
@@ -1596,6 +1606,10 @@ struct TradeDetailTable: View {
         }
         // 浮层按内容定高：上报自然高度（过滤条 + 间距 + 表格本体），封顶交给外层
         .preference(key: TradeDetailNaturalHeightKey.self, value: naturalHeight(rows: displayRows))
+        // 同时上报内容所需宽度：各列宽之和 + 行左右内边距 12×2。
+        // 末列是 nil（吃掉剩余宽度），不计入——表格最窄也要能放下这 8 列。
+        .preference(key: TradeDetailNaturalWidthKey.self,
+                    value: displayColumns.compactMap(\.width).reduce(0, +) + 24)
         .onPreferenceChange(TradeDetailSectionHeightKey.self) { sectionHeights = $0 }
         .onChange(of: clearSelectionToken) { _, _ in clearSelection() }
         .sheet(item: $detailTrade) { trade in
@@ -1929,11 +1943,18 @@ struct KlineSymbolPickerOverlay: View {
 
     @Environment(\.colorScheme) private var scheme
     @State private var filter: SymbolFilter = .all
+    /// 当前过滤器下的品种胶囊列表实际高度：卡片据此收缩底边，避免底部留白
+    @State private var listHeight: CGFloat = 0
+    /// 「全部品种」那一档的列表高度：翻转 / 顶边以它为准，切换过滤器只收缩底边
+    @State private var maxListHeight: CGFloat = 0
 
-    private let cardWidth: CGFloat = 640
-    private let maxCardHeight: CGFloat = 480
-    private let minCardHeight: CGFloat = 280
-    private let margin: CGFloat = 16
+    private static let cardWidth: CGFloat = 640
+    /// 卡片非列表部分的固定高度：上下内边距 40 + 顶栏 30 + 两处间距 24 + 分隔线 1
+    private static let cardChromeHeight: CGFloat = 95
+    /// 卡片距视口左 / 右 / 下边缘的最小留白
+    private static let edgeInset: CGFloat = 16
+    /// 卡片与品种按钮的竖直间距
+    private static let anchorGap: CGFloat = 8
 
     var body: some View {
         GeometryReader { proxy in
@@ -1944,46 +1965,120 @@ struct KlineSymbolPickerOverlay: View {
                 width: anchor.width,
                 height: anchor.height
             )
-            // 始终贴在按钮下方：高度按按钮下方的剩余空间收缩，不再翻到按钮上方
-            let height = cardHeight(anchor: local, in: proxy.size)
+            let layout = Self.overlayLayout(
+                size: proxy.size, anchor: local, measuredMaxListHeight: maxListHeight
+            )
+            // 翻转态的顶边要跟着卡片实际高度走（底边固定贴锚点上缘）；
+            // 列表高度未量到时先按「全部品种」那一档算，避免首帧闪一下居中位置
+            let effectiveListHeight = listHeight > 0 ? listHeight : maxListHeight
+            let cardTop = Self.cardTopInset(layout: layout, listHeight: effectiveListHeight)
+
             ZStack(alignment: .topLeading) {
+                // 用 Button 而不是 onTapGesture：遮罩盖在 ScrollView 上，
+                // 手势会被滚动视图吞掉，Button 的命中区域才稳定
                 Button { onClose() } label: {
                     Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                card
-                    .frame(width: cardWidth, height: height)
-                    .position(x: cardX(anchor: local, in: proxy.size),
-                              y: cardY(anchor: local, height: height, in: proxy.size))
+                symbolPickerDialog(maxListHeight: layout.maxList)
+                    .padding(.leading, layout.cardLeft)
+                    .padding(.top, cardTop)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .transition(.opacity)
     }
 
-    /// 贴按钮左缘；靠右放不下时向左收，始终留出边距。返回中心 x 供 .position 使用。
-    private func cardX(anchor: CGRect, in size: CGSize) -> CGFloat {
-        let left = min(max(anchor.minX, margin), max(margin, size.width - cardWidth - margin))
-        return left + cardWidth / 2
+    /// 弹层几何量：卡片顶边、列表上限、卡片左边、是否向上翻转（翻转时底边对齐）。
+    /// 与 server SymbolPickerOverlay.overlayLayout 同口径。
+    private static func overlayLayout(
+        size: CGSize, anchor: CGRect, measuredMaxListHeight: CGFloat
+    ) -> (topInset: CGFloat, maxList: CGFloat, cardLeft: CGFloat, flipsUp: Bool) {
+        let edge = Self.edgeInset
+        let maxLeft = max(size.width - Self.cardWidth - edge, edge)
+
+        if !anchor.isEmpty {
+            // 横向像下拉一样挂在锚点上：左边先与锚点左边对齐；右边放不下时
+            // 改以右边与锚点右边对齐，最后钳回视口内
+            var cardLeft = anchor.minX
+            if cardLeft + Self.cardWidth > size.width - edge {
+                cardLeft = anchor.maxX - Self.cardWidth
+            }
+            cardLeft = min(max(cardLeft, edge), maxLeft)
+
+            // 竖直：优先挂锚点下方；下方装不下整张卡片且上方空间更大、
+            // 也放得下至少一行列表时，翻到锚点上方（像系统右键菜单）
+            let minCard = 31 + Self.cardChromeHeight
+            let belowSpace = size.height - edge - (anchor.maxY + Self.anchorGap)
+            let aboveSpace = anchor.minY - Self.anchorGap - edge
+            let maxListTotal = max(size.height - edge * 2 - Self.cardChromeHeight, 31)
+            let cardNeeded = min(max(measuredMaxListHeight, 31), maxListTotal) + Self.cardChromeHeight
+            if belowSpace < cardNeeded && aboveSpace > belowSpace && aboveSpace >= minCard {
+                let maxList = max(aboveSpace - Self.cardChromeHeight, 31)
+                return (anchor.minY - Self.anchorGap, maxList, cardLeft, true)
+            }
+
+            // 不翻转：卡片贴着锚点下方弹，列表高度 = 锚点以下到视口底部的剩余空间
+            let ceiling = max(size.height - edge - Self.cardChromeHeight - 31, 24)
+            let topInset = min(max(anchor.maxY + Self.anchorGap, 24), ceiling)
+            let maxList = max(size.height - topInset - edge - Self.cardChromeHeight, 120)
+            return (topInset, maxList, cardLeft, false)
+        }
+
+        // 没量到按钮位置：退回居中——列表上限 = 窗口高度扣掉遮罩边距与卡片固定部分
+        let maxList = max(size.height - 48 - Self.cardChromeHeight, 120)
+        let tallest = min(max(measuredMaxListHeight, 31), maxList)
+        let topInset = max((size.height - (tallest + Self.cardChromeHeight)) / 2, 24)
+        let cardLeft = min(max((size.width - Self.cardWidth) / 2, edge), maxLeft)
+        return (topInset, maxList, cardLeft, false)
     }
 
-    /// 卡片高度：取按钮下方剩余空间，最多 maxCardHeight，至少 minCardHeight
-    private func cardHeight(anchor: CGRect, in size: CGSize) -> CGFloat {
-        let available = size.height - anchor.maxY - 8 - margin
-        return min(maxCardHeight, max(minCardHeight, available))
-    }
-
-    /// 卡片顶边贴按钮下方一点，始终留出边距
-    private func cardY(anchor: CGRect, height: CGFloat, in size: CGSize) -> CGFloat {
-        let below = anchor.maxY + 8
-        return min(below + height / 2, size.height - margin - height / 2)
+    /// 弹层实际渲染高度：翻转态要按卡片实际高度把顶边顶到锚点上方贴边
+    private static func cardTopInset(
+        layout: (topInset: CGFloat, maxList: CGFloat, cardLeft: CGFloat, flipsUp: Bool),
+        listHeight: CGFloat
+    ) -> CGFloat {
+        guard layout.flipsUp else { return layout.topInset }
+        let cardHeight = min(max(listHeight, 31), layout.maxList) + Self.cardChromeHeight
+        return max(layout.topInset - cardHeight, Self.edgeInset)
     }
 
     private var filtered: [String] {
         symbols.filter { filter.matches($0) }
     }
 
-    private var card: some View {
+    /// 双卡片叠放：幽灵卡片始终按全部品种排版，只用来量出最高一档的列表高度；
+    /// 真卡片按自己这一档收缩，品种少的过滤器底边随之抬升，不留空行。
+    private func symbolPickerDialog(maxListHeight: CGFloat) -> some View {
+        let ghostHeight = min(max(self.maxListHeight, 31), maxListHeight)
+        let cardHeight = min(max(self.listHeight, 31), maxListHeight)
+        return ZStack(alignment: .top) {
+            symbolPickerCard(
+                symbols: symbols,
+                listHeight: ghostHeight,
+                onMeasure: { self.maxListHeight = $0 }
+            )
+            .opacity(0)
+            .allowsHitTesting(false)
+
+            symbolPickerCard(
+                symbols: filtered,
+                listHeight: cardHeight,
+                onMeasure: { self.listHeight = $0 }
+            )
+        }
+        .frame(width: Self.cardWidth)
+    }
+
+    /// 一张品种选择卡片；listHeight 是列表区高度，onMeasure 回传列表内容的真实高度。
+    /// 卡片外观画在这里而不是外层容器上，否则会按幽灵卡片的高度铺满整块。
+    private func symbolPickerCard(
+        symbols: [String],
+        listHeight: CGFloat,
+        onMeasure: @escaping (CGFloat) -> Void
+    ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 ForEach(SymbolFilter.allCases) { f in
@@ -1991,7 +2086,7 @@ struct KlineSymbolPickerOverlay: View {
                     Button {
                         filter = f
                     } label: {
-                        Text("\(f.title) \(f.count(in: symbols))")
+                        Text("\(f.title) \(f.count(in: self.symbols))")
                             .font(.system(size: 12).weight(isOn ? .semibold : .regular))
                             .padding(.horizontal, 14)
                             .frame(minHeight: 30)
@@ -2014,29 +2109,21 @@ struct KlineSymbolPickerOverlay: View {
             HairlineDivider()
 
             ScrollView {
-                FlowLayout(spacing: 10) {
-                    ForEach(filtered, id: \.self) { symbol in
-                        SymbolCapsule(
-                            label: labelFor(symbol),
-                            // selected 可能是主连/实际合约，与裸码列表按品种码归一后比较
-                            isOn: Binding(
-                                get: { ChartTool.variety(selected) == ChartTool.variety(symbol) },
-                                set: { _ in onSelect(symbol); onClose() }
-                            )
+                symbolCapsules(symbols)
+                    // 量的是换行后的真实内容高度，用它决定列表区高度
+                    .background(GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: SymbolListHeightKey.self,
+                            value: proxy.size.height
                         )
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if filtered.isEmpty {
-                    Text("该分类下暂无可选品种")
-                        .font(.system(size: 12))
-                        .foregroundColor(AppTheme.dim(scheme))
-                }
+                    })
             }
-            .frame(maxHeight: .infinity)
+            // 弹层按内容的理想高度收缩，而 ScrollView 的理想高度极小，
+            // 因此必须给出确定高度；上限由遮罩层按窗口可用高度算出来
+            .frame(height: listHeight)
+            .onPreferenceChange(SymbolListHeightKey.self) { onMeasure($0) }
         }
         .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.card(scheme))
         .cornerRadius(14)
         .overlay(
@@ -2044,7 +2131,33 @@ struct KlineSymbolPickerOverlay: View {
                 .stroke(AppTheme.hairline(scheme), lineWidth: 1)
         )
         .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.18), radius: 24, y: 10)
+        // 卡片整块吃掉点击：否则点在标题、留白处会穿透到遮罩被当成「点空白」
         .contentShape(RoundedRectangle(cornerRadius: 14))
         .onTapGesture {}
+    }
+
+    /// 品种胶囊网格（单选）：点哪颗就选中并关闭弹层
+    private func symbolCapsules(_ symbols: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            FlowLayout(spacing: 10) {
+                ForEach(symbols, id: \.self) { symbol in
+                    SymbolCapsule(
+                        label: labelFor(symbol),
+                        // selected 可能是主连/实际合约，与裸码列表按品种码归一后比较
+                        isOn: Binding(
+                            get: { ChartTool.variety(selected) == ChartTool.variety(symbol) },
+                            set: { _ in onSelect(symbol); onClose() }
+                        )
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if symbols.isEmpty {
+                Text(self.symbols.isEmpty ? "品种库为空" : "该分类下暂无可选品种")
+                    .font(.system(size: 12))
+                    .foregroundColor(AppTheme.dim(scheme))
+            }
+        }
     }
 }

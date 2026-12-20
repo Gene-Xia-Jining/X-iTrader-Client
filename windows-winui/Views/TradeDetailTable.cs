@@ -326,6 +326,10 @@ internal sealed class TradeDetailTable : Grid
         return widths;
     }
 
+    /// <summary>最近一次渲染的列宽合计（含行左右内边距 12×2），供页面定浮层宽度。
+    /// 客户端 8 列合计可能超过 server 基准 636，硬编码会把右侧内边距挤没。</summary>
+    public double ContentWidth { get; private set; } = 636;
+
     /// <summary>字符显示宽度：中文/全角按 2 个单位，ASCII 按 1 个（对齐历史成交表口径）</summary>
     private static int TextUnits(string text)
     {
@@ -356,6 +360,9 @@ internal sealed class TradeDetailTable : Grid
         var rows = TradeDetailBuilder.Build(trades, varietyCode, _dateRange, _newestFirst);
         _body.Children.Clear();
         var widths = ColumnWidths(rows);
+        // 记录内容所需宽度（各固定列之和 + 行左右内边距 12×2）：末列是 Star 不计，
+        // 页面据此把浮层卡片定宽，避免固定 660 装不下 8 列时挤掉右侧内边距。
+        ContentWidth = widths.Where(w => w is not null).Sum(w => w!.Value) + 24;
 
         // 表头与数据行共用同一套列宽
         _header.ColumnDefinitions.Clear();
