@@ -423,6 +423,13 @@ struct RootView: View {
     /// 常见问题浮层（点击顶栏「常见问题」胶囊；锚定到按钮下方，无标题栏/关闭按钮）
     @State private var faqAnchor: CGRect = .zero
     @State private var showFaq = false
+    /// 「⋯」浮层（点击顶栏「⋯」胶囊；锚定到按钮下方，收纳已收起的顶栏药丸）
+    @State private var moreAnchor: CGRect = .zero
+    @State private var showMore = false
+    /// 顶栏药丸的屏幕坐标快照：「⋯」浮层把已收纳项拖回顶栏时按它算落区与落位
+    private let topBarFrames = TopBarFrameSnapshot()
+    /// 「⋯」浮层要随已收纳列表变化刷新（拖回 / 再收纳都改它）
+    @ObservedObject private var topBarOrder = TopBarOrderStore.shared
     /// 设置弹窗（顶栏「⋯」菜单「设置…」/ ⌘,）
     @State private var showPreferences = false
     /// 更新相关弹窗（发现新版本 / GitHub 限流）；非空即弹出。
@@ -524,6 +531,9 @@ struct RootView: View {
                     showServerInfo: $showServerInfo,
                     faqAnchor: $faqAnchor,
                     showFaq: $showFaq,
+                    moreAnchor: $moreAnchor,
+                    showMore: $showMore,
+                    topBarFrames: topBarFrames,
                     versionHint: $versionHint,
                     awaitingUpdatePrompt: $awaitingUpdatePrompt,
                     updateDialog: $updateDialog,
@@ -540,6 +550,26 @@ struct RootView: View {
         .overlay {
             if showFaq {
                 FaqPopupOverlay(anchor: faqAnchor) { showFaq = false }
+            }
+        }
+        // 「⋯」浮层：锚定「⋯」胶囊下方；已收纳的顶栏药丸在这里可直接拖回顶栏
+        .overlay {
+            if showMore {
+                MoreMenuOverlay(
+                    anchor: moreAnchor,
+                    collapsed: topBarOrder.collapsed,
+                    frameSnapshot: topBarFrames,
+                    onRestore: { topBarOrder.restore($0) },
+                    onDrop: { item, zone, index in
+                        topBarOrder.move(item, to: zone, visibleIndex: index,
+                                         visibleZone: topBarOrder.zoneItems(zone))
+                    },
+                    onLog: { topBarSheet = .log },
+                    onManual: { topBarSheet = .manual },
+                    onDesign: { topBarSheet = .design },
+                    onSettings: { showPreferences = true },
+                    onClose: { showMore = false }
+                )
             }
         }
     }
@@ -623,6 +653,10 @@ struct TopBar: View {
     @Binding var showServerInfo: Bool
     @Binding var faqAnchor: CGRect
     @Binding var showFaq: Bool
+    @Binding var moreAnchor: CGRect
+    @Binding var showMore: Bool
+    /// 顶栏药丸的屏幕坐标快照：「⋯」浮层拖回已收纳项时按它算落区与落位
+    let topBarFrames: TopBarFrameSnapshot
     @Binding var versionHint: String?
     @Binding var awaitingUpdatePrompt: Bool
     @Binding var updateDialog: UpdateDialog?
@@ -653,6 +687,10 @@ struct TopBar: View {
                 order.move(item, to: zone, visibleIndex: index,
                            visibleZone: order.zoneItems(zone))
             },
+            // 除窗控与导航外都能拖进「⋯」收起来；取回见「⋯」浮层
+            collapseTarget: .more,
+            onCollapse: { order.collapse($0) },
+            frameSnapshot: topBarFrames,
             onBlankDragBegin: { actions.beginDrag() },
             onBlankDragMove: { _ in actions.moveDrag() },
             onBlankDragEnd: { actions.endDrag() }
@@ -660,6 +698,8 @@ struct TopBar: View {
         .frame(maxWidth: .infinity)
         // 「常见问题」胶囊坐标上报给 RootView，供锚定浮层定位到按钮下方
         .onPreferenceChange(FaqAnchorKey.self) { faqAnchor = $0 }
+        // 「⋯」胶囊坐标：浮层锚定到它下方（浮层高度随已收纳项变化，不预设尺寸）
+        .onPreferenceChange(MoreMenuAnchorKey.self) { moreAnchor = $0 }
     }
 
     /// 更新流程的目标进度（0…100）。后端只在 downloading 推真实 pct（0…85），
@@ -734,11 +774,14 @@ struct TopBar: View {
         case .version:
             versionPill
         case .more:
+            // 「⋯」：窗口级低频入口 + 已收纳的顶栏药丸（可拖回顶栏）。
+            // 点它弹出锚定浮层，按钮坐标上报给 RootView 用于定位
             MoreMenuPill(
                 onLog: { onOpenDoc(.log) },
                 onManual: { onOpenDoc(.manual) },
                 onDesign: { onOpenDoc(.design) },
-                onSettings: onOpenSettings
+                onSettings: onOpenSettings,
+                isPresented: $showMore
             )
         case .theme:
             BarPill(title: dark ? "深色" : "浅色",

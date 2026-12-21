@@ -337,4 +337,35 @@ final class TopBarLayoutTests: XCTestCase {
             default: TopBarLayout.projecting(prev, dropping: [])
         ))
     }
+
+    // MARK: - dropIndex：「⋯」浮层把已收纳项拖回顶栏时的落位
+
+    func testDropIndexCountsItemsPassedByMidpoint() {
+        // 三枚药丸 x=0…40 / 50…90 / 100…140：指针落在第二枚中点之前 → 插第 1 位
+        let frames: [String: CGRect] = [
+            "quit": CGRect(x: 0, y: 0, width: 40, height: 32),
+            "minimize": CGRect(x: 50, y: 0, width: 40, height: 32),
+            "zoom": CGRect(x: 100, y: 0, width: 40, height: 32),
+        ]
+        let items = ["quit", "minimize", "zoom"]
+        XCTAssertEqual(TopBarLayout.dropIndex(point: CGPoint(x: 10, y: 16),
+                                             items: items, frames: frames), 0)
+        XCTAssertEqual(TopBarLayout.dropIndex(point: CGPoint(x: 60, y: 16),
+                                             items: items, frames: frames), 1)
+        XCTAssertEqual(TopBarLayout.dropIndex(point: CGPoint(x: 200, y: 16),
+                                             items: items, frames: frames), 3)
+    }
+
+    func testDropIndexSkipsItemsWithoutFrames() {
+        // 缺坐标的项不计数，其余照常判定（未布局的项不该把落位带偏）
+        let frames: [String: CGRect] = [
+            "quit": CGRect(x: 0, y: 0, width: 40, height: 32),
+            "zoom": CGRect(x: 100, y: 0, width: 40, height: 32),
+        ]
+        XCTAssertEqual(
+            TopBarLayout.dropIndex(point: CGPoint(x: 150, y: 16),
+                                   items: ["quit", "minimize", "zoom"], frames: frames),
+            2
+        )
+    }
 }

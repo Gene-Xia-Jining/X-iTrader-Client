@@ -17,9 +17,15 @@ internal enum TopBarZone
 /// </summary>
 internal static class TopBarOrderModel
 {
-    /// <summary>存档编码：<c>leadEnd,centerEnd,key1,key2,...</c>（一份全局序 + 两个分界）。</summary>
+    /// <summary>存档编码：<c>leadEnd,centerEnd,key1,key2,...</c>（一份全局序 + 两个分界）。
+    /// 末尾可再跟 <c>|</c> 与已收进「⋯」的键（逗号分隔，与 mac 壳 collapsed 同义）。</summary>
     internal static string Encode(IReadOnlyList<string> order, int leadEnd, int centerEnd) =>
         $"{leadEnd},{centerEnd},{string.Join(',', order)}";
+
+    /// <summary>带收纳列表的编码：<c>leadEnd,centerEnd,key1,...|collapsed1,collapsed2</c>。</summary>
+    internal static string Encode(
+        IReadOnlyList<string> order, int leadEnd, int centerEnd, IReadOnlyList<string> collapsed) =>
+        $"{Encode(order, leadEnd, centerEnd)}|{string.Join(',', collapsed)}";
 
     /// <summary>
     /// 解码存档。缺失/格式损坏返回 null；未知键丢弃、缺项补齐，分界收敛到合法范围。
@@ -28,14 +34,29 @@ internal static class TopBarOrderModel
         string? serialized,
         IReadOnlyList<string> knownKeys)
     {
+        if (DecodeWithCollapsed(serialized, knownKeys) is { } result)
+        {
+            return (result.Order, result.LeadEnd, result.CenterEnd);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 解码存档（含「⋯」收纳列表）。存档格式见 <see cref="Encode(IReadOnlyList{string}, int, int, IReadOnlyList{string})"/>；
+    /// 老档没有 <c>|</c> 段时收纳列表为空。收纳列表里只保留仍可收纳且仍在已知项里的键。
+    /// </summary>
+    internal static (List<string> Order, int LeadEnd, int CenterEnd, List<string> Collapsed)?
+        DecodeWithCollapsed(string? serialized, IReadOnlyList<string> knownKeys)
+    {
         if (string.IsNullOrWhiteSpace(serialized))
         {
             return null;
         }
-        var parts = serialized.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2
-            || !int.TryParse(parts[0], out var leadEnd)
-            || !int.TryParse(parts[1], out var centerEnd))
+        var parts = serialized.Split('|', 2);
+        var head = parts[0].Split(',', StringSplitOptions.RemoveEmptyEntries);
+        if (head.Length < 2
+            || !int.TryParse(head[0], out var leadEnd)
+            || !int.TryParse(head[1], out var centerEnd))
         {
             return null;
         }
@@ -43,7 +64,7 @@ internal static class TopBarOrderModel
         // （补缺会把仍缺的项追加到尾部）。
         var raw = new List<string>();
         var seen = new HashSet<string>();
-        foreach (var key in parts.Skip(2))
+        foreach (var key in head.Skip(2))
         {
             if (knownKeys.Contains(key) && seen.Add(key))
             {
@@ -53,7 +74,13 @@ internal static class TopBarOrderModel
         var order = Sanitize(raw, knownKeys);
         var lead = Math.Clamp(leadEnd, 0, order.Count);
         var center = Math.Clamp(centerEnd, lead, order.Count);
-        return (order, lead, center);
+        var collapsed = parts.Length > 1
+            ? parts[1].Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Where(k => knownKeys.Contains(k) && IsCollapsible(k))
+                .Distinct()
+                .ToList()
+            : [];
+        return (order, lead, center, collapsed);
     }
 
     /// <summary>去重 + 补缺失：未知项丢弃，缺的项按 <paramref name="knownKeys"/> 顺序追加到尾部。</summary>
@@ -77,6 +104,11 @@ internal static class TopBarOrderModel
         }
         return clean;
     }
+
+    /// <summary>能收进「⋯」的键：除窗控（quit/minimize/zoom）、页面导航（sim/live）
+    /// 与「⋯」自身之外的顶栏项。对齐 mac 壳 TopBarPill.isCollapsible。</summary>
+    internal static bool IsCollapsible(string key) =>
+        key is "server" or "autoTrade" or "faq" or "version" or "theme";
 
     /// <summary>
     /// 把 <paramref name="key"/> 挪到锚点 <paramref name="anchor"/> 之前，并同步挪分区边界。

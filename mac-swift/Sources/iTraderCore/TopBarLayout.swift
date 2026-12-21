@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// 顶栏药丸排列的纯数据工具（不依赖 SwiftUI，便于单测）。
@@ -129,6 +130,22 @@ public enum TopBarLayout {
         let trailing = snapshot.order[end...].filter { !hidden.contains($0) }
         let order = Array(lead) + Array(center) + Array(trailing)
         return Snapshot(order: order, leadEnd: lead.count, centerEnd: lead.count + center.count)
+    }
+
+    /// 单行药丸条的落位索引：指针右侧越过几枚项的中点，就插在第几位。
+    ///
+    /// 用途：「⋯」浮层里把已收纳的项拖回顶栏时，浮层本身不在药丸条内，
+    /// 只能用顶栏上报的屏幕坐标自己算落点。顶栏是单行横向排列，按中点判定
+    /// 就够；缺坐标的项跳过（不影响其余项的计数）。
+    public static func dropIndex<Item: Equatable>(
+        point: CGPoint, items: [Item], frames: [Item: CGRect]
+    ) -> Int {
+        var index = 0
+        for item in items {
+            guard let frame = frames[item] else { continue }
+            if point.x > frame.midX { index += 1 }
+        }
+        return index
     }
 
     /// 存档恢复决策（纯函数，便于覆盖各种历史存档组合）。

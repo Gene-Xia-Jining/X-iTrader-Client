@@ -260,111 +260,66 @@ enum WindowDisplayMover {
 // MARK: - 「⋯」更多菜单药丸
 
 /// 顶栏「⋯」药丸：低频入口都收在这里——把窗口搬到别的显示器、设置、
-/// 系统日志，以及用户手册 / 系统设计两份应用内文档。
+/// 系统日志，以及用户手册 / 系统设计两份应用内文档；被拖进来的顶栏药丸
+/// 也列在浮层顶部，可以直接拖回顶栏。
 ///
-/// 自绘 `NSMenu` 而不是 SwiftUI `Menu`：菜单项要带彩色图标，而 SwiftUI `Menu` 会把
-/// 条目图标当模板图染成文字色，辨识色留不住；`NSMenuItem.image` 去掉 isTemplate、
-/// 用 SF Symbol 调色板配置后能保住颜色。定位靠一颗不参与命中测试的锚点 NSView。
-/// 外观与 `BarPill` 对齐：同样的胶囊底、图标色、悬停效果，点开时不显示选中态。
+/// 自绘浮层而不是 SwiftUI `Menu` / `NSMenu`：菜单项要带彩色图标，而 SwiftUI
+/// `Menu` 会把条目图标当模板图染成文字色，辨识色留不住；NSMenu 是独立窗口，
+/// 没法在里面做拖拽。自绘浮层既保得住图标配色，又能承载「已收纳」区的拖动。
+/// 外观与 `BarPill` 对齐：同样的胶囊底、图标色、悬停效果。
 struct MoreMenuPill: View {
     let onLog: () -> Void
     let onManual: () -> Void
     let onDesign: () -> Void
     let onSettings: () -> Void
+    /// 浮层是否展开：展开时点击即收起（由外层遮罩统一处理点外面收起）
+    @Binding var isPresented: Bool
 
     @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
-    /// NSMenu 定位锚点：SwiftUI 视图没有窗口坐标，得借一层 NSView
-    @State private var anchor: NSView?
 
     var body: some View {
-        Button(action: showMenu) {
+        Button {
+            isPresented.toggle()
+        } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(HUDTheme.mutedForeground(dark))
                 .frame(width: 32, height: 32)
                 .background(background)
-                .background(MenuAnchorView { view in
-                    // makeNSView 期间改 SwiftUI 状态会触发运行时警告，挪到下一轮
-                    DispatchQueue.main.async { anchor = view }
-                })
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .pointerCursor()
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: MoreMenuAnchorKey.self, value: geo.frame(in: .global))
+            }
+        )
     }
 
     private var dark: Bool { scheme == .dark }
 
     @ViewBuilder
     private var background: some View {
-        if hovering {
+        if hovering || isPresented {
             Capsule().fill(HUDTheme.foreground(dark).opacity(0.06))
         }
     }
+}
 
-    private func showMenu() {
-        guard let anchor else { return }
-        let menu = NSMenu()
-        // 自己管启用状态：条目 target/action 都实现了，自动启用会再问一遍 validate
-        menu.autoenablesItems = false
-        // 菜单是独立 AppKit 窗口，不会跟随 .preferredColorScheme，显式对齐应用主题
-        menu.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-
-        // 窗口动作排最前：只有一块屏时整组不出现（没别处可去，列出来只是噪音）
-        if let destinationGroup = displayDestinationItem() {
-            menu.addItem(destinationGroup)
-            menu.addItem(.separator())
-        }
-        menu.addItem(menuItem("系统日志", symbol: "doc.text",
-                              tint: AppTheme.iconLog(scheme)) { onLog() })
-        menu.addItem(menuItem("设置…", symbol: "gearshape",
-                              tint: AppTheme.iconSettings(scheme)) { onSettings() })
-        menu.addItem(.separator())
-        menu.addItem(menuItem("用户手册", symbol: "book",
-                              tint: AppTheme.iconManual(scheme)) { onManual() })
-        menu.addItem(menuItem("系统设计", symbol: "square.3.layers.3d",
-                              tint: AppTheme.iconDesign(scheme)) { onDesign() })
-        // 从左边缘、药丸底边再往下 6pt 展开（NSView 坐标原点在左下，y 取负即向下）
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -6), in: anchor)
-    }
-
-    /// 「移到显示器」子菜单。窗口尺寸被锁死在当前屏可视区，系统的
-    /// 「窗口 → 移到…」在 isMovable=false 的窗口上恒灰，只有这里能换屏。
-    /// 显示器列表现算：插拔外接屏后展开看到的就是当下状态。
-    private func displayDestinationItem() -> NSMenuItem? {
-        let window = AppDelegate.current?.mainWindow
-        let destinations = WindowDisplayMover.destinations(for: window)
-        guard destinations.count > 1 else { return nil }
-
-        let group = NSMenuItem(title: "移到显示器", action: nil, keyEquivalent: "")
-        group.isEnabled = true
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
-        submenu.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        for destination in destinations {
-            let item = MenuActionItem(title: destination.title, image: nil) {
-                guard let window = AppDelegate.current?.mainWindow else { return }
-                WindowDisplayMover.move(window, to: destination.screen)
-            }
-            item.state = destination.isCurrent ? .on : .off
-            // 菜单收尾后再搬窗口：菜单跟踪期间改窗口 frame 会与它抢存活性
-            submenu.addItem(item)
-        }
-        group.submenu = submenu
-        return group
-    }
-
-    /// 带彩色 SF Symbol 的菜单项。菜单项图标默认按模板图染色，这里显式关掉模板
-    /// 并用调色板配置上色。
-    private func menuItem(_ title: String, symbol: String, tint: Color,
-                          handler: @escaping () -> Void) -> NSMenuItem {
-        makeColoredMenuItem(title, symbol: symbol, tint: tint, handler: handler)
+/// 「⋯」胶囊的屏幕坐标（.global），供浮层锚定到按钮下方。
+/// PillStrip 的 dragLayer 会再渲染一份未布局副本（frame 为 .zero），忽略零值。
+struct MoreMenuAnchorKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
     }
 }
 
-/// 生成带彩色 SF Symbol 的 NSMenuItem，供「⋯」更多菜单与 K 线右键菜单共用。
+/// 生成带彩色 SF Symbol 的 NSMenuItem，供 K 线右键菜单使用。
 /// 菜单项图标默认按模板图染色，这里显式关掉模板并用调色板配置上色。
 func makeColoredMenuItem(_ title: String, symbol: String, tint: Color,
                          handler: @escaping () -> Void) -> NSMenuItem {
@@ -392,23 +347,6 @@ final class MenuActionItem: NSMenuItem {
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     @objc private func invoke() { handler() }
-}
-
-/// 只做 NSMenu 的定位锚点：不参与命中测试，点击与悬停仍归上层药丸按钮。
-private struct MenuAnchorView: NSViewRepresentable {
-    let onResolve: (NSView) -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = PassthroughAnchor()
-        onResolve(view)
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
-}
-
-private final class PassthroughAnchor: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 // MARK: - 标题行

@@ -386,6 +386,19 @@
             </Border>
         </Grid>
 
+        <!-- 「⋯」浮层：锚定「⋯」胶囊下方，无标题栏/关闭按钮，点浮层外空白收起
+             （照 mac MoreMenuOverlay）。顶部是拖进来的顶栏药丸（可直接拖回顶栏），
+             下方是窗口级入口。根 Grid 不参与命中，命中只交给 scrim 与卡片。 -->
+        <Grid x:Name="MoreOverlay" Grid.RowSpan="3" Visibility="Collapsed" IsHitTestVisible="False">
+            <Grid x:Name="MoreScrim" Background="Transparent" IsHitTestVisible="True"
+                  Tapped="OnMoreScrimTapped" />
+            <Border x:Name="MoreCard" BorderThickness="1" CornerRadius="14"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Padding="12" IsHitTestVisible="True">
+                <StackPanel x:Name="MoreBody" Spacing="0" />
+            </Border>
+        </Grid>
+
         <!-- 启动态：运行环境准备中（检测 / 安装 / 出错重试）。
              运行环境就绪前，主界面不加载；就绪后自动切入主界面。对齐 X-iTrader-Server。 -->
         <Grid x:Name="EnvironmentOverlay" Grid.RowSpan="3">

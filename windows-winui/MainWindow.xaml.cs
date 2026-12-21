@@ -103,6 +103,9 @@ public sealed partial class MainWindow : Window
     private List<string> _topBarOrder = [];
     private int _topBarLeadEnd = TopBarDefaultLeadEnd;
     private int _topBarCenterEnd = TopBarDefaultCenterEnd;
+    /// <summary>已收进「⋯」的顶栏项：不占三区位置，但在 <see cref="_topBarOrder"/> 里
+    /// 保留原槽位，从「⋯」拖回时直接回到原位（对齐 mac 壳 TopBarOrderStore.collapsed）。</summary>
+    private List<string> _topBarCollapsed = [];
     /// <summary>正在拖动的顶栏项键（null 表示没有拖动）</summary>
     private string? _draggingTopBarKey;
 
@@ -124,12 +127,13 @@ public sealed partial class MainWindow : Window
         // 原文已含 faq 则原样——用户之后把 faq 拖到别处不会被每次启动拽回）
         var v3HadFaq = rawV3 is not null
             && rawV3.Split(',', StringSplitOptions.RemoveEmptyEntries).Skip(2).Contains("faq");
-        var restored = TopBarOrderModel.Decode(rawV3, TopBarKeys);
+        var restored = TopBarOrderModel.DecodeWithCollapsed(rawV3, TopBarKeys);
         if (restored is { } snapshot)
         {
             _topBarOrder = snapshot.Order;
             _topBarLeadEnd = snapshot.LeadEnd;
             _topBarCenterEnd = snapshot.CenterEnd;
+            _topBarCollapsed = snapshot.Collapsed;
             if (!v3HadFaq)
             {
                 (_topBarOrder, _topBarLeadEnd, _topBarCenterEnd) =
@@ -252,11 +256,10 @@ public sealed partial class MainWindow : Window
         return index < _topBarLeadEnd ? TopBarZone.Lead : TopBarZone.Center;
     }
 
-    private List<string> ZoneKeys(TopBarZone zone)
-    {
-        var ordered = _topBarOrder.Where(k => ZoneOf(k) == zone).ToList();
-        return ordered;
-    }
+    /// <summary>区内的可见项：已收进「⋯」的项不显示，但仍在全局序里占原槽位
+    /// （拖回时自动回到原位）。分界仍按全局索引算，对齐 mac 壳 zoneItems。</summary>
+    private List<string> ZoneKeys(TopBarZone zone) =>
+        _topBarOrder.Where(k => ZoneOf(k) == zone && !_topBarCollapsed.Contains(k)).ToList();
 
     /// <summary>按全局序把每个控件放进它所属区的容器（控件本身不重建，事件绑定不受影响）。</summary>
     private void ApplyTopBarOrder()
@@ -284,7 +287,8 @@ public sealed partial class MainWindow : Window
     }
 
     private void SaveTopBarOrder() =>
-        ShellPrefs.Set(TopBarOrderKey, TopBarOrderModel.Encode(_topBarOrder, _topBarLeadEnd, _topBarCenterEnd));
+        ShellPrefs.Set(TopBarOrderKey, TopBarOrderModel.Encode(
+            _topBarOrder, _topBarLeadEnd, _topBarCenterEnd, _topBarCollapsed));
 
     /// <summary>给所有顶栏可排序控件挂上拖动事件。启动时调用一次，控件集合此后不再变化。</summary>
     private void AttachTopBarDrag()
@@ -329,9 +333,15 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>把 <paramref name="source"/> 插到 <paramref name="target"/> 之前。</summary>
+    /// <summary>把 <paramref name="source"/> 插到 <paramref name="target"/> 之前。
+    /// <paramref name="target"/> 为「⋯」时表示收纳：可收纳项收进菜单，位置与排列都不动。</summary>
     private void DropOnTopBarKey(string source, string target)
     {
+        if (target == "more")
+        {
+            CollapseTopBarKey(source);
+            return;
+        }
         var zone = ZoneOf(target);
         // 落位索引按「摘掉被拖项之后的目标区」计（与 mac 壳 PillStrip.onMove 同语义）：
         // 直接拿含被拖项的可见序算，向后拖时会偏一位、落回原位。
@@ -340,7 +350,10 @@ public sealed partial class MainWindow : Window
         if (index < 0) return;
         var (order, lead, center) =
             TopBarOrderModel.Move(_topBarOrder, _topBarLeadEnd, _topBarCenterEnd, source, zone, index, anchors);
-        if (order.SequenceEqual(_topBarOrder) && lead == _topBarLeadEnd && center == _topBarCenterEnd)
+        // 从「⋯」拖回顶栏：离开收纳列表
+        var wasCollapsed = _topBarCollapsed.Remove(source);
+        if (!wasCollapsed
+            && order.SequenceEqual(_topBarOrder) && lead == _topBarLeadEnd && center == _topBarCenterEnd)
         {
             return;
         }
@@ -349,6 +362,35 @@ public sealed partial class MainWindow : Window
         _topBarCenterEnd = center;
         SaveTopBarOrder();
         ApplyTopBarOrder();
+    }
+
+    /// <summary>收进「⋯」：只摘出三区显示，全局序里的槽位原样保留，取回即回原位。
+    /// 只有可收纳项（除窗控与导航外）能收进去，其余直接忽略。</summary>
+    private void CollapseTopBarKey(string key)
+    {
+        if (!TopBarOrderModel.IsCollapsible(key) || _topBarCollapsed.Contains(key))
+        {
+            return;
+        }
+        _topBarCollapsed.Add(key);
+        SaveTopBarOrder();
+        ApplyTopBarOrder();
+        if (MoreOverlay.Visibility == Visibility.Visible)
+        {
+            RefreshMoreOverlay();
+        }
+    }
+
+    /// <summary>从「⋯」取回：按它在全局序里保留的槽位回到原来的区与原位。</summary>
+    private void RestoreTopBarKey(string key)
+    {
+        if (!_topBarCollapsed.Remove(key))
+        {
+            return;
+        }
+        SaveTopBarOrder();
+        ApplyTopBarOrder();
+        RefreshMoreOverlay();
     }
 
     private void ResetTopBarDragVisuals()
@@ -1102,7 +1144,9 @@ public sealed partial class MainWindow : Window
 
     private void ApplyTopBarButtonState(Button button)
     {
-        var hovering = _hoveredTopBarButtons.Contains(button);
+        // 浮层展开时「⋯」保持淡底，与 mac MoreMenuPill 的 isPresented 表现一致
+        var hovering = _hoveredTopBarButtons.Contains(button)
+            || (button == MoreButton && MoreOverlay.Visibility == Visibility.Visible);
         button.Background = hovering
             ? TopBarHoverBrush(IsDark)
             : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -1496,39 +1540,254 @@ public sealed partial class MainWindow : Window
     private DocDialog? _docDialog;
 
     /// <summary>
-    /// 顶栏「⋯」点击：在按钮下方弹下拉菜单。低频入口都收在这一颗里——把窗口
-    /// 搬到别的显示器、系统日志、设置，以及用户手册 / 系统设计两份应用内文档。
-    /// 与 mac 壳 MoreMenuPill 同义，条目带彩色图标（与顶栏药丸同一组辨识色，
+    /// 顶栏「⋯」点击：切换锚定浮层。浮层顶部列出拖进来的顶栏药丸（可直接拖回顶栏），
+    /// 下方是窗口级入口——把窗口搬到别的显示器、系统日志、设置，以及用户手册 / 系统设计。
+    /// 与 mac 壳 MoreMenuOverlay 同义，条目带彩色图标（与顶栏药丸同一组辨识色，
     /// 字形语义对齐 mac 的 SF Symbol）。
+    ///
+    /// 0.8.8 起从系统 MenuFlyout 改为自绘浮层：MenuFlyout 是独立弹出窗口，
+    /// 装不下可拖拽的「已收纳」药丸。
     /// </summary>
     private void OnMoreClick(object sender, RoutedEventArgs e)
     {
-        var flyout = new MenuFlyout();
+        if (MoreOverlay.Visibility == Visibility.Visible)
+        {
+            HideMorePopup();
+            return;
+        }
+        ShowMorePopup();
+    }
+
+    private void OnMoreScrimTapped(object sender,
+        Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => HideMorePopup();
+
+    private void ShowMorePopup()
+    {
+        RefreshMoreOverlay();
+        MoreOverlay.Visibility = Visibility.Visible;
+        ApplyTopBarButtonState(MoreButton);
+        PositionMorePopup();
+    }
+
+    private void HideMorePopup()
+    {
+        MoreOverlay.Visibility = Visibility.Collapsed;
+        ApplyTopBarButtonState(MoreButton);
+    }
+
+    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平左缘对齐按钮、右侧放不下改右对齐，
+    /// 最后钳回视口（与 mac MoreMenuOverlay.popupLayout 同口径）。</summary>
+    private void PositionMorePopup()
+    {
+        const double gap = 6;
+        const double margin = 16;
+        var transform = MoreButton.TransformToVisual(MoreOverlay);
+        var button = transform.TransformBounds(
+            new Windows.Foundation.Rect(0, 0, MoreButton.ActualWidth, MoreButton.ActualHeight));
+        var hostSize = MoreOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
+            MoreOverlay.ActualWidth, MoreOverlay.ActualHeight);
+        var cardWidth = MoreCard.ActualWidth > 0 ? MoreCard.ActualWidth : 240;
+
+        var left = button.Left;
+        if (left + cardWidth > hostSize.Width - margin)
+        {
+            left = button.Right - cardWidth;
+        }
+        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+        var top = button.Bottom + gap;
+        MoreCard.Margin = new Thickness(left, top, 0, 0);
+        MoreScrim.Margin = new Thickness(0, top, 0, 0);
+    }
+
+    /// <summary>重建浮层内容：已收纳区（可拖回顶栏）+ 窗口级入口。</summary>
+    private void RefreshMoreOverlay()
+    {
+        var palette = ThemeTokens.For(IsDark);
+        MoreCard.Width = 240;
+        MoreCard.Padding = new Thickness(12);
+        MoreCard.Background = new SolidColorBrush(palette.Card);
+        MoreCard.BorderBrush = new SolidColorBrush(palette.Hairline);
+        MoreBody.Children.Clear();
+
+        if (_topBarCollapsed.Count > 0)
+        {
+            MoreBody.Children.Add(MoreSectionLabel("已收纳"));
+            var wrap = new WrapPanel { Spacing = 6 };
+            foreach (var key in _topBarCollapsed)
+            {
+                wrap.Children.Add(MoreCollapsedChip(key));
+            }
+            MoreBody.Children.Add(wrap);
+            MoreBody.Children.Add(MoreSectionLabel("拖回顶栏可重新显示"));
+            MoreBody.Children.Add(new Border
+            {
+                Height = 1,
+                Margin = new Thickness(0, 8, 0, 8),
+                Background = new SolidColorBrush(palette.Divider),
+            });
+        }
+
         // 窗口动作排最前：只有一块显示器时整组不出现（没别处可去）
         var destinations = DisplayDestinations();
         if (destinations.Count > 1)
         {
-            var group = new MenuFlyoutSubItem { Text = "移到显示器", FontSize = 12, CornerRadius = MenuItemCornerRadius };
-            foreach (var (title, displayArea) in destinations)
+            for (var i = 0; i < destinations.Count; i++)
             {
-                var entry = new MenuFlyoutItem { Text = title, FontSize = 12, CornerRadius = MenuItemCornerRadius };
-                entry.Click += (_, _) => MoveToDisplay(displayArea);
-                group.Items.Add(entry);
+                var (title, displayArea) = destinations[i];
+                var target = displayArea;
+                MoreBody.Children.Add(MoreMenuRow(
+                    title, glyph: null, iconColor: palette.Dim,
+                    () =>
+                    {
+                        MoveToDisplay(target);
+                        HideMorePopup();
+                    }));
             }
-            flyout.Items.Add(group);
-            flyout.Items.Add(new MenuFlyoutSeparator());
+            MoreBody.Children.Add(new Border
+            {
+                Height = 1,
+                Margin = new Thickness(0, 6, 0, 6),
+                Background = new SolidColorBrush(palette.Divider),
+            });
         }
-        flyout.Items.Add(MenuEntry("系统日志", "\uE8A5", ThemeTokens.IconLog(IsDark),  // Document（mac: doc.text）
-            () => ShowTopBarDialog("log")));
-        flyout.Items.Add(MenuEntry("设置", "\uE713", ThemeTokens.IconSettings(IsDark), // Settings（mac: gearshape）
-            ShowPreferences));
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        flyout.Items.Add(MenuEntry("用户手册", "\uE736", ThemeTokens.IconManual(IsDark), // ReadingMode（mac: book）
-            () => ShowDoc(design: false)));
-        flyout.Items.Add(MenuEntry("系统设计", "\uE81E", ThemeTokens.IconDesign(IsDark), // MapLayers（mac: square.3.layers.3d）
-            () => ShowDoc(design: true)));
-        flyout.ShowAt(MoreButton);
+        MoreBody.Children.Add(MoreMenuRow("系统日志", "\uE8A5", ThemeTokens.IconLog(IsDark),
+            () => { ShowTopBarDialog("log"); HideMorePopup(); }));   // Document（mac: doc.text）
+        MoreBody.Children.Add(MoreMenuRow("设置", "\uE713", ThemeTokens.IconSettings(IsDark),
+            () => { ShowPreferences(); HideMorePopup(); }));         // Settings（mac: gearshape）
+        MoreBody.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(0, 6, 0, 6),
+            Background = new SolidColorBrush(palette.Divider),
+        });
+        MoreBody.Children.Add(MoreMenuRow("用户手册", "\uE736", ThemeTokens.IconManual(IsDark),
+            () => { ShowDoc(design: false); HideMorePopup(); }));     // ReadingMode（mac: book）
+        MoreBody.Children.Add(MoreMenuRow("系统设计", "\uE81E", ThemeTokens.IconDesign(IsDark),
+            () => { ShowDoc(design: true); HideMorePopup(); }));      // MapLayers（mac: square.3.layers.3d）
     }
+
+    private TextBlock MoreSectionLabel(string text)
+    {
+        var palette = ThemeTokens.For(IsDark);
+        return new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            Foreground = new SolidColorBrush(palette.Dim),
+            Margin = new Thickness(0, 0, 0, 6),
+        };
+    }
+
+    /// <summary>浮层里的一行菜单项：彩色图标 + 文字，悬停浅底，圆角对齐 mac 的 5pt 高亮块。</summary>
+    private Button MoreMenuRow(string title, string? glyph, Windows.UI.Color iconColor, Action action)
+    {
+        var palette = ThemeTokens.For(IsDark);
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (glyph is not null)
+        {
+            content.Children.Add(new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 12,
+                Foreground = new SolidColorBrush(iconColor),
+                VerticalAlignment = VerticalAlignment.Center,
+                Width = 14,
+            });
+        }
+        content.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            Foreground = new SolidColorBrush(palette.Ink),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var row = new Button
+        {
+            Content = content,
+            Height = 26,
+            Padding = new Thickness(8, 0, 8, 0),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(5),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
+        row.PointerEntered += (_, _) => row.Background = TopBarHoverBrush(IsDark);
+        row.PointerExited += (_, _) =>
+            row.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        row.Click += (_, _) => action();
+        return row;
+    }
+
+    /// <summary>已收纳项：外观与顶栏药丸一致（图标 + 文字），可拖回顶栏，也可单击恢复。</summary>
+    private Button MoreCollapsedChip(string key)
+    {
+        var palette = ThemeTokens.For(IsDark);
+        var (title, glyph, color) = TopBarPillAppearance(key);
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        content.Children.Add(new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 12,
+            Foreground = new SolidColorBrush(color),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            Foreground = new SolidColorBrush(palette.Ink),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var chip = new Button
+        {
+            Content = content,
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(14),
+            Background = new SolidColorBrush(palette.Soft),
+        };
+        chip.Click += (_, _) => RestoreTopBarKey(key);
+
+        // 拖回顶栏：拖动期间关掉浮层遮罩的命中，让 Drop 落到下面的顶栏药丸上
+        // （顶栏药丸的 Drop 处理读 _draggingTopBarKey，这里只负责把它设上）。
+        // 根 Grid 也要临时让开：unpackaged 下拖放命中由 XamlRoot 上的视觉树判定，
+        // 浮层铺满整页会吃掉顶栏区域的 Drop。
+        chip.CanDrag = true;
+        chip.DragStarting += (_, args) =>
+        {
+            _draggingTopBarKey = key;
+            args.Data.RequestedOperation = DataPackageOperation.Move;
+            args.Data.SetText(key);
+            chip.Opacity = 0.5;
+            MoreScrim.IsHitTestVisible = false;
+            MoreCard.IsHitTestVisible = false;
+        };
+        chip.DropCompleted += (_, _) =>
+        {
+            _draggingTopBarKey = null;
+            chip.Opacity = 1.0;
+            MoreScrim.IsHitTestVisible = true;
+            MoreCard.IsHitTestVisible = true;
+            // 拖出去即视为已离开「⋯」：收起浮层，露出顶栏
+            HideMorePopup();
+        };
+        return chip;
+    }
+
+    /// <summary>顶栏项的浮层显示名、图标字形与图标色（与顶栏药丸同一组取值）。</summary>
+    private (string Title, string Glyph, Windows.UI.Color Color) TopBarPillAppearance(string key) => key switch
+    {
+        "server" => ("服务器", "\uE86F", ThemeTokens.StatusRed),          // SignalBars4（mac: cellularbars）
+        "autoTrade" => ("自动交易", "\uE945", ThemeTokens.Success(IsDark)), // LightningBolt（mac: bolt.fill）
+        "faq" => ("常见问题", "\uE897", ThemeTokens.IconTheme(IsDark)),   // Help（mac: questionmark.circle）
+        "version" => ("版本", "\uE946", ThemeTokens.IconSim(IsDark)),      // Info（mac: info.circle）
+        "theme" => ("主题", "\uE706", ThemeTokens.IconTheme(IsDark)),      // Brightness（mac: sun.max）
+        _ => (key, "\uE946", ThemeTokens.For(IsDark).Dim),
+    };
 
     /// <summary>当前所有显示器（含主屏）。WinUI 的 DisplayArea 拿不到显示器名称，
     /// 按「主显示器 / 显示器 2、3…」编号；窗口当前所在那块在后面标注「当前」。</summary>
@@ -1576,38 +1835,6 @@ public sealed partial class MainWindow : Window
         {
             _reflowing = false;
         }
-    }
-
-    /// <summary>「⋯」菜单项圆角：对齐 mac 系统 NSMenu 的高亮胶囊（实测高亮块高 24pt、
-    /// 圆角约 5pt）。模板 LayoutRoot 绑定了 CornerRadius，不设则高亮块是直角。</summary>
-    private static readonly CornerRadius MenuItemCornerRadius = new(5);
-
-    /// <summary>「⋯」菜单条目的彩色图标：显式设 Foreground，否则图标会被菜单模板染成文字色。</summary>
-    private static FontIcon MenuIcon(string glyph, Windows.UI.Color color) => new()
-    {
-        Glyph = glyph,
-        FontSize = 12,
-        Foreground = new SolidColorBrush(color),
-    };
-
-    /// <summary>
-    /// 「⋯」菜单条目：图标 + 文字 + 点击处理。字号显式给 12——菜单模板默认用系统
-    /// 正文字号（14），比顶栏胶囊（12，对齐 mac 菜单的 .system(size: 12)）大一号，
-    /// 同一颗按钮点出来的菜单文字比按钮本身粗一截。逐项设而不是在 MenuFlyout 上设：
-    /// 子菜单的条目不受父级 FontSize 继承。
-    /// </summary>
-    private static MenuFlyoutItem MenuEntry(
-        string text, string glyph, Windows.UI.Color iconColor, Action onClick)
-    {
-        var item = new MenuFlyoutItem
-        {
-            Text = text,
-            FontSize = 12,
-            CornerRadius = MenuItemCornerRadius,
-            Icon = MenuIcon(glyph, iconColor),
-        };
-        item.Click += (_, _) => onClick();
-        return item;
     }
 
     /// <summary>打开一份应用内文档（三栏下钻）。</summary>
@@ -2259,6 +2486,11 @@ public sealed partial class MainWindow : Window
             FaqCard.Background = new SolidColorBrush(palette.Card);
             FaqCard.BorderBrush = new SolidColorBrush(palette.Hairline);
             FaqDialog.Render(FaqBody, palette, IsDark, RootGrid.XamlRoot);
+        }
+        // 「⋯」浮层：开着时随主题重刷（条目是动态构建的，重建一次即可）
+        if (MoreOverlay.Visibility == Visibility.Visible)
+        {
+            RefreshMoreOverlay();
         }
 
         // 版本胶囊与角标（文字/圆点配色随主题）

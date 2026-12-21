@@ -65,6 +65,75 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     static let controls: [TopBarPill] = [.quit, .minimize, .zoom]
     static var defaults: [TopBarPill] { defaultLead + defaultCenter + defaultTrailing }
 
+    /// 能否收进「⋯」：除窗控（退出/最小化/全屏）、页面导航（模拟/实盘）与
+    /// 「⋯」自身之外的顶栏项。窗控收起来会让用户找不到退出入口，导航收起来
+    /// 会让页面切换无处可点，这两类始终留在顶栏；状态与动作类项可以收纳。
+    var isCollapsible: Bool {
+        switch self {
+        case .quit, .minimize, .zoom, .navSim, .navLive, .more,
+             .navDashboard, .navLog, .refresh:
+            return false
+        case .server, .autoTrade, .faq, .version, .theme:
+            return true
+        }
+    }
+
+    /// 「⋯」浮层里已收纳项的标题。浮层不承载实时状态（进度条、连接情况），
+    /// 只给一个能认出是哪颗药丸的通用名称；主题这类随状态变的项取中性说法。
+    var menuTitle: String {
+        switch self {
+        case .minimize: return "最小化"
+        case .zoom: return "全屏"
+        case .quit: return "退出"
+        case .navSim: return "模拟交易"
+        case .navLive: return "实盘交易"
+        case .server: return "服务器"
+        case .faq: return "常见问题"
+        case .autoTrade: return "自动交易"
+        case .version: return "版本"
+        case .more: return "更多"
+        case .theme: return "主题"
+        case .navDashboard, .navLog, .refresh: return rawValue
+        }
+    }
+
+    /// 「⋯」浮层里已收纳项的图标，与顶栏药丸一致
+    var menuSymbol: String {
+        switch self {
+        case .minimize, .zoom, .quit: return "circle.fill"
+        case .navSim: return "bolt.fill"
+        case .navLive: return "chart.line.uptrend.xyaxis"
+        case .server: return "cellularbars"
+        case .faq: return "questionmark.circle"
+        case .autoTrade: return "bolt.fill"
+        case .version: return "info.circle"
+        case .more: return "ellipsis"
+        case .theme: return "circle.lefthalf.filled"
+        case .navDashboard: return "square.grid.2x2"
+        case .navLog: return "doc.text"
+        case .refresh: return "arrow.clockwise"
+        }
+    }
+
+    /// 「⋯」浮层里已收纳项的图标色：与顶栏药丸同一组辨识色（按主题取色）
+    func menuTint(_ scheme: ColorScheme) -> Color {
+        switch self {
+        case .minimize: return HUDTheme.trafficYellow
+        case .zoom: return HUDTheme.trafficGreen
+        case .quit: return HUDTheme.trafficRed
+        case .navSim: return AppTheme.iconSim(scheme)
+        case .navLive: return AppTheme.iconLive(scheme)
+        case .server: return AppTheme.statusRed
+        case .faq, .theme: return AppTheme.iconTheme(scheme)
+        case .autoTrade: return AppTheme.success(scheme)
+        case .version: return AppTheme.iconDashboard(scheme)
+        case .more: return HUDTheme.mutedForeground(scheme == .dark)
+        case .navDashboard: return AppTheme.iconDashboard(scheme)
+        case .navLog: return AppTheme.iconLog(scheme)
+        case .refresh: return AppTheme.iconManual(scheme)
+        }
+    }
+
     static var defaultArrangement: (order: [TopBarPill], leadEnd: Int, centerEnd: Int) {
         (defaults, defaultLead.count, defaultLead.count + defaultCenter.count)
     }
@@ -85,6 +154,9 @@ final class TopBarOrderStore: ObservableObject {
     @Published private(set) var order: [TopBarPill]
     @Published private(set) var leadEnd: Int
     @Published private(set) var centerEnd: Int
+    /// 已收进「⋯」的项：不占顶栏三区的位置，但保留在 `order` 里原来的槽位，
+    /// 从「⋯」取回时直接回到原位，不需要另外记原位置。
+    @Published private(set) var collapsed: [TopBarPill]
 
     private let defaults: UserDefaults
     /// v3：窗控按系统红绿灯改为「退出·最小化·全屏」。
@@ -112,8 +184,9 @@ final class TopBarOrderStore: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
-        let current: TopBarLayout.Snapshot<TopBarPill>? = defaults.data(forKey: storageKey)
+        let stored = defaults.data(forKey: storageKey)
             .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        let current: TopBarLayout.Snapshot<TopBarPill>? = stored
             .map { TopBarLayout.Snapshot(order: $0.order, leadEnd: $0.lead, centerEnd: $0.center) }
         let legacy = Self.legacySnapshot(from: defaults, keys: legacyKeys)
             .map { TopBarLayout.Snapshot(order: $0.order, leadEnd: $0.leadEnd, centerEnd: $0.centerEnd) }
@@ -161,6 +234,9 @@ final class TopBarOrderStore: ObservableObject {
         order = clean
         leadEnd = lead
         centerEnd = min(max(moved.centerEnd, lead), clean.count)
+        // 「⋯」收纳列表与排列同一份存档：缺省（老档/新装）即空，解码时剔除
+        // 不可收纳项（窗控、导航）与已不显示的旧项。
+        collapsed = (stored?.collapsed ?? []).filter { $0.isCollapsible }
         var needsSave = resolved.needsSave || moved.order != resolved.snapshot.order
         // 右区默认序改过：老存档仍停在旧默认序时跟着改一次。只认「尾部恰好是
         // 旧默认右区」的存档——用户拖过的排列不动；标记落盘后不再介入，否则
@@ -216,9 +292,13 @@ final class TopBarOrderStore: ObservableObject {
         return nil
     }
 
-    var leadZone: [TopBarPill] { Array(order.prefix(leadEnd)) }
-    var centerZone: [TopBarPill] { Array(order.dropFirst(leadEnd).prefix(centerEnd - leadEnd)) }
-    var trailingZone: [TopBarPill] { Array(order.dropFirst(centerEnd)) }
+    /// 顶栏三区的可见项：已收进「⋯」的项不显示，但仍在 `order` 里占着原槽位，
+    /// 取回时自动回到原来的位置。分界仍按 `order` 里的全局索引算。
+    var leadZone: [TopBarPill] { Array(order.prefix(leadEnd)).filter { !collapsed.contains($0) } }
+    var centerZone: [TopBarPill] {
+        Array(order.dropFirst(leadEnd).prefix(centerEnd - leadEnd)).filter { !collapsed.contains($0) }
+    }
+    var trailingZone: [TopBarPill] { Array(order.dropFirst(centerEnd)).filter { !collapsed.contains($0) } }
 
     func zoneItems(_ zone: ToolbarZone) -> [TopBarPill] {
         switch zone {
@@ -229,10 +309,12 @@ final class TopBarOrderStore: ObservableObject {
     }
 
     /// 把 item 落到目标区可见项的第 visibleIndex 位（插到该位之前）。
-    /// 可见切片是全量的子集（动态项可能不显示），这里映射回全局序。
+    /// 可见切片是全量的子集（已收纳项与动态项可能不显示），这里映射回全局序。
+    /// 从「⋯」拖回顶栏时 item 仍在 `collapsed` 里，先摘出来再落位。
     func move(_ item: TopBarPill, to zone: ToolbarZone, visibleIndex: Int, visibleZone: [TopBarPill]) {
         let anchors = visibleZone.filter { $0 != item }
         guard let oldPos = order.firstIndex(of: item) else { return }
+        let wasCollapsed = collapsed.contains(item)
         var next = order
         next.remove(at: oldPos)
         // 摘掉被拖项后，它原位置之后的分界前移。
@@ -260,10 +342,28 @@ final class TopBarOrderStore: ObservableObject {
         }
         next.insert(item, at: min(insertAt, next.count))
 
-        guard next != order || lead != leadEnd || center != centerEnd else { return }
+        guard next != order || lead != leadEnd || center != centerEnd || wasCollapsed else { return }
         order = next
         leadEnd = lead
         centerEnd = center
+        if wasCollapsed {
+            collapsed.removeAll { $0 == item }
+        }
+        save()
+    }
+
+    /// 收进「⋯」：只摘出三区显示，`order` 里的槽位原样保留，取回即回原位。
+    /// 只有 `isCollapsible` 的项允许收纳，窗控与导航调用这里会直接返回。
+    func collapse(_ item: TopBarPill) {
+        guard item.isCollapsible, !collapsed.contains(item) else { return }
+        collapsed.append(item)
+        save()
+    }
+
+    /// 从「⋯」取回：按它在 `order` 里保留的槽位回到原来的区与原位。
+    func restore(_ item: TopBarPill) {
+        guard collapsed.contains(item) else { return }
+        collapsed.removeAll { $0 == item }
         save()
     }
 
@@ -272,12 +372,14 @@ final class TopBarOrderStore: ObservableObject {
         order = arrangement.order
         leadEnd = arrangement.leadEnd
         centerEnd = arrangement.centerEnd
+        collapsed = []
         save()
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(Snapshot(order: order, lead: leadEnd, center: centerEnd))
-        else { return }
+        guard let data = try? JSONEncoder().encode(
+            Snapshot(order: order, lead: leadEnd, center: centerEnd, collapsed: collapsed)
+        ) else { return }
         defaults.set(data, forKey: storageKey)
     }
 
@@ -285,6 +387,15 @@ final class TopBarOrderStore: ObservableObject {
         var order: [TopBarPill]
         var lead: Int
         var center: Int
+        /// 已收进「⋯」的项。老档没有这个字段，按空数组解码。
+        var collapsed: [TopBarPill]?
+
+        init(order: [TopBarPill], lead: Int, center: Int, collapsed: [TopBarPill]? = nil) {
+            self.order = order
+            self.lead = lead
+            self.center = center
+            self.collapsed = collapsed
+        }
     }
 }
 
@@ -310,6 +421,28 @@ private struct PillZoneFramesKey: PreferenceKey {
     }
 }
 
+/// 药丸条的全局坐标原点（命名坐标系原点在窗口里的位置）。
+private struct PillOriginKey: PreferenceKey {
+    static var defaultValue: CGPoint { .zero }
+    static func reduce(value: inout CGPoint, nextValue: () -> CGPoint) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+/// 顶栏药丸的全局坐标快照（每项 + 三个区）。
+///
+/// 用途：「⋯」浮层把已收纳的项拖回顶栏时，浮层本身不在药丸条内，
+/// 只能靠这份快照算落区与落位。用引用类型而不是 @State：拖动期间 frame
+/// 每帧变化，写 @State 会触发整条顶栏重算（渲染风暴的坑，见 PillFrameBox）。
+final class TopBarFrameSnapshot {
+    var items: [String: CGRect] = [:]
+    var zones: [ToolbarZone: CGRect] = [:]
+    /// 各区此刻显示在顶栏上的项（按从左到右的实际顺序）：浮层算落位用，
+    /// 必须按用户拖过的实际排列，不能按默认序。
+    var zoneKeys: [ToolbarZone: [String]] = [:]
+}
+
 /// 一行三区药丸。手势挂在稳定容器上（不挂单项，避免重排重建时手势失效）：
 /// 起点落在药丸上 → 横向拖动重排；落在区空白 → 拖窗；双击空白 → 缩放。
 /// 纯点击（<4pt）留给 Button。
@@ -320,6 +453,11 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
     let content: (Item) -> Content
     /// 落位：项、目标区、区内可见序（不含被拖项）。调用方映射回全局序。
     let onMove: (Item, ToolbarZone, Int) -> Void
+    /// 收进「⋯」的落点：药丸拖到这一项（「⋯」）上松手即收纳。nil 表示不支持收纳。
+    var collapseTarget: Item?
+    var onCollapse: ((Item) -> Void)?
+    /// 顶栏坐标快照：「⋯」浮层把已收纳项拖回顶栏时按它算落位。
+    var frameSnapshot: TopBarFrameSnapshot?
 
     var onBlankDragBegin: (() -> Void)?
     var onBlankDragMove: ((CGSize) -> Void)?
@@ -333,6 +471,11 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
     @State private var frameBox = PillFrameBox()
     @State private var zoneFrameBox: [ToolbarZone: CGRect] = [:]
     @State private var space = UUID().uuidString
+    /// 药丸条原点在全局坐标系里的位置：把命名坐标换算成全局坐标供浮层使用
+    @State private var origin: CGPoint = .zero
+    /// 拖动途中的指针位置：用来高亮「⋯」（拖到它上面时提示可以收进去）
+    @State private var dragPoint: CGPoint?
+    @Environment(\.colorScheme) private var scheme
 
     private let spacing: CGFloat = 6
 
@@ -350,8 +493,21 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
                 .background(zoneFrameReader(.trailing))
         }
         .coordinateSpace(name: space)
-        .onPreferenceChange(PillFramesKey.self) { frameBox.value = $0 }
-        .onPreferenceChange(PillZoneFramesKey.self) { zoneFrameBox = $0 }
+        .onPreferenceChange(PillFramesKey.self) { frames in
+            frameBox.value = frames
+            publishSnapshot(frames, zones: zoneFrameBox, origin: origin)
+        }
+        .onPreferenceChange(PillZoneFramesKey.self) { zones in
+            zoneFrameBox = zones
+            publishSnapshot(frameBox.value, zones: zones, origin: origin)
+        }
+        // 药丸条原点上报：命名坐标 → 全局坐标的换算基准（浮层拖回时要用全局坐标）
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: PillOriginKey.self, value: geo.frame(in: .global).origin)
+            }
+        )
+        .onPreferenceChange(PillOriginKey.self) { origin = $0 }
         // contentShape 把药丸之间的空白也纳入命中，否则双击空白区进不了容器手势。
         // highPriorityGesture 与 onTapGesture(count:2) 不冲突：DragGesture 有 4pt
         // 最小距离，双击不产生位移。
@@ -375,6 +531,13 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
             .opacity(dragging == item ? 0 : 1)
             .animation(nil, value: dragging == item)
             .disabled(dragging == item)
+            // 拖到「⋯」上时给它描一圈主色边：提示「松手即收进菜单」
+            .overlay {
+                if isCollapseHighlight(item) {
+                    Capsule().stroke(AppTheme.primary(scheme).opacity(0.55), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
             .background(
                 GeometryReader { geo in
                     Color.clear.preference(
@@ -433,6 +596,7 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
                 }
                 guard let item = dragging else { return }
                 dragTranslation = value.translation
+                dragPoint = value.location
                 reorder(item: item, at: value.location)
             }
             .onEnded { value in
@@ -442,12 +606,24 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
                     return
                 }
                 if let item = dragging {
-                    reorder(item: item, at: value.location)
+                    // 松手落在「⋯」上：收进菜单，位置与顶栏排列都不动（取回即回原位）
+                    if isOverCollapseTarget(value.location) {
+                        onCollapse?(item)
+                    } else {
+                        reorder(item: item, at: value.location)
+                    }
                 }
                 dragging = nil
+                dragPoint = nil
                 dragTranslation = .zero
                 dragStartFrame = nil
             }
+    }
+
+    /// 「⋯」此刻是否该高亮：正在拖一枚可收纳的项，且指针压在它上面。
+    private func isCollapseHighlight(_ item: Item) -> Bool {
+        guard let target = collapseTarget, item == target, let point = dragPoint else { return false }
+        return isOverCollapseTarget(point)
     }
 
     private func item(at point: CGPoint) -> Item? {
@@ -457,10 +633,41 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
         }
     }
 
+    /// 命名坐标 → 全局坐标的偏移（浮层按全局坐标判定落点，这里换算一次）。
+    /// 原点还没上报时退回 .zero，此时拖回顶栏只会落到最近的区末尾，不会出错。
+    private func toGlobal(_ frame: CGRect) -> CGRect {
+        frame.offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    /// 把顶栏每项与三区的坐标发到快照里（引用类型，不触发重算）。
+    private func publishSnapshot(_ frames: [String: CGRect], zones: [ToolbarZone: CGRect],
+                                 origin: CGPoint) {
+        guard let snapshot = frameSnapshot else { return }
+        snapshot.items = frames.mapValues { toGlobal($0) }
+        snapshot.zones = zones.mapValues { toGlobal($0) }
+        snapshot.zoneKeys = [
+            .lead: lead.map(\.id),
+            .center: center.map(\.id),
+            .trailing: trailing.map(\.id),
+        ]
+    }
+
+    /// 松手点是否落在「⋯」上：落在它的胶囊里（上下各放宽一点，便于瞄）即收纳。
+    /// 「⋯」自身不能被收进自己，拖它时一律按普通落位处理。
+    private func isOverCollapseTarget(_ point: CGPoint) -> Bool {
+        guard let target = collapseTarget, dragging != target,
+              let frame = frameBox.value[target.id] else { return false }
+        let hit = frame.insetBy(dx: -2, dy: -8)
+        return hit.contains(point)
+    }
+
     private var allItems: [Item] { lead + center + trailing }
 
     /// 落位：指针压着某项就在那个区数越过几枚中点；离所有项都远就按空白锚定区。
     private func reorder(item: Item, at point: CGPoint) {
+        // 拖到「⋯」上即收进菜单：只在松手时生效（见 onEnded），拖动途中保持原位，
+        // 用户中途挪开就能反悔。
+        if isOverCollapseTarget(point) { return }
         if let nearest = nearestItem(to: point), let frame = frameBox.value[nearest.id] {
             let dx = max(frame.minX - point.x, 0, point.x - frame.maxX)
             let dy = max(frame.minY - point.y, 0, point.y - frame.maxY)
