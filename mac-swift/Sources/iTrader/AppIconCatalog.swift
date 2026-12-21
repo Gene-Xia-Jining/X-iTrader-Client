@@ -79,10 +79,20 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
     /// 代价：写入会在 .app 内生成 `Icon\r` 与 FinderInfo，已安装包的代码签名封印
     /// 随之失效；自更新验签校验的是新包、不受影响，换包后启动会重新写入。
     /// 只对最终 .app 生效，跳过 DerivedData / 暂存目录里的调试或组装产物。
+    /// 只对最终 .app 生效，跳过 DerivedData / 暂存目录里的调试或组装产物。
+    ///
+    /// macOS 27 上 `NSWorkspace.setIcon` 会被 libsystem 以 EXC_GUARD 杀掉进程
+    /// （崩溃栈落在 IconServices → AppKit，AppDelegate.applicationDidFinishLaunching
+    /// 就会触发），信号级崩溃 catch 不到，只能整个跳过。代价是 27+ 上 Finder /
+    /// 启动台里的 .app 图标固定为包内 AppIcon.icns（默认「上升」），Dock 与菜单栏
+    /// 仍跟随设置切换。
     @MainActor
     func applyFinderIcon() {
         let path = Bundle.main.bundlePath
-        guard path.hasSuffix(".app"),
+        guard ProcessInfo.processInfo.isOperatingSystemAtLeast(
+                  OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)
+              ) == false,
+              path.hasSuffix(".app"),
               !path.contains("DerivedData"),
               !path.contains(".staging"),
               FileManager.default.isWritableFile(atPath: path) else { return }

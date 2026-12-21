@@ -1636,7 +1636,7 @@ public sealed partial class MainWindow : Window
                 var (title, displayArea) = destinations[i];
                 var target = displayArea;
                 MoreBody.Children.Add(MoreMenuRow(
-                    title, glyph: null, iconColor: palette.Dim,
+                    title, (string?)null, palette.Dim,
                     () =>
                     {
                         MoveToDisplay(target);
