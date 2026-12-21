@@ -1377,6 +1377,46 @@ public sealed partial class SimulationPage : Page
         _ => 860,
     };
 
+    /// <summary>「快速开始」弹窗宽度下限（与 mac 壳 startDialogWidth 一致）</summary>
+    private const double StartDialogMinWidth = 520;
+    /// <summary>「快速开始」弹窗宽度上限（与 mac 壳 startDialogMaxWidth 一致）</summary>
+    private const double StartDialogMaxWidth = 780;
+
+    /// <summary>
+    /// 「快速开始」弹窗宽高按内容自适应（模拟页）：先放开 ScrollViewer 高度、给内容一个足够大的
+    /// 测量宽度量出自然宽（长文本不换行时的自然宽度），据此定卡片宽度；再用卡片内容宽度重新
+    /// 量一次自然高（文本在最终宽度下折行的高度），封顶到视口可用高度。实盘账户卡片有自己的
+    /// 按内容收缩逻辑，不改。
+    /// </summary>
+    private void FitStartDialog()
+    {
+        if (IsLive) return;
+        var scroll = Card.Child as ScrollViewer;
+        var content = scroll?.Content as FrameworkElement;
+        if (scroll is null || content is null) return;
+
+        var host = DialogOverlay.XamlRoot?.Size
+            ?? new Windows.Foundation.Size(DialogOverlay.ActualWidth, DialogOverlay.ActualHeight);
+
+        // 第一段：放开高度、给一个远超卡片的测量宽度，量出内容自然宽
+        scroll.MaxHeight = double.PositiveInfinity;
+        content.Measure(new Windows.Foundation.Size(Math.Max(host.Width, 2000), double.PositiveInfinity));
+        var naturalWidth = content.DesiredSize.Width;
+
+        // 卡片宽度 = 内容自然宽 + 两层内边距（Card 20×2 + DialogCard 20×2 = 80），钳在 [下限, 上限] 与视口内
+        var maxWidth = Math.Min(StartDialogMaxWidth, host.Width - 48);
+        var cardWidth = Math.Clamp(naturalWidth + 80, StartDialogMinWidth, Math.Max(StartDialogMinWidth, maxWidth));
+        DialogCard.Width = cardWidth;
+
+        // 第二段：用卡片内容宽度重新量自然高（文本按最终宽度折行），封顶到视口可用高度
+        content.Measure(new Windows.Foundation.Size(cardWidth - 80, double.PositiveInfinity));
+        var naturalHeight = content.DesiredSize.Height;
+        var maxCardHeight = Math.Max(220, host.Height * 0.88);
+        DialogCard.MaxHeight = maxCardHeight;
+        var allowed = Math.Max(120, maxCardHeight - 70 - 40);
+        scroll.MaxHeight = Math.Min(naturalHeight, allowed);
+    }
+
     private void ShowDialog(DialogKind kind)
     {
         // 切弹窗时收起品种弹层，避免遮罩叠在记录列表上
@@ -1395,6 +1435,7 @@ public sealed partial class SimulationPage : Page
         RecordsScroll.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
         TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
         // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户/历史 860。
+        // 快速开始随后会按内容自适应（FitStartDialog 覆盖宽度与高度）
         DialogCard.Width = DialogWidthOf(kind);
         // 历史成交弹窗四边留白统一 32（与底边对称、表格整体往里收），其余弹窗沿用 XAML 的 20
         DialogCard.Padding = kind is DialogKind.Trades
@@ -1402,6 +1443,10 @@ public sealed partial class SimulationPage : Page
             : new Thickness(20);
         DialogOverlay.Visibility = Visibility.Visible;
         PositionDialogCard(kind);
+        if (kind == DialogKind.Start)
+        {
+            FitStartDialog();
+        }
         if (kind == DialogKind.Account)
         {
             // 账户信息每次打开都重新取数（TqSdk 只给当日快照）
@@ -2779,6 +2824,11 @@ public sealed partial class SimulationPage : Page
                     strategy.Name,
                     isOn: _selectedStrategy == strategy.Id,
                     onToggle: on => OnStrategyToggled(strategy.Id, on)));
+            }
+            // 策略异步到达会改变内容自然宽度：弹窗开着时重新按内容适配尺寸
+            if (_activeDialog == DialogKind.Start)
+            {
+                FitStartDialog();
             }
         }
     }

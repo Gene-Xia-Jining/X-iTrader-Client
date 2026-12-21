@@ -24,8 +24,16 @@ private struct EntryCapsuleAnchorKey: PreferenceKey {
     }
 }
 
-/// 实盘「快速开始」弹窗内容自然高度（ScrollView 内容少时不撑满整屏，按此收缩）
+/// 「快速开始」弹窗内容自然高度（ScrollView 内容少时不撑满整屏，按此收缩）
 private struct StartContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// 「快速开始」弹窗内容的自然宽度（不受卡片宽度约束量出来的）：卡片宽度按它自适应
+private struct StartIdealWidthKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
@@ -404,8 +412,10 @@ struct SimulationView: View {
     /// 入口行「全景 / 重置」按钮的请求（值传递给图表；seq 自增保证重复点击也触发）
     @State private var chartControlRequest: ChartControlRequest?
     @State private var chartControlSeq = 0
-    /// 实盘「快速开始」弹窗内容高度：内容少时卡片按内容收缩，不留大片空白
+    /// 快速开始弹窗内容高度：内容少时卡片按内容收缩，不留大片空白
     @State private var startContentHeight: CGFloat = 0
+    /// 快速开始弹窗内容自然宽度（不受卡片宽度约束）：卡片宽度按它自适应
+    @State private var startIdealWidth: CGFloat = 0
 
     var body: some View {
         // 明细表不再常驻右栏：入口行最左「成交明细」按钮，点击弹窗显示。
@@ -819,11 +829,31 @@ struct SimulationView: View {
                         .position(x: layout.left + layout.width / 2, y: layout.top + layout.height / 2)
                 }
             } else {
-                // 快速开始 / 历史成交内容高且宽，维持居中
+                // 模拟页快速开始按内容自适应宽高：先量内容自然宽度（幽灵副本），
+                // 再按量出来的宽度收缩卡片，高度同样按内容自然高度收缩
+                let width = dialogWidth(dialog, availableWidth: proxy.size.width)
                 ZStack {
                     dialogMask
-                    dialogCard(for: dialog, maxContentHeight: proxy.size.height * 0.88)
-                        .frame(maxHeight: proxy.size.height * 0.88)
+                    // 幽灵副本按理想宽度排版（不受卡片宽度约束），只用来量内容自然宽度；
+                    // 它自身已带 .padding(16)，卡片左右内边距 20×2 要额外补上
+                    if kind == .sim && dialog == .start {
+                        startGuide
+                            .padding(16)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(maxWidth: Self.startDialogMaxWidth - 40)
+                            .opacity(0)
+                            .allowsHitTesting(false)
+                            .background(GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: StartIdealWidthKey.self, value: geo.size.width
+                                )
+                            })
+                            .onPreferenceChange(StartIdealWidthKey.self) { startIdealWidth = $0 }
+                    }
+                    dialogCard(
+                        for: dialog, maxContentHeight: proxy.size.height * 0.88, cardWidth: width
+                    )
+                    .frame(maxHeight: proxy.size.height * 0.88)
                 }
             }
         }
@@ -860,7 +890,9 @@ struct SimulationView: View {
     private static let accountCardMaxHeight: CGFloat = 700
 
     @ViewBuilder
-    private func dialogCard(for dialog: SimDialog, maxContentHeight: CGFloat?) -> some View {
+    private func dialogCard(
+        for dialog: SimDialog, maxContentHeight: CGFloat?, cardWidth: CGFloat? = nil
+    ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Text(dialog.title)
@@ -887,13 +919,22 @@ struct SimulationView: View {
                                 Color.clear.preference(key: StartContentHeightKey.self, value: geo.size.height)
                             })
                     }
-                    .frame(height: liveStartScrollHeight(maxContentHeight: maxContentHeight))
+                    .frame(height: startScrollHeight(maxContentHeight: maxContentHeight))
                     .onPreferenceChange(StartContentHeightKey.self) { startContentHeight = $0 }
                 } else {
+                    // 内容少时按内容收缩（不撑满弹窗高度），撑不下时才封顶、表内滚动
+                    // （自然宽度的测量在 dialogContainer 的幽灵副本里，避免宽度自依赖）
                     ScrollView {
                         startGuide
                             .padding(16)
+                            .background(GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: StartContentHeightKey.self, value: geo.size.height
+                                )
+                            })
                     }
+                    .frame(height: startScrollHeight(maxContentHeight: maxContentHeight))
+                    .onPreferenceChange(StartContentHeightKey.self) { startContentHeight = $0 }
                 }
             case .account:
                 // 锚定在按钮下方，窗口矮时卡片高度受限：内容放 ScrollView 里表内滚动
@@ -920,7 +961,7 @@ struct SimulationView: View {
                 .padding(.bottom, 32)
             }
         }
-        .frame(width: dialogWidth(dialog))
+        .frame(width: cardWidth ?? dialogWidth(dialog))
         .background(AppTheme.card(scheme))
         .cornerRadius(14)
         .overlay(
@@ -933,8 +974,8 @@ struct SimulationView: View {
         .onTapGesture {}
     }
 
-    /// 实盘「快速开始」ScrollView 高度：按内容自然高度收缩，封顶到弹窗可用高度（扣标题行）
-    private func liveStartScrollHeight(maxContentHeight: CGFloat?) -> CGFloat? {
+    /// 「快速开始」ScrollView 高度：按内容自然高度收缩，封顶到弹窗可用高度（扣标题行）
+    private func startScrollHeight(maxContentHeight: CGFloat?) -> CGFloat? {
         guard startContentHeight > 0 else { return nil }
         let cap = (maxContentHeight ?? 640) - 70
         return min(startContentHeight, max(cap, 120))
@@ -947,12 +988,27 @@ struct SimulationView: View {
             : "尚未配置模拟账户，请先在「快速开始」里保存账户"
     }
 
-    private func dialogWidth(_ dialog: SimDialog) -> CGFloat {
+    /// 弹窗宽度：快速开始（模拟页）按内容自然宽度自适应（钳进视口），其余固定宽
+    private func dialogWidth(_ dialog: SimDialog, availableWidth: CGFloat? = nil) -> CGFloat {
         switch dialog {
-        case .start: return 780
-        case .account, .trades: return 860
+        case .start:
+            if kind == .live {
+                // 实盘快速开始是账户卡片列表，内容较宽且没有幽灵副本测量，保持固定宽
+                return Self.startDialogMaxWidth
+            }
+            // 卡片宽度 = 幽灵副本量出的内容自然宽（已含其 16×2 内边距）+ 卡片左右内边距 20×2，
+            // 钳在固定下限与上限之间；未量到（首帧）时先按下限，最后再钳进视口
+            let content = startIdealWidth > 0 ? startIdealWidth + 40 : Self.startDialogWidth
+            let fixed = min(max(content, Self.startDialogWidth), Self.startDialogMaxWidth)
+            guard let availableWidth else { return fixed }
+            return min(fixed, max(availableWidth - 32, 320))
+        case .account, .trades:
+            return 860
         }
     }
+    /// 快速开始弹窗宽度上下限：内容少时按内容收缩，引导文案较宽时最多到 780
+    private static let startDialogWidth: CGFloat = 520
+    private static let startDialogMaxWidth: CGFloat = 780
 
     // MARK: - 快速开始（7 步引导）
 
