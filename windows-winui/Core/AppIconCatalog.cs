@@ -19,7 +19,7 @@ internal static class AppIconCatalog
     internal const string PrefKey = "window.appIcon";
 
     /// <summary>默认图标 id（与 mac 壳 AppIconCandidate.fallback 一致）。</summary>
-    internal const string FallbackId = "lighthouse";
+    internal const string FallbackId = "trendup";
 
     internal sealed record Candidate(string Id, string Title);
 
@@ -45,14 +45,14 @@ internal static class AppIconCatalog
         new Candidate("gavel", "锤子"),
         new Candidate("telescope", "望远镜"),
         new Candidate("anchor", "锚"),
-        new Candidate("lighthouse", "灯塔"),
+        new Candidate("trendup", "上升"),
     };
 
-    /// <summary>默认图标从 K线 改成灯塔的一次性迁移标记（0.9.32）。</summary>
-    private const string DefaultMovedKey = "window.appIcon.defaultMovedToLighthouse.v1";
+    /// <summary>默认图标改成「上升」的一次性迁移标记（0.7.117，原默认「灯塔」候选已移除）。</summary>
+    private const string DefaultMovedKey = "window.appIcon.defaultMovedToTrendUp.v2";
 
-    /// <summary>迁移前的旧默认值。</summary>
-    private const string LegacyDefaultId = "candlestick";
+    /// <summary>迁移前的旧默认值：最早默认 K线，0.9.32 起默认灯塔。</summary>
+    private static readonly string[] LegacyDefaultIds = { "candlestick", "lighthouse" };
 
     /// <summary>读取偏好；存档 id 不在候选列表内时回退默认。返回候选表里的规范 id。</summary>
     internal static string CurrentId()
@@ -62,8 +62,9 @@ internal static class AppIconCatalog
     }
 
     /// <summary>
-    /// 默认图标换成灯塔后的一次性迁移：只有仍停在旧默认（K线）的存档跟着改；
-    /// 迁完落标记，用户之后手动选回 K线 不会被再次覆盖。
+    /// 默认图标换成「上升」后的一次性迁移：只有仍停在旧默认（K线 / 灯塔）的存档跟着改；
+    /// 迁完落标记，用户之后手动选回旧图标不会被再次覆盖。
+    /// 「灯塔」候选已移除，存档仍是 lighthouse 时 Find 返回 null，CurrentId 自然回退默认「上升」。
     /// </summary>
     private static void MigrateLegacyDefaultIfNeeded()
     {
@@ -71,7 +72,8 @@ internal static class AppIconCatalog
         {
             return;
         }
-        if (Find(ShellPrefs.Get(PrefKey))?.Id == LegacyDefaultId)
+        var saved = Find(ShellPrefs.Get(PrefKey));
+        if (saved is not null && LegacyDefaultIds.Contains(saved.Id, StringComparer.OrdinalIgnoreCase))
         {
             ShellPrefs.Set(PrefKey, FallbackId);
         }

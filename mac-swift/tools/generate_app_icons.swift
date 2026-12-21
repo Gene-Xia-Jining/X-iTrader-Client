@@ -34,6 +34,7 @@ let GOLD = "#F5C044"
 let CYAN = "#22B8CF"
 let INDIGO = "#818CF8"
 let GRAY = "#94A3B8"
+let RED = "#F97171"      // 与服务器「上升」候选 tint 同色（0.976, 0.443, 0.443）
 let BG = "#20242C"       // 圆角底板
 let BG_LIGHT = "#2A303B"
 
@@ -69,11 +70,11 @@ let ICONS: [IconDef] = [
     ("gavel", "锤子", "gavel", ORANGE),
     ("telescope", "望远镜", "telescope", PURPLE),
     ("anchor", "锚", "anchor", CYAN),
-    ("lighthouse", "灯塔", "lighthouse", GOLD),
+    ("trendup", "上升", "trendup", RED),
 ]
 
-// 默认图标（两端 fallback）：灯塔
-let DEFAULT_ID = "lighthouse"
+// 默认图标（两端 fallback）：上升
+let DEFAULT_ID = "trendup"
 
 func parseHex(_ hex: String) -> (Int, Int, Int) {
     let s = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
@@ -454,28 +455,11 @@ func render(size: Int, shape: String, colorHex: String, plate: Bool = true) -> C
         p.strokeArc(p.rect(20, 52, 80, 92), startDeg: 0, endDeg: 180, main, w)
         p.fillPolygon([(20, 64), (14, 76), (28, 74)], main)
         p.fillPolygon([(80, 64), (86, 76), (72, 74)], main)
-    case "lighthouse":
-        // 灯塔：收窄塔身 + 金白横纹 + 玻璃灯室 + 锥形屋顶 + 双侧光束
-        p.fillPolygon([(32, 32), (68, 32), (76, 84), (24, 84)], main)
-        // 横纹：两道浅色环
-        for (y0, y1) in [(CGFloat(45), CGFloat(55)), (66, 76)] {
-            let t0 = (y0 - 32) / 52
-            let t1 = (y1 - 32) / 52
-            let l0 = 32 - 8 * t0, r0 = 68 + 8 * t0
-            let l1 = 32 - 8 * t1, r1 = 68 + 8 * t1
-            p.fillPolygon([(l0, y0), (r0, y0), (r1, y1), (l1, y1)], cgColor("#FFF4D6"))
-        }
-        // 灯室外挑的平台
-        p.fillPolygon([(28, 32), (72, 32), (66, 29), (34, 29)], cgColor(shade(color, 0.8)))
-        // 灯室：梯形外框 + 明亮玻璃
-        p.fillPolygon([(37, 29), (63, 29), (61, 19), (39, 19)], cgColor(shade(color, 0.85)))
-        p.fillPolygon([(41, 28), (59, 28), (58, 21), (42, 21)], cgColor("#FFF7C2"))
-        // 锥形屋顶（无塔尖）
-        p.fillPolygon([(35, 19), (65, 19), (50, 10)], dark)
-        // 双侧光束
-        let glow = cgColor(shade(color, 1.42))
-        p.fillPolygon([(62, 23), (95, 17), (95, 31), (62, 27)], glow)
-        p.fillPolygon([(38, 23), (5, 17), (5, 31), (38, 27)], glow)
+    case "trendup":
+        // 上升：坐标轴 + 向上折线箭头（对应服务器「上升」候选）
+        p.strokeLines([(16, 14), (16, 82), (86, 82)], main, w, roundJoin: true)
+        p.strokeLines([(26, 62), (42, 46), (56, 58), (78, 30)], main, w, roundJoin: true)
+        p.fillPolygon([(84, 22), (84, 38), (68, 27)], main)
     default:
         fatalError("未知形状: \(shape)")
     }

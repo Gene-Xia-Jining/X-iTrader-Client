@@ -27,12 +27,12 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
     case gavel
     case telescope
     case anchor
-    case lighthouse
+    case trendup
 
     var id: String { rawValue }
 
-    /// 默认图标：K线，最能代表交易应用（与生成脚本 DEFAULT_ID 一致）。
-    static let fallback: AppIconCandidate = .lighthouse
+    /// 默认图标：上升，与服务器默认候选同名同形（与生成脚本 DEFAULT_ID 一致）。
+    static let fallback: AppIconCandidate = .trendup
 
     /// 候选名称。双端文案必须逐字一致（Windows 侧见 `AppIconCatalog.cs`）。
     var title: String {
@@ -56,7 +56,7 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
         case .gavel: return "锤子"
         case .telescope: return "望远镜"
         case .anchor: return "锚"
-        case .lighthouse: return "灯塔"
+        case .trendup: return "上升"
         }
     }
 
@@ -133,24 +133,25 @@ final class AppIconStore: ObservableObject {
 
     /// v1：首个版本，键改名时升 v2 并保留旧键读取
     private let storageKey = "window.appIcon.v1"
-    /// 默认图标从 K线 改成灯塔的一次性迁移标记（0.9.32）。
-    /// 只有仍停在旧默认值的存档跟着改，用户手动选过的（含主动选 K线）不动。
-    private let defaultMovedKey = "window.appIcon.defaultMovedToLighthouse.v1"
-    /// 迁移前的旧默认值
-    private let legacyDefault = "candlestick"
+    /// 默认图标改成「上升」的一次性迁移标记（0.7.117，原默认「灯塔」候选已移除）。
+    /// 只有仍停在旧默认值（K线 / 灯塔）的存档跟着改，用户手动选过的其它图标不动。
+    private let defaultMovedKey = "window.appIcon.defaultMovedToTrendUp.v2"
+    /// 迁移前的旧默认值：最早默认 K线，0.9.32 起默认灯塔
+    private let legacyDefaults: Set<String> = ["candlestick", "lighthouse"]
 
     @Published private(set) var current: AppIconCandidate
 
     init(defaults: UserDefaults = .standard) {
         var saved = defaults.string(forKey: storageKey)
-        // 一次性迁移：仍是旧默认 → 换成新默认；迁完落标记，避免用户手动选回 K线后又被覆盖
+        // 一次性迁移：仍是旧默认 → 换成新默认；迁完落标记，避免用户手动选回旧图标后又被覆盖
         if !defaults.bool(forKey: defaultMovedKey) {
-            if saved == legacyDefault {
+            if let old = saved, legacyDefaults.contains(old) {
                 saved = AppIconCandidate.fallback.rawValue
                 defaults.set(saved, forKey: storageKey)
             }
             defaults.set(true, forKey: defaultMovedKey)
         }
+        // 「灯塔」候选已移除：存档仍是 lighthouse 时 init(rawValue:) 失败，自然回退默认「上升」
         current = saved.flatMap(AppIconCandidate.init(rawValue:)) ?? .fallback
     }
 

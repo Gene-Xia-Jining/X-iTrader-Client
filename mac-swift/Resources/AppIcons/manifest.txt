@@ -17,4 +17,4 @@ vault|保险箱|vault|#94A3B8
 gavel|锤子|gavel|#F0913C
 telescope|望远镜|telescope|#A78BFA
 anchor|锚|anchor|#22B8CF
-lighthouse|灯塔|lighthouse|#F5C044
+trendup|上升|trendup|#F97171

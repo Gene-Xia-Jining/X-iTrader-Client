@@ -103,9 +103,9 @@ fn environment_tab(state: &AppState, p: &Palette) -> impl IntoElement {
 fn app_icon_tab(p: &Palette) -> impl IntoElement {
     let ids = ["candlestick","coins","balance","moneybag","rocket","calculator","ledger","passbook",
                "trophy","key","bulb","hourglass","calendar","chartboard","creditcard","vault",
-               "gavel","telescope","anchor","lighthouse"];
+               "gavel","telescope","anchor","trendup"];
     let titles = ["K线","金币","天平","钱袋","火箭","计算","账簿","存折","奖杯","密钥","灵感","沙漏",
-                  "日历","图表","银行卡","保险箱","锤子","望远镜","锚","灯塔"];
+                  "日历","图表","银行卡","保险箱","锤子","望远镜","锚","上升"];
     let mut grid = div().flex().flex_wrap().gap(px(12.));
     for (id, title) in ids.iter().zip(titles.iter()) {
         grid = grid.child(
