@@ -1651,6 +1651,8 @@ public sealed partial class SimulationPage : Page
         DetailOverlay.UpdateLayout();
         PositionDetailCard();
         FitTradeDetailInDetailPanel();
+        // 打开浮层时滚到最新一端：行集未变时 Render 内的键不触发重滚，这里显式滚一次
+        _tradeDetail?.ScrollToNewest();
     }
 
     private void HideTradeDetailPanel()

@@ -33,6 +33,8 @@ internal sealed class TradeDetailTable : Grid
 
     private readonly Grid _header = new();
     private readonly StackPanel _body = new();
+    private readonly ScrollViewer _scroll = new();
+    private string _lastScrollKey = "";
     private StackPanel? _summaryHost;
     private readonly Rectangle _summarySeparator = new() { Height = 1, Margin = new Thickness(12, 0, 12, 0) };
     private readonly TextBlock _summaryText = new()
@@ -108,14 +110,11 @@ internal sealed class TradeDetailTable : Grid
         Grid.SetRow(_header, 0);
         Children.Add(_header);
 
-        var scroll = new ScrollViewer
-        {
-            Content = _body,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
-        Grid.SetRow(scroll, 1);
-        Children.Add(scroll);
+        _scroll.Content = _body;
+        _scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+        _scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        Grid.SetRow(_scroll, 1);
+        Children.Add(_scroll);
 
         var summaryPanel = new StackPanel
         {
@@ -352,6 +351,23 @@ internal sealed class TradeDetailTable : Grid
         _ => "",
     };
 
+    /// <summary>滚到最新记录所在端：默认「最新在后」滚到底，切到「最新在前」滚到顶（照 server signalTablePanel）</summary>
+    public void ScrollToNewest()
+    {
+        // 等本次 Render / 高度封顶的重排跑完，ScrollableHeight 才是最新值
+        var queue = DispatcherQueue ?? Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        if (queue is null) return;
+        queue.TryEnqueue(() =>
+        {
+            UpdateLayout();
+            _scroll.ChangeView(null, _newestFirst ? 0 : _scroll.ScrollableHeight, null);
+        });
+    }
+
+    /// <summary>触发重滚的键：行集合变化（新成交 / 过滤条件）或切换排序时改变</summary>
+    private string ScrollKey(IReadOnlyList<TradeDetailRow> rows) =>
+        $"{rows.Count}|{(rows.Count > 0 ? rows[0].Trade.Id : "")}|{(rows.Count > 0 ? rows[^1].Trade.Id : "")}|{_newestFirst}|{_dateRange}";
+
     /// <summary>重建行：trades 已由调用方传入全量，品种过滤与 FIFO 盈亏% 在 Build 里完成</summary>
     public void Render(IReadOnlyList<TradeRecord> trades, string? varietyCode)
     {
@@ -434,6 +450,15 @@ internal sealed class TradeDetailTable : Grid
         _renderedRowCount = rows.Count;
         UpdateSummary(rows);
         ApplyHeight();
+
+        // 行集合变化（新成交 / 过滤条件）或切换排序时滚到最新一端；
+        // 仅选中行高亮变化（同一批行）不重滚，避免打断用户浏览
+        var key = ScrollKey(rows);
+        if (key != _lastScrollKey)
+        {
+            _lastScrollKey = key;
+            ScrollToNewest();
+        }
     }
 
     /// <summary>底部统计：与历史成交弹窗同口径，基于当前过滤后的行</summary>

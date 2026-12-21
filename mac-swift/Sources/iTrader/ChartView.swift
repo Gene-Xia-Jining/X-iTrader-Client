@@ -1574,6 +1574,8 @@ struct TradeDetailTable: View {
         let displayRows = rows
         let displayColumns = columns(for: displayRows)
         return GeometryReader { proxy in
+            // 外层 GeometryReader 的高度在 ScrollViewReader 闭包里会被同名 proxy 遮蔽，先取出来
+            let availableHeight = proxy.size.height
             // 过滤条与表格间距：比「入口行 → 过滤条」再松一档，让表格整体下移
             VStack(alignment: .leading, spacing: 16) {
                 // 过滤条在表格容器之外：日期切片 + 最新在前，不属于表格本体
@@ -1582,21 +1584,35 @@ struct TradeDetailTable: View {
                 // 高度自适应内容，上限是页面给到的可用高度：行多则滚动，行少不留大片空白
                 VStack(alignment: .leading, spacing: 0) {
                     headerRow(displayColumns).measuringSectionHeight("header")
-                    ScrollView(.vertical) {
-                        LazyVStack(spacing: 0) {
-                            if displayRows.isEmpty {
-                                emptyRow
-                            } else {
-                                ForEach(displayRows, id: \.trade.id) { row in
-                                    dataRow(row, columns: displayColumns)
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical) {
+                            LazyVStack(spacing: 0) {
+                                if displayRows.isEmpty {
+                                    emptyRow
+                                } else {
+                                    ForEach(displayRows, id: \.trade.id) { row in
+                                        dataRow(row, columns: displayColumns)
+                                            .id(row.trade.id)
+                                    }
                                 }
                             }
+                        }
+                        // 打开表、数据变化或切换排序/日期范围时滚到最新一端（照 server signalTablePanel）：
+                        // 默认「最新在后」滚到底，切到「最新在前」滚到顶
+                        .onAppear { scrollToNewest(proxy: proxy, rows: displayRows) }
+                        .onChange(of: scrollKey(for: displayRows)) { _, _ in
+                            scrollToNewest(proxy: proxy, rows: displayRows)
+                        }
+                        // 表格高度首帧后还会按内容收放一次（浮层自然高度异步上报），
+                        // 视口变高后原偏移量会离开底部，需要再滚一次
+                        .onChange(of: tableHeight(available: availableHeight, rows: displayRows)) { _, _ in
+                            scrollToNewest(proxy: proxy, rows: displayRows)
                         }
                     }
                     summaryBar(displayRows).measuringSectionHeight("summary")
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .frame(height: tableHeight(available: proxy.size.height, rows: displayRows), alignment: .topLeading)
+                .frame(height: tableHeight(available: availableHeight, rows: displayRows), alignment: .topLeading)
                 .background(ChartPalette.background(scheme))
                 .contentShape(Rectangle())
                 .onTapGesture { clearSelection() }
@@ -1618,6 +1634,20 @@ struct TradeDetailTable: View {
     }
 
     // ---- 高度自适应：内容高度封顶到可用高度 ----
+
+    /// 滚到最新记录所在端：排序默认「最新在后」时最新行在表尾（滚到底），
+    /// 切到「最新在前」时在表头（滚到顶）。无行不动。
+    private func scrollToNewest(proxy: ScrollViewProxy, rows displayRows: [TradeDetailRow]) {
+        guard let target = newestFirst ? displayRows.first : displayRows.last else { return }
+        DispatchQueue.main.async {
+            proxy.scrollTo(target.trade.id, anchor: newestFirst ? .top : .bottom)
+        }
+    }
+
+    /// 触发重滚的键：行集合变化（新成交 / 过滤条件）或切换排序时改变
+    private func scrollKey(for displayRows: [TradeDetailRow]) -> String {
+        "\(displayRows.count)|\(displayRows.first?.trade.id ?? "")|\(displayRows.last?.trade.id ?? "")|\(newestFirst)|\(dateRange)"
+    }
 
     private let rowHeight: CGFloat = 34
     /// 空数据时数据区保留的行数：只留表头会塌成一条窄框，留 3 行放下空态提示
