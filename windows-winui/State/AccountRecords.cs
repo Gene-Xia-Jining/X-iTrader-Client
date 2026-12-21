@@ -173,6 +173,8 @@ public sealed class PositionStateInfo
     public string SizingDescription { get; init; } = "";
     public string FaultToleranceName { get; init; } = "";
     public string FaultToleranceDescription { get; init; } = "";
+    public string RolloverModeName { get; init; } = "";
+    public string RolloverModeDescription { get; init; } = "";
 
     public static PositionStateInfo? From(JsonObject dict)
     {
@@ -194,6 +196,8 @@ public sealed class PositionStateInfo
             SizingDescription = dict["sizing_description"]?.GetValue<string>() ?? "",
             FaultToleranceName = dict["fault_tolerance_name"]?.GetValue<string>() ?? "",
             FaultToleranceDescription = dict["fault_tolerance_description"]?.GetValue<string>() ?? "",
+            RolloverModeName = dict["rollover_mode_name"]?.GetValue<string>() ?? "",
+            RolloverModeDescription = dict["rollover_mode_description"]?.GetValue<string>() ?? "",
         };
     }
 }

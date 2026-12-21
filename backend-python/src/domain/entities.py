@@ -119,6 +119,8 @@ class SizingResult:
     sizing_name: str
     fault_tolerance_id: str
     fault_tolerance_name: str
+    rollover_mode_id: str = ""
+    rollover_mode_name: str = ""
     target_position: Optional[int] = None
     signal_id: Optional[str] = None
     # 逐笔结算的说明文本，只用于日志与留痕
@@ -150,6 +152,8 @@ class CurrentSignals:
     sizing_name: str = ""
     fault_tolerance_id: str = ""
     fault_tolerance_name: str = ""
+    rollover_mode_id: str = ""
+    rollover_mode_name: str = ""
 
 
 @dataclass

@@ -319,12 +319,13 @@ async def fetch_server_strategies(
                 "is_default": bool(item.get("is_default", False)),
                 "sizing": _binding_payload(item.get("sizing")),
                 "fault_tolerance": _binding_payload(item.get("fault_tolerance")),
+                "rollover": _binding_payload(item.get("rollover")),
             })
     return result
 
 
 def _binding_payload(item) -> Optional[dict]:
-    """仓位管理策略 / 容错模式在接口里的描述，只留展示要用的三个字段（规则表不下发）。"""
+    """仓位管理策略 / 容错模式 / 移仓模式在接口里的描述，只留展示要用的三个字段。"""
     if not isinstance(item, dict) or not item.get("id"):
         return None
     return {
@@ -596,6 +597,7 @@ class ServerSizingResolver(SizingResolver):
         try:
             sizing = _binding_payload(payload.get("sizing")) or {}
             fault = _binding_payload(payload.get("fault_tolerance")) or {}
+            rollover = _binding_payload(payload.get("rollover")) or {}
             return SizingResult(
                 units=int(payload["units"]),
                 total_profit=float(payload["total_profit"]),
@@ -605,6 +607,8 @@ class ServerSizingResolver(SizingResolver):
                 sizing_name=str(sizing.get("name") or ""),
                 fault_tolerance_id=str(fault.get("id") or ""),
                 fault_tolerance_name=str(fault.get("name") or ""),
+                rollover_mode_id=str(rollover.get("id") or ""),
+                rollover_mode_name=str(rollover.get("name") or ""),
                 target_position=(
                     int(payload["target_position"])
                     if payload.get("target_position") is not None else None
@@ -632,6 +636,7 @@ class ServerSizingResolver(SizingResolver):
         )
         sizing = _binding_payload(payload.get("sizing")) or {}
         fault = _binding_payload(payload.get("fault_tolerance")) or {}
+        rollover = _binding_payload(payload.get("rollover")) or {}
         signals: dict[str, CurrentSignal] = {}
         for item in payload.get("signals") or []:
             if not isinstance(item, dict) or item.get("target_position") is None:
@@ -655,6 +660,8 @@ class ServerSizingResolver(SizingResolver):
             sizing_name=str(sizing.get("name") or ""),
             fault_tolerance_id=str(fault.get("id") or ""),
             fault_tolerance_name=str(fault.get("name") or ""),
+            rollover_mode_id=str(rollover.get("id") or ""),
+            rollover_mode_name=str(rollover.get("name") or ""),
         )
 
 

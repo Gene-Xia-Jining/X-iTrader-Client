@@ -47,7 +47,7 @@ class _FakeExecutor(TradingExecutor):
     async def current_position(self, symbol, account_id=""):
         return 0
 
-    async def set_target_position(self, symbol, target_position, account_id=""):
+    async def set_target_position(self, symbol, target_position, account_id="", rollover_mode=""):
         self.calls.append((symbol, target_position, account_id))
         return PositionChange(final_position=target_position)
 

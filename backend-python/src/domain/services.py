@@ -7,8 +7,16 @@ from .entities import PositionChange, StrategySignal
 class TradingExecutor(ABC):
     @abstractmethod
     async def set_target_position(
-        self, symbol: str, target_position: int, account_id: str = ""
-    ) -> PositionChange: ...
+        self, symbol: str, target_position: int, account_id: str = "",
+        rollover_mode: str = "",
+    ) -> PositionChange:
+        """把账户在 symbol 上的持仓调到 target_position。
+
+        rollover_mode 是服务器绑定的移仓模式：空串 / auto_migrate = 自动移仓
+        （主连调仓前先平非主力残仓），natural_close = 自然结束（有老合约持仓时
+        继续调老合约，不迁移）。未知模式抛异常，不猜行为。
+        """
+        ...
 
     @abstractmethod
     async def close(self) -> None: ...

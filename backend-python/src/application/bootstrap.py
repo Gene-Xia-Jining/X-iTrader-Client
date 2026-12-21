@@ -229,6 +229,7 @@ class Bootstrap:
         return {
             "sizing": item.get("sizing"),
             "fault_tolerance": item.get("fault_tolerance"),
+            "rollover": item.get("rollover"),
         }
 
     def get_sizing_resolver(self) -> ServerSizingResolver:
@@ -251,6 +252,7 @@ class Bootstrap:
             bindings = self.strategy_bindings(account.strategy) or {}
             sizing = bindings.get("sizing") or {}
             fault_tolerance = bindings.get("fault_tolerance") or {}
+            rollover = bindings.get("rollover") or {}
             self._engines[account_id] = TradingEngine(
                 deps=TradingEngineDeps(
                     config=self.config,
@@ -272,6 +274,8 @@ class Bootstrap:
                     sizing_name=str(sizing.get("name") or ""),
                     fault_tolerance_id=str(fault_tolerance.get("id") or ""),
                     fault_tolerance_name=str(fault_tolerance.get("name") or ""),
+                    rollover_mode_id=str(rollover.get("id") or ""),
+                    rollover_mode_name=str(rollover.get("name") or ""),
                 )
             )
         # 命中缓存也要确认会话在：会话可能已被单独关闭（按类型停启、重置执行器），

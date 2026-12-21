@@ -194,6 +194,8 @@ struct PositionStateInfo: Identifiable {
     let sizingDescription: String
     let faultToleranceName: String
     let faultToleranceDescription: String
+    let rolloverModeName: String
+    let rolloverModeDescription: String
 
     var id: String { "\(accountID)|\(symbol)" }
 
@@ -211,7 +213,9 @@ struct PositionStateInfo: Identifiable {
             sizingName: dict["sizing_name"] as? String ?? "",
             sizingDescription: dict["sizing_description"] as? String ?? "",
             faultToleranceName: dict["fault_tolerance_name"] as? String ?? "",
-            faultToleranceDescription: dict["fault_tolerance_description"] as? String ?? ""
+            faultToleranceDescription: dict["fault_tolerance_description"] as? String ?? "",
+            rolloverModeName: dict["rollover_mode_name"] as? String ?? "",
+            rolloverModeDescription: dict["rollover_mode_description"] as? String ?? ""
         )
     }
 }
@@ -651,7 +655,8 @@ struct AccountInfoView: View {
                     }
                 }
                 Text("仓位管理策略：\(state.sizingName.isEmpty ? "—" : state.sizingName)"
-                     + "　容错模式：\(state.faultToleranceName.isEmpty ? "—" : state.faultToleranceName)")
+                     + "　容错模式：\(state.faultToleranceName.isEmpty ? "—" : state.faultToleranceName)"
+                     + "　移仓模式：\(state.rolloverModeName.isEmpty ? "—" : state.rolloverModeName)")
                     .font(AppTheme.smallFont)
                     .foregroundColor(AppTheme.dim(scheme))
                     .lineLimit(1)

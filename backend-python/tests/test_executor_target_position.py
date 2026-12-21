@@ -271,6 +271,46 @@ class TargetPositionTest(unittest.TestCase):
             asyncio.run(executor.set_target_position("KQ.m@SHFE.rb", 1, "acc"))
         self.assertIn("换月迁移", str(ctx.exception))
 
+    def test_natural_close_keeps_old_contract_for_same_direction(self):
+        """自然结束模式：老合约有持仓时同向调仓继续下到老合约，不迁移、不在新主力开仓。"""
+        api = _FakeApi(underlying_symbol="SHFE.rb2701", steps=[0])
+        api.other_positions["SHFE.rb2609"] = _FakePosition(pos=1)
+        executor = self._executor(api)
+
+        change = asyncio.run(executor.set_target_position(
+            "KQ.m@SHFE.rb", 2, "acc", "natural_close",
+        ))
+        self.assertEqual(api.get_position("SHFE.rb2609").pos, 2)
+        self.assertEqual(api.get_position("SHFE.rb2701").pos, 0)
+        self.assertEqual(change.roll_volume, 0)
+        self.assertEqual(change.final_position, 2)
+
+    def test_natural_close_exit_closes_all_old_contracts(self):
+        """自然结束模式离场（目标 0）：老合约全部平掉，下一单才回到新主力。
+
+        老合约就是本单持仓，平掉即本单结束：盈亏进 closed_* 参与结算，不是换月迁移。
+        """
+        api = _FakeApi(underlying_symbol="SHFE.rb2701", steps=[0])
+        api.other_positions["SHFE.rb2609"] = _FakePosition(pos=2, float_profit_long=560.0)
+        executor = self._executor(api)
+
+        change = asyncio.run(executor.set_target_position(
+            "KQ.m@SHFE.rb", 0, "acc", "natural_close",
+        ))
+        self.assertEqual(api.get_position("SHFE.rb2609").pos, 0)
+        self.assertEqual(change.closed_volume, 2)
+        self.assertAlmostEqual(change.closed_profit, 560.0)
+        self.assertEqual(change.roll_volume, 0)
+        self.assertIsNone(change.roll_profit)
+
+    def test_unknown_rollover_mode_rejected(self):
+        api = _FakeApi(underlying_symbol="SHFE.rb2701", steps=[1])
+        executor = self._executor(api)
+        with self.assertRaises(ValueError):
+            asyncio.run(executor.set_target_position(
+                "KQ.m@SHFE.rb", 1, "acc", "expire_before_delivery",
+            ))
+
     def test_current_position_sums_variety_contracts(self):
         """current_position 按品种汇总所有合约（含换月残仓），供反手判断。"""
         api = _FakeApi(underlying_symbol="SHFE.rb2701", steps=[1])

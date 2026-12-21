@@ -39,6 +39,11 @@ from .position_sizing import apply_sizing_result, signed_volume
 # 巡检不动手并记日志，而不是猜一个行为。模式目录在服务器（sizing_strategies）
 FAULT_TOLERANCE_SKIP_MISSED = "skip_missed"
 
+# 客户端已实现的移仓模式（目录在服务器 sizing_strategies）。空串按自动移仓处理，
+# 兼容旧服务器（绑定下发里没有该字段）
+ROLLOVER_AUTO_MIGRATE = "auto_migrate"
+ROLLOVER_NATURAL_CLOSE = "natural_close"
+
 # 查当前方向连续失败时的退避：30s 起翻倍，封顶 5 分钟。服务器不可达时既不刷屏，
 # 恢复后也能在一轮之内接上
 _DIRECTION_BACKOFF_BASE = 30.0
@@ -70,6 +75,8 @@ class TradingEngineDeps:
     # 还没向服务器取过手数时，账户所选策略的绑定（装配方从策略列表带入），只用于展示与日志
     fault_tolerance_id: str = ""
     fault_tolerance_name: str = ""
+    rollover_mode_id: str = ""
+    rollover_mode_name: str = ""
     sizing_name: str = ""
 
 
@@ -102,6 +109,8 @@ class TradingEngine:
         self._sizing_name = deps.sizing_name
         self._fault_tolerance_id = deps.fault_tolerance_id
         self._fault_tolerance_name = deps.fault_tolerance_name
+        self._rollover_mode_id = deps.rollover_mode_id
+        self._rollover_mode_name = deps.rollover_mode_name
         # 查当前方向连续失败的退避
         self._direction_failures = 0
         self._direction_retry_at = 0.0
@@ -287,7 +296,7 @@ class TradingEngine:
             state = await self._position_state_repo.get(self.account_id, symbol)
             command_id = await self._record_reconcile_command(signal)
             change = await self.trading_executor.set_target_position(
-                symbol, 0, self.account_id
+                symbol, 0, self.account_id, self._rollover_mode_id
             )
             await self.trade_repo.set_status(
                 self.account_id, command_id, TradeCommandStatus.EXECUTED, actual_target=0
@@ -336,6 +345,17 @@ class TradingEngine:
         """
         if not hasattr(self.trading_executor, "stale_contracts"):
             return
+        # 移仓模式分派：自然结束不主动迁移；未知模式不动手并告警（不猜行为）
+        mode = self._rollover_mode_id or ROLLOVER_AUTO_MIGRATE
+        if mode == ROLLOVER_NATURAL_CLOSE:
+            return
+        if mode != ROLLOVER_AUTO_MIGRATE:
+            self._log(
+                f"移仓模式「{self._rollover_mode_name or self._rollover_mode_id}」"
+                f"本版本未实现，换月巡检不动手",
+                LogLevel.WARNING,
+            )
+            return
         async with self._signal_lock:
             stale = await self.trading_executor.stale_contracts(symbol, self.account_id)
             if not stale:
@@ -357,7 +377,7 @@ class TradingEngine:
             )
             state = await self._position_state_repo.get(self.account_id, symbol)
             change = await self.trading_executor.set_target_position(
-                symbol, target, self.account_id
+                symbol, target, self.account_id, self._rollover_mode_id
             )
         self._log(
             f"换月迁移完成: {symbol} → 主力合约 {target} 手"
@@ -487,7 +507,7 @@ class TradingEngine:
                 self.account_id, signal.id, TradeCommandStatus.EXECUTING, actual_target=0
             )
             close_change = await self.trading_executor.set_target_position(
-                symbol, 0, self.account_id
+                symbol, 0, self.account_id, self._rollover_mode_id
             )
             self._log(f"反手: {symbol} 已平旧仓 {held} 手", LogLevel.INFO)
             await self._record_close(symbol, state, close_change)
@@ -499,7 +519,7 @@ class TradingEngine:
                 self.account_id, signal.id, TradeCommandStatus.EXECUTING, actual_target=0
             )
             change = await self.trading_executor.set_target_position(
-                symbol, 0, self.account_id
+                symbol, 0, self.account_id, self._rollover_mode_id
             )
             await self.trade_repo.set_status(
                 self.account_id, signal.id, TradeCommandStatus.EXECUTED, actual_target=0
@@ -538,7 +558,7 @@ class TradingEngine:
             self.account_id, signal.id, TradeCommandStatus.EXECUTING, actual_target=actual_target
         )
         open_change = await self.trading_executor.set_target_position(
-            symbol, actual_target, self.account_id
+            symbol, actual_target, self.account_id, self._rollover_mode_id
         )
         await self.trade_repo.set_status(
             self.account_id, signal.id, TradeCommandStatus.EXECUTED, actual_target=actual_target
@@ -567,10 +587,13 @@ class TradingEngine:
         return result
 
     def _remember_bindings(self, source) -> None:
-        """记下该交易策略在服务器上生效的绑定（仓位管理策略 / 容错模式）。"""
+        """记下该交易策略在服务器上生效的绑定（仓位管理策略 / 容错模式 / 移仓模式）。"""
         if getattr(source, "fault_tolerance_id", ""):
             self._fault_tolerance_id = source.fault_tolerance_id
             self._fault_tolerance_name = source.fault_tolerance_name
+        if getattr(source, "rollover_mode_id", ""):
+            self._rollover_mode_id = source.rollover_mode_id
+            self._rollover_mode_name = source.rollover_mode_name
         if getattr(source, "sizing_id", ""):
             self._sizing_name = source.sizing_name
 

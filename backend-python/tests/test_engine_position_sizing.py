@@ -41,6 +41,7 @@ SYMBOL = "KQ.m@CZCE.SA"
 class _StubExecutor(TradingExecutor):
     def __init__(self, change=None, fail=False, position=0, outcomes=None, stale=None):
         self.calls = []
+        self.rollover_modes = []
         self._change = change or PositionChange()
         self._fail = fail
         # 当前实际净持仓（正多负空），反手判断读它，由用例显式设置
@@ -54,8 +55,9 @@ class _StubExecutor(TradingExecutor):
     async def current_position(self, symbol, account_id=""):
         return self.position
 
-    async def set_target_position(self, symbol, target_position, account_id=""):
+    async def set_target_position(self, symbol, target_position, account_id="", rollover_mode=""):
         self.calls.append((symbol, target_position, account_id))
+        self.rollover_modes.append(rollover_mode)
         if self._outcomes is not None:
             outcome = self._outcomes.pop(0)
             if isinstance(outcome, Exception):
@@ -511,6 +513,47 @@ class RolloverAccountingTest(_EngineTestCase):
         engine = self._engine(executor, None, symbols=(SYMBOL,))
         asyncio.run(engine._reconcile_symbol(SYMBOL))
         self.assertEqual(executor.calls, [])
+
+    def test_natural_close_skips_reconcile_migration(self):
+        """移仓模式「自然结束」：巡检不主动迁移，老合约继续持有。"""
+        asyncio.run(self.trade_repo.add(TradeCommand(
+            account_id="acc", id="sig-last", symbol=SYMBOL, side="long",
+            price=994.0, target_position=1, received_at=1797512686,
+            status=TradeCommandStatus.EXECUTED, actual_target=1,
+        )))
+        executor = _StubExecutor(stale=["CZCE.SA701"])
+        engine = self._engine(executor, None, symbols=(SYMBOL,))
+        engine._rollover_mode_id = "natural_close"
+
+        asyncio.run(engine._reconcile_symbol(SYMBOL))
+
+        self.assertEqual(executor.calls, [])
+
+    def test_unknown_rollover_mode_does_nothing(self):
+        """未知移仓模式：不动手，不猜行为。"""
+        asyncio.run(self.trade_repo.add(TradeCommand(
+            account_id="acc", id="sig-last", symbol=SYMBOL, side="long",
+            price=994.0, target_position=1, received_at=1797512686,
+            status=TradeCommandStatus.EXECUTED, actual_target=1,
+        )))
+        executor = _StubExecutor(stale=["CZCE.SA701"])
+        engine = self._engine(executor, None, symbols=(SYMBOL,))
+        engine._rollover_mode_id = "expire_before_delivery"
+
+        asyncio.run(engine._reconcile_symbol(SYMBOL))
+
+        self.assertEqual(executor.calls, [])
+
+    def test_rollover_mode_passed_to_executor(self):
+        """移仓模式随每次调仓传给执行器（信号路径同样按绑定执行）。"""
+        resolver = _StubSizingResolver()
+        executor = _StubExecutor()
+        engine = self._engine(executor, resolver)
+        engine._rollover_mode_id = "natural_close"
+
+        asyncio.run(engine._handle_signal(_signal(target=1)))
+
+        self.assertEqual(executor.rollover_modes, ["natural_close"])
 
 
 class FaultToleranceReconcileTest(_EngineTestCase):

@@ -217,6 +217,12 @@ class _AccountSession:
     op_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
+# 服务器绑定的移仓模式（目录在服务器 sizing_strategies）。空串按自动移仓处理，
+# 兼容旧服务器（下发里没有该字段）。新增模式客户端要加实现并发版。
+ROLLOVER_AUTO_MIGRATE = "auto_migrate"
+ROLLOVER_NATURAL_CLOSE = "natural_close"
+
+
 def _variety_of(symbol: str) -> str:
     """合约代码 → 品种码（小写）：SHFE.rb2701 / KQ.m@SHFE.rb → rb。
 
@@ -456,7 +462,8 @@ class TqSdkTradingExecutor(TradingExecutor):
         return underlying or symbol
 
     async def set_target_position(
-        self, symbol: str, target_position: int, account_id: str = ""
+        self, symbol: str, target_position: int, account_id: str = "",
+        rollover_mode: str = "",
     ) -> PositionChange:
         """把账户在 symbol 上的持仓调到 target_position，并等到真正成交。
 
@@ -471,16 +478,36 @@ class TqSdkTradingExecutor(TradingExecutor):
         """
         if not account_id:
             raise ValueError("account_id 不能为空")
+        mode = rollover_mode or ROLLOVER_AUTO_MIGRATE
+        if mode not in (ROLLOVER_AUTO_MIGRATE, ROLLOVER_NATURAL_CLOSE):
+            raise ValueError(f"不支持的移仓模式: {mode}")
 
         def _set() -> PositionChange:
             session = self._sessions[account_id]
             api = session.api
             order_symbol = self._tradable_symbol(api, symbol)
-            # 换月迁移：主连调仓时先把该品种其余合约（旧主力残仓等）全部平到 0，
-            # 终态是「品种总净仓 == target 且全部落在当前主力合约上」。用户确认
-            # 清理范围为品种下所有非主力合约，成功判定沿用同一套成交确认超时；
-            # 旧合约平不掉就整次失败，交由上层重试（绝对目标，重试幂等）。
-            roll_change = self._roll_stale_contracts(session, symbol, order_symbol)
+            roll_change = PositionChange()
+            # 自然结束模式离场时平掉的老合约：那是本单的持仓，平仓即本单结束，
+            # 盈亏并进 closed_profit 参与结算（不是换月迁移，不进 roll_*）
+            stale_close = PositionChange()
+            if mode == ROLLOVER_AUTO_MIGRATE:
+                # 换月迁移：主连调仓时先把该品种其余合约（旧主力残仓等）全部平到 0，
+                # 终态是「品种总净仓 == target 且全部落在当前主力合约上」。用户确认
+                # 清理范围为品种下所有非主力合约，成功判定沿用同一套成交确认超时；
+                # 旧合约平不掉就整次失败，交由上层重试（绝对目标，重试幂等）。
+                roll_change = self._roll_stale_contracts(session, symbol, order_symbol)
+            elif symbol.startswith("KQ."):
+                # 自然结束：不迁移，继续在老合约上调仓（同向调仓 / 离场 / 反手第一步
+                # 都作用在老合约上）；老合约平到 0 后下一次自然回到主力合约。
+                # 离场（目标 0）时把全部非主力合约一并平掉，否则会留下别的老合约。
+                stale = self._stale_contracts(api, symbol, order_symbol)
+                if stale and target_position == 0:
+                    stale_close = self._roll_stale_contracts(session, symbol, order_symbol)
+                elif stale:
+                    order_symbol = max(
+                        stale,
+                        key=lambda c: abs(_int_field(api.get_position(c), "pos")),
+                    )
 
             # 记下调仓前已存在的委托号：拒单判定只看本次新产生的委托，
             # 否则同一账户同一合约上的历史错单会让每次都调仓都误判失败
@@ -518,9 +545,16 @@ class TqSdkTradingExecutor(TradingExecutor):
                     api.wait_update(deadline=min(deadline, time.time() + 1))
                     # 先看持仓：已到位就不必再管委托
                     if self._position_reached(api, order_symbol, target_position):
+                        # 自然结束离场时平掉的老合约盈亏并进本单平仓结果
+                        total_closed_vol = closed_vol + stale_close.closed_volume
+                        total_closed_profit: Optional[float] = None
+                        if total_closed_vol > 0:
+                            total_closed_profit = (init_profit or 0.0) + (
+                                stale_close.closed_profit or 0.0
+                            )
                         return PositionChange(
-                            closed_profit=init_profit if closed_vol > 0 else None,
-                            closed_volume=closed_vol,
+                            closed_profit=total_closed_profit,
+                            closed_volume=total_closed_vol,
                             final_position=target_position,
                             roll_profit=roll_change.closed_profit,
                             roll_volume=roll_change.closed_volume,
