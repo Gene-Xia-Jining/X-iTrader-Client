@@ -1285,11 +1285,11 @@ struct MarketChartView: View {
     // ---- 左标注区缩放控件（+ / − 实心圆钮，价格区纵向居中）----
 
     private var zoomControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .center, spacing: 8) {
             ZoomCircleButton(isPlus: true, action: { setZoom(candleWidth + 2) })
             ZoomCircleButton(isPlus: false, action: { setZoom(candleWidth - 2) })
         }
-        .frame(width: axisWidth, alignment: .leading)
+        .frame(width: axisWidth, alignment: .center)
     }
 
     /// 缩放圆钮：实心淡底圆 + 几何线条符号，悬停提亮一档。

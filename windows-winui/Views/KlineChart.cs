@@ -169,12 +169,12 @@ internal sealed class KlineChart : Grid
             _klinePeriodButtons.Add(chip);
         }
 
-        // 缩放控件：移到左标注区、价格区（最高价/最低价之间）纵向居中、按钮左对齐
+        // 缩放控件：左标注区、价格区（最高价/最低价之间）纵向居中、按钮在该区内水平居中
         var zoomPanel = new StackPanel
         {
             Orientation = Orientation.Vertical,
             Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Left,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
         _zoomButtons.Add(ZoomCircleButton("+", () => SetCandleWidth(_candleWidth + 2)));
