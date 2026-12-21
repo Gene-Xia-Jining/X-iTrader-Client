@@ -6,10 +6,13 @@ namespace XTrader.Shell.Core;
 /// 应用图标候选：与 mac 壳 AppIconCandidate 一一对应，标题逐字一致。
 ///
 /// 图标素材由 mac-swift/tools/generate_app_icons.swift 自绘生成（不使用字体/SF Symbol 字形）：
-/// - Assets/app-icons/&lt;id&gt;.ico —— 透明底彩色多尺寸图标，供 AppWindow.SetIcon（任务栏 /
-///   标题栏 / Alt-Tab）与托盘 HICON 使用；
-/// - Assets/app-icons/&lt;id&gt;.png —— 透明底彩色预览，供设置页网格展示。
-/// 与服务器 / X-Ai-Agent 设置页统一为「透明底 + 彩色符号本体」，不画深色圆角底板。
+/// - Assets/app-icons/&lt;id&gt;.ico —— 白底圆角方块 + 彩色符号多尺寸图标，供 AppWindow.SetIcon
+///   （任务栏 / 标题栏 / Alt-Tab）使用；
+/// - Assets/app-icons/&lt;id&gt;-tray.ico —— 透明底彩色多尺寸图标，供系统托盘 HICON 使用
+///   （托盘保持透明底原样，不加白底）；
+/// - Assets/app-icons/&lt;id&gt;.png —— 白底圆角方块彩色预览，供设置页网格展示。
+/// 应用图标与服务器 / X-Ai-Agent 设置页统一为「白底圆角方块 + 彩色符号本体」
+/// （白底占画布 80%、圆角 22.5%、四周透明留边，符号占画布 52%）。
 ///
 /// 偏好存 ShellPrefs（window.appIcon），启动时由 MainWindow 恢复，选中时立即应用
 /// 主窗口图标与托盘图标。这里只做「id → 路径 + 偏好」的映射，不碰 UI。
@@ -97,9 +100,13 @@ internal static class AppIconCatalog
         id is null ? null : All.FirstOrDefault(c =>
             string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>ICO 完整路径（unpackaged 下 assets 随产物拷到根级 Assets 目录）。</summary>
+    /// <summary>应用图标 ICO 完整路径（白底圆角方块，unpackaged 下 assets 随产物拷到根级 Assets 目录）。</summary>
     internal static string IcoPath(string id) =>
         Path.Combine(AppContext.BaseDirectory, "Assets", "app-icons", id + ".ico");
+
+    /// <summary>托盘 ICO 完整路径（透明底彩色符号，不加白底；与 mac 菜单栏同口径保持透明底原样）。</summary>
+    internal static string TrayIcoPath(string id) =>
+        Path.Combine(AppContext.BaseDirectory, "Assets", "app-icons", id + "-tray.ico");
 
     /// <summary>预览 PNG 的 file:// URI（WinUI BitmapImage 从文件加载）。</summary>
     internal static string PreviewUri(string id) =>

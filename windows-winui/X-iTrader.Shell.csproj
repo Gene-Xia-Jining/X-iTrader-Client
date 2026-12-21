@@ -98,9 +98,9 @@
   <ItemGroup>
     <!--
       应用图标候选（设置 → 应用图标页）：由 mac-swift/tools/generate_app_icons.swift 生成。
-      ICO 供 AppWindow.SetIcon（任务栏/标题栏/Alt-Tab）与托盘 HICON，PNG 供
-      设置页预览；两者都作为 Content 拷到产物根级 Assets/app-icons/，
-      unpackaged 下用 AppContext.BaseDirectory 拼绝对路径读取。
+      白底圆角方块 ICO 供 AppWindow.SetIcon（任务栏/标题栏/Alt-Tab），*-tray.ico
+      （透明底彩色）供托盘 HICON，PNG 供设置页预览；三者都作为 Content 拷到产物
+      根级 Assets/app-icons/，unpackaged 下用 AppContext.BaseDirectory 拼绝对路径读取。
     -->
     <Content Include="Assets\app-icons\*.ico;Assets\app-icons\*.png">
       <!-- 两者都要：build 输出给本地调试，publish 输出给 CI 产物（缺 CopyToPublishDirectory

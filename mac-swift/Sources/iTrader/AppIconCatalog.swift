@@ -60,7 +60,7 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Dock 用大图标（透明底 + 彩色符号本体，不画底板，与服务器 / X-Ai-Agent 设置页统一）。
+    /// Dock 用大图标（白底圆角方块 + 彩色符号本体，符号占画布 52%；与服务器 / X-Ai-Agent 设置页统一）。
     @MainActor
     var dockImage: NSImage { Self.load(resource: rawValue, fallback: .drawColored) }
 
@@ -73,9 +73,9 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
 
     /// 把当前候选同步到 Finder / 启动台 / 聚焦里 .app 自身的图标。
     /// 包里的 AppIcon.icns 是构建期渲染的默认候选「上升」、不会跟着设置走；而 macOS 26+
-    /// 对 bundle 内的 .icns 强制套圆角方块（透明底会被垫一块灰底板）。这里走系统的
-    /// 「自定义图标」机制写入当前候选位图：系统保留原形（透明底彩色图形），
-    /// Finder 里就与 Dock / 菜单栏 / 设置页一致，切换候选时也跟着换。
+    /// 对 bundle 内的 .icns 强制套圆角方块与玻璃质感。这里走系统的「自定义图标」机制
+    /// 写入当前候选位图：系统按原样显示白底圆角方块 + 彩色图形，Finder 里就与
+    /// Dock / 设置页预览一致，切换候选时也跟着换。
     /// 代价：写入会在 .app 内生成 `Icon\r` 与 FinderInfo，已安装包的代码签名封印
     /// 随之失效；自更新验签校验的是新包、不受影响，换包后启动会重新写入。
     /// 只对最终 .app 生效，跳过 DerivedData / 暂存目录里的调试或组装产物。
@@ -125,12 +125,38 @@ private enum FallbackIcon {
 
     private static func render(size: CGFloat, colored: Bool) -> NSImage {
         NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            // 透明底几何符号：彩色版占画面 74%，菜单栏白色 glyph 占 86%（都不画底板）
-            let inset = colored ? size * 0.13 : size * 0.06
-            let bar = NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset),
-                                   xRadius: size * 0.06, yRadius: size * 0.06)
-            (colored ? NSColor(srgbRed: 0.36, green: 0.55, blue: 0.94, alpha: 1) : .white).setFill()
-            bar.fill()
+            if colored {
+                // 开发态兜底与打包资源同口径：白底圆角方块（占画布 80%、圆角 22.5%）
+                // + 蓝色几何符号（居中占画布 52%）
+                let plateSide = size * 0.8
+                let plateRect = rect.insetBy(dx: (size - plateSide) / 2,
+                                             dy: (size - plateSide) / 2)
+                let radius = plateSide * 0.225
+                NSColor.white.setFill()
+                NSBezierPath(roundedRect: plateRect, xRadius: radius, yRadius: radius).fill()
+                let borderWidth = max(1, 1.5 * size / 512)
+                let borderRect = plateRect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2)
+                let border = NSBezierPath(roundedRect: borderRect,
+                                          xRadius: radius - borderWidth / 2,
+                                          yRadius: radius - borderWidth / 2)
+                border.lineWidth = borderWidth
+                NSColor(white: 0, alpha: 0.07).setStroke()
+                border.stroke()
+                let box = size * 0.52
+                let barRect = NSRect(x: (size - box) / 2, y: (size - box * 0.72) / 2,
+                                     width: box, height: box * 0.72)
+                let bar = NSBezierPath(roundedRect: barRect,
+                                       xRadius: size * 0.04, yRadius: size * 0.04)
+                NSColor(srgbRed: 0.36, green: 0.55, blue: 0.94, alpha: 1).setFill()
+                bar.fill()
+            } else {
+                // 菜单栏白色 glyph：透明底占画面 86%
+                let inset = size * 0.06
+                let bar = NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset),
+                                       xRadius: size * 0.06, yRadius: size * 0.06)
+                NSColor.white.setFill()
+                bar.fill()
+            }
             return true
         }
     }

@@ -69,7 +69,7 @@ internal sealed class TrayIcon : IDisposable
     }
 
     /// <summary>
-    /// 运行时替换托盘图标：从 .ico 加载 16×16 图标并 NIM_MODIFY。
+    /// 运行时替换托盘图标：从 .ico（透明底彩色 <id>-tray.ico，不加白底）加载 16×16 图标并 NIM_MODIFY。
     /// HICON 生命周期：新图标加载成功才释放旧的，失败时保留现状。
     /// </summary>
     internal void SetIcon(string icoPath)

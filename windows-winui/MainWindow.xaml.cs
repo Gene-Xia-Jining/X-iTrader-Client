@@ -496,21 +496,24 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 应用图标切换：任务栏/标题栏/Alt-Tab（AppWindow.SetIcon）+ 托盘（NIM_MODIFY）。
+    /// 应用图标切换：任务栏/标题栏/Alt-Tab（AppWindow.SetIcon，白底圆角方块）+
+    /// 托盘（NIM_MODIFY，透明底彩色图标，不加白底）。
     /// 由启动恢复与设置页选中时调用；偏好由调用方（AppIconCatalog.Select）落盘。
     /// </summary>
     public void ApplyAppIcon(string id)
     {
         var ico = AppIconCatalog.IcoPath(id);
+        var trayIco = AppIconCatalog.TrayIcoPath(id);
         if (!File.Exists(ico))
         {
             return;
         }
         try
         {
-            // unpackaged 下不走 ms-appx，直接给绝对路径（官方文档支持）
+            // unpackaged 下不走 ms-appx，直接给绝对路径（官方文档支持）。
+            // 托盘保持透明底原样（与 mac 菜单栏同口径），用单独的 <id>-tray.ico；缺失时退回主图标。
             AppWindow.SetIcon(ico);
-            _tray.SetIcon(ico);
+            _tray.SetIcon(File.Exists(trayIco) ? trayIco : ico);
         }
         catch (Exception ex)
         {

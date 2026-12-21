@@ -207,9 +207,10 @@ foreach ($p in @(
         "Backend-Python/requirements.lock")) {
     if (-not (Test-Path "$stage/$p")) { Write-Error "成果物缺少 $p"; exit 1 }
 }
-if (@(Get-ChildItem "$stage/Assets/app-icons" -Filter *.ico).Count -ne 20 -or
+if (@(Get-ChildItem "$stage/Assets/app-icons" -Filter *.ico).Count -ne 40 -or
+    @(Get-ChildItem "$stage/Assets/app-icons" -Filter *-tray.ico).Count -ne 20 -or
     @(Get-ChildItem "$stage/Assets/app-icons" -Filter *.png).Count -ne 20) {
-    Write-Error "成果物缺少完整图标候选（应为 20 ICO + 20 PNG）"; exit 1
+    Write-Error "成果物缺少完整图标候选（应为 20 应用 ICO + 20 托盘 ICO + 20 PNG）"; exit 1
 }
 
 Write-Host "==> 打包 zip 到仓库上一级（与 .app 同位置）"
