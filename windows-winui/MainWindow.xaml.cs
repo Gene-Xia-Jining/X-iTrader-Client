@@ -363,11 +363,11 @@ public sealed partial class MainWindow : Window
     private static readonly (string Tag, string Title)[] _navRoutes =
         _routes.Where(r => r.Tag != "token" && r.Tag != "log").ToArray();
 
-    /// <summary>导航项彩色图标字形（Segoe MDL2），语义对齐 mac 壳 AppRoute.systemImage。</summary>
+    /// <summary>导航项彩色图标字形（Segoe MDL2 / Fluent），语义对齐 mac 壳 AppRoute.systemImage。</summary>
     private static string NavGlyph(string tag) => tag switch
     {
-        "sim" => "\uE768",       // Play（mac: bolt.fill）
-        "live" => "\uEB11",      // StockUp（mac: chart.line.uptrend.xyaxis）
+        "sim" => "\uE945",       // LightningBolt（mac: bolt.fill）
+        "live" => "\uE9D2",      // AreaChart（mac: chart.line.uptrend.xyaxis）
         "log" => "\uE8A5",       // Document（mac: doc.text）
         _ => "\uE8A5",
     };
