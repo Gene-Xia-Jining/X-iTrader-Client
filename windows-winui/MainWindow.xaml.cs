@@ -286,6 +286,121 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // -------- 拖动中的挤压占位（对齐 mac 壳 PillStrip 的 dropSlot）--------
+
+    /// <summary>拖动预览的落点：源键、目标区、区内位次（摘掉源键后的可见序）。</summary>
+    private (string Source, TopBarZone Zone, int Index)? _topBarDropSlot;
+
+    /// <summary>占位控件的宽度：按被拖项当前宽度定，落位时不跳。</summary>
+    private double _topBarSlotWidth = 72;
+
+    /// <summary>
+    /// 拖动中的实时重排：在目标位次插入一个等宽占位，其余药丸让开。
+    ///
+    /// 与 mac 壳一致——松手前的视觉就是最终结果，而不是只在 Drop 时插一次。
+    /// 只重排、不改存档：真正的落位仍由 <see cref="DropOnTopBarKey"/> 提交。
+    /// </summary>
+    private void ShowTopBarDropSlot(string source, string target)
+    {
+        var cells = TopBarCellByKey();
+        if (!cells.TryGetValue(source, out var sourceCell)) return;
+
+        TopBarZone zone;
+        int index;
+        if (target == "more")
+        {
+            // 悬在「⋯」上：收进菜单，不预览落位（「⋯」自身高亮提示即可）
+            ClearTopBarDropSlot();
+            return;
+        }
+        zone = ZoneOf(target);
+        // 与落位同口径：位次按「摘掉被拖项之后的目标区」算
+        var anchors = ZoneKeys(zone).Where(k => k != source).ToList();
+        var targetIndex = anchors.IndexOf(target);
+        if (targetIndex < 0)
+        {
+            ClearTopBarDropSlot();
+            return;
+        }
+        // 指针在目标项左半 → 插到它之前；右半 → 之后
+        index = targetIndex;
+        if (_topBarDropSlot is { } existing
+            && existing.Source == source && existing.Zone == zone && existing.Index == index
+            && TopBarDropSlotElement is not null)
+        {
+            return;  // 落点没变：不重建，避免闪烁
+        }
+
+        _topBarDropSlot = (source, zone, index);
+        _topBarSlotWidth = sourceCell.ActualWidth > 0 ? sourceCell.ActualWidth : _topBarSlotWidth;
+        RenderTopBarDropSlot();
+    }
+
+    /// <summary>清掉占位并把顶栏恢复成存档里的排列。</summary>
+    private void ClearTopBarDropSlot()
+    {
+        if (_topBarDropSlot is null) return;
+        _topBarDropSlot = null;
+        RenderTopBarDropSlot();
+    }
+
+    /// <summary>占位控件本体（拖动期间复用同一个实例，避免每帧重建）。</summary>
+    private Border? TopBarDropSlotElement;
+
+    private void RenderTopBarDropSlot()
+    {
+        var cells = TopBarCellByKey();
+        var groups = new[] { TopBarZone.Lead, TopBarZone.Center, TopBarZone.Trailing }
+            .Select(zone => (Panel: ZonePanel(zone), Keys: ZoneKeys(zone)))
+            .ToList();
+        foreach (var (panel, _) in groups)
+        {
+            panel.Children.Clear();
+        }
+        foreach (var (panel, keys) in groups)
+        {
+            var slot = _topBarDropSlot;
+            var zone = ZoneOf(panel);
+            // 位次钳进 [0, keys.Count]：落在区末尾之外（拖过最后一枚）也补在末尾
+            var slotIndex = slot is { } s && s.Zone == zone ? Math.Clamp(s.Index, 0, keys.Count) : -1;
+            for (var i = 0; i <= keys.Count; i++)
+            {
+                if (i == slotIndex)
+                {
+                    panel.Children.Add(DropSlotElement());
+                }
+                if (i < keys.Count && cells.TryGetValue(keys[i], out var cell))
+                {
+                    panel.Children.Add(cell);
+                }
+            }
+        }
+    }
+
+    private Border DropSlotElement()
+    {
+        if (TopBarDropSlotElement is null)
+        {
+            TopBarDropSlotElement = new Border
+            {
+                Height = 32,
+                CornerRadius = new CornerRadius(16),
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(ThemeTokens.For(IsDark).Dim),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                IsHitTestVisible = false,
+            };
+        }
+        TopBarDropSlotElement.Width = _topBarSlotWidth;
+        return TopBarDropSlotElement;
+    }
+
+    /// <summary>容器 → 区（渲染占位时按面板反查所属区）。</summary>
+    private TopBarZone ZoneOf(Panel panel) =>
+        panel == LeadPanel ? TopBarZone.Lead
+        : panel == NavCenter ? TopBarZone.Center
+        : TopBarZone.Trailing;
+
     private void SaveTopBarOrder() =>
         ShellPrefs.Set(TopBarOrderKey, TopBarOrderModel.Encode(
             _topBarOrder, _topBarLeadEnd, _topBarCenterEnd, _topBarCollapsed));
@@ -311,6 +426,11 @@ public sealed partial class MainWindow : Window
                 if (_draggingTopBarKey is not null && _draggingTopBarKey != (cell.Tag as string))
                 {
                     args.AcceptedOperation = DataPackageOperation.Move;
+                    // 实时挤压占位：悬在哪一项上就把占位插到那一侧，其余药丸让开
+                    if (cell.Tag is string targetKey)
+                    {
+                        ShowTopBarDropSlot(_draggingTopBarKey!, targetKey);
+                    }
                 }
                 args.Handled = true;
             };
@@ -321,7 +441,13 @@ public sealed partial class MainWindow : Window
                 _draggingTopBarKey = null;
                 ResetTopBarDragVisuals();
                 var target = cell.Tag as string;
-                if (source is null || target is null || source == target) return;
+                if (source is null || target is null || source == target)
+                {
+                    ClearTopBarDropSlot();
+                    return;
+                }
+                // 先撤占位再提交落位：两者都重建顶栏，顺序反了会丢控件
+                ClearTopBarDropSlot();
                 DropOnTopBarKey(source, target);
             };
             cell.DropCompleted += (_, _) =>
@@ -329,6 +455,7 @@ public sealed partial class MainWindow : Window
                 // 拖拽取消（Esc）不会走 Drop，这里兜底清掉状态与不透明度
                 _draggingTopBarKey = null;
                 ResetTopBarDragVisuals();
+                ClearTopBarDropSlot();
             };
         }
     }

@@ -20,6 +20,8 @@ struct MoreMenuOverlay: View {
     let collapsed: [TopBarPill]
     /// 顶栏坐标快照：判断拖回时落在哪个区、第几位
     let frameSnapshot: TopBarFrameSnapshot?
+    /// 顶栏的实时预览位：拖动过程中写入候选落点，顶栏据此插入占位、其余药丸让开
+    let dropPreview: TopBarDropPreview
     let onRestore: (TopBarPill) -> Void
     /// 拖回顶栏：项、目标区、区内落位索引
     let onDrop: (TopBarPill, ToolbarZone, Int) -> Void
@@ -206,7 +208,15 @@ struct MoreMenuOverlay: View {
                     width: value.location.x - (dragStart?.x ?? value.location.x),
                     height: value.location.y - (dragStart?.y ?? value.location.y)
                 )
-                overTopBar = isOverTopBar(value.location)
+                let over = isOverTopBar(value.location)
+                overTopBar = over
+                // 悬在顶栏上：把候选落点实时灌给顶栏，让其余药丸让开（挤压占位）。
+                // 离开顶栏则撤掉占位，顶栏恢复原样。
+                if over, let (zone, index) = dropTarget(at: value.location) {
+                    dropPreview.update(zone: zone, index: index, width: previewWidth(item))
+                } else {
+                    dropPreview.clear()
+                }
             },
             onDragEnded: { value in
                 let releasedOverTopBar = isOverTopBar(value.location)
@@ -215,6 +225,7 @@ struct MoreMenuOverlay: View {
                 dragStart = nil
                 dragTranslation = .zero
                 overTopBar = false
+                dropPreview.clear()
                 guard releasedOverTopBar, let (zone, index) = target else { return }
                 onDrop(item, zone, index)
                 // 放回顶栏后收起浮层，露出刚放下的药丸
@@ -223,8 +234,16 @@ struct MoreMenuOverlay: View {
         )
     }
 
+    /// 顶栏占位宽度：按浮层里这一行实际占的宽度取（图标 14 + 间距 8 + 文字 + 左右留白 16）。
+    /// 占位与浮层行等宽，落位时不会出现宽度跳变。
+    private func previewWidth(_ item: TopBarPill) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 12)
+        let textWidth = (item.menuTitle as NSString)
+            .size(withAttributes: [.font: font]).width
+        return ceil(14 + 8 + textWidth + 16)
+    }
+
     /// 松手点是否落在顶栏任意一个区的范围内（判定「拖回顶栏」）
-    ///
     /// 顶栏快照还没就绪时（原点尚未上报）放宽为「指针比按下时更靠上」：
     /// 浮层本身就贴在「⋯」下方，往上拖必然是想放回顶栏，不能让坐标竞态
     /// 把用户的拖回整个吞掉。

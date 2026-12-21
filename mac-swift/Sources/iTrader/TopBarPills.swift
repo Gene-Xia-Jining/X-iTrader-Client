@@ -426,6 +426,12 @@ private struct PillZoneFramesKey: PreferenceKey {
     }
 }
 
+/// 一行渲染项：稳定 id + 类型擦除后的视图。药丸与拖入占位混排时用。
+private struct SlotEntry: Identifiable {
+    let id: String
+    let view: AnyView
+}
+
 /// 药丸条的全局坐标原点（命名坐标系原点在窗口里的位置）。
 private struct PillOriginKey: PreferenceKey {
     static var defaultValue: CGPoint { .zero }
@@ -448,6 +454,36 @@ final class TopBarFrameSnapshot {
     var zoneKeys: [ToolbarZone: [String]] = [:]
 }
 
+/// 「⋯」浮层拖回顶栏时的实时预览落位。
+///
+/// 拖动过程中由浮层每帧写入候选（区 + 区内位次），顶栏据此在对应位置插入一个
+/// 空占位、其余药丸实时让开——与顶栏内部拖动时的挤压效果一致。松手时浮层再真正
+/// 提交 `move`，预览清空。用引用类型而不是 @State：拖动期间每帧变化，写 @State
+/// 会把整条顶栏连带重算（渲染风暴的坑，同 PillFrameBox）。
+final class TopBarDropPreview: ObservableObject {
+    /// 正在预览的落点；nil 表示当前没有外部拖入。
+    @Published var slot: Slot?
+
+    struct Slot: Equatable {
+        let zone: ToolbarZone
+        let index: Int
+    }
+
+    /// 占位宽度：取自被拖药丸的实测宽度，让占位与它等宽，落位时才不跳。
+    @Published var width: CGFloat = 0
+
+    func update(zone: ToolbarZone, index: Int, width: CGFloat) {
+        if slot == Slot(zone: zone, index: index), self.width == width { return }
+        slot = Slot(zone: zone, index: index)
+        self.width = width
+    }
+
+    func clear() {
+        guard slot != nil else { return }
+        slot = nil
+    }
+}
+
 /// 一行三区药丸。手势挂在稳定容器上（不挂单项，避免重排重建时手势失效）：
 /// 起点落在药丸上 → 横向拖动重排；落在区空白 → 拖窗；双击空白 → 缩放。
 /// 纯点击（<4pt）留给 Button。
@@ -463,6 +499,9 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
     var onCollapse: ((Item) -> Void)?
     /// 顶栏坐标快照：「⋯」浮层把已收纳项拖回顶栏时按它算落位。
     var frameSnapshot: TopBarFrameSnapshot?
+    /// 外部拖入的实时预览位：浮层拖动时写入，这里据此插入空占位让其余药丸让开。
+    /// 用 @ObservedObject 而不是 let：浮层每帧改落位，这里要跟着重渲染。
+    @ObservedObject var dropPreview = TopBarDropPreview()
 
     var onBlankDragBegin: (() -> Void)?
     var onBlankDragMove: ((CGSize) -> Void)?
@@ -486,15 +525,15 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            zoneStack { ForEach(lead) { cell($0) } }
+            zoneStack { indexed(zoneItemsWithSlot(.lead, lead)) }
                 .layoutPriority(1)
                 .background(zoneFrameReader(.lead))
             Spacer(minLength: spacing)
-            zoneStack { ForEach(center) { cell($0) } }
+            zoneStack { indexed(zoneItemsWithSlot(.center, center)) }
                 .layoutPriority(2)
                 .background(zoneFrameReader(.center))
             Spacer(minLength: spacing)
-            zoneStack { ForEach(trailing) { cell($0) } }
+            zoneStack { indexed(zoneItemsWithSlot(.trailing, trailing)) }
                 .background(zoneFrameReader(.trailing))
         }
         .coordinateSpace(name: space)
@@ -529,12 +568,51 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
         .animation(.spring(duration: 0.28, bounce: 0.12), value: lead.map(\.id))
         .animation(.spring(duration: 0.28, bounce: 0.12), value: center.map(\.id))
         .animation(.spring(duration: 0.28, bounce: 0.12), value: trailing.map(\.id))
+        // 外部拖入占位出现/挪位也走同一套弹簧，与药丸让位节奏一致
+        .animation(.spring(duration: 0.28, bounce: 0.12), value: dropPreview.slot?.index)
+        .animation(.spring(duration: 0.28, bounce: 0.12), value: dropPreview.slot?.zone)
     }
 
     @ViewBuilder
     private func zoneStack<C: View>(@ViewBuilder items: () -> C) -> some View {
         HStack(spacing: spacing) { items() }
     }
+
+    /// 按 id 渲染一组类型擦除后的行：占位与药丸混排，靠各自稳定 id 保持身份。
+    private func indexed(_ entries: [SlotEntry]) -> some View {
+        ForEach(entries, id: \.id) { $0.view }
+    }
+
+    /// 外部拖入的占位视图：与顶栏药丸同高，宽度取被拖药丸的实测宽度。
+    /// 用极淡的虚线胶囊表示「松手会落在这里」，其余药丸由 HStack 自然让开。
+    private var dropSlot: some View {
+        Capsule()
+            .fill(AppTheme.primary(scheme).opacity(0.08))
+            .overlay(
+                Capsule().stroke(
+                    AppTheme.primary(scheme).opacity(0.35),
+                    style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+                )
+            )
+            // 拿不到实测宽度时给一个保守值，占位仍可见（只是可能与药丸不等宽）
+            .frame(width: dropPreview.width > 0 ? dropPreview.width : 72, height: 32)
+            .allowsHitTesting(false)
+    }
+
+    /// 把某一区的项按预览位次插进占位（该区没有预览时原样返回）。
+    /// 每项带稳定 id（药丸用自身 id、占位用固定串）：插入占位时其余药丸的视图
+    /// 身份不变，让位动画才平滑，不会整排重建。
+    private func zoneItemsWithSlot(_ zone: ToolbarZone, _ items: [Item]) -> [SlotEntry] {
+        var entries = items.map { SlotEntry(id: $0.id, view: AnyView(cell($0))) }
+        if let preview = dropPreview.slot, preview.zone == zone {
+            let at = min(max(preview.index, 0), entries.count)
+            entries.insert(SlotEntry(id: slotViewID, view: AnyView(dropSlot)), at: at)
+        }
+        return entries
+    }
+
+    /// 占位在 ForEach 里的身份键：与任何药丸 id 都不冲突
+    private var slotViewID: String { "__dropSlot" }
 
     private func cell(_ item: Item) -> some View {
         content(item)

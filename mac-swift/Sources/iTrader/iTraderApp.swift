@@ -428,6 +428,8 @@ struct RootView: View {
     @State private var showMore = false
     /// 顶栏药丸的屏幕坐标快照：「⋯」浮层把已收纳项拖回顶栏时按它算落区与落位
     private let topBarFrames = TopBarFrameSnapshot()
+    /// 「⋯」浮层拖回顶栏时的实时预览位：顶栏据此插入占位、其余药丸让开
+    @StateObject private var topBarDropPreview = TopBarDropPreview()
     /// 「⋯」浮层要随已收纳列表变化刷新（拖回 / 再收纳都改它）
     @ObservedObject private var topBarOrder = TopBarOrderStore.shared
     /// 设置弹窗（顶栏「⋯」菜单「设置…」/ ⌘,）
@@ -534,6 +536,7 @@ struct RootView: View {
                     moreAnchor: $moreAnchor,
                     showMore: $showMore,
                     topBarFrames: topBarFrames,
+                    topBarDropPreview: topBarDropPreview,
                     versionHint: $versionHint,
                     awaitingUpdatePrompt: $awaitingUpdatePrompt,
                     updateDialog: $updateDialog,
@@ -559,6 +562,7 @@ struct RootView: View {
                     anchor: moreAnchor,
                     collapsed: topBarOrder.collapsed,
                     frameSnapshot: topBarFrames,
+                    dropPreview: topBarDropPreview,
                     onRestore: { topBarOrder.restore($0) },
                     onDrop: { item, zone, index in
                         topBarOrder.move(item, to: zone, visibleIndex: index,
@@ -657,6 +661,8 @@ struct TopBar: View {
     @Binding var showMore: Bool
     /// 顶栏药丸的屏幕坐标快照：「⋯」浮层拖回已收纳项时按它算落区与落位
     let topBarFrames: TopBarFrameSnapshot
+    /// 「⋯」浮层拖回顶栏时的实时预览位：顶栏据此插入占位、其余药丸让开
+    @ObservedObject var topBarDropPreview: TopBarDropPreview
     @Binding var versionHint: String?
     @Binding var awaitingUpdatePrompt: Bool
     @Binding var updateDialog: UpdateDialog?
@@ -691,6 +697,7 @@ struct TopBar: View {
             collapseTarget: .more,
             onCollapse: { order.collapse($0) },
             frameSnapshot: topBarFrames,
+            dropPreview: topBarDropPreview,
             onBlankDragBegin: { actions.beginDrag() },
             onBlankDragMove: { _ in actions.moveDrag() },
             onBlankDragEnd: { actions.endDrag() }
