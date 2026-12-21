@@ -73,11 +73,11 @@ public sealed partial class MainWindow : Window
     private const string Legacy2TopBarOrderKey = "window.topBarOrder.v1";
 
     /// <summary>顶栏可排序项，默认三区与 mac 壳逐项一致：
-    /// 左=退出·最小化·全屏·版本，中=模拟·实盘·⋯，右=自动交易 / 服务器 / 主题。
+    /// 左=退出·最小化·全屏·版本，中=模拟·实盘·⋯，右=自动交易 / 常见问题 / 服务器 / 主题。
     /// 键即控件 Tag（导航项用路由标签），顺序即默认序。
     /// 系统日志与设置已收进「⋯」，仪表盘已移除。</summary>
     private static readonly string[] TopBarKeys =
-        ["quit", "minimize", "zoom", "version", "sim", "live", "more", "autoTrade", "server", "theme"];
+        ["quit", "minimize", "zoom", "version", "sim", "live", "more", "autoTrade", "faq", "server", "theme"];
 
     /// <summary>v2 默认序：老存档迁移时用来判定「用户没动过」。</summary>
     private static readonly string[] LegacyTopBarKeys =
@@ -118,13 +118,24 @@ public sealed partial class MainWindow : Window
         // 右=自动交易·服务器·主题。先读 v3 存档；没有时回退 v2 / v1——
         // 旧档恰好是旧默认的升级成 v3 默认，用户拖过的保留排列，只把新增的
         // 最小化 / 全屏两枚窗控补到「退出」之后。
-        var restored = TopBarOrderModel.Decode(
-            ShellPrefs.Get(TopBarOrderKey), TopBarKeys);
+        var rawV3 = ShellPrefs.Get(TopBarOrderKey);
+        // 老 v3 存档没有「常见问题」：Decode 的 Sanitize 会把缺项补到尾部，
+        // 这里按原文判断再挪回「服务器」之前（与 mac TopBarLayout.insert 同规则；
+        // 原文已含 faq 则原样——用户之后把 faq 拖到别处不会被每次启动拽回）
+        var v3HadFaq = rawV3 is not null
+            && rawV3.Split(',', StringSplitOptions.RemoveEmptyEntries).Skip(2).Contains("faq");
+        var restored = TopBarOrderModel.Decode(rawV3, TopBarKeys);
         if (restored is { } snapshot)
         {
             _topBarOrder = snapshot.Order;
             _topBarLeadEnd = snapshot.LeadEnd;
             _topBarCenterEnd = snapshot.CenterEnd;
+            if (!v3HadFaq)
+            {
+                (_topBarOrder, _topBarLeadEnd, _topBarCenterEnd) =
+                    TopBarOrderModel.MoveBefore(_topBarOrder, _topBarLeadEnd, _topBarCenterEnd, "faq", "server");
+                SaveTopBarOrder();
+            }
         }
         else
         {
@@ -160,6 +171,8 @@ public sealed partial class MainWindow : Window
                     (order, lead, center) = TopBarOrderModel.MoveAfter(
                         order, lead, center, control, "quit");
                 }
+                // 旧档（v1/v2）同样没有 faq：Sanitize 已把它补到尾部，挪回「服务器」之前
+                (order, lead, center) = TopBarOrderModel.MoveBefore(order, lead, center, "faq", "server");
                 _topBarOrder = order;
                 _topBarLeadEnd = lead;
                 _topBarCenterEnd = center;
@@ -208,6 +221,7 @@ public sealed partial class MainWindow : Window
             ["more"] = MoreButton,
             ["server"] = ServerPill,
             ["autoTrade"] = AutoTradePill,
+            ["faq"] = FaqPill,
             ["theme"] = ThemeButton,
             ["quit"] = QuitButton,
             ["minimize"] = MinimizeButton,
@@ -949,6 +963,62 @@ public sealed partial class MainWindow : Window
     /// 用前景色 6% 透明度叠在 HUD 顶栏底色上，无描边（胶囊形态靠圆角+固定高）。</summary>
     private static SolidColorBrush TopBarHoverBrush(bool isDark) =>
         new(WithAlpha(ThemeTokens.For(isDark).Ink, 15));
+
+    /// <summary>常见问题胶囊悬停：与服务器/版本胶囊同一套淡底反馈</summary>
+    private void OnFaqPillPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        FaqPill.Background = TopBarHoverBrush(IsDark);
+    }
+
+    private void OnFaqPillPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        FaqPill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
+    /// <summary>
+    /// 常见问题胶囊点击：弹出问题清单（问题列表 + 答案详情），宽高按内容自适应。
+    /// 与 mac 壳 FaqSheet 同一套问答（FaqDialog.Items 逐字一致）。
+    /// </summary>
+    private async void OnFaqClick(object sender, RoutedEventArgs e)
+    {
+        if (RootGrid.XamlRoot is null)
+        {
+            return;
+        }
+        var palette = ThemeTokens.For(IsDark);
+        // 宽按最长问题行贴合内容；高度由内容自然撑开（列表超 MaxListHeight 后表内滚动）
+        var listWidth = FaqDialog.CardWidth();
+        var list = new StackPanel { Spacing = 0, Width = listWidth };
+        var scroll = new ScrollViewer
+        {
+            Content = list,
+            MaxHeight = FaqDialog.MaxListHeight,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        FaqDialog.Render(list, palette, IsDark, RootGrid.XamlRoot);
+        // 内容区四边留白 20（与 mac FaqSheet 列表 padding(20) 一致）
+        list.Margin = new Thickness(20);
+
+        var dialog = new ContentDialog
+        {
+            Title = "常见问题",
+            Content = scroll,
+            CloseButtonText = "关闭",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = RootGrid.XamlRoot,
+            RequestedTheme = IsDark ? ElementTheme.Dark : ElementTheme.Light,
+        };
+        // 宽锁 Min=Max 覆盖主题资源（见 SettingsDialog 的说明），只给宽度：
+        // 列表宽 + 列表四边留白 20×2 + ContentDialog 模板左右内边距 24×2；
+        // 高度不锁，靠内容自然撑开（条目多时由 ScrollViewer.MaxHeight 封顶滚动）
+        var dialogWidth = listWidth + 40 + 48;
+        dialog.Resources["ContentDialogMinWidth"] = dialogWidth;
+        dialog.Resources["ContentDialogMaxWidth"] = dialogWidth;
+        dialog.Resources["ContentDialogMaxHeight"] = Math.Min(760, RootGrid.XamlRoot.Size.Height - 100);
+        await dialog.ShowAsync();
+    }
 
     /// <summary>服务器胶囊悬停：淡底浮现，暗示整颗可点（同 mac 壳的胶囊悬停）</summary>
     private void OnServerPillPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -2135,6 +2205,7 @@ public sealed partial class MainWindow : Window
         TopBar.BorderBrush = new SolidColorBrush(palette.Hairline);
         // 顶栏药丸常态无描边；切主题时底色复位为透明（无描边可复位）
         ServerPill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        FaqPill.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         // 切主题时指针可能正悬在版本胶囊上：hover 态一并复位，避免残留旧主题的底色
         VersionButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         ApplyAutoTradeHelpStyle();
@@ -2163,6 +2234,9 @@ public sealed partial class MainWindow : Window
         ThemeIcon.Foreground = new SolidColorBrush(ThemeTokens.IconTheme(IsDark));
         ThemeButtonText.Foreground = new SolidColorBrush(palette.Dim);
         ThemeButtonText.Text = IsDark ? "深色" : "浅色";
+        // 常见问题胶囊：图标金色（同 mac AppTheme.iconTheme），文字走常规前景色
+        FaqPillIcon.Foreground = new SolidColorBrush(ThemeTokens.IconTheme(IsDark));
+        FaqPillText.Foreground = new SolidColorBrush(palette.Ink);
 
         // 版本胶囊与角标（文字/圆点配色随主题）
         RefreshVersionPill();

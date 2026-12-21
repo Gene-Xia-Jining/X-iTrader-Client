@@ -95,7 +95,7 @@
                 <StackPanel x:Name="NavCenter" Grid.Column="1"
                             Orientation="Horizontal" Spacing="6"
                             HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <!-- 右区：自动交易 → 服务器 → 主题 → 版本（动作在前、状态其后、低频入口靠右） -->
+                <!-- 右区：自动交易 → 常见问题 → 服务器 → 主题 → 版本（动作在前、状态其后、低频入口靠右） -->
                 <StackPanel x:Name="TrailingPanel" Grid.Column="2"
                             Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right"
                             VerticalAlignment="Center">
@@ -158,6 +158,28 @@
                                 </Border>
                             </StackPanel>
                         </Grid>
+                    </Button>
+                    <!-- 常见问题胶囊：打开常见问题弹窗（问题清单 + 答案详情）。
+                         默认序在「自动交易」之后、「服务器」之前；Tag="faq" 参与顶栏排序 -->
+                    <Button x:Name="FaqPill"
+                            Tag="faq"
+                            VerticalAlignment="Center"
+                            Height="32"
+                            MinWidth="0"
+                            Padding="13,0"
+                            BorderThickness="0"
+                            CornerRadius="16"
+                            Background="Transparent"
+                            Style="{StaticResource CapsuleButtonStyle}"
+                            Click="OnFaqClick"
+                            PointerEntered="OnFaqPillPointerEntered"
+                            PointerExited="OnFaqPillPointerExited">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="FaqPillIcon" Glyph="&#xE897;" FontSize="12"
+                                      VerticalAlignment="Center" />
+                            <TextBlock x:Name="FaqPillText" Text="常见问题" FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
                     </Button>
                     <!-- 服务器状态胶囊：整颗可点，弹出服务器信息（地址 / 连通性 / 探测方式） -->
                     <Button x:Name="ServerPill"

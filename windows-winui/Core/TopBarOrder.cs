@@ -79,6 +79,41 @@ internal static class TopBarOrderModel
     }
 
     /// <summary>
+    /// 把 <paramref name="key"/> 挪到锚点 <paramref name="anchor"/> 之前，并同步挪分区边界。
+    /// 用途：某项默认位置改到锚点之前（如顶栏「常见问题」插到「服务器」之前），
+    /// 已在锚点之前时结果与入参相同（幂等）。
+    /// 分界按新落点位置调整：落在 lead 区 → lead/center 各 +1；落在 center 区 → center +1。
+    /// </summary>
+    internal static (List<string> Order, int LeadEnd, int CenterEnd) MoveBefore(
+        IReadOnlyList<string> order, int leadEnd, int centerEnd,
+        string key, string anchor)
+    {
+        var list = order.ToList();
+        var from = list.IndexOf(key);
+        var anchorPos = list.IndexOf(anchor);
+        // 已在锚点之前（含紧邻）时不动，保证幂等
+        if (from < 0 || anchorPos < 0 || key == anchor || from < anchorPos)
+        {
+            return (list, leadEnd, centerEnd);
+        }
+        list.RemoveAt(from);
+        var lead = leadEnd - (from < leadEnd ? 1 : 0);
+        var center = centerEnd - (from < centerEnd ? 1 : 0);
+        var anchorIndex = list.IndexOf(anchor);
+        list.Insert(anchorIndex, key);
+        if (anchorIndex < lead)
+        {
+            lead += 1;
+            center += 1;
+        }
+        else if (anchorIndex < center)
+        {
+            center += 1;
+        }
+        return (list, lead, center);
+    }
+
+    /// <summary>
     /// 把 <paramref name="key"/> 挪到锚点 <paramref name="anchor"/> 之后，并同步挪分区边界。
     /// 用途：某项默认位置改了（如顶栏「⋯」从自动交易之前移到窗口动作之后），
     /// 老存档要跟着走。已在锚点之后时结果与入参相同（幂等）。

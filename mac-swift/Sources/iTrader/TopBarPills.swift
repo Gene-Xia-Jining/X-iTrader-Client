@@ -15,7 +15,7 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     case minimize, zoom, quit
     case navDashboard, navSim, navLive, navLog
     case server
-    case autoTrade, refresh, version, more, theme
+    case autoTrade, refresh, faq, version, more, theme
 
     var id: String { rawValue }
 
@@ -42,11 +42,13 @@ enum TopBarPill: String, CaseIterable, Codable, Identifiable {
     /// 系统日志（navLog）已收进「⋯」菜单，默认中区不再含它，case 保留兼容旧存档。
     static let defaultLead: [TopBarPill] = [.quit, .minimize, .zoom, .version]
     static let defaultCenter: [TopBarPill] = [.navSim, .navLive, .more]
-    /// 右区按「操作 → 状态 → 主题」排：自动交易是高频动作放最前，
-    /// 服务器状态紧随，主题是低频的窗口级入口靠右。
-    static let defaultTrailing: [TopBarPill] = [.autoTrade, .server, .theme]
+    /// 右区按「操作 → 常见问题 → 状态 → 主题」排：自动交易是高频动作放最前，
+    /// 常见问题紧跟其后（放在服务器信息之前），服务器状态随后，主题是低频的窗口级入口靠右。
+    static let defaultTrailing: [TopBarPill] = [.autoTrade, .faq, .server, .theme]
     /// 右区更早的默认序：旧迁移只归一还停在这段的存档，用户拖过的排列不动。
     static let legacyDefaultTrailing: [TopBarPill] = [.server, .autoTrade, .version, .theme]
+    /// 加入「常见问题」之前的右区默认（三项）：retuneTail 用它保持原有的项数守卫语义。
+    static let preFaqDefaultTrailing: [TopBarPill] = [.autoTrade, .server, .theme]
     /// 本次改序前的完整默认（版本在右区末尾、⋯ 在左区末尾）：整体快照仍等于
     /// 它时跟随新默认，用户拖过的排列原样保留。
     static var previousArrangement: (order: [TopBarPill], leadEnd: Int, centerEnd: Int) {
@@ -118,8 +120,11 @@ final class TopBarOrderStore: ObservableObject {
         let def = TopBarPill.defaultArrangement
         let resolved = TopBarLayout.resolve(
             current: current,
-            // 只认项集完整的旧档：更早的存档缺导航药丸，补齐会落进右区
-            legacy: legacy.flatMap { Set($0.order) == Set(TopBarPill.allCases) ? $0 : nil },
+            // 只认项集完整的旧档：更早的存档缺导航药丸，补齐会落进右区。
+            // 新加的 faq 不在旧档里，判定时排除它
+            legacy: legacy.flatMap {
+                Set($0.order) == Set(TopBarPill.allCases).subtracting([.faq]) ? $0 : nil
+            },
             alreadyAdopted: defaults.bool(forKey: adoptedKey),
             defaultArrangement: TopBarLayout.Snapshot(
                 order: def.order, leadEnd: def.leadEnd, centerEnd: def.centerEnd
@@ -133,6 +138,11 @@ final class TopBarOrderStore: ObservableObject {
         let anchored = TopBarLayout.insert(
             .more, before: .autoTrade, in: resolved.snapshot
         )
+        // 老存档没有后加的「常见问题」：插到「服务器」之前（已在则原样返回——
+        // 用户之后自己把 faq 拖到别处，也不会被每次启动拽回）。
+        let withFaq = TopBarLayout.insert(
+            .faq, before: .server, in: anchored
+        )
         // ⋯ 的默认位置改过：从自动交易之前挪到全屏之后。只迁一次，迁完落标记，
         // 否则用户之后把它拖到别处，每次启动又会被拽回全屏后面。
         // 全新存档（无当前档也无旧档）已经是含 ⋯ 新默认序，别再搬。
@@ -140,10 +150,10 @@ final class TopBarOrderStore: ObservableObject {
         let moved: TopBarLayout.Snapshot<TopBarPill>
         let didMove = defaults.bool(forKey: movedMoreKey)
         if didMove || freshInstall {
-            moved = anchored
+            moved = withFaq
             defaults.set(true, forKey: movedMoreKey)
         } else {
-            moved = TopBarLayout.move(.more, after: .zoom, in: anchored)
+            moved = TopBarLayout.move(.more, after: .zoom, in: withFaq)
             defaults.set(true, forKey: movedMoreKey)
         }
         let clean = TopBarPill.sanitized(moved.order)
@@ -160,7 +170,7 @@ final class TopBarOrderStore: ObservableObject {
             let retuned = TopBarLayout.retuneTail(
                 TopBarLayout.Snapshot(order: order, leadEnd: leadEnd, centerEnd: centerEnd),
                 from: TopBarPill.legacyDefaultTrailing,
-                to: TopBarPill.defaultTrailing
+                to: TopBarPill.preFaqDefaultTrailing
             )
             if retuned.order != order {
                 order = retuned.order
@@ -169,7 +179,7 @@ final class TopBarOrderStore: ObservableObject {
                 needsSave = true
             }
         }
-        // 三区默认序改过（版本进左区、⋯ 进中区、右区只剩自动交易/服务器/主题）：
+        // 三区默认序改过（版本进左区、⋯ 进中区、右区只剩自动交易/常见问题/服务器/主题）：
         // 可见排列仍等于上一版默认时换成新默认；用户拖过的排列不动。只迁一次，
         // 迁完落标记，避免用户之后刻意拖回旧序每次启动又被改回去。
         if !defaults.bool(forKey: retunedLeadCenterKey) {

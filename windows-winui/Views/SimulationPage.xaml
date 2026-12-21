@@ -84,7 +84,7 @@
                 </Grid.RowDefinitions>
 
                 <!--
-                  入口工具条：整行所有按钮（成交明细 / 快速开始 / 常见问题 / 行情品种 / 账户信息 /
+                  入口工具条：整行所有按钮（成交明细 / 快速开始 / 行情品种 / 账户信息 /
                   历史成交 / 显示交易 / 周期 / 全景 / 重置）都可拖动重排，顺序持久化到 ShellPrefs
                   （对齐 mac 壳的 EntryBarOrderStore）；胶囊高 32、圆角 16、水平内边距 14、
                   项间距 6，与 mac 壳一致。Tag 与 mac 壳 EntryBarItem.rawValue 一致，存档按 Tag 读写。
@@ -148,13 +148,6 @@
                             <TextBlock x:Name="ShowTradeLabel" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="FaqEntryButton" Tag="faq" Click="OnFaqDialogClick"
-                            CornerRadius="16" MinHeight="32" Padding="14,0">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <FontIcon x:Name="FaqEntryIcon" Glyph="&#xE897;" FontSize="12" VerticalAlignment="Center" />
-                            <TextBlock x:Name="FaqEntryLabel" Text="常见问题" FontSize="12" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
                 </StackPanel>
                     <!-- 周期中区 / 全景重置右区：控件由 ApplyEntryOrder 按存档分配 -->
                     <StackPanel x:Name="EntryCenterPanel" Grid.Column="1" Orientation="Horizontal" Spacing="6"
@@ -171,7 +164,7 @@
         </Grid>
 
         <!--
-          入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）：页面内遮罩层而非 ContentDialog，
+          入口弹窗（快速开始 / 账户信息 / 历史成交）：页面内遮罩层而非 ContentDialog，
           点遮罩空白即关闭（同 mac 壳），快速开始弹窗里还要再开品种弹层 / 账号编辑 dialog，
           ContentDialog 嵌套呈现冲突。内容控件按 _activeDialog 切换 Visibility。
         -->
@@ -326,12 +319,6 @@
                         <StackPanel x:Name="RecordsPanel" Spacing="16" />
                     </ScrollViewer>
                     <StackPanel x:Name="TradesPanel" Spacing="16" Visibility="Collapsed" />
-
-                    <!-- 常见问题：只列问题，点问题弹答案详情（ContentDialog） -->
-                    <ScrollViewer x:Name="FaqScroll" MaxHeight="540" HorizontalScrollMode="Disabled"
-                                  HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                        <StackPanel x:Name="FaqBody" Spacing="0" />
-                    </ScrollViewer>
                 </StackPanel>
             </Border>
         </Grid>

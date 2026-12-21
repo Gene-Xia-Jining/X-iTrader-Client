@@ -14,7 +14,7 @@ private struct KlinePickerAnchorKey: PreferenceKey {
     }
 }
 
-/// 「常见问题 / 账户信息」入口胶囊的屏幕坐标（.global），供对应弹窗锚定到按钮下方。
+/// 「账户信息」入口胶囊的屏幕坐标（.global），供对应弹窗锚定到按钮下方。
 /// 一个键按项 id 收集多份坐标：弹窗定位时按自己的按钮取，避免再开一套 PreferenceKey。
 private struct EntryCapsuleAnchorKey: PreferenceKey {
     static let defaultValue: [String: CGRect] = [:]
@@ -47,7 +47,7 @@ private struct TradeDetailAnchorKey: PreferenceKey {
 /// 页顶入口行的可拖项：入口胶囊 + 「成交明细」+ 周期组 + 全景/重置。
 /// 整行所有按钮都能拖动、都能记住顺序（rawValue 直接落 JSON，新增项由 sanitized 补齐）。
 enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
-    case detail, period, fitAll, reset, start, symbol, showTrade, account, trades, faq
+    case detail, period, fitAll, reset, start, symbol, showTrade, account, trades
 
     var id: String { rawValue }
 
@@ -62,7 +62,6 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .showTrade: return "显示交易"
         case .account: return "账户信息"
         case .trades: return "历史成交"
-        case .faq: return "常见问题"
         }
     }
 
@@ -79,7 +78,6 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .showTrade: return "eye"
         case .account: return "person.crop.circle"
         case .trades: return "clock.arrow.circlepath"
-        case .faq: return "questionmark.circle"
         }
     }
 
@@ -95,14 +93,13 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .showTrade: return AppTheme.iconManual(s)
         case .account: return AppTheme.iconLive(s)
         case .trades: return AppTheme.iconLog(s)
-        case .faq: return AppTheme.iconTheme(s)
         }
     }
 
-    /// 默认分区：左「成交明细 / 行情品种 / 账户信息 / 历史成交」，中「周期」，右「快速开始 / 常见问题 / 全景 / 重置 / 显示交易」。
+    /// 默认分区：左「成交明细 / 行情品种 / 账户信息 / 历史成交」，中「周期」，右「快速开始 / 全景 / 重置 / 显示交易」。
     static let defaultLead: [EntryBarItem] = [.detail, .symbol, .account, .trades]
     static let defaultCenter: [EntryBarItem] = [.period]
-    static let defaultTrailing: [EntryBarItem] = [.start, .faq, .fitAll, .reset, .showTrade]
+    static let defaultTrailing: [EntryBarItem] = [.start, .fitAll, .reset, .showTrade]
 
     static var defaultArrangement: (order: [EntryBarItem], leadEnd: Int, centerEnd: Int) {
         (defaultLead + defaultCenter + defaultTrailing,
@@ -126,16 +123,15 @@ final class EntryBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v8：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/常见问题/全景/重置/显示交易。
+    /// v8：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/全景/重置/显示交易。
+    /// 旧档里的「faq」由 sanitized 丢弃（0.8.6 常见问题入口移到顶栏）。
     private let storageKey: String
-    /// 本页允许出现的入口项（实盘页不含「常见问题」）
     private let allowed: [EntryBarItem]
 
     static let shared = EntryBarOrderStore()
-    /// 实盘页独立顺序存档：与模拟页同一套入口行，但没有「常见问题」
+    /// 实盘页独立顺序存档：与模拟页同一套入口行
     @MainActor static let live = EntryBarOrderStore(
-        storageKey: "live.entryOrder.v1",
-        allowed: EntryBarItem.allCases.filter { $0 != .faq }
+        storageKey: "live.entryOrder.v1"
     )
 
     init(defaults: UserDefaults = .standard,
@@ -221,6 +217,36 @@ final class EntryBarOrderStore: ObservableObject {
         var order: [EntryBarItem]
         var lead: Int
         var center: Int
+
+        private enum CodingKeys: String, CodingKey { case order, lead, center }
+
+        init(order: [EntryBarItem], lead: Int, center: Int) {
+            self.order = order
+            self.lead = lead
+            self.center = center
+        }
+
+        /// 容错解码：未知 rawValue（0.8.6 起移出模拟页的「faq」）直接丢弃，
+        /// 分界按原序里仍保留下来的项数重算——否则旧档会整块解码失败、丢掉用户拖动顺序。
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let raw = try c.decode([String].self, forKey: .order)
+            let rawLead = try c.decode(Int.self, forKey: .lead)
+            let rawCenter = try c.decode(Int.self, forKey: .center)
+            let kept = raw.compactMap(EntryBarItem.init(rawValue:))
+            let keptLead = raw.prefix(max(0, rawLead)).compactMap(EntryBarItem.init(rawValue:)).count
+            let keptCenter = raw.prefix(max(0, rawCenter)).compactMap(EntryBarItem.init(rawValue:)).count
+            order = kept
+            lead = min(max(keptLead, 0), kept.count)
+            center = min(max(keptCenter, lead), kept.count)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(order, forKey: .order)
+            try c.encode(lead, forKey: .lead)
+            try c.encode(center, forKey: .center)
+        }
     }
 
     /// v5 旧档结构：只有六个入口胶囊项。
@@ -232,8 +258,8 @@ final class EntryBarOrderStore: ObservableObject {
 }
 
 /// 行情页（模拟交易 / 实盘交易共用）：主体是实时行情（K 线 + 逐笔明细），快速开始 /
-/// 账户信息 / 历史成交 / 常见问题模块收进弹窗，由页顶入口胶囊打开。
-/// kind 决定账户类别：行情叠加层、持仓合约跟随、弹窗内容与入口项（实盘无常见问题）都按它分派。
+/// 账户信息 / 历史成交模块收进弹窗，由页顶入口胶囊打开（常见问题入口在顶栏）。
+/// kind 决定账户类别：行情叠加层、持仓合约跟随、弹窗内容与入口项都按它分派。
 struct SimulationView: View {
     let kind: RecordKind
     @EnvironmentObject var appState: AppState
@@ -248,7 +274,7 @@ struct SimulationView: View {
     /// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）。
     /// 成交明细不走这里：它照 server 做成贴按钮下方弹出的浮层（无遮罩、无标题行）。
     private enum SimDialog: String, Identifiable {
-        case start, account, trades, faq
+        case start, account, trades
         var id: String { rawValue }
 
         var title: String {
@@ -256,7 +282,6 @@ struct SimulationView: View {
             case .start: return "快速开始"
             case .account: return "账户信息"
             case .trades: return "历史成交"
-            case .faq: return "常见问题"
             }
         }
 
@@ -264,7 +289,6 @@ struct SimulationView: View {
         var entryItem: EntryBarItem? {
             switch self {
             case .account: return .account
-            case .faq: return .faq
             case .start, .trades: return nil
             }
         }
@@ -373,7 +397,7 @@ struct SimulationView: View {
     @State private var symbolHover = false
     /// 品种按钮在页面坐标系里的 frame（由 preference 上报），供弹层锚定到按钮附近
     @State private var klinePickerAnchor: CGRect = .zero
-    /// 需要锚定弹出的入口胶囊（常见问题 / 账户信息）的屏幕坐标，按 EntryBarItem.rawValue 索引
+    /// 需要锚定弹出的入口胶囊（账户信息）的屏幕坐标，按 EntryBarItem.rawValue 索引
     @State private var entryCapsuleAnchors: [String: CGRect] = [:]
     // 页顶入口工具条：整行按钮（成交明细 / 入口胶囊 / 周期 / 全景 / 重置）三区可拖，
     // 顺序存 UserDefaults（见文件头部 EntryBarItem / EntryBarOrderStore）
@@ -452,9 +476,9 @@ struct SimulationView: View {
                 tradeDetailOverlay()
             }
         }
-        // 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）：声明在浮层之后，盖住浮层
+        // 入口弹窗（快速开始 / 账户信息 / 历史成交）：声明在浮层之后，盖住浮层
         .overlay {
-            if let dialog, !(kind == .live && dialog == .faq) {
+            if let dialog {
                 dialogContainer(for: dialog)
             }
         }
@@ -707,7 +731,7 @@ struct SimulationView: View {
                     )
                 }
             )
-        case .start, .account, .trades, .faq:
+        case .start, .account, .trades:
             entryCapsule(item.title, systemImage: item.systemImage ?? "circle",
                          iconTint: item.tint(scheme), height: 32) {
                 closeTradeDetail()
@@ -715,7 +739,6 @@ struct SimulationView: View {
                 case .start: self.dialog = .start
                 case .account: self.dialog = .account
                 case .trades: self.dialog = .trades
-                case .faq: self.dialog = .faq
                 default: break
                 }
             }
@@ -782,7 +805,7 @@ struct SimulationView: View {
     private func dialogContainer(for dialog: SimDialog) -> some View {
         GeometryReader { proxy in
             if let entryItem = dialog.entryItem {
-                // 常见问题 / 账户信息：锚定到各自入口胶囊下方（与品种弹层同款用 global 锚点
+                // 账户信息：锚定到入口胶囊下方（与品种弹层同款用 global 锚点
                 // 换算到 overlay 本地坐标），按钮被拖到哪就跟着到哪
                 let layout = anchoredDialogLayout(
                     in: proxy, dialog: dialog, anchor: entryCapsuleAnchors[entryItem.rawValue] ?? .zero
@@ -818,7 +841,7 @@ struct SimulationView: View {
         if left + width > rightLimit { left = local.maxX - width }
         left = min(max(left, 16), max(16, rightLimit - width))
 
-        let maxHeight = dialog == .faq ? Self.faqCardMaxHeight : Self.accountCardMaxHeight
+        let maxHeight = Self.accountCardMaxHeight
         // 窗口矮到按钮下方连最小高度都放不下时，顶边上收让整张卡片留在视口内
         let top = min(local.maxY + 8, max(16, proxy.size.height - Self.anchoredDialogMinHeight - 16))
         let height = min(max(proxy.size.height - top - 16, Self.anchoredDialogMinHeight), maxHeight)
@@ -828,12 +851,10 @@ struct SimulationView: View {
     /// 锚定到按钮下方弹出的入口：快速开始 7 步引导与历史成交表格较高，保持居中弹窗。
     /// 与 SimDialog.entryItem 保持一致（那边决定弹窗形态，这边决定是否上报锚点）
     private static func hasAnchoredDialog(_ item: EntryBarItem) -> Bool {
-        item == .faq || item == .account
+        item == .account
     }
-    /// 锚定弹窗的高度上下限：常见问题卡片原来封顶 620（问题列表可滚），
-    /// 账户信息内容较高，上限放宽到 700（对齐 WinUI DialogCard MaxHeight）
+    /// 锚定弹窗的高度上下限：账户信息内容较高，上限 700（对齐 WinUI DialogCard MaxHeight）
     private static let anchoredDialogMinHeight: CGFloat = 220
-    private static let faqCardMaxHeight: CGFloat = 620
     private static let accountCardMaxHeight: CGFloat = 700
 
     @ViewBuilder
@@ -895,10 +916,6 @@ struct SimulationView: View {
                 .padding(.horizontal, 32)
                 .padding(.top, 12)
                 .padding(.bottom, 32)
-            case .faq:
-                if kind == .sim {
-                    FaqDialog(items: Self.faqItems)
-                }
             }
         }
         .frame(width: dialogWidth(dialog))
@@ -932,7 +949,6 @@ struct SimulationView: View {
         switch dialog {
         case .start: return 780
         case .account, .trades: return 860
-        case .faq: return 560
         }
     }
 
@@ -987,128 +1003,6 @@ struct SimulationView: View {
             .padding(20)
         }
     }
-
-    // MARK: - 常见问题（可展开；展开后只列问题，点问题弹窗看详细）
-
-    private static let faqItems: [FaqItem] = [
-        FaqItem(
-            question: "模拟交易和实盘交易有什么区别？",
-            answer: "模拟交易用的是快期模拟账户，资金是虚拟的，与快期客户端 / APP / 专业版里的模拟账户互通。"
-            + "把回测和模拟当作实盘前的体检，确认下单、平仓、信号接收都正常后再转到实盘。"
-        ),
-        FaqItem(
-            question: "为什么点击「自动交易」没有开启？",
-            answer: "开启前客户端会先做一次启动前预检：服务器连通、账户的手机号 / 密码 / 品种 / 策略是否齐全、"
-            + "Token 是否已领取、天勤账户能否登录。任一项不通过都会弹出问题清单，按清单逐项处理后重新开启即可。"
-        ),
-        FaqItem(
-            question: "为什么改了配置要重新开启自动交易？",
-            answer: "自动交易运行中修改账户、品种或策略不会立即生效，客户端会在日志里提示「下次启动生效」，"
-            + "避免正在持仓的账户策略被中途换掉。想让改动生效，先关掉自动交易再重新开启。"
-        ),
-        FaqItem(
-            question: "自动交易关着的时候收到信号会怎样？",
-            answer: "信号会照常记录到交易记录里，但不会下单。这些信号不会在重新开启后补做——"
-            + "恢复自动交易只对之后新到的信号生效。"
-        ),
-        FaqItem(
-            question: "交易价格是怎么定的？",
-            answer: "方向、目标仓位都由服务器决定，客户端只负责执行；成交价用的是客户端实时行情，"
-            + "以对手价优先成交，不沿用信号里的参考价。"
-        ),
-        FaqItem(
-            question: "如何选择交易品种？",
-            answer: "第 6 步选的是品种（如螺纹钢、甲醇），不是具体合约：具体月份合约由服务器信号给出，"
-            + "客户端只按实时行情以对手价成交。一个账户同一时间只能选一个品种。\n\n"
-            + "选品种可以按三点筛：\n"
-            + "1，权限。模拟账户只支持国内商品和股指 / 国债，不支持组合、套利和期权。"
-            + "铁矿石、棕榈油、PTA、豆粕、原油属于特定品种，股指和国债也要单独开通，"
-            + "转实盘前要先在期货公司确认权限，否则下单会报权限不足。\n"
-            + "2，流动性。看持仓量和盘口深度，不要只看成交量——成交量最大的品种盘口未必厚，滑点会更大。"
-            + "螺纹钢、甲醇、玻璃、纯碱、玉米、热卷、白糖、PVC 等持仓量大、盘口厚，适合起步。\n"
-            + "3，单手规模。保证金 = 价格 × 合约单位 × 保证金比例。黄金一手保证金约 18–20 万，"
-            + "纯碱只要约 2000 元，相差 90 倍：同样手数下风险完全不同，资金不多时先避开黄金、原油、股指这类大合约。\n\n"
-            + "建议先用一个自己熟悉、流动性好的普通商品跑顺流程，稳定后再换成其他品种。"
-        ),
-        FaqItem(
-            question: "期货的交易时间是什么时候？",
-            answer: "国内期货按北京时间交易，分白盘和夜盘，周末和法定节假日休市。模拟账户的时段与实盘一致。\n\n"
-            + "1，商品期货白盘：09:00–10:15、10:30–11:30、13:30–15:00，上午 10:15–10:30 休息。\n"
-            + "2，商品期货夜盘：21:00 开始，收盘时间按品种不同——螺纹钢、热卷、甲醇、玻璃、纯碱、白糖、PVC 等 23:00 收；"
-            + "铜、铝、锌、镍等 01:00 收；黄金、白银、原油 02:30 收。\n"
-            + "3，中金所股指 / 国债：09:30–11:30、13:00–15:00，国债到 15:15，都没有夜盘。\n\n"
-            + "休市时段下单不会成交，会被记为执行失败，开盘后不会自动补做。"
-            + "鸡蛋、苹果、红枣、硅铁、锰硅等品种没有夜盘，具体时段以交易所公告为准。"
-        ),
-        FaqItem(
-            question: "期货的手续费如何收取？",
-            answer: "国内期货手续费由「交易所基准 + 期货公司加收」两部分构成，按品种分为固定金额和成交比例两种收取方式：\n\n"
-            + "1，按固定金额（元/手）：费用固定，与行情涨跌无关。如玉米、豆粕、黄金等，交易一手收取固定的几元手续费。\n"
-            + "2，按成交金额比例（万分之几）：费用随价格变动，手续费 = 成交价 × 合约单位 × 手数 × 费率比例。如螺纹钢、白银、股指等，价格越高单手费用越高。\n"
-            + "3，开仓、平仓与平今仓：大部分品种开仓和平仓双边收费；部分品种日内「平今仓」免收平仓费，也有少数波动大的品种日内平今仓会惩罚性加收。\n\n"
-            + "实盘可在开户时与期货公司协商佣金加收比例；每日交易结算与实际扣除费用以中国期货市场监控中心（CFMMC）结算单为准。"
-        ),
-        FaqItem(
-            question: "同一个信号会被重复执行吗？",
-            answer: "不会。每条信号在本地 SQLite 里按账户登记，已执行过的信号再次收到时只记一条日志，不会重复下单。"
-        ),
-        FaqItem(
-            question: "关闭客户端后会继续交易吗？",
-            answer: "不会。自动交易不会在下次启动时自动开启，需要手动再点一次；"
-            + "关闭客户端期间也不会接收信号，重新开启后不会补做关闭期间的信号。"
-        ),
-        FaqItem(
-            question: "出问题的时候去哪里看？",
-            answer: "「系统日志」页有完整的运行日志，包含连接、信号、下单与错误信息；"
-            + "交易执行明细可以在本页「账户信息」tab 查看模拟账户，实盘账户在「实盘交易」页的「账户信息」tab 查看。"
-        ),
-        FaqItem(
-            question: "快期免费版和专业版有什么区别？",
-            answer: "快期是交易终端，「免费 / 收费」由你拿到的安装包决定，而不是账户分两套：\n\n"
-            + "1，单期货公司版本。由期货公司官网提供，只能登录同一家期货公司的账号，可免费使用，"
-            + "基础的行情、下单、持仓与结算功能都有。\n"
-            + "2，全期货公司版本（快期专业版）。由信易科技官网提供，收费产品，注册快期账户后支持 15 天免费试用。\n\n"
-            + "专业版多出来的主要是面向专业交易者的功能：\n"
-            + "1，多账户、多柜台同时登录（CTP、易盛、融航、杰宜斯、恒生等）。\n"
-            + "2，智能交易：大单拆分算法下单、移仓换月、自定义组合、篮子下单。\n"
-            + "3，风险管理：多账户风险预警、实控人分组、电话 / 邮件通知。\n"
-            + "4，数据服务：历史 tick 与任意周期 K 线下载、基本面数据，以及本地 API 与天勤 Python API 取数。\n\n"
-            + "价格以信易科技官网为准（专业版年费含快期专业版 + 天勤量化专业版两个产品）。"
-            + "本客户端只做单账户自动交易，不需要多账户、算法下单这些专业功能，免费版即可跑通。"
-        ),
-        FaqItem(
-            question: "天勤免费版和专业版有什么区别？",
-            answer: "天勤量化（TqSdk）是 Python 行情与交易库，大部分功能免费；本客户端就用它来登录行情、下单和读取账户。\n\n"
-            + "1，实盘期货公司范围。免费版目前只支持 3 家期货公司：宏源期货、徽商期货、银河期货"
-            + "（即「快速开始」里「天勤免费版」那一组）；专业版可选范围大得多，同一家公司还常有多个席位可选。\n"
-            + "2，账户数。免费版和专业版都支持一个快期账户绑定 3 个实盘账户，要更多需另外购买。\n"
-            + "3，行情。免费版已提供全部期货、商品期权和中金所期权行情；专业版额外提供 A 股股票行情、"
-            + "更稳定的行情服务器（免费版先升级、观察后再轮到专业版）。\n"
-            + "4，数据与工具。专业版才有 DataDownloader 历史数据下载（tick 级与任意周期 K 线）、"
-            + "EDB 数据服务（库存、现货、宏观等基本面指标）和股票模拟交易。\n"
-            + "5，服务。专业版年费用户有专属讨论组，工作时间优先答疑。\n"
-            + "6，价格。专业版 14888 元/年（原价 19888 元/年），企业版 30000 元/年（原价 50000 元/年），免费版免费；"
-            + "具体以信易科技官网的购买页为准。\n\n"
-            + "对使用本客户端的意义：单账户、指定名单内期货公司、期货品种自动交易，免费版完全够用；"
-            + "只有当你所在的期货公司不在免费名单里，或需要历史数据做回测时，才需要专业版。"
-        ),
-        FaqItem(
-            question: "天勤和快期是什么关系？",
-            answer: "两者同属信易科技，是同一套账户体系下的两个产品：快期是给人看盘下单的交易终端"
-            + "（客户端 / APP / 专业版），天勤是给程序调用的量化接口（TqSdk，Python 库，负责行情、数据与交易）。\n\n"
-            + "1，账户通用。同一个手机号在快期客户端或天勤官网注册的账号，既能登录快期终端，"
-            + "也能给天勤 TqSdk 做认证；本客户端填的「快期账号 / 快期密码」就是它。\n"
-            + "2，权限只认账号。能登录哪些期货公司由账号本身决定，快期终端和天勤 TqSdk 认的是同一份权限，"
-            + "不会各算一套；天勤侧的专属能力（如历史数据下载、股票模拟交易）则只看天勤订阅的版本。\n"
-            + "3，模拟账户互通。天勤的模拟账户（TqKq）就是快期模拟账户，本客户端里的模拟下单"
-            + "会同步出现在快期客户端和手机 APP 的持仓与成交里。\n"
-            + "4，分工不同。本客户端用天勤 TqSdk 在后台登录行情、按信号调仓、读取账户数据；"
-            + "你可以随时打开快期终端核对同一个账户的持仓和成交。\n"
-            + "5，购买联动。天勤专业版按年订阅，是一份套餐，同时包含等时长的快期专业版客户端权限；"
-            + "所以付费之后两边都能用，不需要再单独买一次快期。\n\n"
-            + "简单记：天勤是给程序用的接口，快期是给人用的终端，背后的账户和资金是同一份。"
-        ),
-    ]
 
     // MARK: - 文本与链接
 
@@ -2528,84 +2422,5 @@ struct SymbolCapsule: View {
 
     private var borderColor: Color {
         (isOn || hovering) ? AppTheme.dim(scheme) : AppTheme.hairline(scheme)
-    }
-}
-
-// MARK: - 常见问题弹窗（原展开卡片改为入口弹窗：只列问题，点问题弹答案）
-
-/// 一条问答：列表里只显示问题，答案在弹窗里展开。
-struct FaqItem: Identifiable {
-    let question: String
-    let answer: String
-    var id: String { question }
-}
-
-/// 问题列表弹窗：每行只显示问题，点击弹出答案详情
-struct FaqDialog: View {
-    let items: [FaqItem]
-
-    @Environment(\.colorScheme) private var scheme
-    @State private var active: FaqItem?
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    Button {
-                        active = item
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text("\(index + 1). \(item.question)")
-                                .font(AppTheme.bodyFont)
-                                .foregroundColor(AppTheme.ink(scheme))
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 12)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(AppTheme.dim(scheme))
-                        }
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .pointerCursor()
-                    if index < items.count - 1 {
-                        HairlineDivider()
-                    }
-                }
-            }
-            .padding(20)
-        }
-        .frame(maxHeight: 420)
-        .sheet(item: $active) { item in
-            detail(item)
-        }
-    }
-
-    /// 问答详情弹窗：问题作标题，答案按正文；「关闭」放标题行右侧
-    private func detail(_ item: FaqItem) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text(item.question)
-                    .font(AppTheme.bodyFont.weight(.semibold))
-                    .foregroundColor(AppTheme.ink(scheme))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 12)
-                AppButton("关闭", variant: .secondary, size: .inline) {
-                    active = nil
-                }
-            }
-
-            HairlineDivider()
-
-            Text(item.answer)
-                .font(AppTheme.bodyFont)
-                .foregroundColor(AppTheme.dim(scheme))
-                .lineSpacing(6)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-        }
-        .padding(20)
-        .frame(width: 520)
     }
 }

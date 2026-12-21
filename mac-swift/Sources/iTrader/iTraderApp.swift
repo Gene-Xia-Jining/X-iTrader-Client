@@ -420,6 +420,8 @@ struct RootView: View {
     @ObservedObject private var preferences = Preferences.shared
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
+    /// 常见问题弹窗（点击顶栏「常见问题」胶囊；0.8.6 起入口从模拟页移到顶栏）
+    @State private var showFaq = false
     /// 设置弹窗（顶栏「⋯」菜单「设置…」/ ⌘,）
     @State private var showPreferences = false
     /// 更新相关弹窗（发现新版本 / GitHub 限流）；非空即弹出。
@@ -454,6 +456,10 @@ struct RootView: View {
             ServerInfoSheet(appState: appState) {
                 showServerInfo = false
             }
+        }
+        // 常见问题弹窗：宽高都由内容自适应（FaqSheet 内 fixedSize）
+        .sheet(isPresented: $showFaq) {
+            FaqSheet { showFaq = false }
         }
         .sheet(isPresented: $showPreferences) {
             SettingsSheet(appState: appState) { showPreferences = false }
@@ -519,6 +525,7 @@ struct RootView: View {
                     selection: $selection,
                     dark: $dark,
                     showServerInfo: $showServerInfo,
+                    showFaq: $showFaq,
                     versionHint: $versionHint,
                     awaitingUpdatePrompt: $awaitingUpdatePrompt,
                     updateDialog: $updateDialog,
@@ -610,6 +617,7 @@ struct TopBar: View {
     @Binding var selection: AppRoute
     @Binding var dark: Bool
     @Binding var showServerInfo: Bool
+    @Binding var showFaq: Bool
     @Binding var versionHint: String?
     @Binding var awaitingUpdatePrompt: Bool
     @Binding var updateDialog: UpdateDialog?
@@ -698,6 +706,11 @@ struct TopBar: View {
             EmptyView()
         case .server:
             serverPill
+        case .faq:
+            // 常见问题：放在服务器胶囊之前（默认序 autoTrade → faq → server → theme）。
+            // 弹窗内容见 FaqSheet.swift，文件内含问题与答案全文。
+            BarPill(title: "常见问题", systemImage: "questionmark.circle",
+                    tint: AppTheme.iconTheme(scheme)) { showFaq = true }
         case .autoTrade:
             autoTradePill
         case .refresh:
