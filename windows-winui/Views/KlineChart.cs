@@ -46,6 +46,8 @@ internal sealed class KlineChart : Grid
     private readonly Grid _zoomHost = new();
     private readonly List<Button> _klinePeriodButtons = new();
     private readonly List<Button> _fitButtons = new();
+    /// <summary>全景 / 重置药丸（文字取主色，其余周期档位取次要文字色）</summary>
+    private readonly HashSet<Button> _primaryTextChips = new();
     private readonly List<Button> _zoomButtons = new();
     // 周期 / 全景 / 重置：构建与样式维护留在本类，控件本身交给页面入口行承载
     // （入口行整行可拖拽排序，所以这里暴露的是「项」而不是固定容器）
@@ -1294,6 +1296,7 @@ internal sealed class KlineChart : Grid
             VerticalAlignment = VerticalAlignment.Center,
         });
         var chip = new Button { Content = content, MinHeight = 32 };
+        if (glyph is not null) _primaryTextChips.Add(chip);
         chip.Click += (_, _) => { action(); Redraw(); };
         chip.PointerEntered += (_, _) => SetupKlinePeriodChip(chip, false, true);
         chip.PointerExited += (_, _) => SetupKlinePeriodChip(chip, false, false);
@@ -1310,7 +1313,8 @@ internal sealed class KlineChart : Grid
         }
     }
 
-    /// <summary>周期药丸配色：选中/悬停淡底、半粗字重，未选中透明底；Tag 是档位码，不动它</summary>
+    /// <summary>周期药丸配色：选中/悬停淡底、半粗字重，未选中透明底；Tag 是档位码，不动它。
+    /// 全景 / 重置的文字取主色，与同行入口胶囊（成交明细等）一致，图标仍保持彩色。</summary>
     private void SetupKlinePeriodChip(Button chip, bool selected, bool hovering)
     {
         chip.Background = new SolidColorBrush(selected || hovering
@@ -1319,7 +1323,9 @@ internal sealed class KlineChart : Grid
         chip.BorderThickness = new Thickness(0);
         chip.CornerRadius = new CornerRadius(16);
         chip.Padding = new Thickness(13, 0, 13, 0);
-        chip.Foreground = new SolidColorBrush(ChartPalette.DimText(_dark));
+        chip.Foreground = new SolidColorBrush(_primaryTextChips.Contains(chip)
+            ? ThemeTokens.For(_dark).Primary
+            : ChartPalette.DimText(_dark));
         if (chip.Content is StackPanel stack)
         {
             foreach (var child in stack.Children)

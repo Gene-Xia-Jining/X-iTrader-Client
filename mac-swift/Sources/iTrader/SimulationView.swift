@@ -684,13 +684,15 @@ struct SimulationView: View {
             }
         case .fitAll:
             ChartPill(title: item.title, isSelected: false,
-                      systemImage: item.systemImage, iconTint: item.tint(scheme)) {
+                      systemImage: item.systemImage, iconTint: item.tint(scheme),
+                      titleColor: AppTheme.primary(scheme)) {
                 closeTradeDetail()
                 sendChartControl(.fitAll)
             }
         case .reset:
             ChartPill(title: item.title, isSelected: false,
-                      systemImage: item.systemImage, iconTint: item.tint(scheme)) {
+                      systemImage: item.systemImage, iconTint: item.tint(scheme),
+                      titleColor: AppTheme.primary(scheme)) {
                 closeTradeDetail()
                 sendChartControl(.resetZoom)
             }

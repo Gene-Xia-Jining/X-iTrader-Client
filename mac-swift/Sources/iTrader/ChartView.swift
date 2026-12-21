@@ -63,6 +63,8 @@ struct ChartPill: View {
     let isSelected: Bool
     var systemImage: String? = nil
     var iconTint: Color? = nil
+    /// 文字色：默认次要文字色；入口行的全景 / 重置传主色，与同行的入口胶囊（成交明细等）一致
+    var titleColor: Color? = nil
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -78,7 +80,7 @@ struct ChartPill: View {
                 }
                 Text(title)
                     .font(AppTheme.bodyFont.weight(isSelected ? .semibold : .regular))
-                    .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
+                    .foregroundColor(titleColor ?? HUDTheme.mutedForeground(scheme == .dark))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
