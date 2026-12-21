@@ -365,14 +365,24 @@ public static class ChartTool
 
     /// <summary>
     /// 成交时间是否落在指定日期范围，口径对齐后端 trading.records 的 date_range：
-    /// today=北京时间当日、30d=最近 29 天（含今日）、1y=最近 365 天（含今日）、all=不限。
+    /// today=北京时间当日、30d=最近 29 天（含今日）、1y=最近 365 天（含今日）、all=不限、
+    /// custom=自定义起止日期（含起止当天，传入按北京时间格式化的 yyyy-MM-dd）。
     /// 日期串 yyyy-MM-dd 字典序即时间序，直接比较即可。
     /// </summary>
-    public static bool IsTradeInRange(string tradeTime, string dateRange)
+    public static bool IsTradeInRange(
+        string tradeTime, string dateRange, string? customStartDay = null, string? customEndDay = null)
     {
         if (dateRange == "all") return true;
         var day = tradeTime.Length >= 10 ? tradeTime[..10] : "";
         if (day.Length != 10) return false;
+        if (dateRange == "custom")
+        {
+            if (string.IsNullOrEmpty(customStartDay) || string.IsNullOrEmpty(customEndDay)) return true;
+            var (lo, hi) = string.CompareOrdinal(customStartDay, customEndDay) <= 0
+                ? (customStartDay, customEndDay)
+                : (customEndDay, customStartDay);
+            return string.CompareOrdinal(day, lo) >= 0 && string.CompareOrdinal(day, hi) <= 0;
+        }
         var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.Date;
         return dateRange switch
         {
@@ -382,6 +392,10 @@ public static class ChartTool
             _ => true,
         };
     }
+
+    /// <summary>把日期按北京时间格式化为 yyyy-MM-dd（自定义区间过滤用，与成交时间的日期串同口径）</summary>
+    public static string BeijingDay(DateTimeOffset date) =>
+        date.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd");
 
     /// <summary>成交量格式：≥1万 显示 x.x万，否则整数（对齐设计稿 20.4万 / 63758）</summary>
     public static string FormatVolume(double v) =>
@@ -561,11 +575,12 @@ public static class TradeDetailBuilder
 {
     public static IReadOnlyList<TradeDetailRow> Build(
         IEnumerable<TradeRecord> trades, string? varietyCode,
-        string dateRange = "all", bool newestFirst = true)
+        string dateRange = "all", bool newestFirst = true,
+        string? customStartDay = null, string? customEndDay = null)
     {
         var filtered = trades
             .Where(t => (varietyCode is null || ChartTool.Variety(t.Symbol) == varietyCode)
-                        && ChartTool.IsTradeInRange(t.TradeTime, dateRange))
+                        && ChartTool.IsTradeInRange(t.TradeTime, dateRange, customStartDay, customEndDay))
             .ToList();
 
         var pools = new Dictionary<bool, List<double>> { [true] = [], [false] = [] };

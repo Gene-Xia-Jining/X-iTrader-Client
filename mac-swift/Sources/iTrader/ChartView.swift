@@ -220,9 +220,15 @@ enum ChartTool {
     }
 
     /// 成交时间是否落在指定日期范围，口径对齐后端 trading.records 的 date_range：
-    /// today=北京时间当日、30d=最近 29 天（含今日）、1y=最近 365 天（含今日）、all=不限。
+    /// today=北京时间当日、30d=最近 29 天（含今日）、1y=最近 365 天（含今日）、all=不限、
+    /// custom=自定义起止日期（含起止当天，传入按北京时间格式化的 yyyy-MM-dd）。
     /// 日期串 yyyy-MM-dd 字典序即时间序，直接比较即可。
-    static func isTrade(_ tradeTime: String, inRange range: String) -> Bool {
+    static func isTrade(
+        _ tradeTime: String,
+        inRange range: String,
+        customStartDay: String? = nil,
+        customEndDay: String? = nil
+    ) -> Bool {
         guard range != "all" else { return true }
         let day = String(tradeTime.prefix(10))
         guard day.count == 10 else { return false }
@@ -230,8 +236,17 @@ enum ChartTool {
         case "today": return day == rangeDateString(offsetDays: 0)
         case "30d": return day >= rangeDateString(offsetDays: -29)
         case "1y": return day >= rangeDateString(offsetDays: -365)
+        case "custom":
+            guard let start = customStartDay, let end = customEndDay else { return true }
+            let (lo, hi) = start <= end ? (start, end) : (end, start)
+            return day >= lo && day <= hi
         default: return true
         }
+    }
+
+    /// 把日期按北京时间格式化为 yyyy-MM-dd（自定义区间过滤用，与成交时间的日期串同口径）
+    static func beijingDay(_ date: Date) -> String {
+        rangeDateFormatter.string(from: date)
     }
 
     private static let rangeDateFormatter: DateFormatter = {
@@ -1513,9 +1528,12 @@ struct TradeDetailTable: View {
     let trades: [TradeRecord]
     /// 表格限定显示的品种码（nil = 全部）
     let varietyCode: String?
-    /// 日期范围（all/1y/30d/today，口径同历史成交弹窗）与排序，由页面持有以便标题计数同步
+    /// 日期范围（all/1y/30d/today/custom，口径同历史成交弹窗）与排序，由页面持有以便标题计数同步
     @Binding var dateRange: String
     @Binding var newestFirst: Bool
+    /// 自定义区间的起止日期（北京时间日粒度，含起止当天）：由页面持有，切换浮层后仍保留
+    @Binding var customStartDate: Date
+    @Binding var customEndDate: Date
     /// 行单击回调：传该行成交的毫秒时间与成交价（时间解析失败不回调），行情图跳转定位 + 标签显示用
     var onRowClick: ((Int64, Double?) -> Void)? = nil
     /// 点击表格空白取消选中：同步让图表回到跟随最新并清掉跳转焦点
@@ -1533,6 +1551,8 @@ struct TradeDetailTable: View {
     @State private var pendingSingleTap: DispatchWorkItem?
     @State private var lastTapTradeId: String?
     @State private var lastTapTime: TimeInterval = 0
+    /// 「自定义区间」日期选择 popover 显隐
+    @State private var showCustomRangePicker = false
     @Environment(\.colorScheme) private var scheme
 
     // 列宽：按当前数据内容自适应（同历史成交表口径），最后一列 nil = 吃掉剩余宽度。
@@ -1645,8 +1665,13 @@ struct TradeDetailTable: View {
     }
 
     /// 触发重滚的键：行集合变化（新成交 / 过滤条件）或切换排序时改变
+    private var customRangeKey: String {
+        guard dateRange == "custom" else { return dateRange }
+        return "custom/\(ChartTool.beijingDay(customStartDate))/\(ChartTool.beijingDay(customEndDate))"
+    }
+
     private func scrollKey(for displayRows: [TradeDetailRow]) -> String {
-        "\(displayRows.count)|\(displayRows.first?.trade.id ?? "")|\(displayRows.last?.trade.id ?? "")|\(newestFirst)|\(dateRange)"
+        "\(displayRows.count)|\(displayRows.first?.trade.id ?? "")|\(displayRows.last?.trade.id ?? "")|\(newestFirst)|\(customRangeKey)"
     }
 
     private let rowHeight: CGFloat = 34
@@ -1719,6 +1744,18 @@ struct TradeDetailTable: View {
     /// 过滤条与周期档位同款药丸、无底色，直接融进页面背景（隔离于表格圆角底）
     private var filterBar: some View {
         HStack(spacing: 2) {
+            // 自定义区间单独渲染：popover 锚定在按钮附近，点按只弹窗不改档，
+            // 确定后才切到 custom，取消（或点弹窗外部）回到之前的档位选择
+            ChartPill(title: "自定义区间", isSelected: dateRange == "custom") {
+                showCustomRangePicker = true
+            }
+            .popover(isPresented: $showCustomRangePicker, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                CustomRangePickerSheet(
+                    startDate: $customStartDate,
+                    endDate: $customEndDate,
+                    onConfirm: { dateRange = "custom" }
+                )
+            }
             ForEach([("all", "全部日期"), ("1y", "1 年"), ("30d", "30天"), ("today", "今日")], id: \.0) { key, title in
                 ChartPill(title: title, isSelected: dateRange == key) {
                     dateRange = key
@@ -1828,7 +1865,12 @@ struct TradeDetailTable: View {
         let filtered = trades.filter { target in
             guard let varietyCode else { return true }
             return ChartTool.variety(target.symbol) == varietyCode
-                && ChartTool.isTrade(target.tradeTime, inRange: dateRange)
+                && ChartTool.isTrade(
+                    target.tradeTime,
+                    inRange: dateRange,
+                    customStartDay: ChartTool.beijingDay(customStartDate),
+                    customEndDay: ChartTool.beijingDay(customEndDate)
+                )
         }
         // FIFO 开仓价池：平仓行的盈亏% 用队首开仓价算（部分平仓共享同一笔开仓）
         var pools: [Bool: [Double]] = [true: [], false: []]   // isLong -> 开仓价队列
@@ -1960,6 +2002,66 @@ struct TradeDetailTable: View {
 }
 
 // MARK: - 行情品种选择弹层（参数化：选中回调由行情区接管）
+
+/// 成交明细「自定义区间」日期选择弹窗：选起止日期后确定，按北京时间日粒度过滤（含起止当天）
+private struct CustomRangePickerSheet: View {
+    @Binding var startDate: Date
+    @Binding var endDate: Date
+    let onConfirm: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text("自定义区间")
+                .font(AppTheme.bodyFont.weight(.semibold))
+                .foregroundColor(HUDTheme.foreground(scheme == .dark))
+
+            HStack(spacing: 6) {
+                VStack(spacing: 3) {
+                    Text("起始")
+                        .font(AppTheme.dimFont)
+                        .foregroundColor(AppTheme.dim(scheme))
+                    DatePicker("", selection: $startDate, displayedComponents: .date)
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity)
+                }
+                Text("至")
+                    .font(AppTheme.dimFont)
+                    .foregroundColor(AppTheme.dim(scheme))
+                    .padding(.vertical, 16)
+                VStack(spacing: 3) {
+                    Text("结束")
+                        .font(AppTheme.dimFont)
+                        .foregroundColor(AppTheme.dim(scheme))
+                    DatePicker("", selection: $endDate, displayedComponents: .date)
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            HStack {
+                Button("取消") { dismiss() }
+                    .foregroundColor(HUDTheme.mutedForeground(scheme == .dark))
+                Spacer()
+                Button("确定") {
+                    // 选反时自动交换，避免区间为空
+                    if endDate < startDate {
+                        let tmp = startDate
+                        startDate = endDate
+                        endDate = tmp
+                    }
+                    onConfirm()
+                    dismiss()
+                }
+                .foregroundColor(HUDTheme.foreground(scheme == .dark))
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+    }
+}
 
 struct KlineSymbolPickerOverlay: View {
     let symbols: [String]

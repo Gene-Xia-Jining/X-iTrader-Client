@@ -355,6 +355,9 @@ struct SimulationView: View {
     // 明细表日期范围与排序（本会话内有效）：默认最新在后（旧→新，符合阅读顺序）
     @State private var detailDateRange = "all"
     @State private var detailNewestFirst = false
+    /// 明细表自定义区间起止日期（北京时间日粒度）：默认近一年到今日，与 server 信号页同口径
+    @State private var detailCustomStartDate: Date = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
+    @State private var detailCustomEndDate: Date = Date()
 
     /// 明细表按内容算出的自然高度，浮层据此定高（避免表格内部的 GeometryReader 把卡片撑满）
     @State private var detailNaturalHeight: CGFloat = 260
@@ -589,6 +592,8 @@ struct SimulationView: View {
             varietyCode: ChartTool.variety(appState.klineSymbol),
             dateRange: $detailDateRange,
             newestFirst: $detailNewestFirst,
+            customStartDate: $detailCustomStartDate,
+            customEndDate: $detailCustomEndDate,
             onRowClick: { timeMs, price in
                 chartJumpSeq += 1
                 chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)

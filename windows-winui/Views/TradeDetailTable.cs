@@ -70,6 +70,9 @@ internal sealed class TradeDetailTable : Grid
     private string _dateRange = "all";
     // 默认最新在后（旧→新，符合阅读顺序）
     private bool _newestFirst = false;
+    /// <summary>自定义区间的起止日期（北京时间日粒度，含起止当天）：默认近一年到今日，与 mac 壳同口径</summary>
+    private DateTimeOffset _customStart = DateTimeOffset.Now.AddYears(-1);
+    private DateTimeOffset _customEnd = DateTimeOffset.Now;
 
     /// <summary>过滤条件变更：页面据此重绘表格并刷新标题笔数</summary>
     public event Action? FilterChanged;
@@ -198,10 +201,16 @@ internal sealed class TradeDetailTable : Grid
 
     private readonly List<Button> _dateChips = [];
     private Button? _orderChip;
+    /// <summary>自定义区间弹窗是否已打开：同一时间只能开一个 ContentDialog，重复点击直接忽略</summary>
+    private ContentDialog? _customRangeDialog;
 
     private void BuildFilterBar()
     {
         var dateGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        // 自定义区间单独渲染：点按只弹窗不改档，确定后才切到 custom，取消（或点弹窗外部）回到之前的档位选择
+        var customChip = BuildSegmentChip("custom", "自定义区间", _ => ShowCustomRangePicker());
+        _dateChips.Add(customChip);
+        dateGroup.Children.Add(customChip);
         foreach (var (key, label) in new[]
                  {
                      ("all", "全部日期"), ("1y", "1 年"), ("30d", "30天"), ("today", "今日"),
@@ -226,6 +235,73 @@ internal sealed class TradeDetailTable : Grid
         });
         _orderChip.Margin = new Thickness(8, 0, 0, 0);
         _filterBar.Children.Add(_orderChip);
+    }
+
+    /// <summary>「自定义区间」日期选择弹窗：选起止日期后确定，按北京时间日粒度过滤（含起止当天）</summary>
+    private async void ShowCustomRangePicker()
+    {
+        if (_customRangeDialog is not null || XamlRoot is null) return;
+
+        var startPicker = new CalendarDatePicker
+        {
+            Date = _customStart,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var endPicker = new CalendarDatePicker
+        {
+            Date = _customEnd,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var dimBrush = new SolidColorBrush(ChartPalette.DimText(_dark));
+
+        StackPanel Field(string label, CalendarDatePicker picker)
+        {
+            var column = new StackPanel { Spacing = 3 };
+            column.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = dimBrush });
+            column.Children.Add(picker);
+            return column;
+        }
+
+        var dates = new Grid { ColumnSpacing = 8 };
+        dates.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dates.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dates.Children.Add(Field("起始", startPicker));
+        var endField = Field("结束", endPicker);
+        Grid.SetColumn(endField, 1);
+        dates.Children.Add(endField);
+
+        var dialog = new ContentDialog
+        {
+            Title = "自定义区间",
+            Content = dates,
+            PrimaryButtonText = "确定",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = _dark ? ElementTheme.Dark : ElementTheme.Light,
+            XamlRoot = XamlRoot,
+        };
+        dialog.PrimaryButtonClick += (_, _) =>
+        {
+            if (startPicker.Date is { } start) _customStart = start;
+            if (endPicker.Date is { } end) _customEnd = end;
+            // 选反时自动交换，避免区间为空
+            if (_customEnd < _customStart)
+            {
+                (_customStart, _customEnd) = (_customEnd, _customStart);
+            }
+            _dateRange = "custom";
+            RefreshFilterBar();
+            FilterChanged?.Invoke();
+        };
+        _customRangeDialog = dialog;
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _customRangeDialog = null;
+        }
     }
 
     /// <summary>过滤条药丸：与周期档位（KlineChart.SetupKlinePeriodChip）同款——高 32 胶囊、选中/悬停淡底、透明底</summary>
@@ -366,14 +442,21 @@ internal sealed class TradeDetailTable : Grid
 
     /// <summary>触发重滚的键：行集合变化（新成交 / 过滤条件）或切换排序时改变</summary>
     private string ScrollKey(IReadOnlyList<TradeDetailRow> rows) =>
-        $"{rows.Count}|{(rows.Count > 0 ? rows[0].Trade.Id : "")}|{(rows.Count > 0 ? rows[^1].Trade.Id : "")}|{_newestFirst}|{_dateRange}";
+        $"{rows.Count}|{(rows.Count > 0 ? rows[0].Trade.Id : "")}|{(rows.Count > 0 ? rows[^1].Trade.Id : "")}|{_newestFirst}|{RangeKey}";
+
+    /// <summary>当前日期档位的唯一标识：自定义区间带上起止日期，改动日期也能触发重滚与刷新</summary>
+    private string RangeKey => _dateRange == "custom"
+        ? $"custom/{ChartTool.BeijingDay(_customStart)}/{ChartTool.BeijingDay(_customEnd)}"
+        : _dateRange;
 
     /// <summary>重建行：trades 已由调用方传入全量，品种过滤与 FIFO 盈亏% 在 Build 里完成</summary>
     public void Render(IReadOnlyList<TradeRecord> trades, string? varietyCode)
     {
         _lastTrades = trades;
         _lastVariety = varietyCode;
-        var rows = TradeDetailBuilder.Build(trades, varietyCode, _dateRange, _newestFirst);
+        var rows = TradeDetailBuilder.Build(
+            trades, varietyCode, _dateRange, _newestFirst,
+            ChartTool.BeijingDay(_customStart), ChartTool.BeijingDay(_customEnd));
         _body.Children.Clear();
         var widths = ColumnWidths(rows);
         // 记录内容所需宽度（各固定列之和 + 行左右内边距 12×2）：末列是 Star 不计，
