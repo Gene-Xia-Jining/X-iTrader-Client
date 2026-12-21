@@ -370,6 +370,32 @@ def _auth_headers(token_service: Optional["TokenApiService"]) -> dict:
     return token_service.get_auth_headers()
 
 
+# 机器名/系统用户名在进程内不会变，算一次就够
+_client_env_cache: Optional[dict] = None
+
+
+def _client_env_headers() -> dict:
+    """上报机器名与系统用户名（服务器「在线订阅」页展示用，不参与鉴权）。
+
+    中文机器名（如「夏吉宁的 MacBook」）不能直接进 HTTP 头：httpx 按 latin-1
+    编码头值，非 ASCII 会抛 UnicodeEncodeError 直接断开订阅。因此一律先做
+    UTF-8 百分号编码，服务器侧再 unquote 还原。
+    """
+    global _client_env_cache
+    if _client_env_cache is None:
+        from ..security.device_identity import device_label, user_label
+
+        headers = {}
+        machine = device_label().strip()
+        if machine:
+            headers["X-Client-Machine"] = quote(machine, safe="")
+        user = user_label().strip()
+        if user:
+            headers["X-Client-User"] = quote(user, safe="")
+        _client_env_cache = headers
+    return dict(_client_env_cache)
+
+
 class TokenApiService:
     def __init__(
         self,
@@ -694,6 +720,8 @@ class ServerStreamClient(StrategyStreamClient):
         headers = {"Accept": "text/event-stream"}
         if self.token_service is not None:
             headers.update(self.token_service.get_auth_headers())
+        # 机器名 / 系统用户名只用于服务器「在线订阅」页展示，不参与鉴权
+        headers.update(_client_env_headers())
 
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream("GET", url, headers=headers) as response:

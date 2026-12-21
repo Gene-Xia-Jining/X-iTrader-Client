@@ -124,6 +124,19 @@ def device_label() -> str:
     return platform.node() or ""
 
 
+def user_label() -> str:
+    """操作系统登录用户名（不是 iTrader 账号）。
+
+    在线订阅列表要区分「这台机器上的哪个登录用户」，服务器那边的 username
+    是 iTrader 账号，两者不是一回事。取不到就返回空串，由服务器显示「—」。
+    """
+    try:
+        import getpass
+        return getpass.getuser()
+    except Exception:
+        return ""
+
+
 class DeviceIdentityStore:
     """device_key 的本地加密存储（与 token 共用 data/client.db 与 .secret.key）。
 
