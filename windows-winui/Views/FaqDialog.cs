@@ -10,10 +10,11 @@ using XTrader.Shell.Theme;
 namespace XTrader.Shell.Views;
 
 /// <summary>
-/// 常见问题（顶栏「常见问题」胶囊打开的弹窗）：问题清单 + 答案详情。
+/// 常见问题（顶栏「常见问题」胶囊打开的浮层）：问题清单 + 答案详情。
 /// 0.8.6 起入口从模拟页页顶入口行移到顶栏（放在服务器胶囊之前），
-/// 与 mac 壳 FaqSheet.swift 逐字一致（条目、答案、弹窗形态）。
-/// 列表区宽按最长问题行贴合内容、高按条目数自适应（超出封顶在 ScrollViewer 内滚动）。
+/// 与 mac 壳 FaqSheet.swift 逐字一致（条目、答案、浮层形态）。
+/// 浮层锚定在「常见问题」胶囊下方、无标题栏/关闭按钮（点浮层外空白收起），
+/// 宽按最长问题行贴合内容、高按条目数自适应（超出封顶在 ScrollViewer 内滚动）。
 /// </summary>
 internal static class FaqDialog
 {
@@ -127,10 +128,13 @@ internal static class FaqDialog
             + "简单记：天勤是给程序用的接口，快期是给人用的终端，背后的账户和资金是同一份。"),
     ];
 
-    /// <summary>列表区高度上限：条目多时表内滚动（对齐 mac FaqSheet.maxListHeight）</summary>
+    /// <summary>列表区高度上限：条目多时表内滚动（对齐 mac FaqPopup.defaultMaxListHeight）</summary>
     internal const double MaxListHeight = 560;
 
-    /// <summary>按最长问题行计算卡片宽度：文本宽 + 右边距与箭头 + 左右内边距（对齐 mac fixedSize）</summary>
+    /// <summary>卡片内边距（与 mac FaqPopup 列表 padding(20) 一致）</summary>
+    internal const double CardPadding = 20;
+
+    /// <summary>按最长问题行计算卡片内容宽度（不含左右内边距，对齐 mac FaqPopup.cardWidth 口径）</summary>
     internal static double CardWidth()
     {
         var widest = 0.0;
@@ -144,11 +148,11 @@ internal static class FaqDialog
             probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
             widest = Math.Max(widest, probe.DesiredSize.Width);
         }
-        // 文本 + 列间距 12 + 箭头 12 + 余量 8（与 mac FaqSheet.cardWidth 同口径；留白另加）
-        return Math.Ceiling(widest) + 32;
+        // 文本 + 列间距 12 + 箭头 12 + Spacer 最小 12 + 余量 8（与 mac 同口径；左右留白另加）
+        return Math.Ceiling(widest) + 44;
     }
 
-    /// <summary>重建问题列表（打开弹窗与切主题时调用）：只列问题，点行弹答案详情</summary>
+    /// <summary>重建问题列表（打开浮层与切主题时调用）：只列问题，点行弹答案详情</summary>
     internal static void Render(StackPanel body, Palette palette, bool isDark, XamlRoot? xamlRoot)
     {
         body.Children.Clear();

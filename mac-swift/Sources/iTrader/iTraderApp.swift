@@ -420,7 +420,8 @@ struct RootView: View {
     @ObservedObject private var preferences = Preferences.shared
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
-    /// 常见问题弹窗（点击顶栏「常见问题」胶囊；0.8.6 起入口从模拟页移到顶栏）
+    /// 常见问题浮层（点击顶栏「常见问题」胶囊；锚定到按钮下方，无标题栏/关闭按钮）
+    @State private var faqAnchor: CGRect = .zero
     @State private var showFaq = false
     /// 设置弹窗（顶栏「⋯」菜单「设置…」/ ⌘,）
     @State private var showPreferences = false
@@ -456,10 +457,6 @@ struct RootView: View {
             ServerInfoSheet(appState: appState) {
                 showServerInfo = false
             }
-        }
-        // 常见问题弹窗：宽高都由内容自适应（FaqSheet 内 fixedSize）
-        .sheet(isPresented: $showFaq) {
-            FaqSheet { showFaq = false }
         }
         .sheet(isPresented: $showPreferences) {
             SettingsSheet(appState: appState) { showPreferences = false }
@@ -525,6 +522,7 @@ struct RootView: View {
                     selection: $selection,
                     dark: $dark,
                     showServerInfo: $showServerInfo,
+                    faqAnchor: $faqAnchor,
                     showFaq: $showFaq,
                     versionHint: $versionHint,
                     awaitingUpdatePrompt: $awaitingUpdatePrompt,
@@ -537,6 +535,12 @@ struct RootView: View {
             }
             page
             StatusBar(appState: appState)
+        }
+        // 常见问题浮层：锚定顶栏「常见问题」胶囊下方弹出，点浮层外空白收起
+        .overlay {
+            if showFaq {
+                FaqPopupOverlay(anchor: faqAnchor) { showFaq = false }
+            }
         }
     }
 
@@ -617,6 +621,7 @@ struct TopBar: View {
     @Binding var selection: AppRoute
     @Binding var dark: Bool
     @Binding var showServerInfo: Bool
+    @Binding var faqAnchor: CGRect
     @Binding var showFaq: Bool
     @Binding var versionHint: String?
     @Binding var awaitingUpdatePrompt: Bool
@@ -653,6 +658,8 @@ struct TopBar: View {
             onBlankDragEnd: { actions.endDrag() }
         )
         .frame(maxWidth: .infinity)
+        // 「常见问题」胶囊坐标上报给 RootView，供锚定浮层定位到按钮下方
+        .onPreferenceChange(FaqAnchorKey.self) { faqAnchor = $0 }
     }
 
     /// 更新流程的目标进度（0…100）。后端只在 downloading 推真实 pct（0…85），
@@ -708,9 +715,17 @@ struct TopBar: View {
             serverPill
         case .faq:
             // 常见问题：放在服务器胶囊之前（默认序 autoTrade → faq → server → theme）。
-            // 弹窗内容见 FaqSheet.swift，文件内含问题与答案全文。
+            // 点击切换锚定浮层；按钮屏幕坐标上报给 RootView 用于定位浮层
             BarPill(title: "常见问题", systemImage: "questionmark.circle",
-                    tint: AppTheme.iconTheme(scheme)) { showFaq = true }
+                    tint: AppTheme.iconTheme(scheme)) { showFaq.toggle() }
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: FaqAnchorKey.self,
+                            value: geo.frame(in: .global)
+                        )
+                    }
+                )
         case .autoTrade:
             autoTradePill
         case .refresh:

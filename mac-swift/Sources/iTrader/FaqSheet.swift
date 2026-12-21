@@ -4,7 +4,7 @@ import AppKit
 // MARK: - 常见问题（顶栏「常见问题」胶囊打开的弹窗）
 //
 // 问题列表只列问题，点某一行弹窗看详细答案（原模拟页页顶入口弹窗，0.8.6 起入口移到顶栏）。
-// 弹窗宽度按最长问题行贴合内容、高度按条目数自适应（条目多时封顶滚动）。
+// 浮层无标题栏/关闭按钮，锚定在顶栏「常见问题」胶囊下方；宽度按最长问题行贴合内容、高度按条目数自适应。
 // 改条目或答案只动下面的 FaqContent.items（与 Windows 壳 FaqDialog.cs 逐字一致）。
 
 /// 一条问答：列表里只显示问题，答案在弹窗里展开。
@@ -137,20 +137,88 @@ enum FaqContent {
     ]
 }
 
-/// 常见问题弹窗：问题清单，每行只显示问题，点击弹出答案详情。
-/// 宽度按最长问题行贴合内容，高度按条目数自适应、超出封顶后表内滚动。
-struct FaqSheet: View {
+/// 「常见问题」胶囊的屏幕坐标（.global），供锚定浮层定位到按钮下方。
+/// PillStrip 的 dragLayer 会再渲染一份未布局副本（frame 为 .zero），忽略零值。
+struct FaqAnchorKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+/// 常见问题浮层：铺满页面的透明捕获层 + 锚定在「常见问题」胶囊下方的卡片。
+/// 点浮层外空白收起（照成交明细浮层的写法：Button + 极淡色底，不用 onTapGesture）。
+struct FaqPopupOverlay: View {
+    let anchor: CGRect
     let onClose: () -> Void
+
+    private static let gap: CGFloat = 8
+    private static let edge: CGFloat = 16
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = popupLayout(in: proxy)
+            ZStack(alignment: .topLeading) {
+                Button { onClose() } label: {
+                    Color.black.opacity(0.0001)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                FaqPopup(maxListHeight: layout.listCap)
+                    .padding(.leading, layout.left)
+                    .padding(.top, layout.top)
+                    .zIndex(10)
+            }
+        }
+    }
+
+    /// 浮层几何量：左缘、顶边、列表高度上限（GeometryReader 是 @ViewBuilder，计算挪到这里）
+    private func popupLayout(in proxy: GeometryProxy) -> (left: CGFloat, top: CGFloat, listCap: CGFloat) {
+        let g = proxy.frame(in: .global)
+        let local = CGRect(
+            x: anchor.minX - g.minX,
+            y: anchor.minY - g.minY,
+            width: anchor.width,
+            height: anchor.height
+        )
+        let width = FaqPopup.cardWidth
+        let maxLeft = max(Self.edge, proxy.size.width - Self.edge - width)
+        let left: CGFloat
+        let top: CGFloat
+        if local.isEmpty {
+            // 首帧锚点还没上报：贴右上角（与成交明细浮层同款兜底）
+            left = maxLeft
+            top = Self.edge + 44
+        } else {
+            var l = local.minX
+            if l + width > proxy.size.width - Self.edge {
+                l = local.maxX - width
+            }
+            left = min(max(l, Self.edge), maxLeft)
+            top = local.maxY + Self.gap
+        }
+        let available = max(200, proxy.size.height - top - Self.edge)
+        return (left, top, min(FaqPopup.defaultMaxListHeight, available))
+    }
+}
+
+/// 常见问题浮层卡片：只有问题清单（无标题栏、无关闭按钮），点击某一行弹答案详情。
+/// 宽按最长问题行贴合内容，高按条目数自适应、超出上限后表内滚动。
+/// 由顶栏「常见问题」胶囊锚定到按钮下方弹出，点浮层外空白收起。
+struct FaqPopup: View {
+    /// 列表区高度上限：条目多时表内滚动（调用方可按窗口剩余高度再收紧）
+    var maxListHeight: CGFloat = Self.defaultMaxListHeight
+    /// 默认列表高度上限
+    static let defaultMaxListHeight: CGFloat = 560
 
     @Environment(\.colorScheme) private var scheme
     @State private var active: FaqItem?
 
-    /// 列表区高度上限：条目多时表内滚动（原模拟页弹窗封顶 620）
-    private static let maxListHeight: CGFloat = 560
-
-    /// 弹窗宽度：按最长问题行贴合内容（NSFont 实测文本宽 + 行内间距/箭头/留白），
-    /// 与 WinUI 壳 FaqDialog.CardWidth 同一口径。高度由内容自然决定（外层不锁高）。
-    private static var cardWidth: CGFloat {
+    /// 浮层宽度：按最长问题行贴合内容（NSFont 实测文本宽 + 行内间距/箭头/留白），
+    /// 与 WinUI 壳 FaqDialog.CardWidth 同一口径。高度由内容自然决定（封顶后滚动）。
+    static var cardWidth: CGFloat {
         let font = NSFont.systemFont(ofSize: 12)
         var widest: CGFloat = 0
         for (index, item) in FaqContent.items.enumerated() {
@@ -162,54 +230,48 @@ struct FaqSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text("常见问题")
-                    .font(.system(size: 16))
-                    .foregroundColor(AppTheme.ink(scheme))
-                Spacer(minLength: 12)
-                AppButton("关闭", variant: .secondary, size: .inline) { onClose() }
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-
-            HairlineDivider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(FaqContent.items.enumerated()), id: \.offset) { index, item in
-                        Button {
-                            active = item
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text("\(index + 1). \(item.question)")
-                                    .font(AppTheme.bodyFont)
-                                    .foregroundColor(AppTheme.ink(scheme))
-                                    .fixedSize(horizontal: true, vertical: false)
-                                Spacer(minLength: 12)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(AppTheme.dim(scheme))
-                            }
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(FaqContent.items.enumerated()), id: \.offset) { index, item in
+                    Button {
+                        active = item
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("\(index + 1). \(item.question)")
+                                .font(AppTheme.bodyFont)
+                                .foregroundColor(AppTheme.ink(scheme))
+                                .fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 12)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(AppTheme.dim(scheme))
                         }
-                        .buttonStyle(.plain)
-                        .pointerCursor()
-                        if index < FaqContent.items.count - 1 {
-                            HairlineDivider()
-                        }
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    if index < FaqContent.items.count - 1 {
+                        HairlineDivider()
                     }
                 }
-                .padding(20)
             }
-            .frame(maxHeight: Self.maxListHeight)
+            .padding(20)
         }
-        // 宽按最长问题行贴合内容；高度由内容自然决定（列表超 maxListHeight 后表内滚动）
+        // 宽按最长问题行贴合内容；高按条目数收缩，超过 maxListHeight 后表内滚动
         .frame(width: Self.cardWidth)
-        .background(AppTheme.canvas(scheme))
+        .frame(maxHeight: maxListHeight)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(AppTheme.card(scheme))
+        .cornerRadius(14)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(AppTheme.hairline(scheme), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.18), radius: 18, y: 6)
+        // 卡片整块吃掉点击：点在留白处不穿透到外层遮罩
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture {}
         .sheet(item: $active) { item in
             detail(item)
         }

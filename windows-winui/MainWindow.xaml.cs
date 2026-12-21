@@ -976,48 +976,64 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 常见问题胶囊点击：弹出问题清单（问题列表 + 答案详情），宽高按内容自适应。
-    /// 与 mac 壳 FaqSheet 同一套问答（FaqDialog.Items 逐字一致）。
+    /// 常见问题胶囊点击：切换锚定浮层（问题清单 + 答案详情），无标题栏/关闭按钮，
+    /// 宽高按内容自适应；点浮层外空白或再点胶囊收起。与 mac 壳 FaqPopupOverlay 同口径。
     /// </summary>
-    private async void OnFaqClick(object sender, RoutedEventArgs e)
+    private void OnFaqClick(object sender, RoutedEventArgs e)
     {
-        if (RootGrid.XamlRoot is null)
+        if (FaqOverlay.Visibility == Visibility.Visible)
         {
+            HideFaqPopup();
             return;
         }
+        ShowFaqPopup();
+    }
+
+    private void OnFaqScrimTapped(object sender,
+        Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => HideFaqPopup();
+
+    private void ShowFaqPopup()
+    {
         var palette = ThemeTokens.For(IsDark);
         // 宽按最长问题行贴合内容；高度由内容自然撑开（列表超 MaxListHeight 后表内滚动）
-        var listWidth = FaqDialog.CardWidth();
-        var list = new StackPanel { Spacing = 0, Width = listWidth };
-        var scroll = new ScrollViewer
-        {
-            Content = list,
-            MaxHeight = FaqDialog.MaxListHeight,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
-        FaqDialog.Render(list, palette, IsDark, RootGrid.XamlRoot);
-        // 内容区四边留白 20（与 mac FaqSheet 列表 padding(20) 一致）
-        list.Margin = new Thickness(20);
+        FaqCard.Width = FaqDialog.CardWidth() + FaqDialog.CardPadding * 2;
+        FaqCard.Padding = new Thickness(FaqDialog.CardPadding);
+        FaqCard.Background = new SolidColorBrush(palette.Card);
+        FaqCard.BorderBrush = new SolidColorBrush(palette.Hairline);
+        FaqDialog.Render(FaqBody, palette, IsDark, RootGrid.XamlRoot);
+        FaqOverlay.Visibility = Visibility.Visible;
+        PositionFaqPopup();
+    }
 
-        var dialog = new ContentDialog
+    private void HideFaqPopup() => FaqOverlay.Visibility = Visibility.Collapsed;
+
+    /// <summary>
+    /// 浮层定位：锚定「常见问题」胶囊下方 8pt，水平左缘对齐按钮、右侧放不下改右对齐，
+    /// 最后钳回视口；列表高度上限 = 卡片下方剩余空间与 MaxListHeight 的较小值。
+    /// </summary>
+    private void PositionFaqPopup()
+    {
+        const double gap = 8;
+        const double margin = 16;
+        var transform = FaqPill.TransformToVisual(FaqOverlay);
+        var button = transform.TransformBounds(
+            new Windows.Foundation.Rect(0, 0, FaqPill.ActualWidth, FaqPill.ActualHeight));
+        var hostSize = FaqOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
+            FaqOverlay.ActualWidth, FaqOverlay.ActualHeight);
+        var cardWidth = FaqCard.Width;
+
+        var left = button.Left;
+        if (left + cardWidth > hostSize.Width - margin)
         {
-            Title = "常见问题",
-            Content = scroll,
-            CloseButtonText = "关闭",
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = RootGrid.XamlRoot,
-            RequestedTheme = IsDark ? ElementTheme.Dark : ElementTheme.Light,
-        };
-        // 宽锁 Min=Max 覆盖主题资源（见 SettingsDialog 的说明），只给宽度：
-        // 列表宽 + 列表四边留白 20×2 + ContentDialog 模板左右内边距 24×2；
-        // 高度不锁，靠内容自然撑开（条目多时由 ScrollViewer.MaxHeight 封顶滚动）
-        var dialogWidth = listWidth + 40 + 48;
-        dialog.Resources["ContentDialogMinWidth"] = dialogWidth;
-        dialog.Resources["ContentDialogMaxWidth"] = dialogWidth;
-        dialog.Resources["ContentDialogMaxHeight"] = Math.Min(760, RootGrid.XamlRoot.Size.Height - 100);
-        await dialog.ShowAsync();
+            left = button.Right - cardWidth;
+        }
+        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+
+        var top = button.Bottom + gap;
+        var available = Math.Max(200, hostSize.Height - top - margin - FaqDialog.CardPadding * 2);
+        FaqScroll.MaxHeight = Math.Min(FaqDialog.MaxListHeight, available);
+        FaqCard.Margin = new Thickness(left, top, 0, 0);
+        FaqScrim.Margin = new Thickness(0, top, 0, 0);
     }
 
     /// <summary>服务器胶囊悬停：淡底浮现，暗示整颗可点（同 mac 壳的胶囊悬停）</summary>
@@ -2237,6 +2253,13 @@ public sealed partial class MainWindow : Window
         // 常见问题胶囊：图标金色（同 mac AppTheme.iconTheme），文字走常规前景色
         FaqPillIcon.Foreground = new SolidColorBrush(ThemeTokens.IconTheme(IsDark));
         FaqPillText.Foreground = new SolidColorBrush(palette.Ink);
+        // 常见问题浮层：开着时随主题重刷卡片配色与行文字
+        if (FaqOverlay.Visibility == Visibility.Visible)
+        {
+            FaqCard.Background = new SolidColorBrush(palette.Card);
+            FaqCard.BorderBrush = new SolidColorBrush(palette.Hairline);
+            FaqDialog.Render(FaqBody, palette, IsDark, RootGrid.XamlRoot);
+        }
 
         // 版本胶囊与角标（文字/圆点配色随主题）
         RefreshVersionPill();

@@ -369,6 +369,23 @@
             </Border>
         </Grid>
 
+        <!-- 常见问题浮层：锚定顶栏「常见问题」胶囊下方弹出，无标题栏/关闭按钮，
+             点浮层外空白收起（照 mac FaqPopupOverlay）。根 Grid 不参与命中，
+             命中只交给 scrim 与卡片；卡片宽高由代码按内容设置。 -->
+        <Grid x:Name="FaqOverlay" Grid.RowSpan="3" Visibility="Collapsed" IsHitTestVisible="False">
+            <Grid x:Name="FaqScrim" Background="Transparent" IsHitTestVisible="True"
+                  Tapped="OnFaqScrimTapped" />
+            <Border x:Name="FaqCard" BorderThickness="1" CornerRadius="14"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Padding="20" IsHitTestVisible="True">
+                <ScrollViewer x:Name="FaqScroll" HorizontalScrollMode="Disabled"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="FaqBody" Spacing="0" />
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
         <!-- 启动态：运行环境准备中（检测 / 安装 / 出错重试）。
              运行环境就绪前，主界面不加载；就绪后自动切入主界面。对齐 X-iTrader-Server。 -->
         <Grid x:Name="EnvironmentOverlay" Grid.RowSpan="3">
