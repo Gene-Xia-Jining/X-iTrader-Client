@@ -60,9 +60,9 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Dock 用大图标（深底圆角 + 彩色符号）。
+    /// Dock 用大图标（透明底 + 彩色符号本体，不画底板，与服务器 / X-Ai-Agent 设置页统一）。
     @MainActor
-    var dockImage: NSImage { Self.load(resource: rawValue, fallback: .drawPlate) }
+    var dockImage: NSImage { Self.load(resource: rawValue, fallback: .drawColored) }
 
     /// 菜单栏用 glyph（透明底白色符号）。菜单栏图标固定按 template 渲染，
     /// 深浅色下都由系统自动染成黑/白，不能靠调色板保色。
@@ -71,7 +71,7 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
         Self.load(resource: "\(rawValue)-glyph", fallback: .drawGlyph)
     }
 
-    private enum FallbackDrawing { case drawPlate, drawGlyph }
+    private enum FallbackDrawing { case drawColored, drawGlyph }
 
     /// 图像缓存与读写它的方法都在主线程：NSCache 不是并发安全类型
     /// （对齐 server 壳的 AppIconRenderer）。
@@ -94,7 +94,7 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
         if image == nil, let url = Bundle.main.url(forResource: resource, withExtension: "png") {
             image = NSImage(contentsOf: url)
         }
-        let result = image ?? (fallback == .drawPlate ? FallbackIcon.dock : FallbackIcon.glyph)
+        let result = image ?? (fallback == .drawColored ? FallbackIcon.dock : FallbackIcon.glyph)
         imageCache.setObject(result, forKey: resource as NSString)
         return result
     }
@@ -102,21 +102,16 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
 
 /// 开发态兜底图标：极简几何图形，避免资源缺失时界面空白。
 private enum FallbackIcon {
-    static let dock: NSImage = render(size: 512, plate: true)
-    static let glyph: NSImage = render(size: 64, plate: false)
+    static let dock: NSImage = render(size: 512, colored: true)
+    static let glyph: NSImage = render(size: 64, colored: false)
 
-    private static func render(size: CGFloat, plate: Bool) -> NSImage {
+    private static func render(size: CGFloat, colored: Bool) -> NSImage {
         NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            if plate {
-                let path = NSBezierPath(roundedRect: rect.insetBy(dx: size * 0.08, dy: size * 0.08),
-                                        xRadius: size * 0.22, yRadius: size * 0.22)
-                NSColor(srgbRed: 0.13, green: 0.15, blue: 0.18, alpha: 1).setFill()
-                path.fill()
-            }
-            let inset = plate ? size * 0.28 : size * 0.06
+            // 透明底几何符号：彩色版占画面 74%，菜单栏白色 glyph 占 86%（都不画底板）
+            let inset = colored ? size * 0.13 : size * 0.06
             let bar = NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset),
                                    xRadius: size * 0.06, yRadius: size * 0.06)
-            (plate ? NSColor(srgbRed: 0.36, green: 0.55, blue: 0.94, alpha: 1) : .white).setFill()
+            (colored ? NSColor(srgbRed: 0.36, green: 0.55, blue: 0.94, alpha: 1) : .white).setFill()
             bar.fill()
             return true
         }

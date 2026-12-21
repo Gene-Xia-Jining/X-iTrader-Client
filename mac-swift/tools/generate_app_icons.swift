@@ -1,14 +1,15 @@
 #!/usr/bin/env swift
 // 生成 20 枚自绘应用图标：mac PNG（1024²）+ Windows 多尺寸 ICO。
 //
-// 图标为「深色圆角底 + 主题亮色具象交易图形」，全部由基础图元绘制，不使用任何
-// 字体或 SF Symbol 字形，规避 Apple 对 SF Symbol 作为应用图标的授权限制。
+// 图标为「透明底 + 主题亮色具象交易图形」（与服务器 / X-Ai-Agent 设置页统一，
+// 不画深色圆角底板），全部由基础图元绘制，不使用任何字体或 SF Symbol 字形，
+// 规避 Apple 对 SF Symbol 作为应用图标的授权限制。
 //
 // 生成物直接提交进仓库，运行时不依赖本脚本：
 //     mac-swift/Resources/AppIcons/<id>.png       mac 壳从 Bundle.main 的 Resources 加载
-//     mac-swift/Resources/AppIcons/<id>-glyph.png  菜单栏 template 图（无底板透明版）
-//     windows-winui/Assets/app-icons/<id>.ico     WinUI 壳 AppWindow.SetIcon / 托盘加载
-//     windows-winui/Assets/app-icons/<id>.png     设置页预览
+//     mac-swift/Resources/AppIcons/<id>-glyph.png  菜单栏 template 图（透明底白色符号）
+//     windows-winui/Assets/app-icons/<id>.ico     WinUI 壳 AppWindow.SetIcon / 托盘加载（透明底彩色）
+//     windows-winui/Assets/app-icons/<id>.png     设置页预览（透明底彩色）
 //
 // 用法：swift mac-swift/tools/generate_app_icons.swift
 import Foundation
@@ -35,14 +36,10 @@ let CYAN = "#22B8CF"
 let INDIGO = "#818CF8"
 let GRAY = "#94A3B8"
 let RED = "#F97171"      // 与服务器「上升」候选 tint 同色（0.976, 0.443, 0.443）
-let BG = "#20242C"       // 圆角底板
-let BG_LIGHT = "#2A303B"
-
 let CANVAS: CGFloat = 1024
-let BG_BOX: (CGFloat, CGFloat, CGFloat, CGFloat) = (48, 48, 976, 976)
-let BG_RADIUS: CGFloat = 224
-// 图形框：逻辑 0-100 映射到该正方形。占画布 73%，比早期版本（50%）留白少，
-// 图形在 Dock/Finder 里更饱满；底板内边仍有安全距，不贴边溢出。
+// 图形框：逻辑 0-100 映射到该正方形。占画布 73%；透明底渲染时再按实际图形包围盒
+// 裁切并等比缩放到画布的 74%（与服务器 / X-Ai-Agent 符号本体同口径）。
+let ICON_FILL_RATIO: CGFloat = 0.74
 let GF_X: CGFloat = 140
 let GF_Y: CGFloat = 140
 let GF_SIZE: CGFloat = 744
@@ -224,10 +221,11 @@ final class Painter {
 
 /// 按目标尺寸渲染单枚图标（RGBA）。
 ///
-/// plate=true：深色圆角底 + 彩色符号，用于 Dock / 任务栏大图标；
-/// plate=false：透明底 + 白色符号，用于 mac 菜单栏（作为 template 图按 alpha
-/// 自动染成黑白）。Windows 没有 template 染色，托盘与任务栏一律用 plate=true。
-func render(size: Int, shape: String, colorHex: String, plate: Bool = true) -> CGImage {
+/// glyph=false：透明底 + 彩色符号本体，用于 Dock / Finder 的 .icns、任务栏 /
+/// 托盘 .ico 与设置页预览（不画深色圆角底板，照搬服务器 / X-Ai-Agent 样式结论）；
+/// glyph=true：透明底 + 白色符号，仅用于 mac 菜单栏（作为 template 图按 alpha
+/// 自动染成黑白）。
+func render(size: Int, shape: String, colorHex: String, glyph: Bool = false) -> CGImage {
     let scale = CGFloat(size) / CANVAS
     let ctx = makeContext(size, size)
     // 翻转到 y 向下坐标系
@@ -237,33 +235,8 @@ func render(size: Int, shape: String, colorHex: String, plate: Bool = true) -> C
     var color = colorHex
     var gfX = GF_X, gfY = GF_Y, gfSize = GF_SIZE
 
-    if plate {
-        // 圆角底板：略带渐变的双色停靠，靠一条高光边增加立体感
-        let outer = CGRect(x: BG_BOX.0 * scale, y: BG_BOX.1 * scale,
-                           width: (BG_BOX.2 - BG_BOX.0) * scale,
-                           height: (BG_BOX.3 - BG_BOX.1) * scale)
-        let outerRad = BG_RADIUS * scale
-        ctx.addPath(CGPath(roundedRect: outer, cornerWidth: outerRad, cornerHeight: outerRad, transform: nil))
-        ctx.setFillColor(cgColor(BG))
-        ctx.fillPath()
-
-        let innerBox: (CGFloat, CGFloat, CGFloat, CGFloat) = (72, 72, 952, 952)
-        let inner = CGRect(x: innerBox.0 * scale, y: innerBox.1 * scale,
-                           width: (innerBox.2 - innerBox.0) * scale,
-                           height: (innerBox.3 - innerBox.1) * scale)
-        let innerRad = (BG_RADIUS - 24) * scale
-        ctx.addPath(CGPath(roundedRect: inner, cornerWidth: innerRad, cornerHeight: innerRad, transform: nil))
-        ctx.setFillColor(cgColor(BG_LIGHT))
-        ctx.fillPath()
-        let hiW = CGFloat(max(1, Int(2 * scale)))
-        let hiInset = inner.insetBy(dx: hiW / 2, dy: hiW / 2)
-        let hiRad = max(0, innerRad - hiW / 2)
-        ctx.addPath(CGPath(roundedRect: hiInset, cornerWidth: hiRad, cornerHeight: hiRad, transform: nil))
-        ctx.setStrokeColor(cgColor(shade(BG_LIGHT, 1.35)))
-        ctx.setLineWidth(hiW)
-        ctx.strokePath()
-    } else {
-        // 无底板时符号占满画布（四周留 1/8 安全边距），16px 菜单栏里也够大
+    if glyph {
+        // 菜单栏 template 图：符号占满画布（四周留 1/8 安全边距），16px 里也够大
         color = "#FFFFFF"
         gfX = 128
         gfY = 128
@@ -464,12 +437,9 @@ func render(size: Int, shape: String, colorHex: String, plate: Bool = true) -> C
         fatalError("未知形状: \(shape)")
     }
 
-    // 菜单栏/托盘用的无底板 glyph：按 alpha 包围盒裁掉空白后等比放大填满画布。
-    if !plate {
-        return fitToCanvas(ctx: ctx, scale: scale)
-    }
-    guard let img = ctx.makeImage() else { fatalError("makeImage 失败") }
-    return img
+    // 透明底：按 alpha 包围盒裁掉空白后等比居中——彩色图标占画面 74%（与服务器 /
+    // X-Ai-Agent 符号本体同口径），菜单栏白色 glyph 占 86%（小尺寸更醒目）。
+    return fitToCanvas(ctx: ctx, scale: scale, ratio: glyph ? 0.86 : ICON_FILL_RATIO)
 }
 
 /// 扫描位图 alpha 通道得到非透明区域包围盒（left, top, right, bottom；右/下为开区间）。
@@ -610,17 +580,16 @@ func main() {
     for icon in ICONS {
         let pngPath = PNG_DIR.appendingPathComponent("\(icon.id).png")
         let icoPath = ICO_DIR.appendingPathComponent("\(icon.id).ico")
-        // Dock / 任务栏大图标：深底圆角 + 彩色符号
+        // Dock / 任务栏大图标：透明底 + 彩色符号本体
         writePNG(render(size: Int(CANVAS), shape: icon.shape, colorHex: icon.color), to: pngPath)
-        // 菜单栏图标：无底板透明版（mac 端作 template 图，系统按 alpha 染成黑白）
-        writePNG(render(size: 256, shape: icon.shape, colorHex: icon.color, plate: false),
+        // 菜单栏图标：透明底白色符号（mac 端作 template 图，系统按 alpha 染成黑白）
+        writePNG(render(size: 256, shape: icon.shape, colorHex: icon.color, glyph: true),
                  to: PNG_DIR.appendingPathComponent("\(icon.id)-glyph.png"))
-        // 设置页预览用带底板的 PNG
+        // 设置页预览用透明底彩色 PNG
         writePNG(render(size: 256, shape: icon.shape, colorHex: icon.color),
                  to: ICO_DIR.appendingPathComponent("\(icon.id).png"))
-        // ICO 供 Windows 任务栏 / 标题栏 / Alt-Tab / 托盘（HICON）使用，必须带底板：
-        // 无底板的白色符号只适合 mac 菜单栏（系统按 alpha 染成黑白），Windows 不染色，
-        // 白符号落在浅色任务栏上等于看不见。
+        // ICO 供 Windows 任务栏 / 标题栏 / Alt-Tab / 托盘（HICON）使用：透明底彩色符号，
+        // 不用白色 glyph（Windows 不按 template 染色，白符号在浅色任务栏上看不清）。
         let master = render(size: 256, shape: icon.shape, colorHex: icon.color)
         writeICO(to: icoPath, master: master, sizes: [16, 32, 48, 64, 128, 256])
         print("生成 \(icon.id): \(pngPath.lastPathComponent), \(icoPath.lastPathComponent)")
@@ -640,7 +609,7 @@ func main() {
     writeICNS(to: ROOT.appendingPathComponent("mac-swift/Resources/AppIcon.icns"),
               master: render(size: Int(CANVAS), shape: def.shape, colorHex: def.color))
     // Windows 的 exe 图标：csproj 的 ApplicationIcon 指向它
-    let appMaster = render(size: 256, shape: def.shape, colorHex: def.color, plate: true)
+    let appMaster = render(size: 256, shape: def.shape, colorHex: def.color)
     writeICO(to: ROOT.appendingPathComponent("windows-winui/Assets/app.ico"),
              master: appMaster, sizes: [16, 32, 48, 64, 128, 256])
     print("共 \(ICONS.count) 枚，清单: \(manifest.path)")

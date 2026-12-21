@@ -6,9 +6,10 @@ namespace XTrader.Shell.Core;
 /// 应用图标候选：与 mac 壳 AppIconCandidate 一一对应，标题逐字一致。
 ///
 /// 图标素材由 mac-swift/tools/generate_app_icons.swift 自绘生成（不使用字体/SF Symbol 字形）：
-/// - Assets/app-icons/&lt;id&gt;.ico —— 无底板多尺寸图标，供 AppWindow.SetIcon（任务栏 /
+/// - Assets/app-icons/&lt;id&gt;.ico —— 透明底彩色多尺寸图标，供 AppWindow.SetIcon（任务栏 /
 ///   标题栏 / Alt-Tab）与托盘 HICON 使用；
-/// - Assets/app-icons/&lt;id&gt;.png —— 带底板预览，供设置页网格展示。
+/// - Assets/app-icons/&lt;id&gt;.png —— 透明底彩色预览，供设置页网格展示。
+/// 与服务器 / X-Ai-Agent 设置页统一为「透明底 + 彩色符号本体」，不画深色圆角底板。
 ///
 /// 偏好存 ShellPrefs（window.appIcon），启动时由 MainWindow 恢复，选中时立即应用
 /// 主窗口图标与托盘图标。这里只做「id → 路径 + 偏好」的映射，不碰 UI。
