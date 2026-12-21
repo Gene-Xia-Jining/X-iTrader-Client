@@ -2003,6 +2003,8 @@ public sealed partial class MainWindow : Window
         ServerStatusText.Text = $"服务器：{(online ? "已连接" : "未连接")}";
         ServerStatusText.Foreground = new SolidColorBrush(
             online ? ThemeTokens.StatusGreen : ThemeTokens.StatusRed);
+        // 顶栏服务器图标固定红色信号格（对齐 mac 壳 topbar serverPill）：不随连通状态变色
+        ServerPillIcon.Foreground = new SolidColorBrush(ThemeTokens.StatusRed);
 
         // 版本胶囊：平时显示后端版本，检查/下载/安装中或刚出结果时显示状态文案
         RefreshVersionPill();
@@ -2163,7 +2165,8 @@ public sealed partial class MainWindow : Window
         // 左区：服务器连通性（后端 ↔ 交易服务器）+ 紧随其后的地址
         var online = _state.EngineStatus.ServerOnline;
         var statusColor = new SolidColorBrush(online ? ThemeTokens.StatusGreen : ThemeTokens.StatusRed);
-        StatusBarServerIcon.Foreground = statusColor;
+        // 状态栏服务器图标固定红色信号格（对齐 mac 壳 StatusBar）：与文字连通色分开
+        StatusBarServerIcon.Foreground = new SolidColorBrush(ThemeTokens.StatusRed);
         StatusBarServerLabel.Foreground = muted;
         StatusBarServerValue.Foreground = statusColor;
         StatusBarServerValue.Text = online ? "已连接" : "未连接";

@@ -173,10 +173,14 @@
                             Click="OnServerInfoClick"
                             PointerEntered="OnServerPillPointerEntered"
                             PointerExited="OnServerPillPointerExited">
-                        <TextBlock x:Name="ServerStatusText"
-                                   Text="服务器：未连接"
-                                   FontSize="12"
-                                   VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="ServerPillIcon" Glyph="&#xE86F;" FontSize="12"
+                                      VerticalAlignment="Center" />
+                            <TextBlock x:Name="ServerStatusText"
+                                       Text="服务器：未连接"
+                                       FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
                     </Button>
                     <!-- 两枚普通按钮统一为「彩色图标 + 文字」：图标固定色（同 mac 壳），
                          主题按钮的图标/文字显示当前所处主题，随主题在 ApplyThemeToChrome 里设 -->
@@ -269,7 +273,7 @@
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12"
                             HorizontalAlignment="Left" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <FontIcon FontSize="11" Glyph="&#xE774;" VerticalAlignment="Center"
+                        <FontIcon FontSize="11" Glyph="&#xE86F;" VerticalAlignment="Center"
                                   x:Name="StatusBarServerIcon" />
                         <TextBlock Text="服务器" FontSize="12" VerticalAlignment="Center"
                                    x:Name="StatusBarServerLabel" />

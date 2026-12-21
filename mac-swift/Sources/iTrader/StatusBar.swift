@@ -15,7 +15,7 @@ struct StatusBar: View {
         HStack(spacing: 0) {
             // 左区：服务器连通性 + 紧随其后的地址
             HStack(spacing: 6) {
-                statusIcon("network", color: serverOnline ? HUDTheme.success(dark) : HUDTheme.destructive(dark))
+                statusIcon("cellularbars", color: AppTheme.statusRed)
                 Text("服务器")
                 Text(serverOnline ? "已连接" : "未连接")
                     .foregroundColor(serverOnline ? HUDTheme.success(dark) : HUDTheme.destructive(dark))

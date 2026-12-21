@@ -727,8 +727,8 @@ struct TopBar: View {
     private var serverPill: some View {
         BarPill(
             title: "服务器：\(serverConnected ? "已连接" : "未连接")",
-            systemImage: serverConnected ? "checkmark.circle.fill" : "xmark.circle.fill",
-            tint: serverConnected ? AppTheme.success(scheme) : AppTheme.danger(scheme)
+            systemImage: "cellularbars",
+            tint: AppTheme.statusRed
         ) {
             showServerInfo = true
         }
