@@ -58,7 +58,9 @@ struct MoreMenuOverlay: View {
 
                 // 拖动副本：跟着指针走，不参与命中
                 if let dragging, let start = dragStart {
-                    collapsedChip(dragging, lifted: true)
+                    collapsedRow(dragging, lifted: true)
+                        .fixedSize()
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
                         .position(x: start.x + dragTranslation.width,
                                   y: start.y + dragTranslation.height)
                         .allowsHitTesting(false)
@@ -108,22 +110,15 @@ struct MoreMenuOverlay: View {
     private func card(in proxy: GeometryProxy) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if !collapsed.isEmpty {
-                Text("已收纳")
-                    .font(AppTheme.smallFont)
-                    .foregroundColor(AppTheme.dim(scheme))
-                    .padding(.bottom, 6)
-                // 已收纳项按流式排布：一行放不下就换行
-                FlowLayout(spacing: 6) {
+                // 已收纳项与下方菜单项同一外观（一行式），排在菜单项之前；
+                // 区别只在行为：可拖回顶栏，单击也回原位。
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(collapsed) { item in
-                        collapsedChip(item, lifted: false)
+                        collapsedRow(item)
                             .opacity(dragging == item ? 0.35 : 1)
                     }
                 }
-                Text("拖回顶栏可重新显示")
-                    .font(AppTheme.smallFont)
-                    .foregroundColor(AppTheme.dim(scheme).opacity(0.8))
-                    .padding(.top, 6)
-                HairlineDivider().padding(.vertical, 8)
+                HairlineDivider().padding(.vertical, 6)
             }
             menuItems(in: proxy)
         }
@@ -183,35 +178,21 @@ struct MoreMenuOverlay: View {
         MoreMenuRow(badge: badge, title: title, symbol: symbol, tint: tint, action: action)
     }
 
-    // ---- 已收纳项：可拖回顶栏 ----
+    // ---- 已收纳项：与菜单项同款一行式，可拖回顶栏 ----
 
-    /// 已收纳项的外观与顶栏药丸一致（图标 + 文字），带抓取手势。
-    /// `lifted` 是拖动副本：加投影表示被拿起。
-    private func collapsedChip(_ item: TopBarPill, lifted: Bool) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: item.menuSymbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(item.menuTint(scheme))
-            Text(item.menuTitle)
-                .font(AppTheme.bodyFont)
-                .foregroundColor(AppTheme.ink(scheme))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 28)
-        .background(
-            Capsule().fill(AppTheme.pearl(scheme))
-        )
-        .shadow(color: .black.opacity(lifted ? 0.18 : 0), radius: lifted ? 8 : 0, y: lifted ? 3 : 0)
-        .contentShape(Capsule())
-        .pointerCursor()
-        .highPriorityGesture(chipDragGesture(item))
-        // 单击直接恢复（与拖拽二选一：DragGesture 有 4pt 最小距离，纯点击不会触发拖动）
-        .onTapGesture {
+    /// 已收纳项：外观与下方菜单项完全一致（图标 + 文字、悬停浅底），
+    /// 不带分组标题与胶囊底；区别只在行为——可拖回顶栏，单击也回原位。
+    private func collapsedRow(_ item: TopBarPill, lifted: Bool = false) -> some View {
+        MoreMenuRow(
+            title: item.menuTitle,
+            symbol: item.menuSymbol,
+            tint: item.menuTint(scheme),
+            lifted: lifted
+        ) {
             onRestore(item)
             onClose()
         }
+        .highPriorityGesture(chipDragGesture(item))
     }
 
     private func chipDragGesture(_ item: TopBarPill) -> some Gesture {
@@ -275,11 +256,14 @@ struct MoreMenuOverlay: View {
 }
 
 /// 浮层里的一行菜单项：可选彩色图标 + 文字，悬停浅底。
+/// 已收纳的顶栏项也用它，外观与普通菜单项完全一致（`lifted` 只给拖动副本加投影）。
 private struct MoreMenuRow: View {
-    let badge: String?
+    var badge: String? = nil
     let title: String
-    let symbol: String?
+    var symbol: String? = nil
     let tint: Color
+    /// 拖动副本：加投影表示被拿起
+    var lifted: Bool = false
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -313,6 +297,7 @@ private struct MoreMenuRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .shadow(color: .black.opacity(lifted ? 0.18 : 0), radius: lifted ? 8 : 0, y: lifted ? 3 : 0)
         .onHover { hovering = $0 }
         .pointerCursor()
     }

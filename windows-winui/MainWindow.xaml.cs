@@ -1611,18 +1611,16 @@ public sealed partial class MainWindow : Window
 
         if (_topBarCollapsed.Count > 0)
         {
-            MoreBody.Children.Add(MoreSectionLabel("已收纳"));
-            var wrap = new WrapPanel { Spacing = 6 };
+            // 已收纳项与下方菜单项同一外观（一行式），排在菜单项之前；
+            // 区别只在行为：可拖回顶栏，单击也回原位。
             foreach (var key in _topBarCollapsed)
             {
-                wrap.Children.Add(MoreCollapsedChip(key));
+                MoreBody.Children.Add(MoreCollapsedRow(key));
             }
-            MoreBody.Children.Add(wrap);
-            MoreBody.Children.Add(MoreSectionLabel("拖回顶栏可重新显示"));
             MoreBody.Children.Add(new Border
             {
                 Height = 1,
-                Margin = new Thickness(0, 8, 0, 8),
+                Margin = new Thickness(0, 6, 0, 6),
                 Background = new SolidColorBrush(palette.Divider),
             });
         }
@@ -1664,18 +1662,6 @@ public sealed partial class MainWindow : Window
             () => { ShowDoc(design: false); HideMorePopup(); }));     // ReadingMode（mac: book）
         MoreBody.Children.Add(MoreMenuRow("系统设计", "\uE81E", ThemeTokens.IconDesign(IsDark),
             () => { ShowDoc(design: true); HideMorePopup(); }));      // MapLayers（mac: square.3.layers.3d）
-    }
-
-    private TextBlock MoreSectionLabel(string text)
-    {
-        var palette = ThemeTokens.For(IsDark);
-        return new TextBlock
-        {
-            Text = text,
-            FontSize = 11,
-            Foreground = new SolidColorBrush(palette.Dim),
-            Margin = new Thickness(0, 0, 0, 6),
-        };
     }
 
     /// <summary>浮层里的一行菜单项：彩色图标 + 文字，悬停浅底，圆角对齐 mac 的 5pt 高亮块。</summary>
@@ -1721,61 +1707,37 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>已收纳项：外观与顶栏药丸一致（图标 + 文字），可拖回顶栏，也可单击恢复。</summary>
-    private Button MoreCollapsedChip(string key)
+    private Button MoreCollapsedRow(string key)
     {
-        var palette = ThemeTokens.For(IsDark);
         var (title, glyph, color) = TopBarPillAppearance(key);
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        content.Children.Add(new FontIcon
-        {
-            Glyph = glyph,
-            FontSize = 12,
-            Foreground = new SolidColorBrush(color),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        content.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontSize = 12,
-            Foreground = new SolidColorBrush(palette.Ink),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var chip = new Button
-        {
-            Content = content,
-            Height = 28,
-            Padding = new Thickness(10, 0, 10, 0),
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(14),
-            Background = new SolidColorBrush(palette.Soft),
-        };
-        chip.Click += (_, _) => RestoreTopBarKey(key);
+        // 外观直接复用菜单行：已收纳项与普通菜单项一致（图标 + 文字 + 悬停浅底），
+        // 不带分组标题与胶囊底；区别只在行为——可拖回顶栏，单击也回原位。
+        var row = MoreMenuRow(title, glyph, color, () => RestoreTopBarKey(key));
 
         // 拖回顶栏：拖动期间关掉浮层遮罩的命中，让 Drop 落到下面的顶栏药丸上
         // （顶栏药丸的 Drop 处理读 _draggingTopBarKey，这里只负责把它设上）。
         // 根 Grid 也要临时让开：unpackaged 下拖放命中由 XamlRoot 上的视觉树判定，
         // 浮层铺满整页会吃掉顶栏区域的 Drop。
-        chip.CanDrag = true;
-        chip.DragStarting += (_, args) =>
+        row.CanDrag = true;
+        row.DragStarting += (_, args) =>
         {
             _draggingTopBarKey = key;
             args.Data.RequestedOperation = DataPackageOperation.Move;
             args.Data.SetText(key);
-            chip.Opacity = 0.5;
+            row.Opacity = 0.5;
             MoreScrim.IsHitTestVisible = false;
             MoreCard.IsHitTestVisible = false;
         };
-        chip.DropCompleted += (_, _) =>
+        row.DropCompleted += (_, _) =>
         {
             _draggingTopBarKey = null;
-            chip.Opacity = 1.0;
+            row.Opacity = 1.0;
             MoreScrim.IsHitTestVisible = true;
             MoreCard.IsHitTestVisible = true;
             // 拖出去即视为已离开「⋯」：收起浮层，露出顶栏
             HideMorePopup();
         };
-        return chip;
+        return row;
     }
 
     /// <summary>顶栏项的浮层显示名、图标字形与图标色（与顶栏药丸同一组取值）。</summary>
