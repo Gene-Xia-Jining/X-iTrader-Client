@@ -1418,10 +1418,10 @@ public sealed partial class MainWindow : Window
         var destinations = DisplayDestinations();
         if (destinations.Count > 1)
         {
-            var group = new MenuFlyoutSubItem { Text = "移到显示器", FontSize = 12 };
+            var group = new MenuFlyoutSubItem { Text = "移到显示器", FontSize = 12, CornerRadius = MenuItemCornerRadius };
             foreach (var (title, displayArea) in destinations)
             {
-                var entry = new MenuFlyoutItem { Text = title, FontSize = 12 };
+                var entry = new MenuFlyoutItem { Text = title, FontSize = 12, CornerRadius = MenuItemCornerRadius };
                 entry.Click += (_, _) => MoveToDisplay(displayArea);
                 group.Items.Add(entry);
             }
@@ -1488,6 +1488,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>「⋯」菜单项圆角：对齐 mac 系统 NSMenu 的高亮胶囊（实测高亮块高 24pt、
+    /// 圆角约 5pt）。模板 LayoutRoot 绑定了 CornerRadius，不设则高亮块是直角。</summary>
+    private static readonly CornerRadius MenuItemCornerRadius = new(5);
+
     /// <summary>「⋯」菜单条目的彩色图标：显式设 Foreground，否则图标会被菜单模板染成文字色。</summary>
     private static FontIcon MenuIcon(string glyph, Windows.UI.Color color) => new()
     {
@@ -1509,6 +1513,7 @@ public sealed partial class MainWindow : Window
         {
             Text = text,
             FontSize = 12,
+            CornerRadius = MenuItemCornerRadius,
             Icon = MenuIcon(glyph, iconColor),
         };
         item.Click += (_, _) => onClick();

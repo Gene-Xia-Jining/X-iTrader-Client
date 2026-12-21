@@ -10,6 +10,33 @@
             </ResourceDictionary.MergedDictionaries>
 
             <!--
+              「⋯」菜单（MenuFlyout）的高亮态对齐 mac 壳的系统 NSMenu：悬停 / 按下 /
+              子菜单展开都是亮蓝底 + 白字的圆角高亮（mac 实测 #0072F9），而 WinUI 默认
+              只是系统低亮灰底（深色下 #19FFFFFF），对比很弱。WinUI 的菜单项模板引用的是
+              Reveal 键名（如 MenuFlyoutItemRevealBackgroundPointerOver），非 Reveal 键
+              一并覆盖，避免不同版本模板走另一组键时回落成灰底。圆角由菜单项上的
+              CornerRadius 给出（模板 LayoutRoot 绑定了 TemplateBinding CornerRadius）。
+            -->
+            <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#0072F9" />
+            <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#0064DA" />
+            <SolidColorBrush x:Key="MenuFlyoutItemRevealBackgroundPointerOver" Color="#0072F9" />
+            <SolidColorBrush x:Key="MenuFlyoutItemRevealBackgroundPressed" Color="#0064DA" />
+            <SolidColorBrush x:Key="MenuFlyoutItemForegroundPointerOver" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutItemForegroundPressed" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPointerOver" Color="#0072F9" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPressed" Color="#0064DA" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundSubMenuOpened" Color="#0072F9" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemRevealBackgroundPointerOver" Color="#0072F9" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemRevealBackgroundPressed" Color="#0064DA" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemRevealBackgroundSubMenuOpened" Color="#0072F9" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemForegroundPointerOver" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemForegroundPressed" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemForegroundSubMenuOpened" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemChevronPointerOver" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemChevronPressed" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemChevronSubMenuOpened" Color="#FFFFFF" />
+
+            <!--
               胶囊按钮（品种 / 策略单选）：默认 Button 模板会叠加 PointerOver 等
               主题态画刷，盖掉代码里按 Palette 设的填充色；这里退化成纯 Border +
               ContentPresenter，悬停由页面代码改 Background 实现。

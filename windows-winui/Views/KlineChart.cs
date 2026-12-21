@@ -1011,6 +1011,7 @@ internal sealed class KlineChart : Grid
         var latest = new MenuFlyoutItem
         {
             Text = "回到最新",
+            CornerRadius = new CornerRadius(5),
             Icon = new FontIcon
             {
                 Glyph = "\uE72A",   // Forward（mac: arrow.right.to.line）
