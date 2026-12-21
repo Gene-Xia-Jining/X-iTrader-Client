@@ -182,22 +182,21 @@ struct MoreMenuOverlay: View {
 
     /// 已收纳项：外观与下方菜单项完全一致（图标 + 文字、悬停浅底），
     /// 不带分组标题与胶囊底；区别只在行为——可拖回顶栏，单击也回原位。
+    ///
+    /// 这里不用 `MoreMenuRow`（它是 Button）：Button 内部的点击识别会和
+    /// DragGesture 抢手势，表现为「拖不动」或「一拖就当成点击」。
+    /// 改成一个普通行 + 自己接管 tap / drag，两者才都稳。
     private func collapsedRow(_ item: TopBarPill, lifted: Bool = false) -> some View {
-        MoreMenuRow(
+        CollapsedPillRow(
             title: item.menuTitle,
             symbol: item.menuSymbol,
             tint: item.menuTint(scheme),
-            lifted: lifted
-        ) {
-            onRestore(item)
-            onClose()
-        }
-        .highPriorityGesture(chipDragGesture(item))
-    }
-
-    private func chipDragGesture(_ item: TopBarPill) -> some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .global)
-            .onChanged { value in
+            lifted: lifted,
+            onTap: {
+                onRestore(item)
+                onClose()
+            },
+            onDragChanged: { value in
                 if dragging == nil {
                     dragging = item
                     dragStart = value.startLocation
@@ -208,25 +207,31 @@ struct MoreMenuOverlay: View {
                     height: value.location.y - (dragStart?.y ?? value.location.y)
                 )
                 overTopBar = isOverTopBar(value.location)
-            }
-            .onEnded { value in
-                defer {
-                    dragging = nil
-                    dragStart = nil
-                    dragTranslation = .zero
-                    overTopBar = false
-                }
-                guard isOverTopBar(value.location),
-                      let (zone, index) = dropTarget(at: value.location) else { return }
+            },
+            onDragEnded: { value in
+                let releasedOverTopBar = isOverTopBar(value.location)
+                let target = dropTarget(at: value.location)
+                dragging = nil
+                dragStart = nil
+                dragTranslation = .zero
+                overTopBar = false
+                guard releasedOverTopBar, let (zone, index) = target else { return }
                 onDrop(item, zone, index)
                 // 放回顶栏后收起浮层，露出刚放下的药丸
                 onClose()
             }
+        )
     }
 
     /// 松手点是否落在顶栏任意一个区的范围内（判定「拖回顶栏」）
+    ///
+    /// 顶栏快照还没就绪时（原点尚未上报）放宽为「指针比按下时更靠上」：
+    /// 浮层本身就贴在「⋯」下方，往上拖必然是想放回顶栏，不能让坐标竞态
+    /// 把用户的拖回整个吞掉。
     private func isOverTopBar(_ point: CGPoint) -> Bool {
-        guard let zones = frameSnapshot?.zones, !zones.isEmpty else { return false }
+        guard let zones = frameSnapshot?.zones, !zones.isEmpty else {
+            return point.y < (dragStart?.y ?? point.y)
+        }
         let box = zones.values.reduce(CGRect.null) { $0.union($1) }
         // 上下各放宽 10pt：顶栏药丸高 32，用户瞄得不会那么准
         return box.insetBy(dx: 0, dy: -10).contains(point)
@@ -234,8 +239,13 @@ struct MoreMenuOverlay: View {
 
     /// 松手落点 → (目标区, 区内落位索引)。落位按顶栏每项的中点算：
     /// 指针右侧越过几枚就插在第几位（顶栏是单行横向排列）。
+    ///
+    /// 顶栏快照缺失时（原点竞态）没有区坐标可依：按「拖回右区末尾」兜底，
+    /// 至少让药丸回到顶栏可见，用户再拖一次即可到想要的位置。
     private func dropTarget(at point: CGPoint) -> (ToolbarZone, Int)? {
-        guard let snapshot = frameSnapshot, !snapshot.zones.isEmpty else { return nil }
+        guard let snapshot = frameSnapshot, !snapshot.zones.isEmpty else {
+            return (.trailing, Int.max)
+        }
         // 选横向距离最近的区：区之间空白也能拖回，落到最靠近的那个区
         var best: (zone: ToolbarZone, distance: CGFloat)?
         for (zone, frame) in snapshot.zones {
@@ -300,5 +310,52 @@ private struct MoreMenuRow: View {
         .shadow(color: .black.opacity(lifted ? 0.18 : 0), radius: lifted ? 8 : 0, y: lifted ? 3 : 0)
         .onHover { hovering = $0 }
         .pointerCursor()
+    }
+}
+
+/// 已收纳项的一行式外观：视觉与 `MoreMenuRow` 完全一致（图标 + 文字 + 悬停浅底），
+/// 但**不是 Button**——Button 内部会接管点击识别，和 DragGesture 抢手势，
+/// 导致「拖不出去」或「一拖就当点击恢复」。这里用普通行自己接管：
+/// 拖动手势（≥4pt）走拖回顶栏，轻点走恢复。
+private struct CollapsedPillRow: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let lifted: Bool
+    let onTap: () -> Void
+    let onDragChanged: (DragGesture.Value) -> Void
+    let onDragEnded: (DragGesture.Value) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(tint)
+                .frame(width: 14)
+            Text(title)
+                .font(AppTheme.bodyFont)
+                .foregroundColor(AppTheme.ink(scheme))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: 5)
+                .fill(hovering ? AppTheme.pearl(scheme) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .pointerCursor()
+        .shadow(color: .black.opacity(lifted ? 0.18 : 0), radius: lifted ? 8 : 0, y: lifted ? 3 : 0)
+        // 拖动手势优先；不足 4pt 的按下+抬起不触发 DragGesture，落到 onTapGesture
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged(onDragChanged)
+                .onEnded(onDragEnded)
+        )
+        .onTapGesture(perform: onTap)
     }
 }

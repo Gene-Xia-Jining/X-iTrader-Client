@@ -312,7 +312,9 @@ final class TopBarOrderStore: ObservableObject {
     /// 可见切片是全量的子集（已收纳项与动态项可能不显示），这里映射回全局序。
     /// 从「⋯」拖回顶栏时 item 仍在 `collapsed` 里，先摘出来再落位。
     func move(_ item: TopBarPill, to zone: ToolbarZone, visibleIndex: Int, visibleZone: [TopBarPill]) {
-        let anchors = visibleZone.filter { $0 != item }
+        // 锚点必须是「目标区此刻可见、且不是被拖项」的那几枚。调用方传进来的
+        // visibleZone 可能仍包含被拖项（它还在 collapsed 里没摘掉），这里统一过滤。
+        let anchors = visibleZone.filter { $0 != item && !collapsed.contains($0) }
         guard let oldPos = order.firstIndex(of: item) else { return }
         let wasCollapsed = collapsed.contains(item)
         var next = order
@@ -321,6 +323,9 @@ final class TopBarOrderStore: ObservableObject {
         var lead = leadEnd - (oldPos < leadEnd ? 1 : 0)
         var center = centerEnd - (oldPos < centerEnd ? 1 : 0)
 
+        // 落在第 visibleIndex 枚锚点之前；越过末尾则接在最后一枚之后。
+        // 取到的是锚点在 next 里的全局位置——同一区内的项在全局序里连续，
+        // 所以按可见序数出来的位次，直接对应该区可见段内的插入点。
         let insertAt: Int
         if visibleIndex < anchors.count, let pos = next.firstIndex(of: anchors[visibleIndex]) {
             insertAt = pos
@@ -507,7 +512,13 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
                 Color.clear.preference(key: PillOriginKey.self, value: geo.frame(in: .global).origin)
             }
         )
-        .onPreferenceChange(PillOriginKey.self) { origin = $0 }
+        // 原点通常比 frames/zones 晚一帧才到：收到后必须按新原点重发一次快照，
+        // 否则快照里的全局坐标会整块偏移一个顶栏高度，「⋯」拖回判定全部落空。
+        .onPreferenceChange(PillOriginKey.self) { newOrigin in
+            guard newOrigin != origin else { return }
+            origin = newOrigin
+            publishSnapshot(frameBox.value, zones: zoneFrameBox, origin: newOrigin)
+        }
         // contentShape 把药丸之间的空白也纳入命中，否则双击空白区进不了容器手势。
         // highPriorityGesture 与 onTapGesture(count:2) 不冲突：DragGesture 有 4pt
         // 最小距离，双击不产生位移。
@@ -643,6 +654,10 @@ struct PillStrip<Item: Hashable & Identifiable & Equatable, Content: View>: View
     private func publishSnapshot(_ frames: [String: CGRect], zones: [ToolbarZone: CGRect],
                                  origin: CGPoint) {
         guard let snapshot = frameSnapshot else { return }
+        // 原点还没上报（.zero）时算出的「全局坐标」其实是窗口内坐标，整块差一个
+        // 顶栏高度。这种快照不发布，宁可让浮层拿不到坐标（拖回时按兜底区处理），
+        // 也不要发布一份会误导落点判定的数据。
+        guard origin != .zero else { return }
         snapshot.items = frames.mapValues { toGlobal($0) }
         snapshot.zones = zones.mapValues { toGlobal($0) }
         snapshot.zoneKeys = [
