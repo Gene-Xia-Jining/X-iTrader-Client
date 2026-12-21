@@ -37,6 +37,8 @@ internal sealed class KlineChart : Grid
     // 1 点/根在 5 分钟档只能回看约 20 个交易日，仍看不到更早的交易连线
     private const double MinCandleWidth = 0.2;
     private const double MaxCandleWidth = 16;
+    // 缩放圆钮组尺寸（两枚 24 圆钮 + 8 间距），与 mac 端同一口径
+    private const double ZoomGroupHeight = 24 * 2 + 8;
 
     private readonly AppState _state;
     private readonly Canvas _plot = new();
@@ -129,9 +131,6 @@ internal sealed class KlineChart : Grid
             // 平移/跳转历史时开仓价横线与盈亏三角形锚定视口外的最新一根，线段伸出画布；
             // Canvas 不裁剪子元素，须显式裁剪（与 mac 端 SwiftUI Canvas 自带裁剪一致）
             _plot.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
-            // 缩放宿主高度 = 价格区（总高 - 成交量带 - 时间轴），与绘制口径一致；
-            // 最高/最低价标注落在该区上下端，缩放组在其内垂直居中即处于两者之间
-            _zoomHost.Height = Math.Max(0, _plotHeight - (_plotHeight - TimeAxisHeight) * 0.24 - TimeAxisHeight);
             Redraw();
         };
 
@@ -169,7 +168,8 @@ internal sealed class KlineChart : Grid
             _klinePeriodButtons.Add(chip);
         }
 
-        // 缩放控件：左标注区、价格区（最高价/最低价之间）纵向居中、按钮在该区内水平居中
+        // 缩放控件：左标注区、在可见区最高价/最低价两条标注线之间垂直居中、按钮在该区内水平居中。
+        // 宿主高度 = 圆钮组高度，纵向位置由 Redraw 按价格几何写 Margin.Top
         var zoomPanel = new StackPanel
         {
             Orientation = Orientation.Vertical,
@@ -181,6 +181,7 @@ internal sealed class KlineChart : Grid
         _zoomButtons.Add(ZoomCircleButton("−", () => SetCandleWidth(_candleWidth - 2)));
         foreach (var zoom in _zoomButtons) zoomPanel.Children.Add(zoom);
         _zoomHost.Width = AxisWidth;
+        _zoomHost.Height = ZoomGroupHeight;
         _zoomHost.HorizontalAlignment = HorizontalAlignment.Left;
         _zoomHost.VerticalAlignment = VerticalAlignment.Top;
         _zoomHost.Children.Add(zoomPanel);
@@ -256,6 +257,16 @@ internal sealed class KlineChart : Grid
     private double PlotLeft => AxisWidth + LeftInset;
     private double PlotRight => _plotWidth - AxisWidth - RightInset;
 
+    /// <summary>缩放圆钮组纵向定位：中心 y 钳在价格区内，写 Margin.Top（宿主高 = 圆钮组高）</summary>
+    private void UpdateZoomHostTop(double centerY, double priceAreaBottom)
+    {
+        var halfHeight = ZoomGroupHeight / 2;
+        var minY = 6 + halfHeight;
+        var maxY = priceAreaBottom - 6 - halfHeight;
+        var mid = minY <= maxY ? Math.Min(Math.Max(centerY, minY), maxY) : priceAreaBottom / 2;
+        _zoomHost.Margin = new Thickness(0, Math.Max(0, mid - halfHeight), 0, 0);
+    }
+
     /// <summary>视口可见根数（铺满蜡烛区）</summary>
     private int VisibleCount => Math.Max(1, (int)((PlotRight - PlotLeft) / _candleWidth));
 
@@ -312,6 +323,10 @@ internal sealed class KlineChart : Grid
     {
         _plot.Children.Clear();
         _overlayText.Visibility = Visibility.Collapsed;
+        // 无几何（错误/空数据）时缩放组回落到价格区高度中点
+        UpdateZoomHostTop(
+            (_plotHeight - (_plotHeight - TimeAxisHeight) * 0.24 - TimeAxisHeight) / 2,
+            _plotHeight - (_plotHeight - TimeAxisHeight) * 0.24 - TimeAxisHeight);
 
         if (!string.IsNullOrEmpty(_state.KlineError))
         {
@@ -404,6 +419,9 @@ internal sealed class KlineChart : Grid
         _crossPriceHigh = priceHigh;
         _crossPriceLow = priceLow;
         _crossPriceAreaBottom = priceAreaBottom;
+        // 缩放圆钮组中心 y = 可见区最高价/最低价两条标注线的垂直中点，并钳在价格区内
+        // （与 mac 端 zoomCenterY 同一口径）
+        UpdateZoomHostTop((PriceY(candleHigh) + PriceY(candleLow)) / 2, priceAreaBottom);
 
         // ---- 价格网格与左轴两档标注（可见区 K 线本身的最高/最低价）----
         foreach (var value in new[] { candleHigh, candleLow })

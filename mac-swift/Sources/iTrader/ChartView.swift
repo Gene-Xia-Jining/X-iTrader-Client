@@ -606,11 +606,115 @@ struct MarketChartView: View {
         KlineDuration(rawValue: appState.klineDuration) ?? .m15
     }
 
-    /// 价格区（K 线主图）高度：总高 - 成交量带 - 底部时间轴，与 canvas 内口径一致。
-    /// 最高/最低价标注落在该区上下端，缩放组在此高度内垂直居中即处于两者之间。
-    private func priceAreaHeight(for totalHeight: CGFloat) -> CGFloat {
-        let volumeHeight = (totalHeight - timeAxisHeight) * 0.24
-        return max(0, totalHeight - volumeHeight - timeAxisHeight)
+    /// 视口几何：可见窗口、价格值域与交易连线，canvas 绘制与缩放控件定位共用同一口径。
+    /// 返回 nil 表示无数据或尺寸不足，不可画。
+    private struct ViewportGeometry {
+        let start: Int
+        let end: Int
+        let visible: [KlineBar]
+        let lines: [ChartTradeLine]
+        let priceHigh: CGFloat
+        let priceLow: CGFloat
+        let candleHigh: CGFloat
+        let candleLow: CGFloat
+        let priceAreaBottom: CGFloat
+        let plotLeft: CGFloat
+        let plotRight: CGFloat
+        let plotWidth: CGFloat
+    }
+
+    private func viewportGeometry(size: CGSize, candleWidth: CGFloat) -> ViewportGeometry? {
+        let width = size.width
+        let height = size.height
+        // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
+        let volumeHeight = (height - timeAxisHeight) * 0.24
+        let priceAreaBottom = height - volumeHeight - timeAxisHeight
+        let plotLeft = axisWidth + leftInset
+        let plotRight = width - axisWidth - rightInset
+        let plotWidth = plotRight - plotLeft
+
+        let bars = klineStore.bars
+        guard !bars.isEmpty, priceAreaBottom > 40 else { return nil }
+
+        let visibleCount = max(1, Int(plotWidth / candleWidth))
+        let start = max(0, bars.count - visibleCount - endOffset)
+        let end = min(bars.count, start + visibleCount)
+        let visible = Array(bars[start..<end])
+
+        // 价格范围：可见根的高低点 + 本单开仓价（虚线要落在界内）
+        var priceLow = CGFloat.greatestFiniteMagnitude
+        var priceHigh = -CGFloat.greatestFiniteMagnitude
+        for bar in visible {
+            if let h = bar.high { priceHigh = max(priceHigh, CGFloat(h)) }
+            if let l = bar.low { priceLow = min(priceLow, CGFloat(l)) }
+        }
+        // 价格轴标注取可见 K 线本身的裸高低（不含开仓价与连线端点，与 server 回测图一致）
+        let candleHigh = priceHigh
+        let candleLow = priceLow
+        // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
+        if showTradeMarks {
+            for pos in openPositions {
+                priceHigh = max(priceHigh, CGFloat(pos.openPrice))
+                priceLow = min(priceLow, CGFloat(pos.openPrice))
+            }
+        }
+        // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
+        if end == bars.count, let lastClose = bars.last?.close {
+            priceHigh = max(priceHigh, CGFloat(lastClose))
+            priceLow = min(priceLow, CGFloat(lastClose))
+        }
+        // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断。
+        // 视口过滤按「交易区间与视口相交」而非端点在视口内：持仓区间横贯视口（两端点都在
+        // 视口外）时也要画，否则视口末端左移跨过端点根的瞬间三角形整笔消失；
+        // 与本单三角形语义对齐（左外照画、右外不画）
+        let lines = ChartTradeLine.lines(
+            from: appState.activeTradeHistory, varietyCode: varietyCode, bars: bars,
+            contractSymbol: klineContractSymbol,
+            barIndex: { Self.strictBarIndex(ofTimeMs: $0, in: $1, durationSeconds: currentDuration.seconds) }
+        )
+            .filter { $0.openIdx < end && $0.closeIdx >= start }
+        if showTradeMarks {
+            for line in lines {
+                priceHigh = max(priceHigh, CGFloat(line.openPrice), CGFloat(line.closePrice))
+                priceLow = min(priceLow, CGFloat(line.openPrice), CGFloat(line.closePrice))
+            }
+        }
+        guard priceHigh > priceLow else { return nil }
+        let pad = (priceHigh - priceLow) * 0.08
+        priceHigh += pad
+        priceLow -= pad
+
+        return ViewportGeometry(
+            start: start, end: end, visible: visible, lines: lines,
+            priceHigh: priceHigh, priceLow: priceLow,
+            candleHigh: candleHigh, candleLow: candleLow,
+            priceAreaBottom: priceAreaBottom,
+            plotLeft: plotLeft, plotRight: plotRight, plotWidth: plotWidth
+        )
+    }
+
+    /// 缩放圆钮组的中心 y：可见 K 线最高价/最低价两条标注线的垂直中点，
+    /// 并钳在价格区内；无几何（数据未就绪）时回落到价格区高度中点。
+    private func zoomCenterY(for size: CGSize) -> CGFloat {
+        let volumeHeight = (size.height - timeAxisHeight) * 0.24
+        let priceBottom = max(0, size.height - volumeHeight - timeAxisHeight)
+        let halfHeight: CGFloat = (24 * 2 + 8) / 2
+        let minY = 6 + halfHeight
+        let maxY = priceBottom - 6 - halfHeight
+        guard minY <= maxY else { return priceBottom / 2 }
+        guard let geo = viewportGeometry(size: size, candleWidth: candleWidth) else {
+            return min(max(priceBottom / 2, minY), maxY)
+        }
+        // 与 canvas 同一口径：价格区上下各留 2pt
+        let priceTop: CGFloat = 2
+        let priceHeight = geo.priceAreaBottom - priceTop - 2
+        let range = geo.priceHigh - geo.priceLow
+        guard range > 0 else { return min(max(priceBottom / 2, minY), maxY) }
+        func y(_ p: CGFloat) -> CGFloat {
+            priceTop + (geo.priceHigh - p) / range * priceHeight
+        }
+        let mid = (y(geo.candleHigh) + y(geo.candleLow)) / 2
+        return min(max(mid, minY), maxY)
     }
 
     private var chartBody: some View {
@@ -646,10 +750,11 @@ struct MarketChartView: View {
                         .foregroundColor(ChartPalette.dimText(scheme))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                // 周期 / 全景 / 重置已移到页顶入口行（与「成交明细」同一行）；+ / − 留在左标注区价格区居中
+                // 周期 / 全景 / 重置已移到页顶入口行（与「成交明细」同一行）；+ / − 留在左标注区，
+                // 在可见区最高价与最低价标注线之间垂直居中
                 zoomControls
-                    .frame(width: axisWidth, height: priceAreaHeight(for: geo.size.height))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(width: axisWidth)
+                    .position(x: axisWidth / 2, y: zoomCenterY(for: geo.size))
             }
             .onAppear { chartSize = geo.size }
             .onChange(of: geo.size) { _, newSize in chartSize = newSize }
@@ -732,63 +837,21 @@ struct MarketChartView: View {
             let candleWidth = candleWidth
             let width = canvasSize.width
             let height = canvasSize.height
-            // 成交量带占绘图区（去掉时间轴）的 24%，与 server 回测图一致
-            let volumeHeight = (height - timeAxisHeight) * 0.24
-            let priceAreaBottom = height - volumeHeight - timeAxisHeight
-            let plotLeft = axisWidth + leftInset
-            let plotRight = width - axisWidth - rightInset
-            let plotWidth = plotRight - plotLeft
-
+            // 视口几何与缩放控件定位同一口径（缩放圆钮居中于最高/最低价标注线之间）
+            guard let geo = viewportGeometry(size: canvasSize, candleWidth: candleWidth) else { return }
+            let priceAreaBottom = geo.priceAreaBottom
+            let plotLeft = geo.plotLeft
+            let plotRight = geo.plotRight
+            let plotWidth = geo.plotWidth
+            let start = geo.start
+            let end = geo.end
+            let visible = geo.visible
+            let candleHigh = geo.candleHigh
+            let candleLow = geo.candleLow
+            let priceHigh = geo.priceHigh
+            let priceLow = geo.priceLow
+            let lines = geo.lines
             let bars = klineStore.bars
-            guard !bars.isEmpty, priceAreaBottom > 40 else { return }
-
-            let visibleCount = max(1, Int(plotWidth / candleWidth))
-            let start = max(0, bars.count - visibleCount - endOffset)
-            let end = min(bars.count, start + visibleCount)
-            let visible = Array(bars[start..<end])
-
-            // 价格范围：可见根的高低点 + 本单开仓价（虚线要落在界内）
-            var priceLow = CGFloat.greatestFiniteMagnitude
-            var priceHigh = -CGFloat.greatestFiniteMagnitude
-            for bar in visible {
-                if let h = bar.high { priceHigh = max(priceHigh, CGFloat(h)) }
-                if let l = bar.low { priceLow = min(priceLow, CGFloat(l)) }
-            }
-            // 价格轴标注取可见 K 线本身的裸高低（不含开仓价与连线端点，与 server 回测图一致）
-            let candleHigh = priceHigh
-            let candleLow = priceLow
-            // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
-            if showTradeMarks {
-                for pos in openPositions {
-                    priceHigh = max(priceHigh, CGFloat(pos.openPrice))
-                    priceLow = min(priceLow, CGFloat(pos.openPrice))
-                }
-            }
-            // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
-            if end == bars.count, let lastClose = bars.last?.close {
-                priceHigh = max(priceHigh, CGFloat(lastClose))
-                priceLow = min(priceLow, CGFloat(lastClose))
-            }
-            // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断。
-            // 视口过滤按「交易区间与视口相交」而非端点在视口内：持仓区间横贯视口（两端点都在
-            // 视口外）时也要画，否则视口末端左移跨过端点根的瞬间三角形整笔消失；
-            // 与本单三角形语义对齐（左外照画、右外不画）
-            let lines = ChartTradeLine.lines(
-                from: appState.activeTradeHistory, varietyCode: varietyCode, bars: bars,
-                contractSymbol: klineContractSymbol,
-                barIndex: { Self.strictBarIndex(ofTimeMs: $0, in: $1, durationSeconds: currentDuration.seconds) }
-            )
-                .filter { $0.openIdx < end && $0.closeIdx >= start }
-            if showTradeMarks {
-                for line in lines {
-                    priceHigh = max(priceHigh, CGFloat(line.openPrice), CGFloat(line.closePrice))
-                    priceLow = min(priceLow, CGFloat(line.openPrice), CGFloat(line.closePrice))
-                }
-            }
-            guard priceHigh > priceLow else { return }
-            let pad = (priceHigh - priceLow) * 0.08
-            priceHigh += pad
-            priceLow -= pad
 
             // 价格区上下各留 2pt（原 6pt）：顶部留白过多显得空，收到 2 后蜡烛更贴近顶部刻度线
             let priceTop: CGFloat = 2
