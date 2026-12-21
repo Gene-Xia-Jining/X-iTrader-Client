@@ -427,12 +427,14 @@ public sealed partial class AccountInfoView : UserControl
         }
         metrics.Children.Add(BuildMetrics(record.Account));
 
-        return
+        List<UIElement> cards =
         [
             BuildCard(metrics),
             BuildCard(BuildSection("持仓", record.Label, BuildPositionTable(record.Positions))),
             BuildCard(BuildSection("当日委托", record.Label, BuildOrderTable(record.Orders))),
-        ].Concat(BuildPositionStateCards(record)).ToList();
+        ];
+        cards.AddRange(BuildPositionStateCards(record));
+        return cards;
     }
 
     /// <summary>
@@ -491,7 +493,7 @@ public sealed partial class AccountInfoView : UserControl
             ("乘数", state.Multiplier.ToString(), null, null),
             ("实际手数", state.Lots.ToString(), null, null),
             ("累计盈亏", FormatSigned(state.TotalProfit), ProfitColor(state.TotalProfit), null),
-            ("待结算", $"{state.PendingCount} 笔", state.PendingCount > 0 ? Windows.UI.Colors.DarkGoldenrod : null, null));
+            ("待结算", $"{state.PendingCount} 笔", state.PendingCount > 0 ? Palette.Warning : (Windows.UI.Color?)null, null));
         Grid.SetColumn(metrics, 1);
         grid.Children.Add(metrics);
 

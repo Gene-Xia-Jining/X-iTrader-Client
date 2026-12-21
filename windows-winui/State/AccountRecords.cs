@@ -187,7 +187,7 @@ public sealed class PositionStateInfo
             Symbol = symbol,
             Units = dict["units"]?.GetValue<int>() ?? 1,
             TotalProfit = dict["total_profit"]?.GetValue<double>() ?? 0,
-            PendingCount = dict["pending_profits"] is JsonArray { Length: > 0 } p ? p.Length : 0,
+            PendingCount = dict["pending_profits"] is JsonArray p ? p.Count : 0,
             Multiplier = dict["multiplier"]?.GetValue<int>() ?? 1,
             Lots = dict["lots"]?.GetValue<int>() ?? 1,
             SizingName = dict["sizing_name"]?.GetValue<string>() ?? "",
