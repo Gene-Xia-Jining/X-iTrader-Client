@@ -475,7 +475,7 @@ public sealed partial class AccountInfoView : UserControl
         });
         left.Children.Add(new TextBlock
         {
-            Text = $"仓位管理策略：{state.SizingName.Length > 0 ? state.SizingName : "—"}　容错模式：{state.FaultToleranceName.Length > 0 ? state.FaultToleranceName : "—"}",
+            Text = $"仓位管理策略：{(state.SizingName.Length > 0 ? state.SizingName : "—")}　容错模式：{(state.FaultToleranceName.Length > 0 ? state.FaultToleranceName : "—")}",
             FontSize = 11,
             Foreground = Brush(Palette.Dim),
             TextWrapping = TextWrapping.Wrap,
