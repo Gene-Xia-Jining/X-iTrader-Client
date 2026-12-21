@@ -106,6 +106,7 @@ public sealed partial class AccountCard : UserControl
     {
         RenderSymbols();
         SymbolHint.Text = PickerHint;
+        PreselectDefaultStrategyIfNeeded();
         RenderStrategies();
         StrategyHint.Text = StrategyPickerHint;
     }
@@ -300,12 +301,13 @@ public sealed partial class AccountCard : UserControl
             var names = BrokerGroups.SelectMany(g => g.Brokers).ToList();
             if (Account is null)
             {
-                // 新卡片默认选中第一个期货公司（与 mac 壳一致）
+                // 新卡片默认选中第一个期货公司（与 mac 壳一致）；尚未选策略时预选服务器的默认策略
                 if (_broker.Length == 0)
                 {
                     _broker = names.FirstOrDefault() ?? "";
                     SyncBrokerRadios();
                 }
+                PreselectDefaultStrategyIfNeeded();
                 return;
             }
             LabelBox.Text = Account.Label;
@@ -321,6 +323,21 @@ public sealed partial class AccountCard : UserControl
         finally
         {
             _filling = false;
+        }
+    }
+
+    /// 新建账户时预选服务器管理页「设为默认」的交易策略；已有选择不覆盖
+    internal void PreselectDefaultStrategyIfNeeded()
+    {
+        if (_selectedStrategy.Length != 0)
+        {
+            return;
+        }
+        var defaultStrategy = State?.ServerStrategies.FirstOrDefault(s => s.IsDefault);
+        if (defaultStrategy is not null)
+        {
+            _selectedStrategy = defaultStrategy.Id;
+            RenderStrategies();
         }
     }
 
@@ -394,7 +411,7 @@ public sealed partial class AccountCard : UserControl
             parameters["strategy"] = _selectedStrategy;
         }
         int.TryParse(LotMultiplierBox.Text.Trim(), out var lotMult);
-        parameters["lot_multiplier"] = Math.Max(0, lotMult);
+        parameters["lot_multiplier"] = Math.Max(1, lotMult);
 
         var error = await (State?.SaveAccountAsync(parameters) ?? Task.FromResult<string?>("应用状态未就绪"));
         if (error is not null)

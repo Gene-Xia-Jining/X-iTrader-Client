@@ -22,7 +22,7 @@ from typing import Any, Optional
 from .. import __version__
 from ..application.bootstrap import Bootstrap
 from ..application.trading_engine import TradingEngine
-from ..domain.entities import Account, TradingConfiguration
+from ..domain.entities import Account, PositionState, TradingConfiguration
 from ..domain.trading_hours import beijing_now
 from ..domain.events import (
     ConfigChangedEvent,
@@ -468,14 +468,15 @@ class BackendService:
 
         account_id = params.get("account_id") or ("legacy" if kind == "sim" else "legacy-live")
         existing = self.bootstrap.config_service.get_account(account_id)
+        # 仓位乘数最小为 1：仓位管理不可关闭，传 0、空串或非法值都按 1 处理
         lot_multiplier_raw = params.get("lot_multiplier")
         if lot_multiplier_raw is not None:
             try:
-                lot_multiplier = max(0, int(lot_multiplier_raw))
+                lot_multiplier = max(1, int(lot_multiplier_raw))
             except (ValueError, TypeError):
-                lot_multiplier = 0
+                lot_multiplier = 1
         else:
-            lot_multiplier = existing.lot_multiplier if existing else 0
+            lot_multiplier = existing.lot_multiplier if existing else 1
 
         account = Account(
             id=account_id,
@@ -504,23 +505,17 @@ class BackendService:
         return {}
 
     async def position_state_get(self, params: dict) -> dict:
-        """查询某账户品种当前的仓位管理状态（units / total_profit）。"""
+        """查询某账户品种当前的仓位管理状态（单位数 / 累计盈亏 / 待结算 / 手数 / 绑定）。"""
         account_id = (params.get("account_id") or "").strip()
         symbol = (params.get("symbol") or "").strip()
         if not account_id or not symbol:
             raise ValueError("account_id 和 symbol 不能为空")
         repo = await self.bootstrap.init_position_state_repo()
         state = await repo.get(account_id, symbol)
-        return {
-            "account_id": state.account_id,
-            "symbol": state.symbol,
-            "units": state.units,
-            "total_profit": state.total_profit,
-            "updated_at": state.updated_at,
-        }
+        return self._position_state_payload(state)
 
     async def position_state_reset(self, params: dict) -> dict:
-        """手动复位某账户品种的仓位管理状态（units 回到 1，total_profit 归零）。"""
+        """手动复位某账户品种的仓位管理状态（单位数回到 1，累计盈亏与待结算清空）。"""
         account_id = (params.get("account_id") or "").strip()
         symbol = (params.get("symbol") or "").strip()
         if not account_id or not symbol:
@@ -528,15 +523,33 @@ class BackendService:
         repo = await self.bootstrap.init_position_state_repo()
         state = await repo.reset(account_id, symbol)
         self._log(
-            f"手动复位仓位状态: {account_id} {symbol} → 1 单位，累计盈亏归零",
+            f"手动复位仓位状态: {account_id} {symbol} → 1 单位，累计盈亏与待结算清零",
             LogLevel.INFO,
         )
+        return self._position_state_payload(state)
+
+    def _position_state_payload(self, state: PositionState) -> dict:
+        """仓位管理状态给壳看的形态：除状态本身，带乘数、折算手数和该账户策略的绑定。"""
+        account = self.bootstrap.config_service.get_account(state.account_id)
+        multiplier = account.lot_multiplier if account is not None else 1
+        bindings = (
+            self.bootstrap.strategy_bindings(account.strategy) if account is not None else None
+        ) or {}
+        sizing = bindings.get("sizing") or {}
+        fault_tolerance = bindings.get("fault_tolerance") or {}
         return {
             "account_id": state.account_id,
             "symbol": state.symbol,
             "units": state.units,
             "total_profit": state.total_profit,
             "updated_at": state.updated_at,
+            "pending_profits": list(state.pending_profits),
+            "multiplier": multiplier,
+            "lots": state.units * multiplier,
+            "sizing_name": sizing.get("name", ""),
+            "sizing_description": sizing.get("description", ""),
+            "fault_tolerance_name": fault_tolerance.get("name", ""),
+            "fault_tolerance_description": fault_tolerance.get("description", ""),
         }
 
     async def trading_records(self, params: dict) -> dict:
@@ -799,6 +812,8 @@ class BackendService:
         strategies = await fetch_server_strategies(
             server_url, token_service=self.bootstrap.token_service
         )
+        # 记下服务器上的策略目录：仓位状态展示与引擎初值要从这里取各策略的绑定
+        self.bootstrap.remember_strategies(strategies)
         return {"strategies": strategies, "message": f"获取成功，共 {len(strategies)} 个策略"}
 
     # -------- Token --------

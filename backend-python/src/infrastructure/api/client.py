@@ -4,11 +4,18 @@ import logging
 import weakref
 from dataclasses import fields
 from typing import Optional, Union
+from urllib.parse import quote
 
 import httpx
 
-from ...domain.entities import StrategySignal
-from ...domain.repositories import StrategyStreamClient
+from ...domain.entities import (
+    CurrentSignal,
+    CurrentSignals,
+    PositionState,
+    SizingResult,
+    StrategySignal,
+)
+from ...domain.repositories import SizingResolver, StrategyStreamClient
 from ...domain.repositories import TokenStore
 
 logger = logging.getLogger(__name__)
@@ -294,7 +301,10 @@ async def fetch_server_strategies(
 ) -> list[dict]:
     """获取服务器支持的交易策略列表（/api/strategies），失败时抛出异常。
 
-    返回 [{"id": 策略标识, "name": 显示名, "description": 简介}]。
+    返回 [{"id", "name", "alias", "description", "is_default", "sizing", "fault_tolerance"}]：
+    is_default 是服务器管理页「设为默认」的标记（新建账户时预选它）；sizing /
+    fault_tolerance 是该策略绑定的仓位管理策略与容错模式（{id, name, description}）。
+    旧服务器没有后三个字段，按 False / None 处理。
     """
     data = await _get_server_json(server_url, "/api/strategies", token_service, timeout)
     result: list[dict] = []
@@ -306,8 +316,22 @@ async def fetch_server_strategies(
                 "name": str(item.get("name") or alias or item.get("id", "")),
                 "alias": alias,
                 "description": str(item.get("description") or ""),
+                "is_default": bool(item.get("is_default", False)),
+                "sizing": _binding_payload(item.get("sizing")),
+                "fault_tolerance": _binding_payload(item.get("fault_tolerance")),
             })
     return result
+
+
+def _binding_payload(item) -> Optional[dict]:
+    """仓位管理策略 / 容错模式在接口里的描述，只留展示要用的三个字段（规则表不下发）。"""
+    if not isinstance(item, dict) or not item.get("id"):
+        return None
+    return {
+        "id": str(item.get("id") or ""),
+        "name": str(item.get("name") or item.get("id") or ""),
+        "description": str(item.get("description") or ""),
+    }
 
 
 async def submit_server_symbol(
@@ -494,6 +518,145 @@ class TokenApiService:
         if not token:
             return {}
         return {"Authorization": f"Bearer {token}"}
+
+
+class SizingResolveError(Exception):
+    """向服务器取手数 / 查当前方向失败。message 直接进系统日志与信号的失败原因。"""
+
+
+def _error_detail(error: Exception) -> str:
+    """把 HTTP 错误翻成给用户看的一句话：优先取服务器的 detail 文本。"""
+    response = getattr(error, "response", None)
+    status_code = getattr(response, "status_code", None)
+    try:
+        detail = response.json().get("detail") if response is not None else None
+    except Exception:
+        detail = None
+    if detail:
+        return str(detail)
+    if status_code == 404:
+        # 旧服务器没有取手数接口，或策略已不在目录里
+        return "HTTP 404：服务器没有这个接口或策略不存在，请确认服务器已更新到支持仓位管理策略的版本"
+    if status_code is not None:
+        return f"HTTP {status_code}"
+    return f"{error.__class__.__name__}: {error}"
+
+
+class ServerSizingResolver(SizingResolver):
+    """向服务器取手数、查当前方向。
+
+    两个接口都是纯读 / 纯计算、服务器不留状态，所以可以放心重试
+    （_api_request 对连接层异常与 5xx 重试一次）。拿不到手数时抛
+    SizingResolveError，由引擎把信号记 failed——不回落到任何本地规则。
+    """
+
+    def __init__(self, server_url: str, token_service: Optional[TokenApiService] = None):
+        self.server_url = server_url.rstrip("/")
+        self.token_service = token_service
+
+    async def _json(self, method: str, path: str, timeout: float, **kwargs) -> dict:
+        try:
+            response = await _api_request(
+                method,
+                f"{self.server_url}{path}",
+                timeout=timeout,
+                retry=True,
+                headers=_auth_headers(self.token_service),
+                **kwargs,
+            )
+            payload = response.json()
+        except Exception as exc:
+            raise SizingResolveError(_error_detail(exc)) from exc
+        if not isinstance(payload, dict):
+            raise SizingResolveError("服务器返回格式异常")
+        return payload
+
+    async def resolve(
+        self,
+        strategy_id: str,
+        symbol: str,
+        state: PositionState,
+        multiplier: int,
+        timeout: float = DEFAULT_API_TIMEOUT,
+    ) -> SizingResult:
+        """把自己的情况传上去，换回结算后的状态与下一单手数。"""
+        payload = await self._json(
+            "POST",
+            f"/api/strategies/{quote(strategy_id, safe='')}/sizing/resolve",
+            timeout,
+            json={
+                "symbol": symbol,
+                "units": max(1, int(state.units)),
+                "total_profit": float(state.total_profit),
+                # 待结算盈亏逐笔补上；没有就不结算、只取手数
+                "closed_profits": list(state.pending_profits) or None,
+                "multiplier": max(1, int(multiplier)),
+            },
+        )
+        try:
+            sizing = _binding_payload(payload.get("sizing")) or {}
+            fault = _binding_payload(payload.get("fault_tolerance")) or {}
+            return SizingResult(
+                units=int(payload["units"]),
+                total_profit=float(payload["total_profit"]),
+                lots=int(payload["lots"]),
+                action=str(payload.get("action") or ""),
+                sizing_id=str(sizing.get("id") or ""),
+                sizing_name=str(sizing.get("name") or ""),
+                fault_tolerance_id=str(fault.get("id") or ""),
+                fault_tolerance_name=str(fault.get("name") or ""),
+                target_position=(
+                    int(payload["target_position"])
+                    if payload.get("target_position") is not None else None
+                ),
+                signal_id=payload.get("signal_id") or None,
+                settlements=tuple(payload.get("settlements") or ()),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SizingResolveError(f"服务器返回的手数结果缺字段或格式不对: {exc!r}") from exc
+
+    async def current_targets(
+        self,
+        strategy_id: str,
+        symbols: tuple[str, ...],
+        timeout: float = DEFAULT_API_TIMEOUT,
+    ) -> CurrentSignals:
+        """查各品种在该策略上的当前方向，连同该策略生效的绑定。"""
+        if not symbols:
+            return CurrentSignals(signals={})
+        query = ",".join(quote(s, safe="") for s in symbols)
+        payload = await self._json(
+            "GET",
+            f"/api/strategies/{quote(strategy_id, safe='')}/signals/current?symbols={query}",
+            timeout,
+        )
+        sizing = _binding_payload(payload.get("sizing")) or {}
+        fault = _binding_payload(payload.get("fault_tolerance")) or {}
+        signals: dict[str, CurrentSignal] = {}
+        for item in payload.get("signals") or []:
+            if not isinstance(item, dict) or item.get("target_position") is None:
+                continue
+            try:
+                current = CurrentSignal(
+                    symbol=str(item.get("symbol") or ""),
+                    target_position=int(item["target_position"]),
+                    signal_id=str(item.get("signal_id") or ""),
+                    signal_updated_at=int(item.get("updated_at") or 0),
+                    side=item.get("side"),
+                    price=float(item.get("price") or 0.0),
+                )
+            except (TypeError, ValueError):
+                continue
+            if current.symbol:
+                signals[current.symbol] = current
+        return CurrentSignals(
+            signals=signals,
+            sizing_id=str(sizing.get("id") or ""),
+            sizing_name=str(sizing.get("name") or ""),
+            fault_tolerance_id=str(fault.get("id") or ""),
+            fault_tolerance_name=str(fault.get("name") or ""),
+        )
+
 
 class ServerStreamClient(StrategyStreamClient):
     def __init__(

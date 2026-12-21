@@ -5,6 +5,7 @@ from typing import Optional
 from ..domain.entities import TradingConfiguration
 from ..domain.events import EventBus
 from ..infrastructure.api.client import (
+    ServerSizingResolver,
     ServerStreamClient,
     TokenApiService,
 )
@@ -56,6 +57,11 @@ class Bootstrap:
         self._token_store: Optional[DbTokenStore] = None
         self._token_service: Optional[TokenApiService] = None
         self._device_store: Optional[DeviceIdentityStore] = None
+        # 服务器策略目录的最近一次快照（id → 策略项）：各策略绑定的仓位管理策略 /
+        # 容错模式从这里取，供仓位状态展示与引擎初值使用
+        self._strategy_catalog: dict[str, dict] = {}
+        # 向服务器取手数的通道：所有账户共用（服务器地址与 token 相同）
+        self._sizing_resolver: Optional[ServerSizingResolver] = None
 
     @property
     def config(self) -> TradingConfiguration:
@@ -205,6 +211,35 @@ class Bootstrap:
             )
         return self._stream_clients[account.id]
 
+    def remember_strategies(self, strategies: list[dict]) -> None:
+        """记下服务器下发的策略目录（每次拉取覆盖）。"""
+        self._strategy_catalog = {
+            item["id"]: item for item in strategies if isinstance(item, dict) and item.get("id")
+        }
+
+    def strategy_bindings(self, strategy_id: str) -> Optional[dict]:
+        """某交易策略在服务器上绑定的仓位管理策略 / 容错模式。
+
+        返回 {"sizing": {...} | None, "fault_tolerance": {...} | None}；没拉过策略
+        目录或该策略不在目录里返回 None，调用方按「未知」处理，不猜。
+        """
+        item = self._strategy_catalog.get(strategy_id or "")
+        if item is None:
+            return None
+        return {
+            "sizing": item.get("sizing"),
+            "fault_tolerance": item.get("fault_tolerance"),
+        }
+
+    def get_sizing_resolver(self) -> ServerSizingResolver:
+        """惰性创建取手数通道（与流客户端共用服务器地址和 token）。"""
+        if self._sizing_resolver is None:
+            self._sizing_resolver = ServerSizingResolver(
+                server_url=self.config.server_url,
+                token_service=self.token_service,
+            )
+        return self._sizing_resolver
+
     async def build_engine(self, account_id: str) -> TradingEngine:
         account = self.config_service.get_account(account_id)
         if account is None:
@@ -213,6 +248,9 @@ class Bootstrap:
             trade_repo = await self.init_db()
             executor = self.build_trading_executor()
             state_repo = await self.init_position_state_repo()
+            bindings = self.strategy_bindings(account.strategy) or {}
+            sizing = bindings.get("sizing") or {}
+            fault_tolerance = bindings.get("fault_tolerance") or {}
             self._engines[account_id] = TradingEngine(
                 deps=TradingEngineDeps(
                     config=self.config,
@@ -224,9 +262,16 @@ class Bootstrap:
                     auto_trade=self.config.auto_trade,
                     lot_multiplier=account.lot_multiplier,
                     position_state_repo=state_repo,
-                    # 换月巡检按规范化主连符号（与 trade_commands.symbol 同一口径），
+                    # 巡检按规范化主连符号（与 trade_commands.symbol 同一口径），
                     # 裸品种码 SA → KQ.m@CZCE.SA
                     symbols=tuple(to_kline_symbol(s) for s in account.symbols),
+                    strategy_id=account.strategy,
+                    sizing_resolver=self.get_sizing_resolver(),
+                    # 绑定初值只用于展示与日志；开仓取手数、巡检查方向时会以服务器
+                    # 的返回为准刷新
+                    sizing_name=str(sizing.get("name") or ""),
+                    fault_tolerance_id=str(fault_tolerance.get("id") or ""),
+                    fault_tolerance_name=str(fault_tolerance.get("name") or ""),
                 )
             )
         # 命中缓存也要确认会话在：会话可能已被单独关闭（按类型停启、重置执行器），

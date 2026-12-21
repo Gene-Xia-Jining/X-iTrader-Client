@@ -165,7 +165,7 @@ private struct AccountCardForm: View {
                 dimLabel("交易策略:")
                 strategyPicker
                 dimLabel("仓位乘数:")
-                AppTextField(placeholder: "0 = 关闭（按服务器目标仓位执行），输入正整数启用", text: $lotMultiplier)
+                AppTextField(placeholder: "最小 1，每单位对应的手数", text: $lotMultiplier)
                 HStack {
                     Spacer()
                     AppButton("保存") { save() }
@@ -176,6 +176,7 @@ private struct AccountCardForm: View {
         }
         .onAppear(perform: fill)
         .onChange(of: account) { _, _ in fill() }
+        .onChange(of: appState.serverStrategies) { _, _ in preselectDefaultStrategyIfNeeded() }
         .alert(item: $alert) { alert in
             Alert(
                 title: Text(alert.title),
@@ -343,10 +344,22 @@ private struct AccountCardForm: View {
             selectedSymbol = account.symbols.first ?? ""
             selectedStrategy = account.strategy
             lotMultiplier = account.lotMultiplier > 0 ? String(account.lotMultiplier) : ""
-        } else if broker.isEmpty {
-            // 新卡片默认选中第一个期货公司（对应 Qt checked_name）
-            broker = names.first ?? ""
+        } else {
+            if broker.isEmpty {
+                // 新卡片默认选中第一个期货公司（对应 Qt checked_name）
+                broker = names.first ?? ""
+            }
+            preselectDefaultStrategyIfNeeded()
         }
+    }
+
+    /// 新建账户时预选服务器管理页「设为默认」的交易策略；已有选择不覆盖
+    private func preselectDefaultStrategyIfNeeded() {
+        guard account == nil, selectedStrategy.isEmpty,
+              let defaultStrategy = appState.serverStrategies.first(where: { $0.isDefault }) else {
+            return
+        }
+        selectedStrategy = defaultStrategy.id
     }
 
     private func save() {
@@ -391,8 +404,8 @@ private struct AccountCardForm: View {
         if hasOptions && !selectedSymbol.isEmpty { params["symbols"] = [selectedSymbol] }
         // 空串是后端的「清除选择」语义，只有确实有选中值时才提交
         if !selectedStrategy.isEmpty { params["strategy"] = selectedStrategy }
-        let mult = Int(lotMultiplier.trimmingCharacters(in: .whitespaces)) ?? 0
-        params["lot_multiplier"] = max(0, mult)
+        let mult = Int(lotMultiplier.trimmingCharacters(in: .whitespaces)) ?? 1
+        params["lot_multiplier"] = max(1, mult)
 
         Task {
             await appState.runAction(method: "accounts.save", params: params)

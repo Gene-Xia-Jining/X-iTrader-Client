@@ -181,6 +181,41 @@ struct AccountRecords: Identifiable {
     }
 }
 
+/// 一个（账户, 品种）的仓位管理状态：单位数、累计盈亏、待结算与绑定（后端 position.state.get）
+struct PositionStateInfo: Identifiable {
+    let accountID: String
+    let symbol: String
+    let units: Int
+    let totalProfit: Double
+    let pendingCount: Int
+    let multiplier: Int
+    let lots: Int
+    let sizingName: String
+    let sizingDescription: String
+    let faultToleranceName: String
+    let faultToleranceDescription: String
+
+    var id: String { "\(accountID)|\(symbol)" }
+
+    static func from(_ dict: [String: Any]) -> PositionStateInfo? {
+        guard let accountID = dict["account_id"] as? String,
+              let symbol = dict["symbol"] as? String, !symbol.isEmpty else { return nil }
+        return PositionStateInfo(
+            accountID: accountID,
+            symbol: symbol,
+            units: dict.int("units") ?? 1,
+            totalProfit: dict.double("total_profit") ?? 0,
+            pendingCount: (dict["pending_profits"] as? [Any])?.count ?? 0,
+            multiplier: dict.int("multiplier") ?? 1,
+            lots: dict.int("lots") ?? 1,
+            sizingName: dict["sizing_name"] as? String ?? "",
+            sizingDescription: dict["sizing_description"] as? String ?? "",
+            faultToleranceName: dict["fault_tolerance_name"] as? String ?? "",
+            faultToleranceDescription: dict["fault_tolerance_description"] as? String ?? ""
+        )
+    }
+}
+
 /// 账户类别：模拟 / 实盘
 enum RecordKind: String, CaseIterable {
     case sim
@@ -237,6 +272,9 @@ struct AccountInfoView: View {
     @State private var filterStrategy: String = ""
     /// 历史成交排序：默认最新在前，按钮切到最新在后
     @State private var newestFirst = true
+    /// 仓位管理状态（按 账户 × 品种）：随账户信息一起加载，复位后重拉
+    @State private var positionStates: [PositionStateInfo] = []
+    @State private var resettingPositionKey: String?
 
     /// 历史成交偏好持久化键（按账户类别区分，如 sim / live）
     private var dateRangeKey: String { "trades.dateRange.\(kind.rawValue)" }
@@ -499,6 +537,9 @@ struct AccountInfoView: View {
                 if selectedDateRange == .today {
                     appState.cachedRecords[kind.rawValue] = value
                 }
+                if mode == .info {
+                    loadPositionStates()
+                }
                 if mode == .trades {
                     let trades = value.flatMap(\.trades)
                     let varieties = availableVarieties(from: trades)
@@ -576,6 +617,96 @@ struct AccountInfoView: View {
                 }
                 .padding(20)
             }
+
+            // 仓位管理：本账户各品种的单位数 / 累计盈亏 / 实际手数 / 生效绑定，带手动复位
+            let states = positionStates.filter { $0.accountID == record.id }
+            if !states.isEmpty {
+                AppCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        sectionTitle("仓位管理", record: record)
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(states) { state in
+                                positionStateRow(state)
+                            }
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+        }
+    }
+
+    /// 一行仓位状态：单位数、乘数、实际手数、累计盈亏、绑定；右侧复位按钮
+    private func positionStateRow(_ state: PositionStateInfo) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(displayVariety(state.symbol))
+                        .font(AppTheme.bodyFont.weight(.semibold))
+                        .foregroundColor(AppTheme.ink(scheme))
+                    if state.pendingCount > 0 {
+                        Text("待结算 \(state.pendingCount) 笔")
+                            .font(AppTheme.smallFont)
+                            .foregroundColor(AppTheme.warning(scheme))
+                    }
+                }
+                Text("仓位管理策略：\(state.sizingName.isEmpty ? "—" : state.sizingName)"
+                     + "　容错模式：\(state.faultToleranceName.isEmpty ? "—" : state.faultToleranceName)")
+                    .font(AppTheme.smallFont)
+                    .foregroundColor(AppTheme.dim(scheme))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            metric("单位数", "\(state.units)", nil)
+            metric("乘数", "\(state.multiplier)", nil)
+            metric("实际手数", "\(state.lots)", nil)
+            metric("累计盈亏", formatSigned(state.totalProfit), profitColor(state.totalProfit))
+            AppButton("复位", variant: .secondary, size: .inline,
+                      disabled: resettingPositionKey == state.id) {
+                resetPositionState(state)
+            }
+        }
+    }
+
+    /// 复位该账户品种的仓位管理状态（单位数回 1、累计盈亏与待结算清零）
+    private func resetPositionState(_ state: PositionStateInfo) {
+        guard resettingPositionKey == nil else { return }
+        resettingPositionKey = state.id
+        Task {
+            defer { resettingPositionKey = nil }
+            do {
+                _ = try await appState.call(method: "position.state.reset", params: [
+                    "account_id": state.accountID,
+                    "symbol": state.symbol,
+                ])
+                loadPositionStates()
+            } catch {
+                errorText = "复位失败: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// 仓位管理状态按账户 × 品种逐个查（RPC 是单账户单品种粒度）：取该类别账户配置的品种
+    private func loadPositionStates() {
+        let accountIDs = Set(records.map(\.id))
+        let targets: [(String, String)] = appState.accounts
+            .filter { $0.kind == kind.rawValue && accountIDs.contains($0.id) }
+            .flatMap { account in account.symbols.map { (account.id, $0) } }
+        guard !targets.isEmpty else {
+            positionStates = []
+            return
+        }
+        Task {
+            var loaded: [PositionStateInfo] = []
+            for (accountID, symbol) in targets {
+                if let resp = try? await appState.call(method: "position.state.get", params: [
+                    "account_id": accountID,
+                    "symbol": symbol,
+                ]), let info = PositionStateInfo.from(resp) {
+                    loaded.append(info)
+                }
+            }
+            positionStates = loaded
         }
     }
 

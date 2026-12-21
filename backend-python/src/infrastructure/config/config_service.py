@@ -112,7 +112,9 @@ class ConfigService:
                 db.execute("ALTER TABLE accounts DROP COLUMN sim_number")
             except sqlite3.OperationalError:
                 pass  # 列不存在，或旧 SQLite 不支持 DROP COLUMN（残留无害）
-            # 仓位管理乘数：0 = 关闭
+            # 仓位乘数：实际手数 = 单位数 × 乘数。早版默认 0 表示「关闭仓位管理、
+            # 恒 1 手」；仓位管理现在不可关闭（规则在服务器），乘数最小为 1。
+            # 新库直接给 1；老库的列保留（DEFAULT 0），下面的迁移把存量 0 改成 1
             try:
                 db.execute("ALTER TABLE accounts ADD COLUMN lot_multiplier INTEGER NOT NULL DEFAULT 0")
             except sqlite3.OperationalError:
@@ -125,6 +127,7 @@ class ConfigService:
                     units       INTEGER NOT NULL DEFAULT 1,
                     total_profit REAL NOT NULL DEFAULT 0,
                     updated_at  INTEGER NOT NULL,
+                    pending_profits TEXT NOT NULL DEFAULT '[]',
                     PRIMARY KEY (account_id, symbol)
                 )
             """)
@@ -139,7 +142,16 @@ class ConfigService:
             """)
             self._migrate_legacy_account(db)
             self._migrate_legacy_default_server_url(db)
+            self._migrate_lot_multiplier(db)
             db.commit()
+
+    def _migrate_lot_multiplier(self, db) -> None:
+        """仓位管理不可关闭：把存量的乘数 0（旧含义「关闭、恒 1 手」）改成 1。
+
+        幂等：只动小于 1 的值。升级后这些账户不再恒 1 手，开始按交易策略绑定的
+        仓位管理策略加仓——这是行为变化，写进发版说明，不在界面弹提示。
+        """
+        db.execute("UPDATE accounts SET lot_multiplier = 1 WHERE lot_multiplier < 1")
 
     def _migrate_legacy_default_server_url(self, db) -> None:
         """把库里残留的历史默认服务器地址换成当前默认值。
@@ -252,7 +264,10 @@ class ConfigService:
                 symbols=json.loads(row["symbols"]),
                 strategy=row["strategy"],
                 enabled=bool(row["enabled"]),
-                lot_multiplier=int(row["lot_multiplier"]) if "lot_multiplier" in row.keys() else 0,
+                # 乘数最小 1：旧库缺列或存量 0（已由迁移改成 1）都按 1 处理
+                lot_multiplier=max(
+                    1, int(row["lot_multiplier"]) if "lot_multiplier" in row.keys() else 1
+                ),
             )
             for row in rows
         ]

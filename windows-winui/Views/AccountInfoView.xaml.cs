@@ -47,6 +47,8 @@ public sealed partial class AccountInfoView : UserControl
     private string _filterStrategy = "";
     private bool _newestFirst = true;
     private IReadOnlyList<AccountRecords> _records = [];
+    /// <summary>仓位管理状态（账户 × 品种）：账户信息模式下随 records 一起加载，复位后重拉</summary>
+    private IReadOnlyList<PositionStateInfo> _positionStates = [];
     /// <summary>渲染签名：数据/主题/空态变化才重建账户卡片</summary>
     private string _renderKey = "";
     /// <summary>当前悬停的工具栏按钮：重建着色时保持悬停态不丢</summary>
@@ -246,6 +248,11 @@ public sealed partial class AccountInfoView : UserControl
             {
                 _state.SetCachedRecords(_kind, _records);
             }
+            // 账户信息模式：随账户快照一并加载仓位管理状态（按账户 × 品种）
+            if (_mode == AccountInfoMode.Info)
+            {
+                await LoadPositionStatesAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -304,6 +311,7 @@ public sealed partial class AccountInfoView : UserControl
                 + string.Join(",", r.Positions.Select(p => $"{p.Symbol}{p.Direction}{p.Volume}{p.FloatProfit}"))
                 + string.Join(",", r.Orders.Select(o => $"{o.Id}{o.VolumeLeft}{o.StatusText}"))
                 + string.Join(",", r.Trades.Select(t => $"{t.Id}{t.Price}{t.Volume}"))),
+            string.Join("|", _positionStates.Select(s => $"{s.AccountId}:{s.Symbol}{s.Units}{s.TotalProfit}{s.Multiplier}{s.Lots}{s.PendingCount}")),
             _dark,
             _errorText,
             _selectedDateRange,
@@ -424,7 +432,144 @@ public sealed partial class AccountInfoView : UserControl
             BuildCard(metrics),
             BuildCard(BuildSection("持仓", record.Label, BuildPositionTable(record.Positions))),
             BuildCard(BuildSection("当日委托", record.Label, BuildOrderTable(record.Orders))),
-        ];
+        ].Concat(BuildPositionStateCards(record)).ToList();
+    }
+
+    /// <summary>
+    /// 仓位管理卡片：本账户各品种的单位数 / 实际手数 / 累计盈亏 / 生效绑定，带手动复位。
+    /// 取数失败的账户不渲染。
+    /// </summary>
+    private List<UIElement> BuildPositionStateCards(AccountRecords record)
+    {
+        if (record.Error.Length > 0)
+        {
+            return [];
+        }
+        var states = _positionStates.Where(s => s.AccountId == record.Id).ToList();
+        if (states.Count == 0)
+        {
+            return [];
+        }
+        var rows = new StackPanel { Spacing = 10 };
+        foreach (var state in states)
+        {
+            rows.Children.Add(BuildPositionStateRow(state));
+        }
+        return [BuildCard(BuildSection("仓位管理", record.Label, rows))];
+    }
+
+    /// <summary>一行仓位状态：品种 + 单位数 / 乘数 / 实际手数 / 累计盈亏 + 复位按钮</summary>
+    private UIElement BuildPositionStateRow(PositionStateInfo state)
+    {
+        var grid = new Grid { ColumnSpacing = 16 };
+        var leftColumn = new Grid { Width = 180 };
+        leftColumn.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var left = new StackPanel { Spacing = 4 };
+        left.Children.Add(new TextBlock
+        {
+            Text = ChartTool.Variety(state.Symbol),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brush(Palette.Ink),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        left.Children.Add(new TextBlock
+        {
+            Text = $"仓位管理策略：{state.SizingName.Length > 0 ? state.SizingName : "—"}　容错模式：{state.FaultToleranceName.Length > 0 ? state.FaultToleranceName : "—"}",
+            FontSize = 11,
+            Foreground = Brush(Palette.Dim),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        Grid.SetColumn(left, 0);
+        leftColumn.Children.Add(left);
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+        Grid.SetColumn(leftColumn, 0);
+        grid.Children.Add(leftColumn);
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var metrics = MetricRow(
+            ("单位数", state.Units.ToString(), null, null),
+            ("乘数", state.Multiplier.ToString(), null, null),
+            ("实际手数", state.Lots.ToString(), null, null),
+            ("累计盈亏", FormatSigned(state.TotalProfit), ProfitColor(state.TotalProfit), null),
+            ("待结算", $"{state.PendingCount} 笔", state.PendingCount > 0 ? Windows.UI.Colors.DarkGoldenrod : null, null));
+        Grid.SetColumn(metrics, 1);
+        grid.Children.Add(metrics);
+
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+        var resetButton = new Button
+        {
+            Content = "复位",
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(10, 4, 10, 4),
+        };
+        resetButton.Click += (_, _) => _ = ResetPositionStateAsync(state);
+        Grid.SetColumn(resetButton, 2);
+        grid.Children.Add(resetButton);
+        return grid;
+    }
+
+    /// <summary>复位该账户品种的仓位管理状态（单位数回 1、累计盈亏与待结算清零）</summary>
+    private async Task ResetPositionStateAsync(PositionStateInfo state)
+    {
+        if (_state is null)
+        {
+            return;
+        }
+        try
+        {
+            // CallAsync 失败时抛异常，不会返回 null
+            await _state.CallAsync("position.state.reset", new JsonObject
+            {
+                ["account_id"] = state.AccountId,
+                ["symbol"] = state.Symbol,
+            });
+        }
+        catch (Exception ex)
+        {
+            _errorText = $"复位失败: {ex.Message}";
+            RenderRecords();
+            return;
+        }
+        await LoadPositionStatesAsync();
+        RenderRecords();
+    }
+
+    /// <summary>
+    /// 仓位管理状态按账户 × 品种逐个查（RPC 是单账户单品种粒度）：
+    /// 取该类别账户配置的品种；没有品种时返回空列表。
+    /// </summary>
+    private async Task LoadPositionStatesAsync()
+    {
+        if (_state is null || _mode != AccountInfoMode.Info)
+        {
+            _positionStates = [];
+            return;
+        }
+        var accountIds = _records.Select(r => r.Id).ToHashSet();
+        var targets = _state.Accounts
+            .Where(a => a.Kind == _kind && accountIds.Contains(a.Id))
+            .SelectMany(a => a.Symbols.Select(symbol => (a.Id, symbol)))
+            .ToList();
+        if (targets.Count == 0)
+        {
+            _positionStates = [];
+            RenderRecords();
+            return;
+        }
+        var loaded = new List<PositionStateInfo>();
+        foreach (var (accountId, symbol) in targets)
+        {
+            if (await _state.CallAsync("position.state.get", new JsonObject
+                {
+                    ["account_id"] = accountId,
+                    ["symbol"] = symbol,
+                }) is JsonObject resp && PositionStateInfo.From(resp) is { } info)
+            {
+                loaded.Add(info);
+            }
+        }
+        _positionStates = loaded;
     }
 
     /// <summary>

@@ -139,6 +139,8 @@ public sealed class StrategyInfo
     public string Name { get; init; } = "";
     public string Alias { get; init; } = "";
     public string Description { get; init; } = "";
+    /// <summary>是否管理页「设为默认」的策略；新建账户时预选它</summary>
+    public bool IsDefault { get; init; }
 }
 
 /// <summary>token 申请记录（服务器 /api/tokens/requests 返回项）</summary>
@@ -1474,6 +1476,7 @@ public sealed class AppState : INotifyPropertyChanged
                             Name = name.Length > 0 ? name : alias,
                             Alias = alias,
                             Description = item["description"]?.GetValue<string>() ?? "",
+                            IsDefault = item["is_default"]?.GetValue<bool>() ?? false,
                         };
                     })
                     .Where(s => s.Id.Length > 0)

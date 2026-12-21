@@ -1,7 +1,13 @@
 from abc import ABC, abstractmethod
 from typing import Optional
 
-from .entities import PositionState, TradeCommand, TradeCommandStatus
+from .entities import (
+    CurrentSignals,
+    PositionState,
+    SizingResult,
+    TradeCommand,
+    TradeCommandStatus,
+)
 
 class TradeCommandRepository(ABC):
     @abstractmethod
@@ -59,7 +65,7 @@ class TradeHistoryRepository(ABC):
 
 
 class PositionStateRepository(ABC):
-    """仓位管理状态（units / total_profit）持久化仓储。"""
+    """仓位管理状态（units / total_profit / 待结算盈亏）持久化仓储。"""
 
     @abstractmethod
     async def get(self, account_id: str, symbol: str) -> PositionState: ...
@@ -69,4 +75,22 @@ class PositionStateRepository(ABC):
 
     @abstractmethod
     async def reset(self, account_id: str, symbol: str) -> PositionState: ...
+
+
+class SizingResolver(ABC):
+    """向服务器取手数、查当前方向。
+
+    仓位规则在服务器（交易策略绑定的仓位管理策略），客户端不含规则：
+    开仓前把自己的情况传上去换回手数；容错巡检查服务器当前方向。
+    """
+
+    @abstractmethod
+    async def resolve(
+        self, strategy_id: str, symbol: str, state: PositionState, multiplier: int
+    ) -> SizingResult:
+        """按 state（含待结算盈亏）结算并返回下一单手数；拿不到就抛异常，不回落。"""
+
+    async def current_targets(self, strategy_id: str, symbols: tuple[str, ...]) -> CurrentSignals:
+        """查各品种在该策略上的当前方向。测试桩不必实现；真实实现覆盖。"""
+        return CurrentSignals(signals={})
 

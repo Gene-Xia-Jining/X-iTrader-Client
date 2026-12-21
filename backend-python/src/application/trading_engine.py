@@ -1,10 +1,14 @@
 import asyncio
 import datetime
+import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
 from ..domain.entities import (
+    CurrentSignal,
+    CurrentSignals,
     PositionState,
+    SizingResult,
     StrategySignal,
     TradeCommand,
     TradeCommandStatus,
@@ -23,12 +27,22 @@ from ..domain.events import (
 )
 from ..domain.repositories import (
     PositionStateRepository,
+    SizingResolver,
     StrategyStreamClient,
     TradeCommandRepository,
 )
 from ..domain.services import TradingExecutor
 from ..domain.trading_hours import beijing_now, in_trading_period
-from .position_sizing import SizingDecision, next_units, target_volume
+from .position_sizing import apply_sizing_result, signed_volume
+
+# 客户端已实现的容错模式。服务器下发的绑定是别的 id，说明那种模式本版本还没实现：
+# 巡检不动手并记日志，而不是猜一个行为。模式目录在服务器（sizing_strategies）
+FAULT_TOLERANCE_SKIP_MISSED = "skip_missed"
+
+# 查当前方向连续失败时的退避：30s 起翻倍，封顶 5 分钟。服务器不可达时既不刷屏，
+# 恢复后也能在一轮之内接上
+_DIRECTION_BACKOFF_BASE = 30.0
+_DIRECTION_BACKOFF_MAX = 300.0
 
 
 @dataclass
@@ -42,13 +56,21 @@ class TradingEngineDeps:
     auto_trade: bool = False
     # 交易时段门控的时钟；默认北京时间当前时刻，测试可注入固定时刻
     clock: Callable[[], datetime.datetime] = beijing_now
-    # 仓位管理：乘数 0 = 关闭（按服务器目标仓位 1:1 执行）
-    lot_multiplier: int = 0
+    # 每单位手数（≥1）：传给服务器，与结算后的单位数相乘得到手数
+    lot_multiplier: int = 1
     position_state_repo: Optional[PositionStateRepository] = None
-    # 账户配置的品种（规范化后的主连符号）：换月巡检 / 启动对账按它遍历
+    # 账户配置的品种（规范化后的主连符号）：换月巡检 / 容错对账按它遍历
     symbols: tuple[str, ...] = ()
-    # 换月巡检间隔（秒）；测试可调小
+    # 巡检间隔（秒）：容错对账与换月对账共用；测试可调小
     rollover_check_interval: float = 30.0
+    # 账户所选交易策略：取手数、查当前方向都按它
+    strategy_id: str = ""
+    # 向服务器取手数 / 查当前方向。没有它无法开仓（信号记 failed），巡检只做换月
+    sizing_resolver: Optional[SizingResolver] = None
+    # 还没向服务器取过手数时，账户所选策略的绑定（装配方从策略列表带入），只用于展示与日志
+    fault_tolerance_id: str = ""
+    fault_tolerance_name: str = ""
+    sizing_name: str = ""
 
 
 class TradingEngine:
@@ -64,15 +86,25 @@ class TradingEngine:
         self._server_connected = False
         # 交易时段判断用的时钟，测试可替换（生产用北京时间当前时刻）
         self._clock = deps.clock
-        # 仓位管理：乘数与持久化状态。乘数为 0 时整条路径跳过，行为与改动前一致
-        self._lot_multiplier = deps.lot_multiplier
+        # 仓位管理：乘数与持久化状态。规则在服务器，客户端只保存单位数 / 累计盈亏
+        self._lot_multiplier = max(1, int(deps.lot_multiplier))
         self._position_state_repo = deps.position_state_repo
-        # 换月巡检 / 启动对账的目标品种（规范化主连）
+        # 巡检的目标品种（规范化主连）
         self._symbols = tuple(deps.symbols)
         self._rollover_check_interval = deps.rollover_check_interval
         self._rollover_task: Optional[asyncio.Task] = None
         self._rollover_wake = asyncio.Event()
         self._signal_lock = asyncio.Lock()
+        # 交易策略与取手数通道
+        self._strategy_id = deps.strategy_id
+        self._sizing_resolver = deps.sizing_resolver
+        # 该策略生效的绑定（仓位管理策略 / 容错模式），每次向服务器取手数或查方向后更新
+        self._sizing_name = deps.sizing_name
+        self._fault_tolerance_id = deps.fault_tolerance_id
+        self._fault_tolerance_name = deps.fault_tolerance_name
+        # 查当前方向连续失败的退避
+        self._direction_failures = 0
+        self._direction_retry_at = 0.0
 
     @property
     def is_running(self) -> bool:
@@ -86,7 +118,7 @@ class TradingEngine:
         self.auto_trade = value
         self._log(f"自动交易 {'开启' if value else '关闭'}", LogLevel.INFO)
         if value:
-            # 开启自动交易时立刻做一次换月对账，不等巡检周期
+            # 开启自动交易时立刻做一次巡检（容错对账 + 换月对账），不等巡检周期
             try:
                 self._rollover_wake.set()
             except Exception:
@@ -111,8 +143,8 @@ class TradingEngine:
         self.event_bus.publish(TradingStartedEvent(account_id=self.account_id))
         self._log("自动交易已启动", LogLevel.INFO)
         self._publish_status()
-        # 启动对账 + 换月巡检：立即按「最近一次有效信号的目标」对账一次
-        # （历史残仓如 SA701 会被自动清掉），之后周期检查换月并立即 roll
+        # 巡检：启动时立即按「最近一次有效信号的目标」对账一次（历史残仓如 SA701
+        # 会被自动清掉），并做一次容错对账；之后周期巡检
         if self._symbols:
             self._rollover_wake.set()
             self._rollover_task = asyncio.create_task(self._rollover_loop())
@@ -138,9 +170,9 @@ class TradingEngine:
         self._publish_status()
 
     async def _rollover_loop(self) -> None:
-        """周期巡检换月残仓；启动时立即跑一次对账。
+        """周期巡检：容错对账（持仓与策略方向不一致就平仓）+ 换月残仓迁移。
 
-        只在自动交易开启时动手：关闭状态下用户手动持仓/手动调的仓不应被碰。
+        只在自动交易开启时动手：关闭状态下用户手动持仓 / 手动调的仓不应被碰。
         每个品种单独 try/except：一个品种失败不影响其余品种。
         """
         while self._running:
@@ -152,9 +184,9 @@ class TradingEngine:
                         try:
                             await self._reconcile_symbol(symbol)
                         except Exception as e:
-                            self._log(f"换月对账失败 {symbol}: {e}", LogLevel.WARNING)
+                            self._log(f"巡检失败 {symbol}: {e}", LogLevel.WARNING)
             except Exception as e:
-                self._log(f"换月巡检异常: {e}", LogLevel.WARNING)
+                self._log(f"巡检异常: {e}", LogLevel.WARNING)
             try:
                 await asyncio.wait_for(
                     self._rollover_wake.wait(), timeout=self._rollover_check_interval
@@ -166,11 +198,141 @@ class TradingEngine:
                 raise
 
     async def _reconcile_symbol(self, symbol: str) -> None:
+        """一个品种的一轮巡检：先对方向，再对合约。"""
+        await self._reconcile_direction(symbol)
+        await self._reconcile_rollover(symbol)
+
+    async def _reconcile_direction(self, symbol: str) -> None:
+        """容错对账。查询失败（服务器不可达、旧服务器没有该接口）时按 30 秒起翻倍、
+        封顶 5 分钟退避，成功一次即恢复每轮都查。
+
+        只吞**查询**失败：拿到方向之后的动作（平仓等）抛异常照常向上传播，交给
+        _rollover_loop 记日志并在下一轮重试——那是真实的执行错误，不能在退避里
+        悄悄吞掉。
+        """
+        if time.monotonic() < self._direction_retry_at:
+            return
+        self._direction_failures = 0
+        self._direction_retry_at = 0.0
+        await self._reconcile_direction_now(symbol)
+
+    async def _reconcile_direction_now(self, symbol: str) -> None:
+        """容错模式「错过不追」：持仓与策略当前方向不一致就立即平仓，不做反手。
+
+        - 空仓：错过开仓就不做，等下一次信号；
+        - 有单且同向：不动（不改手数）；
+        - 有单且方向不一致（策略已离场或翻向）：立即平仓到 0，不开新方向。
+
+        以服务器当前方向为准：服务器方向不变不重推、SSE 新连接没有初始快照，
+        只看本地信号表会漏掉断线期间的信号。查询放在信号锁里——查到方向之后、
+        平仓之前若恰好有新信号执行完，会把刚开的新仓平掉。
+        """
+        if self._sizing_resolver is None or not self._strategy_id:
+            return
+        if not hasattr(self.trading_executor, "current_position"):
+            return
+        # 纯手动、从未被策略交易过的品种不碰（与换月对账同一个保护）
+        if await self.trade_repo.latest_executed(self.account_id, symbol) is None:
+            return
+        async with self._signal_lock:
+            held = await self.trading_executor.current_position(symbol, self.account_id)
+            if held == 0:
+                return
+            try:
+                current = await self._sizing_resolver.current_targets(
+                    self._strategy_id, (symbol,)
+                )
+            except Exception as e:
+                # 查询失败才退避：记一条原因，把下一轮查方向推迟到退避之后，
+                # 免得服务器不可达时每 30 秒刷一条同样的告警
+                self._direction_failures += 1
+                delay = min(
+                    _DIRECTION_BACKOFF_MAX,
+                    _DIRECTION_BACKOFF_BASE * (2 ** min(self._direction_failures - 1, 4)),
+                )
+                self._direction_retry_at = time.monotonic() + delay
+                self._log(
+                    f"容错对账查询方向失败，{delay:.0f} 秒后重试: {e}",
+                    LogLevel.WARNING,
+                )
+                return
+            self._remember_bindings(current)
+
+            if self._fault_tolerance_id != FAULT_TOLERANCE_SKIP_MISSED:
+                if self._fault_tolerance_id:
+                    self._log(
+                        f"容错模式「{self._fault_tolerance_name or self._fault_tolerance_id}」"
+                        f"本版本未实现，巡检不动手",
+                        LogLevel.WARNING,
+                    )
+                return
+            signal = current.signals.get(symbol)
+            if signal is None:
+                # 服务器上这个品种还没有信号，无从判断方向，不动
+                return
+            target = signal.target_position
+            if target != 0 and (target > 0) == (held > 0):
+                return
+            if not await self._in_trading_period(symbol):
+                self._log(
+                    f"容错对账推迟到交易时段: {symbol} 持有 {held} 手，策略当前方向 {target}",
+                    LogLevel.WARNING,
+                )
+                return
+            self._log(
+                f"容错对账: {symbol} 持有 {held} 手，策略当前方向 {target}"
+                f"（错过信号，不追反手），立即平仓",
+                LogLevel.WARNING,
+            )
+            state = await self._position_state_repo.get(self.account_id, symbol)
+            command_id = await self._record_reconcile_command(signal)
+            change = await self.trading_executor.set_target_position(
+                symbol, 0, self.account_id
+            )
+            await self.trade_repo.set_status(
+                self.account_id, command_id, TradeCommandStatus.EXECUTED, actual_target=0
+            )
+            self.event_bus.publish(
+                TradeExecutedEvent(symbol=symbol, target_position=0)
+            )
+            self._log(f"容错对账完成: {symbol} 已平仓", LogLevel.SUCCESS)
+            await self._record_close(symbol, state, change)
+            await self._settle_quietly(symbol, state)
+
+    async def _record_reconcile_command(self, signal: CurrentSignal) -> str:
+        """容错平仓留痕：以服务器当前信号 id 落一条信号记录，实际目标记 0（只平不开）。
+
+        本地已有这条信号（上次没执行成）就沿用同一条，不另起一条。
+        """
+        command_id = signal.signal_id or f"reconcile-{signal.symbol}-{int(time.time())}"
+        existing = await self.trade_repo.get(self.account_id, command_id)
+        if existing is None:
+            await self.trade_repo.add(
+                TradeCommand(
+                    account_id=self.account_id,
+                    id=command_id,
+                    symbol=signal.symbol,
+                    side=signal.side,
+                    price=signal.price,
+                    target_position=signal.target_position,
+                    received_at=signal.signal_updated_at or int(time.time()),
+                    status=TradeCommandStatus.EXECUTING,
+                    actual_target=0,
+                )
+            )
+        else:
+            await self.trade_repo.set_status(
+                self.account_id, command_id, TradeCommandStatus.EXECUTING, actual_target=0
+            )
+        return command_id
+
+    async def _reconcile_rollover(self, symbol: str) -> None:
         """换月对账：若该品种存在非主力合约的净持仓，按「最近一次有效信号的目标」
         把仓位迁到当前主力合约（平旧 + 主力调到目标），总仓不变。
 
         目标取 trade_commands 里该品种最近一条 executed 的 actual_target；
         没有历史信号（例如用户手动持仓）则不自动迁移，避免误平手动仓。
+        方向对账排在前面：方向已经不对的仓位直接平掉，不再为它做迁移。
         """
         if not hasattr(self.trading_executor, "stale_contracts"):
             return
@@ -193,9 +355,7 @@ class TradingEngine:
                 f"检测到换月残仓: {symbol} 旧合约 {stale}，按最近信号目标 {target} 手迁移",
                 LogLevel.INFO,
             )
-            state: Optional[PositionState] = None
-            if self._lot_multiplier > 0 and self._position_state_repo is not None:
-                state = await self._position_state_repo.get(self.account_id, symbol)
+            state = await self._position_state_repo.get(self.account_id, symbol)
             change = await self.trading_executor.set_target_position(
                 symbol, target, self.account_id
             )
@@ -204,8 +364,8 @@ class TradingEngine:
             f"（旧合约平仓 {change.roll_volume} 手，盈亏 {change.roll_profit or 0.0:+.2f}）",
             LogLevel.SUCCESS,
         )
-        # 方案 A：旧合约平仓盈亏计入 total_profit，但不推进单位数 U
-        await self._apply_roll_profit(symbol, state, change)
+        # 旧合约平仓盈亏计入累计盈亏，但不参与结算——同一单换个合约不是一单结束
+        await self._record_roll(symbol, state, change)
 
     async def _run_loop(self) -> None:
         while self._running:
@@ -251,7 +411,7 @@ class TradingEngine:
             f"收到策略结果: {signal.symbol} 价位 {signal.price} 仓位 {signal.target_position}",
             LogLevel.INFO,
         )
-        # 信号到达即唤醒换月巡检：服务器换月后的第一条信号往往就是识别
+        # 信号到达即唤醒巡检：服务器换月后的第一条信号往往就是识别
         # 旧合约残仓的时机，不必等下一个巡检周期
         self._rollover_wake.set()
 
@@ -273,7 +433,7 @@ class TradingEngine:
             self._log(f"已执行过: {signal.id}", LogLevel.WARNING)
             return
         else:
-            # 上次失败的（超时、拒单、非交易时段）允许重试：服务器对同一根 K 线
+            # 上次失败的（超时、拒单、没取到手数）允许重试：服务器对同一根 K 线
             # 不会重发信号，直接跳过等于永久丢弃这次调仓
             await self.trade_repo.set_status(
                 self.account_id, signal.id, TradeCommandStatus.PENDING
@@ -295,67 +455,11 @@ class TradingEngine:
             )
             return
 
-        # 仓位管理：把服务器的方向基准换算成实际手数。乘数为 0 时原样透传，
-        # 与未开启本功能完全一致（含 0 = 平仓）。
-        state: Optional[PositionState] = None
-        # 与换月巡检串行：巡检 roll 与信号调仓都操作同一账户同一品种的
-        # TargetPosTask，必须排队，否则会互相撤单重下
+        # 与巡检串行：两者都操作同一账户同一品种的 TargetPosTask，必须排队，
+        # 否则会互相撤单重下
         async with self._signal_lock:
             try:
-                if self._lot_multiplier > 0 and self._position_state_repo is not None:
-                    state = await self._position_state_repo.get(self.account_id, signal.symbol)
-                    # 反手（实际持仓非 0 且方向与信号相反）：不能一次净翻过去，要拆成
-                    # 「先平旧仓 → 结算得到新 U → 按新 U 开反向仓」，否则新仓用的是
-                    # 结算前的旧 U（见系统设计「方向翻转 → 新单用结算后的 U」）。
-                    if signal.target_position != 0:
-                        held = await self.trading_executor.current_position(
-                            signal.symbol, self.account_id
-                        )
-                        if held != 0 and (held > 0) != (signal.target_position > 0):
-                            await self._reverse_position(signal, state, held)
-                            return
-                    actual_target = target_volume(
-                        signal.target_position, state.units, self._lot_multiplier
-                    )
-                    if actual_target != signal.target_position:
-                        self._log(
-                            f"仓位换算: 信号 {signal.target_position} → 实际 {actual_target} 手"
-                            f"（{state.units} 单位 × 乘数 {self._lot_multiplier}）",
-                            LogLevel.INFO,
-                        )
-                else:
-                    actual_target = signal.target_position
-
-                await self.trade_repo.set_status(
-                    self.account_id,
-                    signal.id,
-                    TradeCommandStatus.EXECUTING,
-                    actual_target=actual_target,
-                )
-                change = await self.trading_executor.set_target_position(
-                    signal.symbol, actual_target, self.account_id
-                )
-                await self.trade_repo.set_status(
-                    self.account_id,
-                    signal.id,
-                    TradeCommandStatus.EXECUTED,
-                    actual_target=actual_target,
-                )
-                self.event_bus.publish(
-                    TradeExecutedEvent(
-                        symbol=signal.symbol, target_position=actual_target
-                    )
-                )
-                self._log(
-                    f"交易执行成功: {signal.symbol} 仓位 {actual_target}",
-                    LogLevel.SUCCESS,
-                )
-                # 先记换月迁移（旧合约平仓盈亏计入累计），再结算本单——
-                # 两者都改 total_profit，顺序反了会互相覆盖
-                await self._apply_roll_profit(signal.symbol, state, change)
-                # 只有真正平掉了持仓才算一单结束：同向调仓、加仓、以及持仓早已到位
-                # 都不会推进单位数，否则一次没平仓的调仓会把仓位白涨一格
-                await self._settle_if_closed(signal, state, change)
+                await self._execute_signal(signal)
             except Exception as e:
                 await self.trade_repo.set_status(
                     self.account_id, signal.id, TradeCommandStatus.FAILED, error=str(e)
@@ -363,127 +467,137 @@ class TradingEngine:
                 self.event_bus.publish(TradeFailedEvent(symbol=signal.symbol, error=str(e)))
                 self._log(f"交易执行失败: {e}", LogLevel.ERROR)
 
-    async def _reverse_position(
-        self, signal: StrategySignal, state: PositionState, held: int
-    ) -> None:
-        """反手：先平旧仓 → 用平仓盈亏结算（得到新 U）→ 按新 U 开反向仓。
+    async def _execute_signal(self, signal: StrategySignal) -> None:
+        """按信号调仓。开仓的手数来自服务器；平仓不依赖服务器。
 
-        分两步调仓而不是一次净翻，是为了让新仓手数用上本单结算后的单位数 U。
-        任一步抛异常都由 _handle_signal 统一记 failed：
-        - 平旧仓失败：状态未动，重试时持仓仍在旧方向，仍走本分支；
-        - 平旧仓成功、开新仓失败：结算已落库，重试时实际持仓为 0，不命中反手
-          分支，直接按推进后的 U 开新仓，不会二次结算。
+        反手拆成「先平旧仓 → 向服务器结算并取手数 → 开新仓」：
+        - 平旧仓成功、取手数失败：停在空仓，这一单的盈亏已进待结算，信号记
+          failed；容错巡检看到空仓就不动，下一单开仓时补结算；
+        - 结算已落库、开新仓失败：重试时持仓为 0，走普通开仓，不会二次结算。
         """
-        await self.trade_repo.set_status(
-            self.account_id, signal.id, TradeCommandStatus.EXECUTING, actual_target=0
-        )
-        close_change = await self.trading_executor.set_target_position(
-            signal.symbol, 0, self.account_id
-        )
-        # 平旧仓这一步也可能顺带触发换月迁移（旧合约残仓），先按方案 A 记账
-        # （计入累计、不动 U），再做本单结算；就地更新 state 供后者使用
-        await self._apply_roll_profit(signal.symbol, state, close_change)
-        # 结算必须在开新仓之前落库成功：写库失败还按旧 U 开新仓，之后永远少一格。
-        # raise_on_error=True 让写库失败抛出去中止本次执行，信号记 failed。
-        decision = await self._settle_if_closed(
-            signal, state, close_change, raise_on_error=True
-        )
-        if decision is not None:
-            state.units = decision.units
-            state.total_profit = decision.total_profit
-        units = decision.units if decision is not None else state.units
-        actual_target = target_volume(signal.target_position, units, self._lot_multiplier)
-        self._log(
-            f"反手: {signal.symbol} 平旧仓 {held} 手 → 新仓 {actual_target} 手"
-            f"（{units} 单位 × 乘数 {self._lot_multiplier}）",
-            LogLevel.INFO,
-        )
-        await self.trade_repo.set_status(
-            self.account_id,
-            signal.id,
-            TradeCommandStatus.EXECUTING,
-            actual_target=actual_target,
-        )
-        open_change = await self.trading_executor.set_target_position(
-            signal.symbol, actual_target, self.account_id
-        )
-        await self._apply_roll_profit(signal.symbol, state, open_change)
-        await self.trade_repo.set_status(
-            self.account_id,
-            signal.id,
-            TradeCommandStatus.EXECUTED,
-            actual_target=actual_target,
-        )
-        self.event_bus.publish(
-            TradeExecutedEvent(symbol=signal.symbol, target_position=actual_target)
-        )
-        self._log(f"交易执行成功: {signal.symbol} 仓位 {actual_target}", LogLevel.SUCCESS)
+        symbol = signal.symbol
+        direction = signal.target_position
+        state = await self._position_state_repo.get(self.account_id, symbol)
+        held = await self.trading_executor.current_position(symbol, self.account_id)
+        reversing = held != 0 and direction != 0 and (held > 0) != (direction > 0)
 
-    async def _settle_if_closed(
-        self, signal, state, change, raise_on_error: bool = False
-    ) -> Optional[SizingDecision]:
-        """平仓后按累计盈亏推进单位数；未平仓则什么都不做。
-
-        默认（raise_on_error=False）结算失败只记日志不抛——非反手路径上单子
-        确实已成交，不能让结算异常把已成功的交易改判失败；反手路径在开新仓前
-        结算，必须传 True 让写库失败中止后续开仓。
-
-        换月迁移（roll_profit）单独处理：它只计入累计盈亏、不推进单位数——
-        同一单换了合约不是一单结束。见 _apply_roll_profit。
-        """
-        if state is None or change is None or not change.closed_volume:
-            return None
-        try:
-            decision = next_units(state.units, state.total_profit, change.closed_profit)
-            await self._position_state_repo.save(
-                PositionState(
-                    account_id=self.account_id,
-                    symbol=signal.symbol,
-                    units=decision.units,
-                    total_profit=decision.total_profit,
-                    updated_at=0,
-                )
+        if reversing:
+            # 平旧仓不等服务器：这一步只减风险，拿不到手数时账户已经离场
+            await self.trade_repo.set_status(
+                self.account_id, signal.id, TradeCommandStatus.EXECUTING, actual_target=0
             )
+            close_change = await self.trading_executor.set_target_position(
+                symbol, 0, self.account_id
+            )
+            self._log(f"反手: {symbol} 已平旧仓 {held} 手", LogLevel.INFO)
+            await self._record_close(symbol, state, close_change)
+
+        if direction == 0:
+            # 离场：必须真平仓到 0，不需要手数。空仓时也走一遍执行器——
+            # 换月残仓（旧合约）正是在这一步被一并清掉
+            await self.trade_repo.set_status(
+                self.account_id, signal.id, TradeCommandStatus.EXECUTING, actual_target=0
+            )
+            change = await self.trading_executor.set_target_position(
+                symbol, 0, self.account_id
+            )
+            await self.trade_repo.set_status(
+                self.account_id, signal.id, TradeCommandStatus.EXECUTED, actual_target=0
+            )
+            self.event_bus.publish(
+                TradeExecutedEvent(symbol=symbol, target_position=0)
+            )
+            self._log(f"交易执行成功: {symbol} 已离场", LogLevel.SUCCESS)
+            await self._record_close(symbol, state, change)
+            # 平仓后结算，推进单位数与累计盈亏（供界面展示与下一单使用）。失败不影响
+            # 已完成的平仓：盈亏留在待结算里，下一单开仓时补上
+            await self._settle_quietly(symbol, state)
+            return
+
+        # 开仓（反手的第二步也是它）：向服务器取手数。拿不到就抛出 → 信号记 failed、
+        # 不动手。不回落到任何本地规则或默认手数
+        result = await self._resolve(symbol, state)
+        # 结算必须先落库再开仓：之后开仓失败重试时用的是已推进的状态，不会二次结算
+        apply_sizing_result(state, result)
+        await self._save_state(state)
+        actual_target = signed_volume(result.lots, direction)
+        if reversing:
             self._log(
-                f"本单结算: {signal.symbol} 盈亏 {change.closed_profit:+.2f}"
-                f"（{change.closed_volume} 手）｜{decision.reason}"
-                f"，下一单 {decision.units} 单位",
+                f"反手: {symbol} 按结算后的 {result.units} 单位开新仓 {actual_target} 手"
+                f"（仓位管理策略：{self._sizing_name or result.sizing_id}）",
                 LogLevel.INFO,
             )
-            return decision
-        except Exception as e:
-            self._log(f"仓位状态结算失败: {e}", LogLevel.ERROR)
-            if raise_on_error:
-                raise
-            return None
+        else:
+            self._log(
+                f"仓位换算: 信号 {direction} → 实际 {actual_target} 手"
+                f"（{result.units} 单位 × 乘数 {self._lot_multiplier}｜"
+                f"仓位管理策略：{self._sizing_name or result.sizing_id}）",
+                LogLevel.INFO,
+            )
+        await self.trade_repo.set_status(
+            self.account_id, signal.id, TradeCommandStatus.EXECUTING, actual_target=actual_target
+        )
+        open_change = await self.trading_executor.set_target_position(
+            symbol, actual_target, self.account_id
+        )
+        await self.trade_repo.set_status(
+            self.account_id, signal.id, TradeCommandStatus.EXECUTED, actual_target=actual_target
+        )
+        self.event_bus.publish(
+            TradeExecutedEvent(symbol=symbol, target_position=actual_target)
+        )
+        self._log(f"交易执行成功: {symbol} 仓位 {actual_target}", LogLevel.SUCCESS)
+        # 开仓 / 调仓也可能顺带迁移旧合约残仓
+        await self._record_roll(symbol, state, open_change)
 
-    async def _apply_roll_profit(
-        self, symbol: str, state: Optional[PositionState], change
+    async def _resolve(self, symbol: str, state: PositionState) -> SizingResult:
+        """向服务器取手数：传自己的情况，换回结算后的状态与下一单手数。"""
+        if self._sizing_resolver is None or not self._strategy_id:
+            raise RuntimeError("未选择交易策略或取手数通道不可用，无法确定手数")
+        result = await self._sizing_resolver.resolve(
+            self._strategy_id, symbol, state, self._lot_multiplier
+        )
+        self._remember_bindings(result)
+        for item in result.settlements:
+            self._log(
+                f"本单结算: {symbol} 盈亏 {float(item.get('closed_profit', 0.0)):+.2f}"
+                f"｜{item.get('reason', '')}，下一单 {item.get('units')} 单位",
+                LogLevel.INFO,
+            )
+        return result
+
+    def _remember_bindings(self, source) -> None:
+        """记下该交易策略在服务器上生效的绑定（仓位管理策略 / 容错模式）。"""
+        if getattr(source, "fault_tolerance_id", ""):
+            self._fault_tolerance_id = source.fault_tolerance_id
+            self._fault_tolerance_name = source.fault_tolerance_name
+        if getattr(source, "sizing_id", ""):
+            self._sizing_name = source.sizing_name
+
+    async def _save_state(self, state: PositionState) -> None:
+        await self._position_state_repo.save(state)
+
+    async def _record_close(
+        self, symbol: str, state: PositionState, change
     ) -> None:
-        """方案 A：旧合约迁移平仓的盈亏计入 total_profit、不动单位数 U。
+        """一次平仓后的本地记账：迁移盈亏计入累计；本单盈亏进待结算（随后结算）。"""
+        await self._record_roll(symbol, state, change)
+        if change is not None and change.closed_volume and change.closed_profit is not None:
+            state.pending_profits.append(float(change.closed_profit))
+            await self._save_state(state)
 
-        U 只在「一单结束」时按规则推进；换月迁移只是同一单换个合约，
-        推进 U 会让下一单手数莫名变化。但旧合约平仓是真实的已实现盈亏，
-        不记 total_profit 累计盈亏就少一笔。失败只记日志（不把已成功的
-        迁移改判失败）。
+    async def _record_roll(self, symbol: str, state: PositionState, change) -> None:
+        """旧合约迁移平仓的盈亏计入累计盈亏、不参与结算。
 
-        就地更新传入的 state.total_profit：紧随其后的 _settle_if_closed 用
-        同一份 state 结算（两者都改累计盈亏，不就地更新会互相覆盖）。
+        换月迁移只是同一单换个合约，不是一单结束，所以不进待结算；但它是真实的
+        已实现盈亏，不记累计就少一笔。失败只记日志（不把已成功的迁移改判失败）。
         """
-        if state is None or change is None or not change.roll_volume:
+        if change is None or not change.roll_volume:
             return
         profit = change.roll_profit if change.roll_profit is not None else 0.0
         state.total_profit += profit
         try:
-            await self._position_state_repo.save(
-                PositionState(
-                    account_id=self.account_id,
-                    symbol=symbol,
-                    units=state.units,
-                    total_profit=state.total_profit,
-                    updated_at=0,
-                )
-            )
+            await self._save_state(state)
             self._log(
                 f"换月迁移记账: {symbol} 旧合约平仓盈亏 {profit:+.2f}"
                 f"（{change.roll_volume} 手）计入累计；仓位单位保持 {state.units}",
@@ -491,3 +605,17 @@ class TradingEngine:
             )
         except Exception as e:
             self._log(f"换月迁移记账失败: {e}", LogLevel.ERROR)
+
+    async def _settle_quietly(self, symbol: str, state: PositionState) -> None:
+        """平仓后向服务器结算。失败不影响已完成的平仓：盈亏留在待结算，下一单补。"""
+        if not state.pending_profits:
+            return
+        try:
+            result = await self._resolve(symbol, state)
+            apply_sizing_result(state, result)
+            await self._save_state(state)
+        except Exception as e:
+            self._log(
+                f"仓位结算未完成（本单盈亏已留存，下一单开仓时补结算）: {e}",
+                LogLevel.WARNING,
+            )

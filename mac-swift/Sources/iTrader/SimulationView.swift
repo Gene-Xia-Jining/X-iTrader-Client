@@ -270,7 +270,7 @@ struct SimulationView: View {
     @State private var keptSymbols: [String] = []
     // 交易策略单选（服务器策略目录）
     @State private var selectedStrategy = ""
-    // 仓位乘数：默认 1；减到 0 表示关闭仓位管理
+    // 仓位乘数：默认 1；最小 1（仓位管理不可关闭）
     @State private var lotMultiplier = "1"
     @FocusState private var multiplierFocused: Bool
     // 步骤 8 的说明弹窗与保存结果提示
@@ -378,6 +378,7 @@ struct SimulationView: View {
             appState.refreshTokenStatus()
         }
         .onChange(of: appState.accounts) { _, _ in fillFromAccount() }
+        .onChange(of: appState.serverStrategies) { _, _ in preselectDefaultStrategyIfNeeded() }
         .onChange(of: appState.config) { _, _ in fillServerUrl() }
         .onChange(of: showAccountEditor) { _, presented in
             // 弹窗被 Esc 等非按钮方式关闭时输入框不会失焦，补一次保存
@@ -2066,12 +2067,12 @@ struct SimulationView: View {
         .onHover { hovered.wrappedValue = $0 }
     }
 
-    /// 步进一格：下限 0（= 关闭仓位管理），不设上限；改完立即保存
+    /// 步进一格：下限 1（仓位管理不可关闭），不设上限；改完立即保存
     private func stepMultiplier(by delta: Int) {
         let text = lotMultiplier.trimmingCharacters(in: .whitespaces)
         // 空框按默认值 1 起算，与失焦时的规范化保持一致
-        let current = text.isEmpty ? 1 : max(0, Int(text) ?? 0)
-        let next = max(0, current + delta)
+        let current = text.isEmpty ? 1 : max(1, Int(text) ?? 1)
+        let next = max(1, current + delta)
         guard next != current || text != String(next) else { return }
         lotMultiplier = String(next)
         saveMultiplierIfChanged()
@@ -2079,20 +2080,20 @@ struct SimulationView: View {
 
     /// 步骤 8 问号弹窗文案：说明乘数怎么用、和单位数的关系
     private var multiplierHelpText: String {
-        "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1。\n\n"
-        + "例如乘数填 2，第一单下 2 手；此后每平一单结算一次——"
-        + "累计盈利时单位数复位为 1；累计亏损时，本单赚则加一个乘数，本单亏则保持不变。\n\n"
-        + "填 0 表示关闭本功能，按服务器目标仓位 1:1 执行（1 手）。"
+        "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1，乘数最小为 1。\n\n"
+        + "每平一单结算一次：单位数怎么变由服务器按所选交易策略绑定的仓位管理策略决定"
+        + "（如「盈利加仓」累计盈利回到 1 个单位、累计亏损时本单赚加一个单位；「亏损加仓」反之），"
+        + "客户端开仓前把自身情况传给服务器换回手数。\n\n"
         + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。"
     }
 
     /// 乘数改值即保存（加减号、回车、失焦）：只提交 lot_multiplier，其余字段沿用已有值
     private func saveMultiplierIfChanged() {
         var text = lotMultiplier.trimmingCharacters(in: .whitespaces)
-        // 清空输入框视作回到默认值 1；想关闭仓位管理请显式减/填到 0
+        // 清空输入框视作回到默认值 1；仓位管理不可关闭，最小为 1
         if text.isEmpty { text = "1" }
         if lotMultiplier != text { lotMultiplier = text }
-        let mult = max(0, Int(text) ?? 0)
+        let mult = max(1, Int(text) ?? 1)
         if lotMultiplier != String(mult) { lotMultiplier = String(mult) }
         guard let sim = appState.accounts.first(where: { $0.kind == "sim" }) else {
             // 账户尚未建立：值留在输入框里，随第 3 步首次保存一并提交
@@ -2123,7 +2124,7 @@ struct SimulationView: View {
                 multiplierHintError = false
                 // 连点加减号：保存期间框里可能又变了，补存到与框内一致为止
                 let latestText = lotMultiplier.trimmingCharacters(in: .whitespaces)
-                let latest = latestText.isEmpty ? 1 : max(0, Int(latestText) ?? 0)
+                let latest = latestText.isEmpty ? 1 : max(1, Int(latestText) ?? 1)
                 if latest == target { break }
                 target = latest
             }
@@ -2156,11 +2157,24 @@ struct SimulationView: View {
         }
         if !sim.strategy.isEmpty {
             selectedStrategy = sim.strategy
+        } else {
+            preselectDefaultStrategyIfNeeded()
         }
         // 乘数跟随已存值：输入中或保存请求在途时都不回填，避免把刚点出来的值冲掉
         if !multiplierFocused && !multiplierSaving {
-            lotMultiplier = String(max(0, sim.lotMultiplier))
+            lotMultiplier = String(max(1, sim.lotMultiplier))
         }
+    }
+
+    /// 新建账户时预选服务器管理页「设为默认」的交易策略：还没有模拟账户、且尚未选过时生效；
+    /// 用户主动取消选择（空串）后不再被顶回默认值
+    private func preselectDefaultStrategyIfNeeded() {
+        let hasSim = appState.accounts.contains { $0.kind == "sim" }
+        guard !hasSim, selectedStrategy.isEmpty,
+              let defaultStrategy = appState.serverStrategies.first(where: { $0.isDefault }) else {
+            return
+        }
+        selectedStrategy = defaultStrategy.id
     }
 
     private var hasOptions: Bool {
@@ -2188,7 +2202,7 @@ struct SimulationView: View {
 
         let sim = appState.accounts.first(where: { $0.kind == "sim" })
         let multText = lotMultiplier.trimmingCharacters(in: .whitespaces)
-        let mult = multText.isEmpty ? 1 : max(0, Int(multText) ?? 0)
+        let mult = multText.isEmpty ? 1 : max(1, Int(multText) ?? 1)
         let multChanged = (sim?.lotMultiplier ?? 0) != mult
         guard sim?.tqAccount != account || !newPassword.isEmpty || multChanged else {
             accountHint = ""
@@ -2199,7 +2213,7 @@ struct SimulationView: View {
             "kind": "sim",
             "label": "模拟账户",
             "tq_account": account,
-            "lot_multiplier": max(0, mult),
+            "lot_multiplier": max(1, mult),
         ]
         if let sim {
             params["account_id"] = sim.id

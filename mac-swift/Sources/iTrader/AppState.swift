@@ -71,12 +71,16 @@ struct StrategyInfo: Identifiable, Equatable {
     let name: String
     let alias: String
     let description: String
+    /// 是否管理页「设为默认」的策略；新建账户时预选它
+    let isDefault: Bool
 
-    init(id: String, name: String, alias: String = "", description: String = "") {
+    init(id: String, name: String, alias: String = "", description: String = "",
+         isDefault: Bool = false) {
         self.id = id
         self.name = name
         self.alias = alias.isEmpty ? name : alias
         self.description = description
+        self.isDefault = isDefault
     }
 }
 
@@ -999,7 +1003,8 @@ final class AppState: ObservableObject {
                         id: id,
                         name: name,
                         alias: alias,
-                        description: item["description"] as? String ?? ""
+                        description: item["description"] as? String ?? "",
+                        isDefault: item["is_default"] as? Bool ?? false
                     )
                 }
                 serverStrategies = list

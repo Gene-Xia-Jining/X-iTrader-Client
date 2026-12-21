@@ -1224,6 +1224,11 @@ public sealed partial class SimulationPage : Page
                 State.SubscribeKlines();
                 State.FetchSimTradeHistory();
             }
+            // 策略目录加载完成：还没有模拟账户（新建）且用户尚未选择时，预选默认策略
+            else if (args.PropertyName == nameof(AppState.ServerStrategies))
+            {
+                PreselectDefaultStrategyIfNeeded();
+            }
         };
         RefreshKlineSymbolLabel();
         _klineChart.Redraw();
@@ -2211,12 +2216,12 @@ public sealed partial class SimulationPage : Page
 
     private void OnLotMultiplierPlusClick(object sender, RoutedEventArgs e) => StepMultiplier(1);
 
-    /// <summary>步进一格：下限 0（= 关闭仓位管理），不设上限；改完立即保存。</summary>
+    /// <summary>步进一格：下限 1（仓位管理不可关闭），不设上限；改完立即保存。</summary>
     private void StepMultiplier(int delta)
     {
         // 空框按默认值 1 起算，与失焦时的规范化保持一致
         var current = ParseMultiplier(LotMultiplierBox.Text);
-        var next = Math.Max(0, current + delta);
+        var next = Math.Max(1, current + delta);
         if (next == current && LotMultiplierBox.Text.Trim() == next.ToString())
         {
             return;
@@ -2227,7 +2232,7 @@ public sealed partial class SimulationPage : Page
 
     /// <summary>
     /// 解析输入框里的乘数：留空按默认值 1（新账户的初始值），
-    /// 非数字或负数按 0（= 关闭仓位管理）回落，避免脏值被写进账户。
+    /// 非数字或小于 1 按 1 回落（仓位管理不可关闭），避免脏值被写进账户。
     /// </summary>
     private static int ParseMultiplier(string? text)
     {
@@ -2236,17 +2241,17 @@ public sealed partial class SimulationPage : Page
         {
             return 1;
         }
-        return int.TryParse(trimmed, out var value) ? Math.Max(0, value) : 0;
+        return int.TryParse(trimmed, out var value) ? Math.Max(1, value) : 1;
     }
 
     private async void OnLotMultiplierHelpClick(object sender, RoutedEventArgs e)
     {
         await ShowInfoAsync(
             "仓位乘数",
-            "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1。\n\n"
-            + "例如乘数填 2，第一单下 2 手；此后每平一单结算一次——"
-            + "累计盈利时单位数复位为 1；累计亏损时，本单赚则加一个乘数，本单亏则保持不变。\n\n"
-            + "填 0 表示关闭本功能，按服务器目标仓位 1:1 执行（1 手）。"
+            "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1，乘数最小为 1。\n\n"
+            + "每平一单结算一次：单位数怎么变由服务器按所选交易策略绑定的仓位管理策略决定"
+            + "（如「盈利加仓」累计盈利回到 1 个单位、累计亏损时本单赚加一个单位；「亏损加仓」反之），"
+            + "客户端开仓前把自身情况传给服务器换回手数。\n\n"
             + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。");
     }
 
@@ -3116,15 +3121,35 @@ public sealed partial class SimulationPage : Page
             if (sim.Strategy.Length > 0 && _selectedStrategy.Length == 0)
             {
                 _selectedStrategy = sim.Strategy;
+            } else if (_selectedStrategy.Length == 0)
+            {
+                // 还没有模拟账户（新建）且用户尚未选择时，预选服务器的默认策略
+                PreselectDefaultStrategyIfNeeded();
             }
             if (_multiplierSaving == 0 && LotMultiplierBox.FocusState == FocusState.Unfocused)
             {
-                LotMultiplierBox.Text = Math.Max(0, sim.LotMultiplier).ToString();
+                LotMultiplierBox.Text = Math.Max(1, sim.LotMultiplier).ToString();
             }
         }
         finally
         {
             _filling = false;
+        }
+    }
+
+    /// 新建账户时预选服务器管理页「设为默认」的交易策略：还没有模拟账户、且尚未选过时生效；
+    /// 用户主动取消选择（空串）后不再被顶回默认值
+    private void PreselectDefaultStrategyIfNeeded()
+    {
+        var hasSim = State.Accounts.Any(a => a.Kind == "sim");
+        if (hasSim || _selectedStrategy.Length != 0)
+        {
+            return;
+        }
+        var defaultStrategy = State.ServerStrategies.FirstOrDefault(s => s.IsDefault);
+        if (defaultStrategy is not null)
+        {
+            _selectedStrategy = defaultStrategy.Id;
         }
     }
 

@@ -14,13 +14,18 @@ import unittest
 from src.application.trading_engine import TradingEngine, TradingEngineDeps
 from src.domain.entities import (
     PositionChange,
+    SizingResult,
     StrategySignal,
     TradeCommandStatus,
     TradingConfiguration,
 )
 from src.domain.events import EventBus
+from src.domain.repositories import SizingResolver
 from src.domain.services import TradingExecutor
-from src.infrastructure.db.repositories import SQLiteTradeCommandRepository
+from src.infrastructure.db.repositories import (
+    SQLitePositionStateRepository,
+    SQLiteTradeCommandRepository,
+)
 
 # 上期所螺纹白盘：09:00-10:15 / 10:30-11:30 / 13:30-15:00，无夜盘
 _RB_TRADING_TIME = {
@@ -38,6 +43,9 @@ class _FakeExecutor(TradingExecutor):
         self.calls = []
         self._trading_time = trading_time
         self._raise = raise_on_query
+
+    async def current_position(self, symbol, account_id=""):
+        return 0
 
     async def set_target_position(self, symbol, target_position, account_id=""):
         self.calls.append((symbol, target_position, account_id))
@@ -61,6 +69,17 @@ class _FakeStream:
             yield signal
 
 
+class _StubSizingResolver(SizingResolver):
+    """取手数桩：恒按 1 手返回，门控测试只关心有没有走到执行器。"""
+
+    async def resolve(self, strategy_id, symbol, state, multiplier):
+        return SizingResult(
+            units=1, total_profit=state.total_profit, lots=1, action="none",
+            sizing_id="add_on_profit", sizing_name="盈利加仓",
+            fault_tolerance_id="skip_missed", fault_tolerance_name="错过不追",
+        )
+
+
 def _signal(signal_id="sig-1", symbol="KQ.m@SHFE.rb", target=1):
     return StrategySignal(
         id=signal_id,
@@ -79,8 +98,11 @@ def _at(hour, minute, second=0):
 class OffHoursGateTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.repo = SQLiteTradeCommandRepository(f"{self._tmp.name}/client.db")
+        db_path = f"{self._tmp.name}/client.db"
+        self.repo = SQLiteTradeCommandRepository(db_path)
         asyncio.run(self.repo.init())
+        self.state_repo = SQLitePositionStateRepository(db_path)
+        asyncio.run(self.state_repo.init())
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -97,6 +119,9 @@ class OffHoursGateTest(unittest.TestCase):
             trading_executor=executor,
             event_bus=EventBus(),
             auto_trade=auto_trade,
+            position_state_repo=self.state_repo,
+            strategy_id="supertrend",
+            sizing_resolver=_StubSizingResolver(),
         )
         if clock is not None:
             deps.clock = clock

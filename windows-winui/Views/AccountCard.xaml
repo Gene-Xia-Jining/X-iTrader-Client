@@ -45,7 +45,7 @@
             </StackPanel>
 
             <TextBlock x:Name="LotMultiplierLabel" Text="仓位乘数:" FontSize="12" />
-            <TextBox x:Name="LotMultiplierBox" PlaceholderText="0 = 关闭（按服务器目标仓位执行），输入正整数启用" MinHeight="36" />
+            <TextBox x:Name="LotMultiplierBox" PlaceholderText="最小 1，每单位对应的手数" MinHeight="36" />
 
             <Button Content="保存" Click="OnSaveClick" HorizontalAlignment="Right" />
         </StackPanel>

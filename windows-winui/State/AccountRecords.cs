@@ -159,6 +159,45 @@ public sealed class TradeRecord
 }
 
 
+/// <summary>一个（账户, 品种）的仓位管理状态：单位数、累计盈亏、待结算与绑定（后端 position.state.get）</summary>
+public sealed class PositionStateInfo
+{
+    public string AccountId { get; init; } = "";
+    public string Symbol { get; init; } = "";
+    public int Units { get; init; } = 1;
+    public double TotalProfit { get; init; }
+    public int PendingCount { get; init; }
+    public int Multiplier { get; init; } = 1;
+    public int Lots { get; init; } = 1;
+    public string SizingName { get; init; } = "";
+    public string SizingDescription { get; init; } = "";
+    public string FaultToleranceName { get; init; } = "";
+    public string FaultToleranceDescription { get; init; } = "";
+
+    public static PositionStateInfo? From(JsonObject dict)
+    {
+        if (dict["account_id"]?.GetValue<string>() is not { Length: > 0 } accountId
+            || dict["symbol"]?.GetValue<string>() is not { Length: > 0 } symbol)
+        {
+            return null;
+        }
+        return new PositionStateInfo
+        {
+            AccountId = accountId,
+            Symbol = symbol,
+            Units = dict["units"]?.GetValue<int>() ?? 1,
+            TotalProfit = dict["total_profit"]?.GetValue<double>() ?? 0,
+            PendingCount = dict["pending_profits"] is JsonArray { Length: > 0 } p ? p.Length : 0,
+            Multiplier = dict["multiplier"]?.GetValue<int>() ?? 1,
+            Lots = dict["lots"]?.GetValue<int>() ?? 1,
+            SizingName = dict["sizing_name"]?.GetValue<string>() ?? "",
+            SizingDescription = dict["sizing_description"]?.GetValue<string>() ?? "",
+            FaultToleranceName = dict["fault_tolerance_name"]?.GetValue<string>() ?? "",
+            FaultToleranceDescription = dict["fault_tolerance_description"]?.GetValue<string>() ?? "",
+        };
+    }
+}
+
 /// <summary>单个账户的交易记录快照（取数失败时 Error 非空，其余为空）</summary>
 public sealed class AccountRecords
 {

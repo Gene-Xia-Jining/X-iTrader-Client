@@ -38,8 +38,10 @@ class Account:
     symbols: list[str] = field(default_factory=list)
     strategy: str = ""
     enabled: bool = True
-    # 仓位乘数：实际手数 = 单位数 × 本值。0 = 关闭仓位管理，按服务器目标仓位 1:1 执行
-    lot_multiplier: int = 0
+    # 仓位乘数：实际手数 = 单位数 × 本值，最小 1。仓位管理不可关闭——手数规则
+    # （什么时候加仓、什么时候回到一个单位）在服务器，按账户所选交易策略绑定的
+    # 仓位管理策略计算，客户端只提供自己的情况（单位数 / 累计盈亏 / 本单盈亏 / 乘数）
+    lot_multiplier: int = 1
 
 
 @dataclass
@@ -84,6 +86,9 @@ class PositionState:
     units 是当前单位倍数（初值 1，永不小于 1），total_profit 是从启用本功能起
     累计的已实现盈亏。两者都必须持久化：重启丢失会让规则失效，且无法从柜台
     数据反推（close_profit 按日重置、成交无单笔盈亏字段）。
+
+    规则本身在服务器：客户端每次把自己的情况（单位数 / 累计盈亏 / 本单盈亏 /
+    乘数）传上去，由服务器按交易策略绑定的仓位管理策略结算并返回手数。
     """
 
     account_id: str
@@ -91,6 +96,60 @@ class PositionState:
     units: int = 1
     total_profit: float = 0.0
     updated_at: int = 0
+    # 已平仓但还没结算成的盈亏，逐笔保存：平仓后向服务器取手数失败时留在这里，
+    # 下一次取手数时一并补结算。逐笔而不是相加——连亏两单在「亏损加仓」下要加
+    # 两个单位，合成一笔只会加一个
+    pending_profits: list[float] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class SizingResult:
+    """服务器按仓位管理策略算出的结果；客户端不含规则，只认这个。
+
+    units / total_profit 是结算后应写回的状态，lots 是下一单的手数（不带符号）。
+    target_position / signal_id 是该品种在该策略上的当前方向与信号 id（服务器没有
+    信号过为 None），供容错巡检核对自己有没有错过信号。
+    """
+
+    units: int
+    total_profit: float
+    lots: int
+    action: str
+    sizing_id: str
+    sizing_name: str
+    fault_tolerance_id: str
+    fault_tolerance_name: str
+    target_position: Optional[int] = None
+    signal_id: Optional[str] = None
+    # 逐笔结算的说明文本，只用于日志与留痕
+    settlements: tuple = ()
+
+
+@dataclass(frozen=True)
+class CurrentSignal:
+    """服务器上某品种在某策略的当前信号（绝对仓位状态，方向 ∈ {+1, 0, -1}）。"""
+
+    symbol: str
+    target_position: int
+    signal_id: str
+    signal_updated_at: int = 0
+    side: Optional[str] = None
+    price: float = 0.0
+
+
+@dataclass(frozen=True)
+class CurrentSignals:
+    """一次「查当前方向」的结果：各品种的当前信号 + 该策略生效的绑定。
+
+    服务器方向不变不重推、SSE 新连接没有初始快照，所以容错巡检必须以这里的
+    方向为准，不能只看本地信号表。
+    """
+
+    signals: dict[str, CurrentSignal]
+    sizing_id: str = ""
+    sizing_name: str = ""
+    fault_tolerance_id: str = ""
+    fault_tolerance_name: str = ""
 
 
 @dataclass
