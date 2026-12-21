@@ -71,6 +71,24 @@ enum AppIconCandidate: String, CaseIterable, Identifiable {
         Self.load(resource: "\(rawValue)-glyph", fallback: .drawGlyph)
     }
 
+    /// 把当前候选同步到 Finder / 启动台 / 聚焦里 .app 自身的图标。
+    /// 包里的 AppIcon.icns 是构建期渲染的默认候选「上升」、不会跟着设置走；而 macOS 26+
+    /// 对 bundle 内的 .icns 强制套圆角方块（透明底会被垫一块灰底板）。这里走系统的
+    /// 「自定义图标」机制写入当前候选位图：系统保留原形（透明底彩色图形），
+    /// Finder 里就与 Dock / 菜单栏 / 设置页一致，切换候选时也跟着换。
+    /// 代价：写入会在 .app 内生成 `Icon\r` 与 FinderInfo，已安装包的代码签名封印
+    /// 随之失效；自更新验签校验的是新包、不受影响，换包后启动会重新写入。
+    /// 只对最终 .app 生效，跳过 DerivedData / 暂存目录里的调试或组装产物。
+    @MainActor
+    func applyFinderIcon() {
+        let path = Bundle.main.bundlePath
+        guard path.hasSuffix(".app"),
+              !path.contains("DerivedData"),
+              !path.contains(".staging"),
+              FileManager.default.isWritableFile(atPath: path) else { return }
+        NSWorkspace.shared.setIcon(dockImage, forFile: path, options: [])
+    }
+
     private enum FallbackDrawing { case drawColored, drawGlyph }
 
     /// 图像缓存与读写它的方法都在主线程：NSCache 不是并发安全类型
