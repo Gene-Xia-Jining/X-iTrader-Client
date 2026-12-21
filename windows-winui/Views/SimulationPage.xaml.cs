@@ -26,6 +26,10 @@ public sealed partial class SimulationPage : Page
 
     private readonly ThemedPage _theme;
 
+    /// <summary>页面模式：sim=模拟交易页（默认）/ live=实盘交易页（复用同一套行情页，隐藏「常见问题」）</summary>
+    private string _tag = "sim";
+    private bool IsLive => _tag == "live";
+
     private AppState State => _theme.State;
     private MainWindow Host => _theme.Host;
     private Palette Palette => _theme.Palette;
@@ -86,6 +90,8 @@ public sealed partial class SimulationPage : Page
 
     /// <summary>「账户信息」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
     private AccountInfoView? _recordsView;
+    /// <summary>实盘页「快速开始」弹窗的主体（账户卡片列表）：懒建一次</summary>
+    private LiveAccountConfigView? _liveConfig;
     /// <summary>「历史成交」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
     private AccountInfoView? _tradesView;
 
@@ -98,12 +104,14 @@ public sealed partial class SimulationPage : Page
     // -------- 页顶入口行：整行可拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 EntryBarOrderStore）--------
 
     /// <summary>入口项键：与 XAML 里的 Tag、mac 壳 EntryBarItem.rawValue 一致</summary>
-    private const string EntryOrderPrefKey = "sim.entryOrder.v8";
+    private string EntryOrderPrefKey => _tag == "live" ? "live.entryOrder.v1" : "sim.entryOrder.v8";
     // 默认分区：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/常见问题/全景/重置/显示交易（与 mac 壳默认一致）
     private static readonly string[] EntryLeadKeys = ["detail", "symbol", "account", "trades"];
     private static readonly string[] EntryCenterKeys = ["period"];
     private static readonly string[] EntryTrailingKeys = ["start", "faq", "fitAll", "reset", "showTrade"];
-    private static readonly string[] EntryKeys = [.. EntryLeadKeys, .. EntryCenterKeys, .. EntryTrailingKeys];
+    private static readonly string[] LiveEntryTrailingKeys = ["start", "fitAll", "reset", "showTrade"];
+    private string[] EntryTrailingKeysOf => _tag == "live" ? LiveEntryTrailingKeys : EntryTrailingKeys;
+    private string[] EntryKeys => [.. EntryLeadKeys, .. EntryCenterKeys, .. EntryTrailingKeysOf];
     /// <summary>当前入口全局序；配合两个分界决定控件落在哪个区</summary>
     private readonly List<string> _entryOrder = [];
     private int _entryLeadEnd;
@@ -898,6 +906,10 @@ public sealed partial class SimulationPage : Page
     private void RenderFaq()
     {
         FaqBody.Children.Clear();
+        if (IsLive)
+        {
+            return;
+        }
         for (var i = 0; i < FaqItems.Length; i++)
         {
             if (i > 0)
@@ -1108,19 +1120,52 @@ public sealed partial class SimulationPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        // 页面模式由导航参数决定（sim / live）：先定 _tag 再恢复入口顺序与构建弹窗
+        if (e.Parameter is PageContext ctx && (ctx.Tag == "sim" || ctx.Tag == "live"))
+        {
+            _tag = ctx.Tag;
+        }
         _theme.Attach(e);
         if (State is null)
         {
             return;
         }
-        FillFromAccount();
-        FillServerUrl();
-        // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
-        State.RefreshTokenStatus();
-        // 行情区：进入页面即订阅 K 线并拉历史成交（事件到达时控件自行重绘）
+        LoadEntryOrder();
+        ApplyEntryOrder();
+        if (IsLive)
+        {
+            // 实盘页没有常见问题入口：从入口行与三区分配里移除
+            foreach (var panel in new[] { EntryLeadPanel, EntryCenterPanel, EntryTrailingPanel })
+            {
+                panel.Children.Remove(FaqEntryButton);
+            }
+            ApplyEntryOrder();
+            if (Card.Child is ScrollViewer { Content: StackPanel startPanel })
+            {
+                startPanel.Children.Clear();
+                _liveConfig ??= new LiveAccountConfigView();
+                _liveConfig.Refresh(State, Host.IsDark);
+                startPanel.Children.Add(_liveConfig);
+                // 实盘配置内容少时按内容收缩：ScrollViewer 不再固定 MaxHeight 540 撑满大片空白
+                var scroll = (ScrollViewer)Card.Child;
+                scroll.MaxHeight = _liveConfig.ActualHeight > 0 ? _liveConfig.ActualHeight + 40 : double.PositiveInfinity;
+                scroll.SizeChanged -= SyncLiveScrollHeight;
+                scroll.SizeChanged += SyncLiveScrollHeight;
+            }
+            // 「快速开始」弹窗内容用的是实盘账户卡片（不再读取模拟页表单状态）
+            _recordsView = null;
+            _tradesView = null;
+        }
+        else
+        {
+            FillFromAccount();
+            FillServerUrl();
+            // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
+            State.RefreshTokenStatus();
+        }
+        // 行情区：进入页面即切换当前品类并订阅 K 线 / 历史成交（事件到达时控件自行重绘）
         EnsureMarketArea();
-        State.SubscribeKlines();
-        State.FetchSimTradeHistory();
+        State.ActivateKline(_tag);
     }
 
     // -------- 行情区（K 线图 + 成交明细弹窗）--------
@@ -1156,7 +1201,7 @@ public sealed partial class SimulationPage : Page
 
         _tradeDetail = new TradeDetailTable(Host.IsDark)
         {
-            SourceFormatter = source => State.DisplaySource(source, "sim"),
+            SourceFormatter = source => State.DisplaySource(source, _tag),
         };
         TradeDetailHost.Child = _tradeDetail;
         // 过滤条（日期/最新在前）挂到表格上方的独立 Host，不属于表格本体
@@ -1171,7 +1216,7 @@ public sealed partial class SimulationPage : Page
         // 日期/排序过滤变更 → 重绘表格
         _tradeDetail.FilterChanged += () =>
         {
-            _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+            _tradeDetail.Render(State.ActiveTradeHistory, ChartTool.Variety(State.KlineSymbol));
         };
         // 页面级：点表格外空白（K 线区四周）→ 取消明细表选中（照 server 信号页）。
         // K 线有 CapturePointer + PointerPressed/Released（等效 server 的 DragGesture），
@@ -1194,9 +1239,9 @@ public sealed partial class SimulationPage : Page
         };
         State.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(AppState.SimTradeHistory))
+            if (args.PropertyName is nameof(AppState.SimTradeHistory) or nameof(AppState.LiveTradeHistory))
             {
-                _tradeDetail?.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+                _tradeDetail?.Render(State.ActiveTradeHistory, ChartTool.Variety(State.KlineSymbol));
                 // 浮层开着时成交变化会改变行数：重算卡片高度上限（同步更新已打开表格）
                 if (_detailShown)
                 {
@@ -1205,7 +1250,7 @@ public sealed partial class SimulationPage : Page
                 }
             }
             // 持仓快照变化要重绘本单三角形与开仓价线
-            else if (args.PropertyName == nameof(AppState.SimPositions))
+            else if (args.PropertyName is nameof(AppState.SimPositions) or nameof(AppState.LivePositions))
             {
                 _klineChart?.Redraw();
             }
@@ -1221,8 +1266,7 @@ public sealed partial class SimulationPage : Page
             // 连接建立后补订阅 K 线与历史成交（对齐 mac ChartView）
             else if (args.PropertyName == nameof(AppState.ConnState) && State.ConnState == ConnState.Connected)
             {
-                State.SubscribeKlines();
-                State.FetchSimTradeHistory();
+                State.ActivateKline(_tag);
             }
             // 策略目录加载完成：还没有模拟账户（新建）且用户尚未选择时，预选默认策略
             else if (args.PropertyName == nameof(AppState.ServerStrategies))
@@ -1232,7 +1276,7 @@ public sealed partial class SimulationPage : Page
         };
         RefreshKlineSymbolLabel();
         _klineChart.Redraw();
-        _tradeDetail.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+        _tradeDetail.Render(State.ActiveTradeHistory, ChartTool.Variety(State.KlineSymbol));
     }
 
     /// <summary>命中链上是否落在指定控件内（含控件自身），用于页面级点击排除 K 线/明细表</summary>
@@ -1547,6 +1591,21 @@ public sealed partial class SimulationPage : Page
         }
     }
 
+    /// <summary>实盘「快速开始」的 ScrollViewer 高度随账户配置卡片自然高度收缩（封顶 540）</summary>
+    private void SyncLiveScrollHeight(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is ScrollViewer scroll && _liveConfig is not null)
+        {
+            var natural = _liveConfig.ActualHeight + 40;
+            scroll.MaxHeight = natural > 0 ? Math.Min(natural, 540) : 540;
+        }
+    }
+
+    /// <summary>尚未配置这类账户时的引导文案（模拟页第 3 步 / 实盘页「快速开始」）</summary>
+    private string NotConfiguredHint => IsLive
+        ? "尚未配置实盘账户，请先在「快速开始」里添加账户"
+        : "尚未配置模拟账户，请先在「快速开始」里保存账户";
+
     private void OnDialogCloseClick(object sender, RoutedEventArgs e) => HideDialog();
 
     /// <summary>点「成交明细」按钮：贴按钮下方弹出明细浮层（照 server，无遮罩、无标题行）</summary>
@@ -1563,6 +1622,11 @@ public sealed partial class SimulationPage : Page
 
     private void ShowDialog(DialogKind kind)
     {
+        // 实盘页没有常见问题入口（防御：不响应 faq）
+        if (IsLive && kind == DialogKind.Faq)
+        {
+            return;
+        }
         // 切弹窗时收起品种弹层，避免遮罩叠在记录列表上
         HideSymbolDialog();
         // 成交明细走独立浮层，开其他入口弹窗时一并收起
@@ -1646,7 +1710,7 @@ public sealed partial class SimulationPage : Page
         _detailShown = true;
         _tradeDetail?.ClearSelection();
         _tradeDetail?.SetAvailableHeight(double.MaxValue);
-        _tradeDetail?.Render(State.SimTradeHistory, ChartTool.Variety(State.KlineSymbol));
+        _tradeDetail?.Render(State.ActiveTradeHistory, ChartTool.Variety(State.KlineSymbol));
         DetailOverlay.Visibility = Visibility.Visible;
         DetailOverlay.UpdateLayout();
         PositionDetailCard();
@@ -1779,7 +1843,7 @@ public sealed partial class SimulationPage : Page
         {
             return;
         }
-        _recordsView = new AccountInfoView("sim", "尚未配置模拟账户，请先在「快速开始」里保存账户", AccountInfoMode.Info);
+        _recordsView = new AccountInfoView(_tag, NotConfiguredHint, AccountInfoMode.Info);
         RecordsPanel.Children.Add(_recordsView);
         if (State is not null)
         {
@@ -1794,7 +1858,7 @@ public sealed partial class SimulationPage : Page
         {
             return;
         }
-        _tradesView = new AccountInfoView("sim", "尚未配置模拟账户，请先在「快速开始」里保存账户", AccountInfoMode.Trades);
+        _tradesView = new AccountInfoView(_tag, NotConfiguredHint, AccountInfoMode.Trades);
         TradesPanel.Children.Add(_tradesView);
         if (State is not null)
         {
@@ -1991,6 +2055,7 @@ public sealed partial class SimulationPage : Page
         {
             _tradesView.Refresh(State, Host.IsDark);
         }
+        _liveConfig?.Refresh(State, Host.IsDark);
         // 行情区（K 线 + 成交明细弹窗）：配色随主题切换，Refresh 内部已重绘/重渲染
         _klineChart?.Refresh(Host.IsDark);
         _tradeDetail?.Refresh(Host.IsDark);
@@ -1998,6 +2063,20 @@ public sealed partial class SimulationPage : Page
 
     private void OnStateChanged()
     {
+        if (IsLive)
+        {
+            // 实盘页没有模拟表单；只刷新实盘账户配置卡片与弹窗视图
+            _liveConfig?.Refresh(State, Host.IsDark);
+            if (_recordsView is not null && State is not null)
+            {
+                _recordsView.Refresh(State, Host.IsDark);
+            }
+            if (_tradesView is not null && State is not null)
+            {
+                _tradesView.Refresh(State, Host.IsDark);
+            }
+            return;
+        }
         FillFromAccount();
         FillServerUrl();
         RefreshTransientState();
@@ -2010,6 +2089,7 @@ public sealed partial class SimulationPage : Page
         {
             _tradesView.Refresh(State, Host.IsDark);
         }
+        _liveConfig?.Refresh(State, Host.IsDark);
     }
 
     /// <summary>

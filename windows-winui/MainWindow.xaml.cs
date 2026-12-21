@@ -729,7 +729,8 @@ public sealed partial class MainWindow : Window
             "token" => typeof(TokenManagePage),
             "log" => typeof(TradingLogPage),
             "sim" => typeof(SimulationPage),
-            "live" => typeof(LiveAccountPage),
+            // 实盘页复用模拟页同一套行情主体（K 线 + 入口弹窗），按导航 tag=live 走实盘模式
+            "live" => typeof(SimulationPage),
             _ => typeof(SimulationPage),
         };
 

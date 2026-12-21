@@ -373,12 +373,12 @@ final class AppState: ObservableObject {
     /// 多个合约同持时（换月残仓）优先取最近开仓那个——迁移中的残仓通常在平。
     private func positionContractOverlay() -> String? {
         let variety = ChartTool.variety(klineSymbol)
-        let candidates = simPositions.filter {
+        let candidates = activePositions.filter {
             $0.volume > 0 && ChartTool.variety($0.symbol) == variety
         }
         guard !candidates.isEmpty else { return nil }
         // 最近开仓：按该合约同方向最后一笔开仓成交时间排序，配不到排最后
-        let history = simTradeHistory
+        let history = activeTradeHistory
         func lastOpenAt(_ pos: PositionRecord) -> String {
             let isLong = pos.direction == "多"
             let mark = history.last {
@@ -641,36 +641,8 @@ final class AppState: ObservableObject {
                 // 行情区逐笔明细只随「成交」变化刷新：资金快照每个 tick 都会到，
                 // 但绝大多数 tick 的成交 id 集合不变——此时不递增 simTradesRevision，
                 // 壳就不会为此发 trading.records RPC（后端要查 SQLite 全历史 + 深拷贝）
-                if kind == "sim" {
-                    // 基线必须取「推送快照里的成交 id」（当日），不能取 simTradeHistory
-                    // （全历史含跨日）：两者口径不同会永远不相等，退化成每个 tick 都拉全历史。
-                    // nil 表示还没收到过推送：首份快照到达即触发一次初始加载。
-                    let incomingIds = Set(newRecord.trades.map(\.id))
-                    let changed = incomingIds != _lastPushedTradeIds
-                    _lastPushedTradeIds = incomingIds
-                    // 推送快照的 trades 可能只含当日（历史缓存未就绪时），直接覆盖会丢
-                    // 全历史明细，故按 id 增量合并，保留已加载的成交。
-                    // 只在成交集合变化时做：资金 tick 占绝大多数，不该每次重建字典排序
-                    if changed {
-                        var byId: [String: TradeRecord] = [:]
-                        for t in simTradeHistory { byId[t.id] = t }
-                        for t in newRecord.trades { byId[t.id] = t }
-                        let merged = byId.values.sorted { $0.tradeTime < $1.tradeTime }
-                        if merged.map(\.id) != simTradeHistory.map(\.id) {
-                            simTradeHistory = merged
-                        }
-                        // 成交变了才让图表/明细重拉全历史
-                        simTradesRevision += 1
-                    }
-                    let profit = newRecord.account.floatProfit
-                    if simFloatProfit != profit { simFloatProfit = profit }
-                    // 本单三角形必须看真实持仓，不能依赖「最后一笔成交是开仓」的启发式
-                    //（换月残仓 / 多合约持仓时该启发式会误判）。持仓没变就不赋值，避免每 tick 触发重建
-                    if simPositionsKey(simPositions) != simPositionsKey(newRecord.positions) {
-                        simPositions = newRecord.positions
-                        // 持仓合约变了：K 线跟随持仓合约（换月残仓时看旧合约，平仓后回主连）
-                        syncEffectiveKlineSymbol()
-                    }
+                if kind == "sim" || kind == "live" {
+                    applyPushedRecord(kind: kind, newRecord: newRecord)
                 }
             }
         case "engine_start_progress":
@@ -1066,6 +1038,45 @@ final class AppState: ObservableObject {
         subscribeKlines()
     }
 
+    /// 行情页当前所属账户类别（sim / live）：K 线叠加层、持仓合约跟随与明细表都按它取数。
+    /// 进入模拟 / 实盘页时由 activateKline(kind:) 切换。
+    @Published private(set) var activeKlineKind: String = "sim"
+
+    /// 当前行情页对应账户的全部历史成交（K 线标记、连线与明细表共用）。
+    var activeTradeHistory: [TradeRecord] {
+        activeKlineKind == "live" ? liveTradeHistory : simTradeHistory
+    }
+    /// 当前行情页对应账户的持仓快照（K 线本单三角形用真实持仓判定，不靠成交序列启发式）。
+    var activePositions: [PositionRecord] {
+        activeKlineKind == "live" ? livePositions : simPositions
+    }
+    /// 当前行情页对应账户的成交集合变化计数
+    var activeTradesRevision: Int {
+        activeKlineKind == "live" ? liveTradesRevision : simTradesRevision
+    }
+
+    /// 进入模拟 / 实盘页时调用：切换行情数据所属账户类别并补拉该类别的全历史成交。
+    /// 有效合约（跟随持仓合约）变了或类别切了才重订阅 K 线。
+    func activateKline(kind: String) {
+        let changed = activeKlineKind != kind
+        activeKlineKind = kind
+        let next = positionContractOverlay() ?? klineSymbol
+        if changed || next != effectiveKlineSymbol {
+            effectiveKlineSymbol = next
+            klineStore.setRequest(symbol: next, duration: klineDuration)
+            subscribeKlines()
+        }
+        fetchActiveTradeHistory()
+    }
+
+    func fetchActiveTradeHistory() {
+        if activeKlineKind == "live" {
+            fetchLiveTradeHistory()
+        } else {
+            fetchSimTradeHistory()
+        }
+    }
+
     /// 模拟账户的全部历史成交（行情区右侧「逐笔交易明细」与 K 线标记共用）。
     /// trade_executed / trading_records_updated 到达时界面触发重取。
     @Published var simTradeHistory: [TradeRecord] = []
@@ -1074,6 +1085,17 @@ final class AppState: ObservableObject {
     @Published var simFloatProfit: Double?
     /// 模拟账户当前持仓快照（K 线本单三角形用真实持仓判定，不靠成交序列启发式）。
     @Published var simPositions: [PositionRecord] = []
+
+    /// 实盘账户的全部历史成交（实盘页 K 线标记与明细表共用；多实盘账户合并）
+    @Published var liveTradeHistory: [TradeRecord] = []
+    /// 实盘账户当前持仓快照（按账户合并，推送单账户快照时只替换该账户的行）
+    @Published var livePositions: [PositionRecord] = []
+    /// 实盘账户成交集合变化计数
+    @Published var liveTradesRevision = 0
+    /// 最近一次推送快照里的实盘成交 id 集合，按 account_id 分别记（可多个实盘账户）
+    private var _lastPushedLiveTradeIds: [String: Set<String>] = [:]
+    /// 实盘持仓按账户分开存，合并后给 livePositions
+    private var _livePositionsByAccount: [String: [PositionRecord]] = [:]
 
     private func simPositionsKey(_ positions: [PositionRecord]) -> String {
         positions.map {
@@ -1088,6 +1110,64 @@ final class AppState: ObservableObject {
     /// 成交集合变化计数：仅模拟账户成交真正变化时递增（区别于 recordsRevision
     /// 每个资金 tick 都递增，供账户信息页实时刷新）
     @Published var simTradesRevision = 0
+
+    /// 推送快照到达：按账户类别更新行情页数据。
+    /// 成交集合变化才记修订号；持仓变化才重算有效合约（K 线跟随持仓合约）。
+    private func applyPushedRecord(kind: String, newRecord: AccountRecords) {
+        if kind == "sim" {
+            // 基线必须取「推送快照里的成交 id」（当日），不能取 simTradeHistory
+            // （全历史含跨日）：两者口径不同会永远不相等，退化成每个 tick 都拉全历史。
+            // nil 表示还没收到过推送：首份快照到达即触发一次初始加载。
+            let incomingIds = Set(newRecord.trades.map(\.id))
+            let changed = incomingIds != _lastPushedTradeIds
+            _lastPushedTradeIds = incomingIds
+            // 推送快照的 trades 可能只含当日（历史缓存未就绪时），直接覆盖会丢
+            // 全历史明细，故按 id 增量合并，保留已加载的成交。
+            // 只在成交集合变化时做：资金 tick 占绝大多数，不该每次重建字典排序
+            if changed {
+                var byId: [String: TradeRecord] = [:]
+                for t in simTradeHistory { byId[t.id] = t }
+                for t in newRecord.trades { byId[t.id] = t }
+                let merged = byId.values.sorted { $0.tradeTime < $1.tradeTime }
+                if merged.map(\.id) != simTradeHistory.map(\.id) {
+                    simTradeHistory = merged
+                }
+                // 成交变了才让图表/明细重拉全历史
+                simTradesRevision += 1
+            }
+            let profit = newRecord.account.floatProfit
+            if simFloatProfit != profit { simFloatProfit = profit }
+            // 本单三角形必须看真实持仓，不能依赖「最后一笔成交是开仓」的启发式
+            //（换月残仓 / 多合约持仓时该启发式会误判）。持仓没变就不赋值，避免每 tick 触发重建
+            if simPositionsKey(simPositions) != simPositionsKey(newRecord.positions) {
+                simPositions = newRecord.positions
+                // 持仓合约变了：K 线跟随持仓合约（换月残仓时看旧合约，平仓后回主连）
+                if activeKlineKind == "sim" { syncEffectiveKlineSymbol() }
+            }
+        } else if kind == "live" {
+            let incomingIds = Set(newRecord.trades.map(\.id))
+            let changed = incomingIds != _lastPushedLiveTradeIds[newRecord.id]
+            _lastPushedLiveTradeIds[newRecord.id] = incomingIds
+            if changed {
+                // 多实盘账户共用同一份明细：按 id 增量合并，保留已加载的历史
+                var byId: [String: TradeRecord] = [:]
+                for t in liveTradeHistory { byId[t.id] = t }
+                for t in newRecord.trades { byId[t.id] = t }
+                let merged = byId.values.sorted { $0.tradeTime < $1.tradeTime }
+                if merged.map(\.id) != liveTradeHistory.map(\.id) {
+                    liveTradeHistory = merged
+                }
+                liveTradesRevision += 1
+            }
+            // 持仓只替换该账户的行，其余账户保留
+            let oldKey = simPositionsKey(_livePositionsByAccount[newRecord.id] ?? [])
+            if oldKey != simPositionsKey(newRecord.positions) {
+                _livePositionsByAccount[newRecord.id] = newRecord.positions
+                livePositions = _livePositionsByAccount.values.flatMap { $0 }
+                if activeKlineKind == "live" { syncEffectiveKlineSymbol() }
+            }
+        }
+    }
 
     func fetchSimTradeHistory() {
         Task {
@@ -1108,10 +1188,40 @@ final class AppState: ObservableObject {
                 let positions = first.flatMap { $0["positions"] as? [[String: Any]] } ?? []
                 simPositions = positions.compactMap(PositionRecord.from)
                 // 冷启动/补拉拿到持仓后，K 线跟随持仓合约（若变了会重订阅）
-                syncEffectiveKlineSymbol()
+                if activeKlineKind == "sim" { syncEffectiveKlineSymbol() }
             } catch {
                 // RPC 偶发失败不该把已加载的明细抹掉
                 simFloatProfit = nil
+            }
+        }
+    }
+
+    /// 拉取全部实盘账户的全历史成交与持仓（进入实盘页 / 推送成交变化时调用）
+    func fetchLiveTradeHistory() {
+        Task {
+            do {
+                let resp = try await call(
+                    method: "trading.records",
+                    params: ["kind": "live", "date_range": "all"]
+                )
+                let accounts = resp["accounts"] as? [[String: Any]] ?? []
+                var byId: [String: TradeRecord] = [:]
+                for t in liveTradeHistory { byId[t.id] = t }
+                var positionsByAccount: [String: [PositionRecord]] = [:]
+                for acc in accounts {
+                    let accountID = acc["account_id"] as? String ?? ""
+                    let trades = (acc["trades"] as? [[String: Any]] ?? []).compactMap(TradeRecord.from)
+                    for t in trades { byId[t.id] = t }
+                    positionsByAccount[accountID] = (acc["positions"] as? [[String: Any]] ?? [])
+                        .compactMap(PositionRecord.from)
+                }
+                liveTradeHistory = byId.values.sorted { $0.tradeTime < $1.tradeTime }
+                _livePositionsByAccount = positionsByAccount
+                livePositions = positionsByAccount.values.flatMap { $0 }
+                // 冷启动/补拉拿到持仓后，K 线跟随持仓合约（若变了会重订阅）
+                if activeKlineKind == "live" { syncEffectiveKlineSymbol() }
+            } catch {
+                // RPC 偶发失败不该把已加载的明细抹掉
             }
         }
     }

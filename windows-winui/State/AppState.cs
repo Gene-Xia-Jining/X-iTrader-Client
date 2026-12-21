@@ -964,27 +964,9 @@ public sealed class AppState : INotifyPropertyChanged
                     }
                     RecordsUpdated?.Invoke(recordKind, list);
                     // 状态栏右下角的浮动盈亏跟模拟账户推送实时走（与 mac 壳同口径）
-                    if (recordKind == "sim")
+                    if (recordKind == "sim" || recordKind == "live")
                     {
-                        SimFloatProfit = newRec.Account.FloatProfit;
-                        // 推送快照的成交集合变了（含首份快照，_lastPushedSimTradeIds 为 null）
-                        // 才补拉全历史：冷启动时壳连上后端时监听会话可能尚未就绪、拉到的
-                        // 是空快照，之后没有这条链路就永远停在「暂无成交记录」（对齐 mac）。
-                        // 资金 tick 占绝大多数推送，成交 id 集合不变时不该反复查全历史。
-                        var incomingIds = new HashSet<string>(newRec.Trades.Select(t => t.Id));
-                        if (_lastPushedSimTradeIds is null || !incomingIds.SetEquals(_lastPushedSimTradeIds))
-                        {
-                            _lastPushedSimTradeIds = incomingIds;
-                            FetchSimTradeHistory();
-                        }
-                        // 本单三角形必须看真实持仓，不能依赖「最后一笔成交是开仓」的启发式
-                        //（换月残仓 / 多合约持仓时该启发式会误判）。持仓没变就不赋值，避免每 tick 触发重绘
-                        if (SimPositionsKey(SimPositions) != SimPositionsKey(newRec.Positions))
-                        {
-                            SimPositions = newRec.Positions;
-                            // 持仓合约变了：K 线跟随持仓合约（换月残仓时看旧合约，平仓后回主连）
-                            SyncEffectiveKlineSymbol();
-                        }
+                        ApplyPushedRecord(recordKind, newRec);
                     }
                 }
                 break;
@@ -1542,12 +1524,12 @@ public sealed class AppState : INotifyPropertyChanged
     private string? PositionContractOverlay()
     {
         var variety = ChartTool.Variety(KlineSymbol);
-        var candidates = SimPositions.Where(p => p.Volume > 0 && ChartTool.Variety(p.Symbol) == variety).ToList();
+        var candidates = ActivePositions.Where(p => p.Volume > 0 && ChartTool.Variety(p.Symbol) == variety).ToList();
         if (candidates.Count == 0)
         {
             return null;
         }
-        var history = SimTradeHistory;
+        var history = ActiveTradeHistory;
         string LastOpenAt(PositionRecord pos)
         {
             var isLong = pos.Direction == "多";
@@ -1614,6 +1596,53 @@ public sealed class AppState : INotifyPropertyChanged
     /// <summary>K 线序列变化通知（画布重绘用，避免整列表绑定）</summary>
     public event Action? KlinesUpdated;
 
+    /// <summary>行情页当前所属账户类别（sim / live）：K 线叠加层、持仓合约跟随与明细表都按它取数。
+    /// 进入模拟 / 实盘页时由 ActivateKline 切换。</summary>
+    private string _activeKlineKind = "sim";
+    public string ActiveKlineKind
+    {
+        get => _activeKlineKind;
+        private set => Set(ref _activeKlineKind, value);
+    }
+
+    /// <summary>当前行情页对应账户的全部历史成交（K 线标记、连线与明细表共用）</summary>
+    public IReadOnlyList<TradeRecord> ActiveTradeHistory =>
+        ActiveKlineKind == "live" ? LiveTradeHistory : SimTradeHistory;
+
+    /// <summary>当前行情页对应账户的持仓快照（K 线本单三角形用真实持仓判定，不靠成交序列启发式）</summary>
+    public IReadOnlyList<PositionRecord> ActivePositions =>
+        ActiveKlineKind == "live" ? LivePositions : SimPositions;
+
+    /// <summary>进入模拟 / 实盘页时调用：切换行情数据所属账户类别并补拉该类别的全历史成交。
+    /// 有效合约（跟随持仓合约）变了或类别切了才重订阅 K 线。</summary>
+    internal void ActivateKline(string kind)
+    {
+        var changed = ActiveKlineKind != kind;
+        ActiveKlineKind = kind;
+        var next = PositionContractOverlay() ?? KlineSymbol;
+        if (changed || next != EffectiveKlineSymbol)
+        {
+            EffectiveKlineSymbol = next;
+            KlineBars = [];
+            KlineError = "";
+            KlinesUpdated?.Invoke();
+            SubscribeKlines();
+        }
+        FetchActiveTradeHistory();
+    }
+
+    internal void FetchActiveTradeHistory()
+    {
+        if (ActiveKlineKind == "live")
+        {
+            FetchLiveTradeHistory();
+        }
+        else
+        {
+            FetchSimTradeHistory();
+        }
+    }
+
     /// <summary>模拟账户全部历史成交（行情区逐笔明细表与 K 线标记共用）</summary>
     private IReadOnlyList<TradeRecord> _simTradeHistory = [];
     public IReadOnlyList<TradeRecord> SimTradeHistory
@@ -1639,9 +1668,89 @@ public sealed class AppState : INotifyPropertyChanged
         private set => Set(ref _simPositions, value);
     }
 
+    /// <summary>实盘账户全部历史成交（实盘页 K 线标记、连线与明细表共用；多实盘账户合并）</summary>
+    private IReadOnlyList<TradeRecord> _liveTradeHistory = [];
+    public IReadOnlyList<TradeRecord> LiveTradeHistory
+    {
+        get => _liveTradeHistory;
+        private set => Set(ref _liveTradeHistory, value);
+    }
+
+    /// <summary>实盘账户当前持仓快照（按账户合并，推送单账户快照时只替换该账户的行）</summary>
+    private IReadOnlyList<PositionRecord> _livePositions = [];
+    public IReadOnlyList<PositionRecord> LivePositions
+    {
+        get => _livePositions;
+        private set => Set(ref _livePositions, value);
+    }
+
+    /// <summary>实盘持仓按账户分开存，合并后给 LivePositions</summary>
+    private readonly Dictionary<string, IReadOnlyList<PositionRecord>> _livePositionsByAccount = new();
+
+    /// <summary>最近一次推送快照里的实盘成交 id 集合，按 account_id 分别记（可多个实盘账户）</summary>
+    private readonly Dictionary<string, HashSet<string>> _lastPushedLiveTradeIds = new();
+
     private static string SimPositionsKey(IReadOnlyList<PositionRecord> positions) =>
         string.Join(";", positions.Select(p =>
             $"{p.Symbol}|{p.Direction}|{p.Volume}|{p.OpenPrice ?? 0}|{p.LastPrice ?? 0}"));
+
+    /// <summary>推送快照到达：按账户类别更新行情页数据。
+    /// 成交集合变化才重拉全历史；持仓变化才重算有效合约（K 线跟随持仓合约）。</summary>
+    private void ApplyPushedRecord(string kind, AccountRecords newRec)
+    {
+        if (kind == "sim")
+        {
+            SimFloatProfit = newRec.Account.FloatProfit;
+            // 推送快照的成交集合变了（含首份快照，_lastPushedSimTradeIds 为 null）
+            // 才补拉全历史：冷启动时壳连上后端时监听会话可能尚未就绪、拉到的
+            // 是空快照，之后没有这条链路就永远停在「暂无成交记录」（对齐 mac）。
+            // 资金 tick 占绝大多数推送，成交 id 集合不变时不该反复查全历史。
+            var incomingIds = new HashSet<string>(newRec.Trades.Select(t => t.Id));
+            if (_lastPushedSimTradeIds is null || !incomingIds.SetEquals(_lastPushedSimTradeIds))
+            {
+                _lastPushedSimTradeIds = incomingIds;
+                FetchSimTradeHistory();
+            }
+            // 本单三角形必须看真实持仓，不能依赖「最后一笔成交是开仓」的启发式
+            //（换月残仓 / 多合约持仓时该启发式会误判）。持仓没变就不赋值，避免每 tick 触发重绘
+            if (SimPositionsKey(SimPositions) != SimPositionsKey(newRec.Positions))
+            {
+                SimPositions = newRec.Positions;
+                // 持仓合约变了：K 线跟随持仓合约（换月残仓时看旧合约，平仓后回主连）
+                if (ActiveKlineKind == "sim")
+                {
+                    SyncEffectiveKlineSymbol();
+                }
+            }
+        }
+        else if (kind == "live")
+        {
+            var incomingIds = new HashSet<string>(newRec.Trades.Select(t => t.Id));
+            if (!_lastPushedLiveTradeIds.TryGetValue(newRec.Id, out var previous)
+                || !incomingIds.SetEquals(previous))
+            {
+                _lastPushedLiveTradeIds[newRec.Id] = incomingIds;
+                // 多实盘账户共用同一份明细：按 id 增量合并，保留已加载的历史
+                var byId = LiveTradeHistory.ToDictionary(t => t.Id);
+                foreach (var t in newRec.Trades)
+                {
+                    byId[t.Id] = t;
+                }
+                LiveTradeHistory = byId.Values.OrderBy(t => t.TradeTime, StringComparer.Ordinal).ToList();
+            }
+            // 持仓只替换该账户的行，其余账户保留
+            _livePositionsByAccount.TryGetValue(newRec.Id, out var oldPositions);
+            if (SimPositionsKey(oldPositions ?? []) != SimPositionsKey(newRec.Positions))
+            {
+                _livePositionsByAccount[newRec.Id] = newRec.Positions;
+                LivePositions = _livePositionsByAccount.Values.SelectMany(p => p).ToList();
+                if (ActiveKlineKind == "live")
+                {
+                    SyncEffectiveKlineSymbol();
+                }
+            }
+        }
+    }
 
     /// <summary>切换订阅目标（品种 / 周期）；null 表示沿用当前值</summary>
     internal void SetKlineRequest(string? symbol = null, string? duration = null)
@@ -1768,7 +1877,10 @@ public sealed class AppState : INotifyPropertyChanged
                     SimFloatProfit = floatProfit;
                     SimPositions = positions;
                     // 冷启动/补拉拿到持仓后，K 线跟随持仓合约（若变了会重订阅）
-                    SyncEffectiveKlineSymbol();
+                    if (ActiveKlineKind == "sim")
+                    {
+                        SyncEffectiveKlineSymbol();
+                    }
                 });
             }
             catch (Exception ex)
@@ -1777,6 +1889,59 @@ public sealed class AppState : INotifyPropertyChanged
                 // 下一次成交推送会再次触发补拉
                 Post(() => _lastPushedSimTradeIds = null);
                 AppendLog("ERROR", $"拉取模拟成交历史失败: {ex.Message}");
+            }
+        });
+    }
+
+    /// <summary>拉取全部实盘账户的全历史成交与持仓（进入实盘页 / 推送成交变化时调用）</summary>
+    internal void FetchLiveTradeHistory()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var resp = await CallAsync("trading.records", new JsonObject
+                {
+                    ["kind"] = "live",
+                    ["date_range"] = "all",
+                });
+                var accounts = JsonHelpers.ObjectList(resp["accounts"]).ToList();
+                var trades = new List<TradeRecord>();
+                var positionsByAccount = new Dictionary<string, IReadOnlyList<PositionRecord>>();
+                foreach (var acc in accounts)
+                {
+                    var accountId = acc["account_id"]?.GetValue<string>() ?? "";
+                    trades.AddRange(JsonHelpers.ObjectList(acc["trades"])
+                        .Select(TradeRecord.From).OfType<TradeRecord>());
+                    positionsByAccount[accountId] = JsonHelpers.ObjectList(acc["positions"])
+                        .Select(PositionRecord.From).OfType<PositionRecord>().ToList();
+                }
+                trades.Sort((a, b) => string.CompareOrdinal(a.TradeTime, b.TradeTime));
+                Post(() =>
+                {
+                    // 用 id 合并，保留已加载的历史成交
+                    var byId = LiveTradeHistory.ToDictionary(t => t.Id);
+                    foreach (var t in trades)
+                    {
+                        byId[t.Id] = t;
+                    }
+                    LiveTradeHistory = byId.Values.OrderBy(t => t.TradeTime, StringComparer.Ordinal).ToList();
+                    _livePositionsByAccount.Clear();
+                    foreach (var (k, v) in positionsByAccount)
+                    {
+                        _livePositionsByAccount[k] = v;
+                    }
+                    LivePositions = positionsByAccount.Values.SelectMany(p => p).ToList();
+                    // 冷启动/补拉拿到持仓后，K 线跟随持仓合约（若变了会重订阅）
+                    if (ActiveKlineKind == "live")
+                    {
+                        SyncEffectiveKlineSymbol();
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                AppendLog("ERROR", $"拉取实盘成交历史失败: {ex.Message}");
             }
         });
     }

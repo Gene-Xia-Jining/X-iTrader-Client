@@ -24,6 +24,14 @@ private struct EntryCapsuleAnchorKey: PreferenceKey {
     }
 }
 
+/// 实盘「快速开始」弹窗内容自然高度（ScrollView 内容少时不撑满整屏，按此收缩）
+private struct StartContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 「成交明细」入口胶囊的屏幕坐标（.global），供明细浮层锚定到按钮下方（照 server signalTablePanel）。
 private struct TradeDetailAnchorKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
@@ -102,10 +110,10 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
     }
 
     /// 去重 + 补缺失：旧档缺项追加到尾部（与顶栏 TopBarPill.sanitized 同规则）。
-    static func sanitized(_ order: [EntryBarItem]) -> [EntryBarItem] {
+    static func sanitized(_ order: [EntryBarItem], allowed: [EntryBarItem] = allCases) -> [EntryBarItem] {
         var seen = Set<EntryBarItem>()
-        var clean = order.filter { seen.insert($0).inserted }
-        for item in allCases where !seen.contains(item) { clean.append(item) }
+        var clean = order.filter { allowed.contains($0) && seen.insert($0).inserted }
+        for item in allowed where !seen.contains(item) { clean.append(item) }
         return clean
     }
 }
@@ -119,28 +127,43 @@ final class EntryBarOrderStore: ObservableObject {
 
     private let defaults: UserDefaults
     /// v8：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/常见问题/全景/重置/显示交易。
-    private let storageKey = "sim.entryOrder.v8"
+    private let storageKey: String
+    /// 本页允许出现的入口项（实盘页不含「常见问题」）
+    private let allowed: [EntryBarItem]
 
     static let shared = EntryBarOrderStore()
+    /// 实盘页独立顺序存档：与模拟页同一套入口行，但没有「常见问题」
+    @MainActor static let live = EntryBarOrderStore(
+        storageKey: "live.entryOrder.v1",
+        allowed: EntryBarItem.allCases.filter { $0 != .faq }
+    )
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard,
+         storageKey: String = "sim.entryOrder.v8",
+         allowed: [EntryBarItem] = EntryBarItem.allCases) {
         self.defaults = defaults
+        self.storageKey = storageKey
+        self.allowed = allowed
         let restored: (order: [EntryBarItem], leadEnd: Int, centerEnd: Int)
         var seeded = false
         if let data = defaults.data(forKey: storageKey),
            let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
-            restored = (snapshot.order, snapshot.lead, snapshot.center)
+            let order = EntryBarItem.sanitized(snapshot.order, allowed: allowed)
+            restored = (order, snapshot.lead, snapshot.center)
         } else {
-            restored = EntryBarItem.defaultArrangement
+            let lead = EntryBarItem.defaultLead.filter(allowed.contains)
+            let center = EntryBarItem.defaultCenter.filter(allowed.contains)
+            let trailing = EntryBarItem.defaultTrailing.filter(allowed.contains)
+            restored = (lead + center + trailing, lead.count, lead.count + center.count)
             seeded = true
         }
-        let clean = EntryBarItem.sanitized(restored.order)
+        let clean = EntryBarItem.sanitized(restored.order, allowed: allowed)
         let lead = min(max(restored.leadEnd, 0), clean.count)
         let center = min(max(restored.centerEnd, lead), clean.count)
         order = clean
         leadEnd = lead
         centerEnd = center
-        // 首次播种立即落盘：不拖动也留下 v8 存档
+        // 首次播种立即落盘：不拖动也留下存档
         if seeded { save() }
     }
 
@@ -208,11 +231,19 @@ final class EntryBarOrderStore: ObservableObject {
     }
 }
 
-/// 模拟交易页：主体是实时行情（K 线 + 逐笔明细），快速开始 / 账户信息 /
-/// 历史成交 / 常见问题四个模块收进弹窗，由页顶入口胶囊打开。
+/// 行情页（模拟交易 / 实盘交易共用）：主体是实时行情（K 线 + 逐笔明细），快速开始 /
+/// 账户信息 / 历史成交 / 常见问题模块收进弹窗，由页顶入口胶囊打开。
+/// kind 决定账户类别：行情叠加层、持仓合约跟随、弹窗内容与入口项（实盘无常见问题）都按它分派。
 struct SimulationView: View {
+    let kind: RecordKind
     @EnvironmentObject var appState: AppState
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var entryBarOrder: EntryBarOrderStore
+
+    init(kind: RecordKind = .sim) {
+        self.kind = kind
+        _entryBarOrder = ObservedObject(wrappedValue: kind == .live ? EntryBarOrderStore.live : EntryBarOrderStore.shared)
+    }
 
     /// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）。
     /// 成交明细不走这里：它照 server 做成贴按钮下方弹出的浮层（无遮罩、无标题行）。
@@ -343,10 +374,11 @@ struct SimulationView: View {
     @State private var entryCapsuleAnchors: [String: CGRect] = [:]
     // 页顶入口工具条：整行按钮（成交明细 / 入口胶囊 / 周期 / 全景 / 重置）三区可拖，
     // 顺序存 UserDefaults（见文件头部 EntryBarItem / EntryBarOrderStore）
-    @ObservedObject private var entryBarOrder = EntryBarOrderStore.shared
     /// 入口行「全景 / 重置」按钮的请求（值传递给图表；seq 自增保证重复点击也触发）
     @State private var chartControlRequest: ChartControlRequest?
     @State private var chartControlSeq = 0
+    /// 实盘「快速开始」弹窗内容高度：内容少时卡片按内容收缩，不留大片空白
+    @State private var startContentHeight: CGFloat = 0
 
     var body: some View {
         // 明细表不再常驻右栏：入口行最左「成交明细」按钮，点击弹窗显示。
@@ -372,14 +404,24 @@ struct SimulationView: View {
         .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
         .onPreferenceChange(EntryCapsuleAnchorKey.self) { entryCapsuleAnchors = $0 }
         .onAppear {
-            fillFromAccount()
-            fillServerUrl()
-            // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
-            appState.refreshTokenStatus()
+            // 行情页数据按页面类别取数（K 线叠加层、持仓合约跟随、明细表）
+            appState.activateKline(kind: kind.rawValue)
+            if kind == .sim {
+                fillFromAccount()
+                fillServerUrl()
+                // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
+                appState.refreshTokenStatus()
+            }
         }
-        .onChange(of: appState.accounts) { _, _ in fillFromAccount() }
-        .onChange(of: appState.serverStrategies) { _, _ in preselectDefaultStrategyIfNeeded() }
-        .onChange(of: appState.config) { _, _ in fillServerUrl() }
+        .onChange(of: appState.accounts) { _, _ in
+            if kind == .sim { fillFromAccount() }
+        }
+        .onChange(of: appState.serverStrategies) { _, _ in
+            if kind == .sim { preselectDefaultStrategyIfNeeded() }
+        }
+        .onChange(of: appState.config) { _, _ in
+            if kind == .sim { fillServerUrl() }
+        }
         .onChange(of: showAccountEditor) { _, presented in
             // 弹窗被 Esc 等非按钮方式关闭时输入框不会失焦，补一次保存
             if !presented { saveAccountIfChanged() }
@@ -409,7 +451,7 @@ struct SimulationView: View {
         }
         // 入口弹窗（快速开始 / 账户信息 / 历史成交 / 常见问题）：声明在浮层之后，盖住浮层
         .overlay {
-            if let dialog {
+            if let dialog, !(kind == .live && dialog == .faq) {
                 dialogContainer(for: dialog)
             }
         }
@@ -543,7 +585,7 @@ struct SimulationView: View {
 
     private var tradeDetailDialogContent: some View {
         TradeDetailTable(
-            trades: appState.simTradeHistory,
+            trades: appState.activeTradeHistory,
             varietyCode: ChartTool.variety(appState.klineSymbol),
             dateRange: $detailDateRange,
             newestFirst: $detailNewestFirst,
@@ -555,7 +597,7 @@ struct SimulationView: View {
                 chartJumpRequest = nil
             },
             clearSelectionToken: $clearSelectionToken,
-            sourceFormatter: { appState.displaySource($0, kind: "sim") }
+            sourceFormatter: { appState.displaySource($0, kind: kind.rawValue) }
         )
         // 宽度由浮层卡片给出（660 − 12×2 内边距），这里不再自定宽
     }
@@ -742,7 +784,7 @@ struct SimulationView: View {
                 )
                 ZStack {
                     dialogMask
-                    dialogCard(for: dialog)
+                    dialogCard(for: dialog, maxContentHeight: nil)
                         .frame(width: layout.width, height: layout.height, alignment: .top)
                         .position(x: layout.left + layout.width / 2, y: layout.top + layout.height / 2)
                 }
@@ -750,7 +792,7 @@ struct SimulationView: View {
                 // 快速开始 / 历史成交内容高且宽，维持居中
                 ZStack {
                     dialogMask
-                    dialogCard(for: dialog)
+                    dialogCard(for: dialog, maxContentHeight: proxy.size.height * 0.88)
                         .frame(maxHeight: proxy.size.height * 0.88)
                 }
             }
@@ -790,7 +832,7 @@ struct SimulationView: View {
     private static let accountCardMaxHeight: CGFloat = 700
 
     @ViewBuilder
-    private func dialogCard(for dialog: SimDialog) -> some View {
+    private func dialogCard(for dialog: SimDialog, maxContentHeight: CGFloat?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Text(dialog.title)
@@ -809,35 +851,49 @@ struct SimulationView: View {
 
             switch dialog {
             case .start:
-                ScrollView {
-                    startGuide
-                        .padding(16)
+                if kind == .live {
+                    ScrollView {
+                        LiveAccountConfigView()
+                            .padding(16)
+                            .background(GeometryReader { geo in
+                                Color.clear.preference(key: StartContentHeightKey.self, value: geo.size.height)
+                            })
+                    }
+                    .frame(height: liveStartScrollHeight(maxContentHeight: maxContentHeight))
+                    .onPreferenceChange(StartContentHeightKey.self) { startContentHeight = $0 }
+                } else {
+                    ScrollView {
+                        startGuide
+                            .padding(16)
+                    }
                 }
             case .account:
                 // 锚定在按钮下方，窗口矮时卡片高度受限：内容放 ScrollView 里表内滚动
                 ScrollView {
                     AccountInfoView(
-                        kind: .sim,
+                        kind: kind,
                         mode: .info,
-                        notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
+                        notConfiguredHint: notConfiguredHint
                     )
-                    // 弹窗里内容要与标题行对齐；AccountInfoView 自身不内缩，实盘页 tab 仍直接铺满
+                    // 弹窗里内容要与标题行对齐；AccountInfoView 自身不内缩
                     .padding(.horizontal, 24)
                     .padding(.top, 12)
                     .padding(.bottom, 16)
                 }
             case .trades:
                 AccountInfoView(
-                    kind: .sim,
+                    kind: kind,
                     mode: .trades,
-                    notConfiguredHint: "尚未配置模拟账户，请先在「快速开始」里保存账户"
+                    notConfiguredHint: notConfiguredHint
                 )
                 // 表格外侧留白：左右与底边统一 32，表格整体往里收
                 .padding(.horizontal, 32)
                 .padding(.top, 12)
                 .padding(.bottom, 32)
             case .faq:
-                FaqDialog(items: Self.faqItems)
+                if kind == .sim {
+                    FaqDialog(items: Self.faqItems)
+                }
             }
         }
         .frame(width: dialogWidth(dialog))
@@ -851,6 +907,20 @@ struct SimulationView: View {
         // 卡片整块吃掉点击：点在标题、留白处不穿透到遮罩
         .contentShape(RoundedRectangle(cornerRadius: 14))
         .onTapGesture {}
+    }
+
+    /// 实盘「快速开始」ScrollView 高度：按内容自然高度收缩，封顶到弹窗可用高度（扣标题行）
+    private func liveStartScrollHeight(maxContentHeight: CGFloat?) -> CGFloat? {
+        guard startContentHeight > 0 else { return nil }
+        let cap = (maxContentHeight ?? 640) - 70
+        return min(startContentHeight, max(cap, 120))
+    }
+
+    /// 尚未配置这类账户时的引导文案：模拟去模拟页第 3 步，实盘去实盘页「快速开始」
+    private var notConfiguredHint: String {
+        kind == .live
+            ? "尚未配置实盘账户，请先在「快速开始」里添加账户"
+            : "尚未配置模拟账户，请先在「快速开始」里保存账户"
     }
 
     private func dialogWidth(_ dialog: SimDialog) -> CGFloat {

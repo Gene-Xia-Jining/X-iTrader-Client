@@ -532,7 +532,7 @@ struct MarketChartView: View {
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .onAppear {
                 appState.subscribeKlines()
-                if appState.simTradeHistory.isEmpty { appState.fetchSimTradeHistory() }
+                if appState.activeTradeHistory.isEmpty { appState.fetchActiveTradeHistory() }
                 refreshMarks()
             }
             // 连接就绪时的补拉：onAppear 可能早于后端连接建立（此时 call 会失败，
@@ -540,12 +540,12 @@ struct MarketChartView: View {
             .onChange(of: appState.connState) { _, state in
                 guard state == .connected else { return }
                 if klineStore.bars.isEmpty { appState.subscribeKlines() }
-                if appState.simTradeHistory.isEmpty { appState.fetchSimTradeHistory() }
+                if appState.activeTradeHistory.isEmpty { appState.fetchActiveTradeHistory() }
             }
             // 成交集合变化时补拉全历史；AppState 只在推送快照的成交 id 变化时
-            // 递增 simTradesRevision，资金 tick 不触发，故不会每个 tick 都查全历史
-            .onChange(of: appState.simTradesRevision) { _, _ in
-                appState.fetchSimTradeHistory()
+            // 递增 activeTradesRevision，资金 tick 不触发，故不会每个 tick 都查全历史
+            .onChange(of: appState.activeTradesRevision) { _, _ in
+                appState.fetchActiveTradeHistory()
             }
             // 成交集合或品种变化时重算标记（含时间字符串解析，避免每次 body 重建）
             .onChange(of: marksKey) { _, _ in refreshMarks() }
@@ -759,7 +759,7 @@ struct MarketChartView: View {
             // 视口外）时也要画，否则视口末端左移跨过端点根的瞬间三角形整笔消失；
             // 与本单三角形语义对齐（左外照画、右外不画）
             let lines = ChartTradeLine.lines(
-                from: appState.simTradeHistory, varietyCode: varietyCode, bars: bars,
+                from: appState.activeTradeHistory, varietyCode: varietyCode, bars: bars,
                 contractSymbol: klineContractSymbol,
                 barIndex: { Self.strictBarIndex(ofTimeMs: $0, in: $1, durationSeconds: currentDuration.seconds) }
             )
@@ -1409,13 +1409,13 @@ struct MarketChartView: View {
     /// 时间字符串，视图每次求值都重建代价高；只在成交集合或品种变化时重算（由 marksKey 驱动）。
     @State private var cachedMarks: [ChartTradeMark] = []
     private var marksKey: String {
-        appState.simTradeHistory.map(\.id).joined(separator: "|") + "#" + varietyCode
-            + "@" + (klineContractSymbol ?? "")
+        appState.activeTradeHistory.map(\.id).joined(separator: "|") + "#" + varietyCode
+            + "@" + (klineContractSymbol ?? "") + "#" + appState.activeKlineKind
     }
     private var tradeMarks: [ChartTradeMark] { cachedMarks }
     private func refreshMarks() {
         cachedMarks = ChartTradeMark.marks(
-            from: appState.simTradeHistory, varietyCode: varietyCode,
+            from: appState.activeTradeHistory, varietyCode: varietyCode,
             contractSymbol: klineContractSymbol
         )
     }
@@ -1424,7 +1424,7 @@ struct MarketChartView: View {
     /// 只取仍有手数、且带开仓价的持仓行；开仓时间从成交标记里配同合约同方向的最后一笔开仓。
     /// K 线看实际合约时只取该合约（与叠加层过滤一致），看主连时按品种码取全部合约。
     private var openPositions: [ChartPositionMark] {
-        appState.simPositions.compactMap { pos in
+        appState.activePositions.compactMap { pos in
             guard ChartTool.matchesKlineTarget(pos.symbol, varietyCode: varietyCode, contractSymbol: klineContractSymbol),
                   pos.volume > 0,
                   let openPrice = pos.openPrice

@@ -6,102 +6,46 @@ let BROKER_GROUPS: [(group: String, brokers: [String])] = [
     ("天勤专业版", ["东方汇金", "光大期货", "国泰君安"]),
 ]
 
-/// 实盘交易页：账户配置（快速开始）+ 实盘账户的交易记录，两个 tab 切换。
+/// 实盘交易页：与模拟页同一套行情主体（K 线 + 逐笔明细），
+/// 「快速开始 / 账户信息 / 历史成交」三个入口改为页顶胶囊点击弹窗。
 /// 每张账户卡片持有独立的期货公司单选（跨账户不互斥），支持多个实盘账户并存。
 struct AccountView: View {
+    var body: some View {
+        SimulationView(kind: .live)
+    }
+}
+
+/// 实盘页「快速开始」弹窗内容：添加账户 + 期货公司说明 + 账户卡片列表。
+/// 从原 AccountView 的「快速开始」tab 整卡搬入弹窗，行为不变。
+struct LiveAccountConfigView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.colorScheme) private var scheme
     /// 新建未保存卡片的 id（前端生成，对应 Qt live-{uuid4.hex[:8]}，保存时传给后端）
     @State private var draftIDs: [String] = []
-
-    /// 三个 tab：「快速开始」是原来的账户配置，「账户信息」是资金、持仓与当日委托，「历史成交」是成交记录
-    private enum LiveTab: String, CaseIterable {
-        case start
-        case records
-        case trades
-
-        var title: String {
-            switch self {
-            case .start: return "快速开始"
-            case .records: return "账户信息"
-            case .trades: return "历史成交"
-            }
-        }
-    }
-
-    /// tab 选择存在 UserDefaults，重启后回到上次查看的那一栏
-    private static let tabKey = "live.tab"
-    @State private var tab: LiveTab = LiveTab(
-        rawValue: UserDefaults.standard.string(forKey: AccountView.tabKey) ?? ""
-    ) ?? .start
-    @State private var showTradesHelp = false
-
-    private let tradesHelpText = """
-    数据包含本地 SQLite 历史沉淀成交记录。
-
-    • 本地沉淀：快期账户通常仅保留当日实时成交推送，客户端将每笔成交自动持久化至本地 SQLite 数据库，跨交易日长期留存。
-    • 盈亏计算：自动按先进先出原则匹配开平仓，统计单笔平仓盈亏与累计平仓收益。
-    • 多维追溯：支持今日、30天、一年及全部日期筛选，点击任意成交行可查看合约与订单详细信息。
-    """
 
     private var savedAccounts: [AccountInfo] {
         appState.accounts.filter { $0.kind == "live" }
     }
 
     var body: some View {
-        PageContainer {
-            // 标题常驻：切到「交易记录」tab 也能看出这是实盘交易页
-            PageHeader(
-                title: "实盘交易",
-                subtitle: "添加多个实盘账户，每个账户独立选择期货公司与品种，保存后即时生效。"
-            )
-            CapsuleTabBar(
-                tabs: LiveTab.allCases,
-                title: \.title,
-                selection: $tab,
-                hasTrailing: { $0 == .trades }
-            ) { item in
-                if item == .trades {
-                    AppHelpButton(text: tradesHelpText, isPresented: $showTradesHelp, isOn: tab == .trades)
-                }
-            }
-
-            if tab == .start {
-                AppCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        AppButton("＋ 添加实盘账户", variant: .secondary) { addDraft() }
-                        brokerHint
-                        // 已保存账户卡在前，新建草稿卡在后（对应 Qt set_accounts + _on_add_clicked）
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(savedAccounts) { account in
-                                AccountCardForm(accountID: account.id, account: account)
-                            }
-                            ForEach(draftIDs, id: \.self) { id in
-                                AccountCardForm(accountID: id, account: nil, onDismissed: {
-                                    draftIDs.removeAll { $0 == id }
-                                })
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        AppCard {
+            VStack(alignment: .leading, spacing: 12) {
+                AppButton("＋ 添加实盘账户", variant: .secondary) { addDraft() }
+                brokerHint
+                // 已保存账户卡在前，新建草稿卡在后（对应 Qt set_accounts + _on_add_clicked）
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(savedAccounts) { account in
+                        AccountCardForm(accountID: account.id, account: account)
                     }
-                    .padding(20)
+                    ForEach(draftIDs, id: \.self) { id in
+                        AccountCardForm(accountID: id, account: nil, onDismissed: {
+                            draftIDs.removeAll { $0 == id }
+                        })
+                    }
                 }
-            } else if tab == .records {
-                AccountInfoView(
-                    kind: .live,
-                    mode: .info,
-                    notConfiguredHint: "尚未配置实盘账户，请先在「快速开始」里添加账户"
-                )
-            } else {
-                AccountInfoView(
-                    kind: .live,
-                    mode: .trades,
-                    notConfiguredHint: "尚未配置实盘账户，请先在「快速开始」里添加账户"
-                )
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-        }
-        .onChange(of: tab) { _, value in
-            UserDefaults.standard.set(value.rawValue, forKey: Self.tabKey)
+            .padding(20)
         }
     }
 

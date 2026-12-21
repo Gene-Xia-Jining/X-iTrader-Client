@@ -347,7 +347,7 @@ internal sealed class KlineChart : Grid
         var visible = bars.Skip(start).Take(end - start).ToList();
         var bodyWidth = Math.Max(1, _candleWidth * 0.66);
 
-        var marks = ChartTool.MarksFrom(_state.SimTradeHistory, KlineVarietyCode, KlineContractSymbol);
+        var marks = ChartTool.MarksFrom(_state.ActiveTradeHistory, KlineVarietyCode, KlineContractSymbol);
         // 本单三角形 / 开仓价线看真实持仓快照，不用「最后一笔成交是开仓」的启发式：
         // 主力换月后旧合约残仓仍在、或同时持多个合约时，启发式会把别的合约平仓误判为本单已结束。
         var openPositions = OpenPositions(marks);
@@ -379,7 +379,7 @@ internal sealed class KlineChart : Grid
         // 视口过滤按「交易区间与视口相交」而非端点在视口内：持仓区间横贯视口（两端点都在
         // 视口外）时也要画，否则视口末端左移跨过端点根的瞬间三角形整笔消失；
         // 与本单三角形语义对齐（左外照画、右外不画）
-        var lines = ChartTool.LinesFrom(_state.SimTradeHistory, KlineVarietyCode, bars, duration.Seconds, KlineContractSymbol)
+        var lines = ChartTool.LinesFrom(_state.ActiveTradeHistory, KlineVarietyCode, bars, duration.Seconds, KlineContractSymbol)
             .Where(l => l.OpenIdx < end && l.CloseIdx >= start)
             .ToList();
         if (_showTradeMarks)
@@ -1336,7 +1336,7 @@ internal sealed class KlineChart : Grid
         var variety = KlineVarietyCode;
         var contract = KlineContractSymbol;
         var result = new List<ChartPositionMark>();
-        foreach (var pos in _state.SimPositions)
+        foreach (var pos in _state.ActivePositions)
         {
             if (!ChartTool.MatchesKlineTarget(pos.Symbol, variety, contract) || pos.Volume <= 0 || pos.OpenPrice is not { } openPrice)
             {
