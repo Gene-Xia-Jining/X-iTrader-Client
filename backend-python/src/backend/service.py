@@ -537,7 +537,6 @@ class BackendService:
         ) or {}
         sizing = bindings.get("sizing") or {}
         fault_tolerance = bindings.get("fault_tolerance") or {}
-        rollover = bindings.get("rollover") or {}
         return {
             "account_id": state.account_id,
             "symbol": state.symbol,
@@ -551,8 +550,6 @@ class BackendService:
             "sizing_description": sizing.get("description", ""),
             "fault_tolerance_name": fault_tolerance.get("name", ""),
             "fault_tolerance_description": fault_tolerance.get("description", ""),
-            "rollover_mode_name": rollover.get("name", ""),
-            "rollover_mode_description": rollover.get("description", ""),
         }
 
     async def trading_records(self, params: dict) -> dict:

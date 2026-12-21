@@ -96,7 +96,6 @@ class RpcPositionStateTest(unittest.TestCase):
         self.assertEqual(state["lots"], 4)
         self.assertEqual(state["sizing_name"], "")
         self.assertEqual(state["fault_tolerance_name"], "")
-        self.assertEqual(state["rollover_mode_name"], "")
 
     def test_position_state_get_and_reset(self):
         # 初始未读写：返回默认 1 单位、0 累计盈亏
