@@ -1762,6 +1762,38 @@ public sealed partial class MainWindow : Window
         }
         VersionText.Text = text;
         VersionText.Foreground = new SolidColorBrush(color);
+        // 版本胶囊的彩色图标（对齐 mac 壳 versionPillIcon / versionPillColor）：
+        // 常态信息蓝，发现新版本用上箭头，下载/安装用下箭头；终态随成功/失败变色
+        var iconColor = ThemeTokens.IconDashboard(IsDark);
+        string iconGlyph;
+        switch (phase)
+        {
+            case UpdatePhase.Available:
+                iconGlyph = "\uE898";   // Upload/上箭头（mac: arrow.up.circle.badge）
+                break;
+            case UpdatePhase.Downloading:
+            case UpdatePhase.Ready:
+                iconGlyph = "\uE896";   // Download/下箭头（mac: arrow.down.circle）
+                iconColor = palette.Warning;
+                break;
+            case UpdatePhase.RateLimited:
+                iconGlyph = "\uE946";   // Info（mac: info.circle）
+                iconColor = palette.Warning;
+                break;
+            case UpdatePhase.Failed:
+                iconGlyph = "\uE946";
+                if (_versionHint is not null) iconColor = palette.Danger;
+                break;
+            case UpdatePhase.Latest:
+                iconGlyph = "\uE946";
+                if (_versionHint is not null) iconColor = palette.Success;
+                break;
+            default:
+                iconGlyph = "\uE946";   // Info（mac: info.circle）
+                break;
+        }
+        VersionIcon.Glyph = iconGlyph;
+        VersionIcon.Foreground = new SolidColorBrush(iconColor);
         VersionBadge.Visibility = _state.UpdateBadgeVisible ? Visibility.Visible : Visibility.Collapsed;
         VersionBadge.Fill = new SolidColorBrush(palette.Danger);
 

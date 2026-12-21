@@ -241,6 +241,8 @@
                             </Border>
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
                                         Margin="13,0">
+                                <FontIcon x:Name="VersionIcon" Glyph="&#xE946;" FontSize="12"
+                                          VerticalAlignment="Center" />
                                 <TextBlock x:Name="VersionText" Text="-" FontSize="12" VerticalAlignment="Center" />
                                 <Ellipse x:Name="VersionBadge"
                                          Width="7" Height="7"

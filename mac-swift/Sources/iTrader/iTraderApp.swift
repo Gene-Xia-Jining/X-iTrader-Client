@@ -862,13 +862,13 @@ struct TopBar: View {
         case .downloading, .ready, .rateLimited:
             return AppTheme.warning(scheme)
         case .failed:
-            return versionHint == nil ? AppTheme.dim(scheme) : AppTheme.danger(scheme)
+            return versionHint == nil ? AppTheme.iconDashboard(scheme) : AppTheme.danger(scheme)
         case .latest:
-            return versionHint == nil ? AppTheme.dim(scheme) : AppTheme.success(scheme)
+            return versionHint == nil ? AppTheme.iconDashboard(scheme) : AppTheme.success(scheme)
         case .available:
-            return AppTheme.primary(scheme)
+            return AppTheme.iconDashboard(scheme)
         default:
-            return AppTheme.dim(scheme)
+            return AppTheme.iconDashboard(scheme)
         }
     }
 
