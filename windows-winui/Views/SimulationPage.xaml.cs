@@ -786,10 +786,8 @@ public sealed partial class SimulationPage : Page
         UpdateStrategyMultiplierDisplay();
         StrategyOverlay.Visibility = Visibility.Visible;
         PositionStrategyDialog();
-        StrategyDialogClose.Focus(FocusState.Programmatic);
+        StrategyOverlay.Focus(FocusState.Programmatic);
     }
-
-    private void OnStrategyDialogCloseClick(object sender, RoutedEventArgs e) => HideStrategyDialog();
 
     private void OnStrategyOverlayKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
@@ -824,9 +822,11 @@ public sealed partial class SimulationPage : Page
         const double cardWidth = 460;
         const double gap = 8;
         const double margin = 16;
-        // 卡片非列表部分的固定高度：上下内边距 40 + 顶栏 32 + 两条分隔线 2 + 四段间距 48 + 乘数行 30
-        const double chromeHeight = 152;
+        // 卡片非列表部分的固定高度：上下内边距 40 + 一条分隔线 1 + 两段间距 24，
+        // 再加上实测底部的乘数行 + 乘数说明（说明文字可能换行）
+        const double chromeBase = 65;
         const double minList = 31;
+        var chromeHeight = chromeBase;
 
         var transform = StrategyEntryButton.TransformToVisual(StrategyOverlay);
         var button = transform.TransformBounds(
@@ -846,6 +846,7 @@ public sealed partial class SimulationPage : Page
         StrategyScroll.MaxHeight = double.PositiveInfinity;
         StrategyDialogCard.UpdateLayout();
         StrategyDialogBody.UpdateLayout();
+        chromeHeight += StrategyFooter.ActualHeight;
         var naturalList = Math.Max(StrategyDialogBody.ActualHeight, minList);
         var cardNeeded = naturalList + chromeHeight;
 
@@ -946,7 +947,7 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>策略弹层的乘数显示：当前账户乘数（与第 8 步同源）</summary>
+    /// <summary>策略弹层的乘数显示：当前账户乘数（与第 8 步同源）+ 乘数说明（原快速开始问号内容）</summary>
     private void UpdateStrategyMultiplierDisplay()
     {
         StrategyMultiplierValue.Text = CurrentMultiplier.ToString(CultureInfo.InvariantCulture);
@@ -957,7 +958,16 @@ public sealed partial class SimulationPage : Page
         StrategyMultiplierMinus.Foreground = Brush(Palette.Ink);
         StrategyMultiplierPlus.Foreground = Brush(Palette.Ink);
         StrategyMultiplierHint.Foreground = Brush(Palette.Dim);
+        StrategyMultiplierNote.Text = MultiplierHelpText;
     }
+
+    /// <summary>仓位乘数说明（原「快速开始」第 8 步问号里的内容，移到策略弹层常驻展示）</summary>
+    private const string MultiplierHelpText =
+        "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1，乘数最小为 1。"
+        + "\n\n每平一单结算一次：单位数怎么变由服务器按所选交易策略绑定的仓位管理策略决定"
+        + "（如「盈利加仓」累计盈利回到 1 个单位、累计亏损时本单赚加一个单位；「亏损加仓」反之），"
+        + "客户端开仓前把自身情况传给服务器换回手数。\n\n"
+        + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。";
 
     private void OnStrategyMultiplierMinusClick(object sender, RoutedEventArgs e)
         => ApplyMultiplierFromPopup(CurrentMultiplier - 1);
@@ -1428,12 +1438,12 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>策略按钮文案：只显示当前账户已选策略名，未选时显示占位</summary>
+    /// <summary>策略按钮文案：与底部状态栏同口径——「策略｜<策略名>」，未选策略时占位「—」</summary>
     private void RefreshStrategyEntryLabel()
     {
         if (State is null) return;
         var label = CurrentStrategyLabel();
-        StrategyEntryLabel.Text = label.Length > 0 ? label : "选择交易策略";
+        StrategyEntryLabel.Text = "策略｜" + (label.Length > 0 ? label : "—");
     }
 
     /// <summary>策略弹层里选中/取消策略：模拟页走页面内的 _selectedStrategy（与第 7 步同源），
@@ -2457,15 +2467,11 @@ public sealed partial class SimulationPage : Page
         KlineSymbolDialogClose.BorderBrush = Brush(Palette.Hairline);
         KlineSymbolDialogDivider.Fill = Brush(Palette.Divider);
 
-        // 交易策略弹层：与品种弹层同一套卡片外观
+        // 交易策略弹层：无标题行（与账户信息弹窗同款），卡片内直接铺内容
         StrategyDialogCard.Background = Brush(Palette.Card);
         StrategyDialogCard.BorderBrush = Brush(Palette.Hairline);
-        StrategyDialogTitle.Foreground = Brush(Palette.Dim);
-        StrategyDialogClose.Foreground = Brush(Palette.Primary);
-        StrategyDialogClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        StrategyDialogClose.BorderBrush = Brush(Palette.Hairline);
-        StrategyDialogDividerTop.Fill = Brush(Palette.Divider);
-        StrategyDialogDividerBottom.Fill = Brush(Palette.Divider);
+        StrategyDialogDivider.Fill = Brush(Palette.Divider);
+        StrategyMultiplierNote.Foreground = Brush(Palette.Dim);
         _strategyDialogKey = "";
         UpdateStrategyMultiplierDisplay();
 
@@ -2791,17 +2797,6 @@ public sealed partial class SimulationPage : Page
             return 1;
         }
         return int.TryParse(trimmed, out var value) ? Math.Max(1, value) : 1;
-    }
-
-    private async void OnLotMultiplierHelpClick(object sender, RoutedEventArgs e)
-    {
-        await ShowInfoAsync(
-            "仓位乘数",
-            "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1，乘数最小为 1。\n\n"
-            + "每平一单结算一次：单位数怎么变由服务器按所选交易策略绑定的仓位管理策略决定"
-            + "（如「盈利加仓」累计盈利回到 1 个单位、累计亏损时本单赚加一个单位；「亏损加仓」反之），"
-            + "客户端开仓前把自身情况传给服务器换回手数。\n\n"
-            + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。");
     }
 
     /// <summary>乘数改值即保存（加减号 / 回车 / 失焦）：只提交 lot_multiplier，其余字段沿用已有值。</summary>

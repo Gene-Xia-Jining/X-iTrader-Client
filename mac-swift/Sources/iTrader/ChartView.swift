@@ -2493,22 +2493,19 @@ struct StrategyPickerOverlay: View {
     }
 
     private var card: some View {
+        // 与账户信息弹窗同款：不要标题行，直接铺内容，点弹层外空白 / Esc 关闭
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text("交易策略")
-                    .font(.system(size: 12))
-                    .foregroundColor(AppTheme.dim(scheme))
-                Spacer(minLength: 12)
-                AppButton("关闭", variant: .secondary, size: .inline) { onClose() }
-            }
-
-            HairlineDivider()
-
             strategyList
 
             HairlineDivider()
 
             multiplierRow
+
+            Text(Self.multiplierHelpText)
+                .font(.system(size: 12))
+                .foregroundColor(AppTheme.dim(scheme))
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
         .background(AppTheme.card(scheme))
@@ -2521,7 +2518,16 @@ struct StrategyPickerOverlay: View {
         // 卡片整块吃掉点击：否则点在留白处会穿透到遮罩被当成「点空白」
         .contentShape(RoundedRectangle(cornerRadius: 14))
         .onTapGesture {}
+        .onExitCommand { onClose() }
     }
+
+    /// 仓位乘数说明（原「快速开始」第 8 步问号里的内容，0.8.30 移到这里常驻展示）
+    private static let multiplierHelpText =
+        "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1，乘数最小为 1。\n\n"
+        + "每平一单结算一次：单位数怎么变由服务器按所选交易策略绑定的仓位管理策略决定"
+        + "（如「盈利加仓」累计盈利回到 1 个单位、累计亏损时本单赚加一个单位；「亏损加仓」反之），"
+        + "客户端开仓前把自身情况传给服务器换回手数。\n\n"
+        + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。"
 
     /// 可选策略胶囊（单选）：点选即切换当前账户策略，不关闭弹层
     private var strategyList: some View {

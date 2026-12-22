@@ -624,9 +624,7 @@ struct SimulationView: View {
     // 仓位乘数：默认 1；最小 1（仓位管理不可关闭）
     @State private var lotMultiplier = "1"
     @FocusState private var multiplierFocused: Bool
-    // 步骤 8 的说明弹窗与保存结果提示
-    @State private var showMultiplierHelp = false
-    @State private var multiplierHelpHover = false
+    // 步骤 8 的保存结果提示（说明文字已移到策略弹层的仓位乘数下方）
     @State private var multiplierHint = ""
     @State private var multiplierHintError = false
     /// 加减号按钮的悬停态：按下即改值并保存，因此不需要输入框失焦才生效
@@ -1088,6 +1086,7 @@ struct SimulationView: View {
             entryCapsule(item.title, systemImage: item.systemImage ?? "list.bullet.rectangle",
                          iconTint: item.tint(scheme), height: 32) {
                 showEntryMore = false
+                showStrategyPicker = false
                 showTradeDetail.toggle()
             }
             .background(
@@ -1205,6 +1204,7 @@ struct SimulationView: View {
             // 「⋯」：入口行右端纯图标胶囊，点开锚定浮层（统计分析 / 当日委托）
             Button {
                 closeTradeDetail()
+                showStrategyPicker = false
                 showEntryMore.toggle()
                 if showEntryMore { dialog = nil }
             } label: {
@@ -1244,6 +1244,7 @@ struct SimulationView: View {
             entryCapsule(item.title, systemImage: item.systemImage ?? "circle",
                          iconTint: item.tint(scheme), height: 32) {
                 closeTradeDetail()
+                showStrategyPicker = false
                 showEntryMore = false
                 switch item {
                 case .start: self.dialog = .start
@@ -1314,10 +1315,10 @@ struct SimulationView: View {
         return appState.strategyAlias(key)
     }
 
-    /// 策略按钮文案：只显示当前账户已选策略名，未选策略时显示占位
+    /// 策略按钮文案：与底部状态栏同口径——「策略｜<策略名>」，未选策略时占位「—」
     private var strategyEntryLabel: String {
         let label = currentStrategyLabel
-        return label.isEmpty ? "选择交易策略" : label
+        return "策略｜" + (label.isEmpty ? "—" : label)
     }
 
     /// 当前账户的仓位乘数（弹层里展示与调整，与第 8 步同源）：
@@ -2667,18 +2668,13 @@ struct SimulationView: View {
         }
     }
 
-    // MARK: - 步骤 8 仓位乘数（标题 + 加减步进框 + 问号同排；改值即保存）
+    // MARK: - 步骤 8 仓位乘数（标题 + 加减步进框；改值即保存）
 
     private var multiplierRow: some View {
         HStack(spacing: 8) {
             guideLabel("8，选择仓位乘数：")
                 .layoutPriority(1)
             multiplierStepper
-            helpButton(
-                multiplierHelpText,
-                isPresented: $showMultiplierHelp,
-                isHovering: $multiplierHelpHover
-            )
             if !multiplierHint.isEmpty {
                 Text(multiplierHint)
                     .font(AppTheme.dimFont)
@@ -2745,15 +2741,6 @@ struct SimulationView: View {
         guard next != current || text != String(next) else { return }
         lotMultiplier = String(next)
         saveMultiplierIfChanged()
-    }
-
-    /// 步骤 8 问号弹窗文案：说明乘数怎么用、和单位数的关系
-    private var multiplierHelpText: String {
-        "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1，乘数最小为 1。\n\n"
-        + "每平一单结算一次：单位数怎么变由服务器按所选交易策略绑定的仓位管理策略决定"
-        + "（如「盈利加仓」累计盈利回到 1 个单位、累计亏损时本单赚加一个单位；「亏损加仓」反之），"
-        + "客户端开仓前把自身情况传给服务器换回手数。\n\n"
-        + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。"
     }
 
     /// 乘数改值即保存（加减号、回车、失焦）：只提交 lot_multiplier，其余字段沿用已有值

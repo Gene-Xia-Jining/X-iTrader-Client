@@ -316,8 +316,6 @@
                                                     Style="{StaticResource StepperButtonStyle}" />
                                         </StackPanel>
                                     </Border>
-                                    <Button x:Name="LotMultiplierHelpButton" Content="?" Click="OnLotMultiplierHelpClick"
-                                            Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
                                     <TextBlock x:Name="LotMultiplierHint" FontSize="12" TextWrapping="Wrap" MaxWidth="360"
                                                VerticalAlignment="Center" Visibility="Collapsed" />
                                 </StackPanel>
@@ -458,34 +456,21 @@
             <Border x:Name="StrategyDialogCard" BorderThickness="1" CornerRadius="14"
                     Padding="20" HorizontalAlignment="Left" VerticalAlignment="Top"
                     Width="460">
+                <!-- 无标题行（对齐账户信息弹窗）：策略列表 → 分隔线 → 仓位乘数 → 说明 -->
                 <Grid RowSpacing="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="StrategyDialogTitle" Text="交易策略" FontSize="12"
-                                   VerticalAlignment="Center" />
-                        <Button x:Name="StrategyDialogClose" Grid.Column="1" Content="关闭"
-                                Click="OnStrategyDialogCloseClick" FontSize="12" MinHeight="32"
-                                Padding="14,0" CornerRadius="8" VerticalAlignment="Center" />
-                    </Grid>
-                    <Rectangle x:Name="StrategyDialogDividerTop" Grid.Row="1" Height="1" />
-                    <ScrollViewer x:Name="StrategyScroll" Grid.Row="2"
+                    <ScrollViewer x:Name="StrategyScroll" Grid.Row="0"
                                   HorizontalScrollMode="Disabled"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="StrategyDialogBody" Spacing="6" />
                     </ScrollViewer>
-                    <Rectangle x:Name="StrategyDialogDividerBottom" Grid.Row="3" Height="1" />
-                    <Grid Grid.Row="4" ColumnSpacing="8">
+                    <Rectangle x:Name="StrategyDialogDivider" Grid.Row="1" Height="1" />
+                    <Grid x:Name="StrategyFooter" Grid.Row="2" ColumnSpacing="8" RowSpacing="6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
@@ -506,6 +491,8 @@
                         </Border>
                         <TextBlock x:Name="StrategyMultiplierHint" Grid.Column="2" FontSize="12"
                                    TextWrapping="Wrap" VerticalAlignment="Center" Visibility="Collapsed" />
+                        <TextBlock x:Name="StrategyMultiplierNote" Grid.Row="1" Grid.ColumnSpan="3"
+                                   FontSize="12" TextWrapping="Wrap" VerticalAlignment="Top" />
                     </Grid>
                 </Grid>
             </Border>
