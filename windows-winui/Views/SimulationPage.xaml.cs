@@ -1555,7 +1555,8 @@ public sealed partial class SimulationPage : Page
     private static double DialogWidthOf(DialogKind kind) => kind switch
     {
         DialogKind.Start => 780,
-        DialogKind.Account or DialogKind.Trades or DialogKind.Orders => 860,
+        DialogKind.Account => 640,
+        DialogKind.Trades or DialogKind.Orders => 860,
         _ => 860,
     };
 
@@ -1615,18 +1616,24 @@ public sealed partial class SimulationPage : Page
             DialogKind.Orders => "当日委托",
             _ => "",
         };
+        // 账户信息弹窗不要标题行：点遮罩空白即可关闭（同 mac 壳）
+        var showDialogHeader = kind != DialogKind.Account;
+        DialogHeader.Visibility = showDialogHeader ? Visibility.Visible : Visibility.Collapsed;
+        DialogDivider.Visibility = showDialogHeader ? Visibility.Visible : Visibility.Collapsed;
         Card.Visibility = kind == DialogKind.Start ? Visibility.Visible : Visibility.Collapsed;
         RecordsScroll.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
         TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
         OrdersScroll.Visibility = kind == DialogKind.Orders ? Visibility.Visible : Visibility.Collapsed;
-        // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户/历史/当日委托 860。
+        // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户信息 640、统计分析 / 当日委托 860。
         // 快速开始随后会按内容自适应（FitStartDialog 覆盖宽度与高度）
         DialogCard.Width = DialogWidthOf(kind);
-        // 统计分析（原历史成交）弹窗四边留白统一 32（与底边对称、表格整体往里收），账户信息 / 当日委托 24，其余沿用 XAML 的 20
+        // 统计分析（原历史成交）弹窗四边留白统一 32（与底边对称、表格整体往里收），当日委托 24，
+        // 账户信息无标题行（对齐 mac 的 24/16 留白），其余沿用 XAML 的 20
         DialogCard.Padding = kind switch
         {
             DialogKind.Trades => new Thickness(32, 20, 32, 32),
             DialogKind.Orders => new Thickness(24, 20, 24, 24),
+            DialogKind.Account => new Thickness(24, 16, 24, 16),
             _ => new Thickness(20),
         };
         DialogOverlay.Visibility = Visibility.Visible;
@@ -1640,6 +1647,8 @@ public sealed partial class SimulationPage : Page
             // 账户信息每次打开都重新取数（TqSdk 只给当日快照）
             EnsureRecordsView();
             _recordsView?.Reload();
+            // 高度按内容自适应（无标题行），数据到达后 SizeChanged 会再次量高
+            FitAccountDialog();
         }
         else if (kind == DialogKind.Trades)
         {
@@ -1651,7 +1660,40 @@ public sealed partial class SimulationPage : Page
             EnsureOrdersView();
             _ordersView?.Reload();
         }
-        DialogClose.Focus(FocusState.Programmatic);
+        if (showDialogHeader)
+        {
+            DialogClose.Focus(FocusState.Programmatic);
+        }
+    }
+
+    /// <summary>点遮罩空白关闭入口弹窗（与 mac 壳 dialogMask 同口径）：卡片内点击不会冒泡命中遮罩本身。</summary>
+    private void OnDialogOverlayPointerPressed(object sender,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, DialogOverlay))
+        {
+            HideDialog();
+        }
+    }
+
+    /// <summary>
+    /// 「账户信息」弹窗高度按内容自适应：量出内容自然高度，封顶到锚定弹窗可用高度；
+    /// 超出上限时由 RecordsScroll 表内滚动。无标题行，不需要扣标题行高度。
+    /// </summary>
+    private void FitAccountDialog()
+    {
+        if (_activeDialog != DialogKind.Account || _recordsView is null) return;
+        var padding = DialogCard.Padding;
+        var contentWidth = Math.Max(120, DialogWidthOf(DialogKind.Account) - padding.Left - padding.Right);
+        RecordsPanel.Measure(new Windows.Foundation.Size(contentWidth, double.PositiveInfinity));
+        var natural = RecordsPanel.DesiredSize.Height;
+        var maxCardHeight = DialogCard.MaxHeight;
+        if (double.IsInfinity(maxCardHeight) || maxCardHeight <= 0)
+        {
+            maxCardHeight = 700;
+        }
+        var allowed = Math.Max(120, maxCardHeight - padding.Top - padding.Bottom);
+        RecordsScroll.MaxHeight = Math.Min(natural, allowed);
     }
 
     // ---- 成交明细浮层（照 server signalTablePanel）----
@@ -1895,6 +1937,14 @@ public sealed partial class SimulationPage : Page
         }
         _recordsView = new AccountInfoView(_tag, NotConfiguredHint, AccountInfoMode.Info);
         RecordsPanel.Children.Add(_recordsView);
+        // 账户信息数据到达 / 变化后内容高度会变：重新按内容量高、封顶到锚定高度
+        _recordsView.SizeChanged += (_, _) =>
+        {
+            if (_activeDialog == DialogKind.Account)
+            {
+                FitAccountDialog();
+            }
+        };
         if (State is not null)
         {
             _recordsView.Refresh(State, Host.IsDark);

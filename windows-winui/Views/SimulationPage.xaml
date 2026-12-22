@@ -168,13 +168,15 @@
           点遮罩空白即关闭（同 mac 壳），快速开始弹窗里还要再开品种弹层 / 账号编辑 dialog，
           ContentDialog 嵌套呈现冲突。内容控件按 _activeDialog 切换 Visibility。
         -->
-        <Grid x:Name="DialogOverlay" Visibility="Collapsed" Background="#33000000">
+        <Grid x:Name="DialogOverlay" Visibility="Collapsed" Background="#33000000"
+              PointerPressed="OnDialogOverlayPointerPressed">
             <Border x:Name="DialogCard" BorderThickness="1" CornerRadius="14"
                     HorizontalAlignment="Center" VerticalAlignment="Top"
                     Width="860" MaxHeight="700" Margin="0,24,0,24"
                     Padding="20">
                 <StackPanel Spacing="12">
-                    <Grid ColumnSpacing="12">
+                    <!-- 账户信息弹窗不要标题行：ShowDialog 里按类型折叠 -->
+                    <Grid x:Name="DialogHeader" ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />

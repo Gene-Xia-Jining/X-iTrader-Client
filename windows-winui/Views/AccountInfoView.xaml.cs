@@ -11,7 +11,7 @@ using XTrader.Shell.Theme;
 
 namespace XTrader.Shell.Views;
 
-/// <summary>显示模式：账户信息（资金、持仓各独立成框） / 历史成交（成交记录与时间范围筛选） / 当日委托（当日委托表格）</summary>
+/// <summary>显示模式：账户信息（资金卡片） / 历史成交（成交记录与时间范围筛选） / 当日委托（当日委托表格）</summary>
 public enum AccountInfoMode
 {
     Info,
@@ -64,8 +64,6 @@ public sealed partial class AccountInfoView : UserControl
         "按当前最新价与持仓成本（历史持仓按上一交易日结算价、当日开仓按开仓均价）计算的盯市盈亏。用于反映当日持仓所产生的盈亏变动及每日结算。";
     private const string RiskRatioHelp =
         "保证金占用占账户总权益的比例（计算公式：保证金 ÷ 账户权益 × 100%）。风险度越高代表仓位与杠杆越重；当风险度达到或超过 100% 时，可用资金将为负，可能面临追加保证金或被强行平仓的风险。";
-    private const string OpenPriceHelp =
-        "当前持仓在建立仓位时的实际成交均价。若同一合约多次开仓，按各笔成交手数加权平均计算，不会随每日结算价变动。";
     private const string CloseProfitHelp =
         "本交易日内已平仓合约实现的累计盈亏金额（平仓价与持仓成本价之差）。当日未进行平仓操作时为 0.00。";
     private const string CommissionHelp =
@@ -302,7 +300,6 @@ public sealed partial class AccountInfoView : UserControl
             "|",
             _records.Select(r =>
                 $"{r.Id}:{r.Error}:{Describe(r.Account)}:"
-                + string.Join(",", r.Positions.Select(p => $"{p.Symbol}{p.Direction}{p.Volume}{p.FloatProfit}"))
                 + string.Join(",", r.Orders.Select(o => $"{o.Id}{o.VolumeLeft}{o.StatusText}"))
                 + string.Join(",", r.Trades.Select(t => $"{t.Id}{t.Price}{t.Volume}"))),
             _dark,
@@ -374,7 +371,7 @@ public sealed partial class AccountInfoView : UserControl
         return BuildCard(label);
     }
 
-    /// <summary>渲染一个账户：账户信息模式下资金、持仓各成一张卡片；当日委托模式只出委托表格。</summary>
+    /// <summary>渲染一个账户：账户信息模式下只出资金卡片；当日委托模式只出委托表格。</summary>
     private List<UIElement> BuildAccountCards(AccountRecords record)
     {
         // 历史成交不再套一层卡片外框：表格自带底色与描边，直接铺在页面上
@@ -452,7 +449,6 @@ public sealed partial class AccountInfoView : UserControl
         List<UIElement> cards =
         [
             BuildCard(metrics),
-            BuildCard(BuildSection("持仓", record.Label, BuildPositionTable(record.Positions))),
         ];
         return cards;
     }
@@ -574,35 +570,6 @@ public sealed partial class AccountInfoView : UserControl
         };
         button.Click += async (_, _) => await ShowInfoAsync(title, helpText);
         return button;
-    }
-
-    /// <summary>独立卡片内的分区标题（持仓）；多账户时补账户名，避免分不清归属。</summary>
-    private StackPanel BuildSection(string title, string label, UIElement table)
-    {
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = Brush(Palette.Ink),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        if (_records.Count > 1)
-        {
-            head.Children.Add(new TextBlock
-            {
-                Text = label,
-                FontSize = 12,
-                Foreground = Brush(Palette.Dim),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
-
-        var section = new StackPanel { Spacing = 12 };
-        section.Children.Add(head);
-        section.Children.Add(table);
-        return section;
     }
 
     // -------- 表格 --------
@@ -823,35 +790,6 @@ public sealed partial class AccountInfoView : UserControl
         bool IsBadge = false,
         Windows.UI.Color? BadgeBg = null,
         bool IsCapsule = false);
-
-    private Border BuildPositionTable(IReadOnlyList<PositionRecord> rows)
-    {
-        var maxVarietyLen = rows.Select(r => DisplayVariety(r.Symbol).Length).DefaultIfEmpty(2).Max();
-        var varietyWidth = Math.Max(80, maxVarietyLen * 8.5 + 16);
-
-        var columns = new[]
-        {
-            Left("品种", varietyWidth), Left("合约"), Center("方向", 40), Right("手数", 44),
-            Right("开仓均价", help: OpenPriceHelp),
-            Right("当前价"),
-            Right("浮动盈亏", help: FloatProfitHelp),
-            Right("手续费"),
-            Right("保证金"),
-        };
-        var cells = rows.Select(row => new List<TableCell>
-        {
-            new(DisplayVariety(row.Symbol), null),
-            new(row.Symbol, null),
-            new(row.Direction, row.Direction == "多" ? Palette.Danger : Palette.Success),
-            new(row.Volume.ToString(CultureInfo.InvariantCulture), null),
-            new(FormatPrice(row.OpenPrice), null),
-            new(FormatPrice(row.LastPrice), null),
-            new(FormatSigned(row.FloatProfit), ProfitColor(row.FloatProfit)),
-            new(FormatMoney(row.Commission), null),
-            new(FormatMoney(row.Margin), null),
-        }).ToList();
-        return BuildTable(columns, cells, "当前无持仓");
-    }
 
     private Border BuildOrderTable(IReadOnlyList<OrderRecord> rows, double? maxHeight = null)
     {

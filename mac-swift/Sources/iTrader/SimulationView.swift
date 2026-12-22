@@ -48,6 +48,14 @@ private struct OrdersContentHeightKey: PreferenceKey {
     }
 }
 
+/// 「账户信息」弹窗内容自然高度：内容少时按内容收缩，不把卡片撑到锚定上限
+private struct AccountContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 「成交明细」入口胶囊的屏幕坐标（.global），供明细浮层锚定到按钮下方（照 server signalTablePanel）。
 private struct TradeDetailAnchorKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
@@ -708,6 +716,8 @@ struct SimulationView: View {
     @State private var startIdealWidth: CGFloat = 0
     /// 当日委托弹窗内容自然高度：内容少时按内容收缩
     @State private var ordersContentHeight: CGFloat = 0
+    /// 账户信息弹窗内容自然高度：内容少时按内容收缩
+    @State private var accountContentHeight: CGFloat = 0
 
     var body: some View {
         // 明细表不再常驻右栏：入口行最左「成交明细」按钮，点击弹窗显示。
@@ -1234,8 +1244,8 @@ struct SimulationView: View {
                 let layout = anchoredDialogLayout(
                     in: proxy, dialog: dialog, anchor: entryCapsuleAnchors[entryItem.rawValue] ?? .zero
                 )
-                if dialog == .orders {
-                    // 当日委托行数少时卡片按内容收缩，不超过锚定高度上限
+                if dialog == .orders || dialog == .account {
+                    // 账户信息 / 当日委托按内容收缩高度，不超过锚定高度上限
                     ZStack(alignment: .topLeading) {
                         dialogMask
                         dialogCard(for: dialog, maxContentHeight: layout.height)
@@ -1318,20 +1328,23 @@ struct SimulationView: View {
         for dialog: SimDialog, maxContentHeight: CGFloat?, cardWidth: CGFloat? = nil
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text(dialog.title)
-                    .font(.system(size: 16))
-                    .foregroundColor(AppTheme.ink(scheme))
-                Spacer(minLength: 12)
-                AppButton("关闭", variant: .secondary, size: .inline) { self.dialog = nil }
-                    .keyboardShortcut(.cancelAction)
-            }
-            // 入口弹窗左右留白：历史成交 32、账户信息 / 当日委托 24、其余 20（成交明细已改为独立浮层）
-            .padding(.horizontal, (dialog == .trades) ? 32 : ((dialog == .account || dialog == .orders) ? 24 : 20))
-            .padding(.top, 16)
-            .padding(.bottom, 12)
+            // 账户信息弹窗不要标题行：直接铺内容，点遮罩空白或 Esc 关闭
+            if dialog != .account {
+                HStack(spacing: 10) {
+                    Text(dialog.title)
+                        .font(.system(size: 16))
+                        .foregroundColor(AppTheme.ink(scheme))
+                    Spacer(minLength: 12)
+                    AppButton("关闭", variant: .secondary, size: .inline) { self.dialog = nil }
+                        .keyboardShortcut(.cancelAction)
+                }
+                // 入口弹窗左右留白：历史成交 32、账户信息 / 当日委托 24、其余 20（成交明细已改为独立浮层）
+                .padding(.horizontal, (dialog == .trades) ? 32 : ((dialog == .account || dialog == .orders) ? 24 : 20))
+                .padding(.top, 16)
+                .padding(.bottom, 12)
 
-            HairlineDivider()
+                HairlineDivider()
+            }
 
             switch dialog {
             case .start:
@@ -1361,18 +1374,24 @@ struct SimulationView: View {
                     .onPreferenceChange(StartContentHeightKey.self) { startContentHeight = $0 }
                 }
             case .account:
-                // 锚定在按钮下方，窗口矮时卡片高度受限：内容放 ScrollView 里表内滚动
+                // 无标题行，卡片高度按内容自然高度收缩（不超过锚定上限），内容多时表内滚动
                 ScrollView {
                     AccountInfoView(
                         kind: kind,
                         mode: .info,
                         notConfiguredHint: notConfiguredHint
                     )
-                    // 弹窗里内容要与标题行对齐；AccountInfoView 自身不内缩
                     .padding(.horizontal, 24)
-                    .padding(.top, 12)
+                    .padding(.top, 16)
                     .padding(.bottom, 16)
+                    .background(GeometryReader { geo in
+                        Color.clear.preference(
+                            key: AccountContentHeightKey.self, value: geo.size.height
+                        )
+                    })
                 }
+                .frame(height: accountScrollHeight(maxContentHeight: maxContentHeight))
+                .onPreferenceChange(AccountContentHeightKey.self) { accountContentHeight = $0 }
             case .trades:
                 AccountInfoView(
                     kind: kind,
@@ -1416,6 +1435,8 @@ struct SimulationView: View {
         // 卡片整块吃掉点击：点在标题、留白处不穿透到遮罩
         .contentShape(RoundedRectangle(cornerRadius: 14))
         .onTapGesture {}
+        // 无标题行的账户信息弹窗仍可按 Esc 关闭（其余弹窗已有「关闭」按钮的 cancelAction）
+        .onExitCommand { self.dialog = nil }
     }
 
     /// 「快速开始」ScrollView 高度：按内容自然高度收缩，封顶到弹窗可用高度（扣标题行）
@@ -1430,6 +1451,13 @@ struct SimulationView: View {
         guard ordersContentHeight > 0 else { return nil }
         let cap = (maxContentHeight ?? Self.accountCardMaxHeight) - 70
         return min(ordersContentHeight, max(cap, 120))
+    }
+
+    /// 「账户信息」ScrollView 高度：按内容自然高度收缩，封顶到锚定弹窗可用高度（无标题行不扣）
+    private func accountScrollHeight(maxContentHeight: CGFloat?) -> CGFloat? {
+        guard accountContentHeight > 0 else { return nil }
+        let cap = maxContentHeight ?? Self.accountCardMaxHeight
+        return min(accountContentHeight, max(cap, 120))
     }
 
     /// 尚未配置这类账户时的引导文案：模拟去模拟页第 3 步，实盘去实盘页「快速开始」
@@ -1453,7 +1481,9 @@ struct SimulationView: View {
             let fixed = min(max(content, Self.startDialogWidth), Self.startDialogMaxWidth)
             guard let availableWidth else { return fixed }
             return min(fixed, max(availableWidth - 32, 320))
-        case .account, .trades, .orders:
+        case .account:
+            return 640
+        case .trades, .orders:
             return 860
         }
     }

@@ -248,7 +248,6 @@ struct AccountInfoView: View {
     private let floatProfitHelp = "按当前市场最新价与开仓均价计算的未实现盈亏。反映当前所有未平仓持仓以最新市价全部平仓时预估的累计盈亏金额。"
     private let positionProfitHelp = "按当前最新价与持仓成本（历史持仓按上一交易日结算价、当日开仓按开仓均价）计算的盯市盈亏。用于反映当日持仓所产生的盈亏变动及每日结算。"
     private let riskRatioHelp = "保证金占用占账户总权益的比例（计算公式：保证金 ÷ 账户权益 × 100%）。风险度越高代表仓位与杠杆越重；当风险度达到或超过 100% 时，可用资金将为负，可能面临追加保证金或被强行平仓的风险。"
-    private let openPriceHelp = "当前持仓在建立仓位时的实际成交均价。若同一合约多次开仓，按各笔成交手数加权平均计算，不会随每日结算价变动。"
     private let closeProfitHelp = "本交易日内已平仓合约实现的累计盈亏金额（平仓价与持仓成本价之差）。当日未进行平仓操作时为 0.00。"
     private let commissionHelp = "本交易日内因开仓、平仓等交易产生的累计手续费支出。隔夜历史持仓产生的手续费已在以往结算中扣减并计入昨日权益；若当日无新成交则为 0.00。"
 
@@ -571,7 +570,7 @@ struct AccountInfoView: View {
                 .padding(20)
             }
         } else {
-            // 账户信息：资金、持仓各独立成框
+            // 账户信息：只展示资金卡片（持仓不再在此处展示）
             AppCard {
                 VStack(alignment: .leading, spacing: 14) {
                     if records.count > 1 {
@@ -581,31 +580,8 @@ struct AccountInfoView: View {
                 }
                 .padding(20)
             }
-
-            AppCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    sectionTitle("持仓", record: record)
-                    positionTable(record.positions)
-                }
-                .padding(20)
-            }
         }
     }
-
-    /// 分区标题：多账户时补一个账户名，避免几张没有归属的持仓/委托框混在一起
-    private func sectionTitle(_ title: String, record: AccountRecords) -> some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(AppTheme.bodyFont.weight(.semibold))
-                .foregroundColor(AppTheme.ink(scheme))
-            if records.count > 1 {
-                Text(record.label)
-                    .font(AppTheme.dimFont)
-                    .foregroundColor(AppTheme.dim(scheme))
-            }
-        }
-    }
-
 
     /// 资金指标：账户与资金四项 + 盈亏与费用。
     /// 直接铺在账户卡片上（不再套内层底色面板），按 5 列排两行减少占用高度。
@@ -650,44 +626,6 @@ struct AccountInfoView: View {
     }
 
     // ---- 表格区 ----
-
-    private func positionTable(_ rows: [PositionRecord]) -> some View {
-        let maxVarietyCount = rows.map { displayVariety($0.symbol).count }.max() ?? 2
-        let varietyWidth: CGFloat = max(80, CGFloat(maxVarietyCount) * 8.5 + 16)
-        let widths: [CGFloat?] = [varietyWidth, nil, 40, 44, nil, nil, nil, nil, nil]
-        let alignments: [Alignment] = [.leading, .leading, .center, .trailing, .trailing, .trailing, .trailing, .trailing, .trailing]
-
-        return recordTable(
-            headers: ["品种", "合约", "方向", "手数", "开仓均价", "当前价", "浮动盈亏", "手续费", "保证金"],
-            headerHelps: [
-                "开仓均价": openPriceHelp,
-                "浮动盈亏": floatProfitHelp,
-            ],
-            widths: widths,
-            alignments: alignments,
-            maxHeight: nil,
-            empty: "当前无持仓",
-            isEmpty: rows.isEmpty
-        ) {
-            ForEach(rows) { row in
-                tableRow(
-                    cells: [
-                        .text(displayVariety(row.symbol)),
-                        .text(row.symbol),
-                        .colored(row.direction, row.direction == "多" ? AppTheme.statusRed : AppTheme.statusGreen),
-                        .text("\(row.volume)"),
-                        .text(formatPrice(row.openPrice)),
-                        .text(formatPrice(row.lastPrice)),
-                        .colored(formatSigned(row.floatProfit), profitColor(row.floatProfit) ?? AppTheme.ink(scheme)),
-                        .text(formatMoney(row.commission)),
-                        .text(formatMoney(row.margin)),
-                    ],
-                    widths: widths,
-                    alignments: alignments
-                )
-            }
-        }
-    }
 
     private func orderTable(_ rows: [OrderRecord], maxHeight: CGFloat? = nil) -> some View {
         let totalOrigin = rows.reduce(0) { $0 + $1.volumeOrigin }
