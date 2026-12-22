@@ -267,17 +267,11 @@
                                                VerticalAlignment="Center" Visibility="Collapsed" />
                                 </StackPanel>
 
-                                <!-- 胶囊：点文字打开品种选择弹窗（说明已移到行情品种弹窗下部，不再带问号） -->
+                                <!-- 步骤 6：标题 + 「点这里」链接，点击等同页顶行情品种按钮
+                                    （先关快速开始弹窗再开行情品种弹层，弹层关闭后快速开始不恢复） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step6" Text="6，" VerticalAlignment="Center" />
-                                    <Border x:Name="SymbolCapsule" BorderThickness="1" CornerRadius="15"
-                                            Padding="12,0,8,0" MinHeight="30">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <Button x:Name="SymbolPickerButton" Content="选择交易品种"
-                                                    Click="OnSymbolPickerClick" BorderThickness="0"
-                                                    Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
-                                        </StackPanel>
-                                    </Border>
+                                    <TextBlock x:Name="Step6" Text="6，选择交易品种：" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="Step6Link" FontSize="12" IsTextSelectionEnabled="True" />
                                 </StackPanel>
 
                                 <!-- 步骤 7：标题 + 「点这里」链接，点击等同页顶交易策略按钮
@@ -341,40 +335,6 @@
                     <!-- 过滤条（日期/最新在前）在表格之上，表格随内容收缩 -->
                     <Border x:Name="TradeDetailFilterHost" Height="34" />
                     <Border x:Name="TradeDetailHost" VerticalAlignment="Top" />
-                </StackPanel>
-            </Border>
-        </Grid>
-
-        <!--
-          第 6 步品种选择的弹层：用页面内遮罩层而不是 ContentDialog。
-          ContentDialog 点空白处不关闭，这里点遮罩空白即关闭（同 mac 壳）。
-        -->
-        <Grid x:Name="SymbolOverlay" Visibility="Collapsed" Background="#33000000"
-              KeyDown="OnSymbolOverlayKeyDown">
-            <!-- 顶边固定（代码里按「全部品种」那一档算 Margin），切换过滤器只让下边距变化 -->
-            <Border x:Name="SymbolDialogCard" BorderThickness="1" CornerRadius="14"
-                    Padding="20" HorizontalAlignment="Center" VerticalAlignment="Top"
-                    Width="640">
-                <StackPanel Spacing="12">
-                    <!-- 顶栏：左侧品类过滤器胶囊（全部品种 / 国内商品 / 股指 / 国债，单选），右侧关闭 -->
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel x:Name="SymbolFilterBar" Orientation="Horizontal" Spacing="10"
-                                    VerticalAlignment="Center" />
-                        <Button x:Name="SymbolDialogClose" Grid.Column="1" Content="关闭"
-                                Click="OnSymbolDialogCloseClick" FontSize="12" MinHeight="32"
-                                Padding="14,0" CornerRadius="8" VerticalAlignment="Center" />
-                    </Grid>
-                    <!-- 顶栏与品种列表之间的分隔线（颜色随主题在 ApplyPalette 里设） -->
-                    <Rectangle x:Name="SymbolDialogDivider" Height="1" />
-                    <!-- 尽量一屏放下全部品种：只有在窗口较矮时才滚动 -->
-                    <ScrollViewer x:Name="SymbolScroll" MaxHeight="460"
-                                  HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="SymbolDialogBody" Spacing="6" />
-                    </ScrollViewer>
                 </StackPanel>
             </Border>
         </Grid>

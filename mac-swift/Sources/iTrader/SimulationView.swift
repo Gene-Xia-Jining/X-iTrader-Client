@@ -631,14 +631,6 @@ struct SimulationView: View {
     // 测试连接进行中（按钮置灰）
     @State private var testing = false
     // 步骤 7 的说明弹窗（原步骤下方的提示行）；第 6 步的说明已移到行情品种弹窗下部
-    // 步骤 6 的品种选择弹窗
-    @State private var showSymbolPicker = false
-    /// 弹窗的品类过滤器（全部品种 / 国内商品 / 股指 / 国债）：单选
-    @State private var symbolFilter: SymbolFilter = .all
-    /// 当前过滤器下的品种胶囊列表实际高度：弹窗据此自适应高度，避免底部留白
-    @State private var symbolListHeight: CGFloat = 0
-    /// 「全部品种」那一档的列表高度：弹窗顶边以它为准，切换过滤器只收缩下边距
-    @State private var symbolMaxListHeight: CGFloat = 0
     // 步骤 5「申请 Token」的说明弹窗 + 申请中的回执
     @State private var showTokenHelp = false
     @State private var tokenHelpHover = false
@@ -831,13 +823,6 @@ struct SimulationView: View {
                 dialogContainer(for: dialog)
             }
         }
-        // 步骤 6 用自绘弹层而非 sheet：macOS 的 sheet 点空白处不会关闭。
-        // 声明在入口弹窗之后：快速开始弹窗里再开品种弹层时它要盖在卡片上面
-        .overlay {
-            if showSymbolPicker {
-                symbolPickerOverlay
-            }
-        }
         // 行情品种选择弹层（锚定到页顶品种按钮）：声明在最后，盖住其他弹层
         .overlay {
             if showKlineSymbolPicker {
@@ -847,7 +832,10 @@ struct SimulationView: View {
                     anchor: klinePickerAnchor,
                     labelFor: { appState.displaySymbol($0) },
                     note: symbolHelpText,
-                    onSelect: { appState.setKlineRequest(symbol: $0) },
+                    onSelect: { symbol in
+                        appState.setKlineRequest(symbol: symbol)
+                        saveAccountSymbolSelection(symbol)
+                    },
                     onClose: { showKlineSymbolPicker = false }
                 )
             }
@@ -1660,9 +1648,11 @@ struct SimulationView: View {
                     }
                 }
 
+                // 第 6 步：标题后跟「点这里」链接，点击等同页顶行情品种按钮——
+                // 先关掉快速开始弹窗，再打开行情品种弹层（弹层关闭后快速开始不恢复）
                 HStack(spacing: 8) {
-                    guideLabel("6，")
-                    symbolEntryCapsule
+                    guideLabel("6，选择交易品种：")
+                    symbolEntryLink
                 }
 
                 // 第 7 步：标题后跟「点这里」链接，点击等同页顶交易策略按钮——
@@ -1684,6 +1674,24 @@ struct SimulationView: View {
             closeTradeDetail()
             showKlineSymbolPicker = false
             showStrategyPicker = true
+        } label: {
+            Text("点这里")
+                .font(AppTheme.bodyFont)
+                .foregroundColor(AppTheme.link)
+                .underline()
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+    }
+
+    /// 第 6 步的「点这里」链接：点击等同页顶行情品种按钮，先关掉快速开始弹窗，
+    /// 再打开行情品种弹层（弹层关闭后快速开始弹窗不恢复）
+    private var symbolEntryLink: some View {
+        Button {
+            self.dialog = nil
+            closeTradeDetail()
+            showStrategyPicker = false
+            showKlineSymbolPicker = true
         } label: {
             Text("点这里")
                 .font(AppTheme.bodyFont)
@@ -2382,201 +2390,7 @@ struct SimulationView: View {
         + "等待审批通过后客户端会自动领取并保存；已提交或已通过后，点「Token 管理」查看申请记录。"
     }
 
-    // MARK: - 步骤 6 品种入口胶囊与选择弹窗
-
-    /// 步骤 6 入口胶囊：点文字打开品种选择弹窗（说明已移到行情品种弹窗下部，不再带问号）。
-    /// 默认未选中显示「选择交易品种」；选中后显示已选品种，避免必须打开弹窗才知道当前订阅。
-    private var symbolEntryCapsule: some View {
-        entryCapsule(symbolEntryLabel) {
-            showSymbolPicker = true
-        }
-    }
-
-    /// 选中后与弹窗里的品种胶囊一致，显示「代码｜中文」（如「RB｜螺纹钢」）
-    private var symbolEntryLabel: String {
-        guard !selectedSymbol.isEmpty else { return "选择交易品种" }
-        return "已选择交易品种：\(appState.displaySymbol(selectedSymbol))"
-    }
-
-    /// 品种选择弹层：选中即生效并关闭；点遮罩空白处也能关闭。
-    /// 顶部一行左侧是品类过滤器（全部品种 / 国内商品 / 股指 / 国债，单选）、右侧是「关闭」。
-    /// 顶边按品种最多的「全部品种」那一档固定，切换过滤器只让卡片底边上移
-    private func symbolPickerDialog(maxListHeight: CGFloat) -> some View {
-        let cardListHeight = min(max(symbolMaxListHeight, 31), maxListHeight)
-        return ZStack(alignment: .top) {
-            // 幽灵卡片：始终按全部品种排版，只用来量出最高一档的列表高度，不接收点击
-            symbolPickerCard(
-                symbols: simAllSymbols,
-                listHeight: cardListHeight,
-                onMeasure: { symbolMaxListHeight = $0 }
-            )
-            .opacity(0)
-            .allowsHitTesting(false)
-
-            // 真卡片按自己这一档的高度收，品种少的过滤器底边随之抬升，不留空行
-            symbolPickerCard(
-                symbols: filteredSymbols,
-                listHeight: min(max(symbolListHeight, 31), maxListHeight),
-                onMeasure: { symbolListHeight = $0 }
-            )
-        }
-        .frame(width: 640)
-    }
-
-    /// 一张品种选择卡片；listHeight 是列表区高度，onMeasure 回传列表内容的真实高度。
-    /// 卡片外观画在这里而不是外层容器上，否则会按幽灵卡片的高度铺满整块
-    private func symbolPickerCard(
-        symbols: [String],
-        listHeight: CGFloat,
-        onMeasure: @escaping (CGFloat) -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                symbolFilterCapsules
-                Spacer(minLength: 12)
-                AppButton("关闭", variant: .secondary, size: .inline) {
-                    showSymbolPicker = false
-                }
-            }
-
-            // 顶栏与品种列表之间的分隔线
-            HairlineDivider()
-
-            ScrollView {
-                symbolPicker(symbols)
-                    // 量的是换行后的真实内容高度，用它决定列表区高度
-                    .background(GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: SymbolListHeightKey.self,
-                            value: proxy.size.height
-                        )
-                    })
-            }
-            // 弹层按内容的理想高度收缩，而 ScrollView 的理想高度极小，
-            // 因此必须给出确定高度；上限由遮罩层按窗口可用高度算出来
-            .frame(height: listHeight)
-            .onPreferenceChange(SymbolListHeightKey.self) { onMeasure($0) }
-        }
-        .padding(20)
-        .background(AppTheme.card(scheme))
-        .cornerRadius(14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(AppTheme.hairline(scheme), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.18), radius: 24, y: 10)
-        // 卡片整块吃掉点击：否则点在标题、留白处会穿透到遮罩被当成「点空白」
-        .contentShape(RoundedRectangle(cornerRadius: 14))
-        .onTapGesture {}
-    }
-
-    /// 品类过滤器胶囊：单选，点哪颗就只看哪一类，「全部品种」是不过滤
-    private var symbolFilterCapsules: some View {
-        ForEach(SymbolFilter.allCases) { filter in
-            let isOn = symbolFilter == filter
-            Button {
-                symbolFilter = filter
-            } label: {
-                Text("\(filter.title) \(filter.count(in: simAllSymbols))")
-                    .font(AppTheme.dimFont.weight(isOn ? .semibold : .regular))
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 30)
-                    // 选中态与 hover 同款：淡底 + 描边 + 常规字色
-                    .foregroundColor(AppTheme.ink(scheme))
-                    .background(isOn ? AppTheme.sidebarHover(scheme) : Color.clear)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 15)
-                            .stroke(isOn ? AppTheme.dim(scheme) : AppTheme.hairline(scheme), lineWidth: 1)
-                    )
-                    .cornerRadius(15)
-            }
-            .buttonStyle(.plain)
-            .pointerCursor()
-        }
-    }
-
-    /// 步骤 6 的弹层遮罩：点卡片外的空白处关闭（macOS 的 sheet 不具备这个行为）
-    private var symbolPickerOverlay: some View {
-        GeometryReader { proxy in
-            // 列表上限 = 窗口高度扣掉遮罩边距（48）与卡片固定部分（101）
-            let maxListHeight = max(proxy.size.height - 149, 120)
-            // 顶边按「全部品种」那张最高的卡片居中算，切换过滤器时卡片从同一条顶边往下收
-            let tallest = min(max(symbolMaxListHeight, 31), maxListHeight)
-            let topInset = max((proxy.size.height - (tallest + 101)) / 2, 24)
-
-            ZStack(alignment: .top) {
-                // 用 Button 而不是 onTapGesture：遮罩盖在 ScrollView 上，
-                // 手势会被滚动视图吞掉，Button 的命中区域才稳定
-                Button { showSymbolPicker = false } label: {
-                    Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                symbolPickerDialog(maxListHeight: maxListHeight)
-                    .padding(.top, topInset)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    // MARK: - 品种区（单选胶囊，对应 Qt SymbolPicker；刷新入口在顶部栏）
-
-    /// 品种区（单选胶囊）：symbols 由调用方给，弹窗里按过滤器传筛选后的列表，
-    /// 幽灵卡片传全部品种
-    private func symbolPicker(_ symbols: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            FlowLayout(spacing: 10) {
-                ForEach(symbols, id: \.self) { symbol in
-                    SymbolCapsule(label: appState.displaySymbol(symbol), isOn: Binding(
-                        get: { selectedSymbol == symbol },
-                        set: { isOn in
-                            selectedSymbol = isOn ? symbol : ""
-                            saveSymbolSelection()
-                            // 选中即生效：选完直接关掉弹窗（取消选中留给再次打开后取消）
-                            if isOn { showSymbolPicker = false }
-                        }
-                    ))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // 数量提示已移入步骤 6 问号弹窗，行内只保留获取中 / 失败等瞬时状态
-            if !pickerHint.isEmpty {
-                Text(pickerHint)
-                    .font(AppTheme.dimFont)
-                    .foregroundColor(AppTheme.dim(scheme))
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if symbols.isEmpty {
-                Text("该分类下暂无可选品种")
-                    .font(AppTheme.dimFont)
-                    .foregroundColor(AppTheme.dim(scheme))
-            }
-        }
-    }
-
-    /// 按品类过滤器筛出的品种（单选，默认「全部品种」不过滤）
-    private var filteredSymbols: [String] {
-        simAllSymbols.filter { symbolFilter.matches($0) }
-    }
-
-    /// 模拟页可选品种：服务器品种在前；已订阅但不在服务器列表的品种保留显示（merge 规则）
-    private var simAllSymbols: [String] {
-        var result = appState.serverSymbols
-        for s in keptSymbols where !result.contains(s) {
-            result.append(s)
-        }
-        return result
-    }
-
-    /// 品种区状态行：只保留获取中 / 失败 / 尚未获取等瞬时状态，数量提示在问号弹窗内
-    private var pickerHint: String {
-        if appState.symbolsFetching { return "正在获取品种..." }
-        if appState.symbolsMessage.hasPrefix("获取失败") {
-            return "获取品种失败: \(appState.symbolsMessage)"
-        }
-        if !appState.serverSymbols.isEmpty { return "" }
-        return "尚未获取品种"
-    }
+    // MARK: - 品种说明（页顶行情品种弹层下部显示）
 
     /// 品种说明文案（原第 6 步问号内容）：模拟账户范围说明 + 可选品种数量，现在显示在行情品种弹窗下部
     private var symbolHelpText: String {
@@ -2585,16 +2399,17 @@ struct SimulationView: View {
         return note + "\n共 \(appState.serverSymbols.count) 个品种，选择一个订阅，选中即生效"
     }
 
-    /// 品种选中/取消选中即生效：只提交订阅品种（取消时提交空列表），其余字段沿用已有值；
-    /// 账户尚未建立时仅本地选中，待「保存」随手机号/密码一并提交
-    private func saveSymbolSelection() {
+    /// 页顶行情品种弹层选择品种时，同步保存模拟账户的交易品种（原第 6 步的职责）：
+    /// 账户尚未建立时仅本地选中，随第 3 步首次保存一并提交
+    private func saveAccountSymbolSelection(_ symbol: String) {
+        guard kind == .sim else { return }
+        selectedSymbol = symbol
         guard let sim = appState.accounts.first(where: { $0.kind == "sim" }) else { return }
-        let symbols: [String] = selectedSymbol.isEmpty ? [] : [selectedSymbol]
         Task {
             await appState.runAction(method: "accounts.save", params: [
                 "kind": "sim",
                 "account_id": sim.id,
-                "symbols": symbols,
+                "symbols": symbol.isEmpty ? [] : [symbol],
             ])
             if !appState.lastActionError.isEmpty {
                 alert = .inputError(appState.lastActionError)
@@ -2902,7 +2717,7 @@ enum SymbolFilter: String, CaseIterable, Identifiable {
 // MARK: - 品种列表高度（弹窗自适应用）
 
 /// 收集换行后品种胶囊列表的真实高度（弹窗据此自适应高度）。
-/// 模拟页两个品种弹层（快速开始第 6 步 / 行情品种）共用。
+/// 行情品种弹层用。
 struct SymbolListHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {

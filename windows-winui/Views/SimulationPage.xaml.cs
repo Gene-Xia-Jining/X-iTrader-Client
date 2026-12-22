@@ -76,9 +76,6 @@ public sealed partial class SimulationPage : Page
     /// <summary>乘数保存串行化：连点加减号时保证后发的值最后落库，而不是被先发的响应覆盖</summary>
     private readonly SemaphoreSlim _multiplierSaveLock = new(1, 1);
 
-    /// <summary>品种胶囊的重建签名：数据或选中态变化才重建，避免频繁刷界面</summary>
-    private string _symbolKey = "";
-
     // -------- 入口弹层：快速开始（原 7 步引导）/ 账户信息 / 统计分析 --------
     // 成交明细不走这里：照 server 做成贴按钮下方弹出的浮层（见 ToggleTradeDetailPanel）
 
@@ -180,16 +177,6 @@ public sealed partial class SimulationPage : Page
     /// <summary>标题行与表单之间的分隔线</summary>
     private Microsoft.UI.Xaml.Shapes.Rectangle _accountDivider = null!;
 
-    // -------- 第 6 步的品种选择弹层（页面内遮罩层，对应 mac 壳的 symbolPicker）--------
-
-    private WrapPanel SymbolPanel = null!;
-    private TextBlock SymbolHint = null!;
-    private readonly Dictionary<SymbolFilter, Button> _symbolFilterButtons = [];
-    /// <summary>品类过滤器（全部品种 / 国内商品 / 股指 / 国债）：单选</summary>
-    private SymbolFilter _symbolFilter = SymbolFilter.All;
-    /// <summary>「全部品种」那一档的列表高度：弹窗顶边以它为准，切换过滤器只收缩下边距</summary>
-    private double _symbolMaxListHeight;
-
     // -------- 第 5 步的 Token 申请记录弹窗（已申请过时点胶囊打开）--------
 
     private ContentDialog? _tokenRecordsDialog;
@@ -210,7 +197,6 @@ public sealed partial class SimulationPage : Page
         SetupEntryDrag();
         BuildDownloadDialog();
         BuildAccountEditor();
-        BuildSymbolDialog();
         BuildTokenRecordsDialog();
         BuildKlineSymbolDialog();
         BuildStrategyDialog();
@@ -219,7 +205,6 @@ public sealed partial class SimulationPage : Page
         SetupCapsuleHover(DownloadCapsule);
         SetupCapsuleHover(AccountCapsule);
         SetupCapsuleHover(TokenCapsule);
-        SetupCapsuleHover(SymbolCapsule);
         // 页顶入口行按钮：无描边，仅悬停淡底（默认模板的 PointerOver 会盖掉主题灰底，这里自己管）
         foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, StrategyEntryButton, AccountEntryButton,
                                        EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle })
@@ -470,150 +455,6 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    // -------- 第 6 步的品种入口弹窗（胶囊列表，品种多时弹窗内滚动）--------
-
-    /// <summary>
-    /// 品种弹层的控件只在构造时建一次：页面本身不再常驻品种列表，
-    /// 关闭弹层只是隐藏，再次打开沿用同一批控件。
-    /// 遮罩空白处、标题行「关闭」按钮、Esc 都能关闭；选中品种时自动关闭。
-    /// </summary>
-    private void BuildSymbolDialog()
-    {
-        SymbolPanel = new WrapPanel { Spacing = 10 };
-        SymbolHint = new TextBlock
-        {
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            IsTextSelectionEnabled = true,
-            Visibility = Visibility.Collapsed,
-        };
-
-        // 品类过滤器只在构造时建一次，切换只是重排胶囊
-        foreach (var filter in SymbolFilters.All)
-        {
-            var chip = new Button
-            {
-                FontSize = 12,
-                MinHeight = 30,
-                Padding = new Thickness(14, 0, 14, 0),
-                CornerRadius = new CornerRadius(15),
-            };
-            chip.Click += (_, _) => SelectSymbolFilter(filter);
-            _symbolFilterButtons[filter] = chip;
-            SymbolFilterBar.Children.Add(chip);
-        }
-
-        SymbolDialogBody.Children.Add(SymbolPanel);
-        SymbolDialogBody.Children.Add(SymbolHint);
-
-        // 点卡片外的遮罩空白即关闭：只处理命中的是遮罩本身（点到卡片不算）
-        SymbolOverlay.Tapped += (_, args) =>
-        {
-            if (ReferenceEquals(args.OriginalSource, SymbolOverlay))
-            {
-                HideSymbolDialog();
-            }
-        };
-        // 窗口可以拖得比弹层小，卡片与列表都跟着可用空间收缩
-        SymbolOverlay.SizeChanged += (_, args) =>
-        {
-            SymbolDialogCard.MaxWidth = Math.Max(args.NewSize.Width - 48, 320);
-            // 149 = 上下遮罩边距（48）+ 卡片内边距（40）+ 顶栏（36）+ 分隔线（1）+ 两处间距（24）
-            // 上限跟随窗口可用高度（对齐 server），不再额外压 460：窗口够高时卡片能放下更多品种
-            SymbolScroll.MaxHeight = Math.Max(args.NewSize.Height - 149, 120);
-            UpdateSymbolDialogPlacement();
-        };
-        // 弹层没有独立窗口，Esc 由遮罩层接管（打开时焦点在「关闭」按钮上，事件冒泡到遮罩）
-    }
-
-    /// <summary>单选：点哪颗就只看哪一类，「全部品种」不过滤</summary>
-    private void SelectSymbolFilter(SymbolFilter filter)
-    {
-        _symbolFilter = filter;
-        // 过滤条件变了必须重建胶囊，跳过「签名没变」的缓存判断
-        _symbolKey = "";
-        RenderCapsules();
-    }
-
-    /// <summary>
-    /// 顶边固定：按「全部品种」那一档的卡片高度居中算出上边距，
-    /// 之后切换过滤器卡片从同一条顶边往下收，只有下边距变化。
-    /// </summary>
-    private void UpdateSymbolDialogPlacement()
-    {
-        var overlayHeight = SymbolOverlay.ActualHeight;
-        if (overlayHeight <= 0)
-        {
-            return;
-        }
-
-        // 101 = 卡片上下内边距（40）+ 顶栏（36）+ 分隔线（1）+ 两处间距（24）
-        var listHeight = Math.Min(Math.Max(_symbolMaxListHeight, 31), SymbolScroll.MaxHeight);
-        var cardHeight = listHeight + 101;
-        var top = Math.Max((overlayHeight - cardHeight) / 2, 24);
-        SymbolDialogCard.Margin = new Thickness(0, top, 0, 0);
-    }
-
-    /// <summary>
-    /// 量出「全部品种」那一档的列表高度：临时按全部品种排一次胶囊、量完再恢复当前过滤器。
-    /// 只在打开弹窗时做，保证顶边始终按最高档算，切换过滤器只收缩下边距。
-    /// </summary>
-    private void RefreshSymbolMaxListHeight()
-    {
-        var current = _symbolFilter;
-        if (current != SymbolFilter.All)
-        {
-            _symbolFilter = SymbolFilter.All;
-            _symbolKey = "";
-            RenderCapsules();
-        }
-        // 卡片刚显示时布局可能还没跑完，强制排一次再量
-        SymbolPanel.UpdateLayout();
-        var height = SymbolPanel.ActualHeight;
-        if (height > 0)
-        {
-            _symbolMaxListHeight = height;
-        }
-        if (current != SymbolFilter.All)
-        {
-            _symbolFilter = current;
-            _symbolKey = "";
-            RenderCapsules();
-        }
-        UpdateSymbolDialogPlacement();
-    }
-
-    /// <summary>选中态实心主题色，未选中透明描边（与品种胶囊一致）</summary>
-    private void UpdateSymbolFilterStyles()
-    {
-        var all = AllSymbols;
-        foreach (var (filter, chip) in _symbolFilterButtons)
-        {
-            var isOn = _symbolFilter == filter;
-            // Content 只在数量变化时重设：每次赋新字符串会让按钮重新测量
-            var text = $"{filter.Title()} {SymbolFilters.Count(filter, all)}";
-            if ((chip.Content as string) != text)
-            {
-                chip.Content = text;
-            }
-            // 选中态与 hover 同款：淡底 + 描边 + 常规字色
-            chip.Background = Brush(isOn ? Palette.SidebarHover : Microsoft.UI.Colors.Transparent);
-            chip.BorderBrush = Brush(isOn ? Palette.Dim : Palette.Hairline);
-            chip.BorderThickness = new Thickness(1);
-            chip.Foreground = Brush(Palette.Ink);
-            chip.FontWeight = isOn ? FontWeights.SemiBold : FontWeights.Normal;
-        }
-    }
-
-    private void OnSymbolOverlayKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
-    {
-        if (e.Key == Windows.System.VirtualKey.Escape)
-        {
-            HideSymbolDialog();
-            e.Handled = true;
-        }
-    }
-
     // -------- 行情品种选择弹层（K 线订阅目标；与交易品种弹层同形态）--------
 
     /// <summary>行情可选品种：服务器品种在前，当前订阅品种不在列表则置于首位</summary>
@@ -635,8 +476,8 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 行情品种弹层的控件只在构造时建一次：品类过滤器与遮罩行为（点空白 / Esc 关闭）
-    /// 与第 6 步交易品种弹层同一套规则，选中品种即切换 K 线订阅并关闭弹层。
+    /// 行情品种弹层的控件只在构造时建一次：品类过滤器与遮罩行为（点空白 / Esc 关闭），
+    /// 选中品种即切换 K 线订阅、保存为模拟账户的交易品种并关闭弹层。
     /// </summary>
     private void BuildKlineSymbolDialog()
     {
@@ -679,7 +520,7 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 把品种弹层锚定到入口行品种按钮下方（对齐 server SymbolPickerOverlay.overlayLayout）：
+    /// 把行情品种弹层锚定到入口行品种按钮下方（对齐 server SymbolPickerOverlay.overlayLayout）：
     /// 横向左边先与按钮左边对齐、右侧放不下时改为右边对齐并钳回视口内；
     /// 竖直优先挂按钮下方，下方装不下整张卡片且上方空间更大时翻到按钮上方。
     /// 卡片高度随胶囊内容收缩（不再固定 480），只有超出可用空间才由列表内滚动。
@@ -1043,11 +884,28 @@ public sealed partial class SimulationPage : Page
             capsule.Click += (_, _) =>
             {
                 State?.SetKlineRequest(symbol: captured);
+                SaveAccountSymbolSelection(captured);
                 HideKlineSymbolDialog();
             };
             panel.Children.Add(capsule);
         }
         KlineSymbolDialogBody.Children.Add(panel);
+    }
+
+    /// <summary>页顶行情品种弹层选择品种时，同步保存模拟账户的交易品种（原第 6 步的职责）：
+    /// 账户尚未建立时仅本地选中，随第 3 步首次保存一并提交</summary>
+    private void SaveAccountSymbolSelection(string symbol)
+    {
+        if (IsLive) return;
+        _selectedSymbol = symbol;
+        var sim = State?.Accounts.FirstOrDefault(a => a.Kind == "sim");
+        if (sim is null) return;
+        _ = SaveFieldsAsync(new JsonObject
+        {
+            ["kind"] = "sim",
+            ["account_id"] = sim.Id,
+            ["symbols"] = ToJsonArray(symbol.Length == 0 ? [] : [symbol]),
+        });
     }
 
     /// <summary>成交详情弹窗（明细表行双击）：字段与账户信息页「成交明细」一致</summary>
@@ -1127,19 +985,6 @@ public sealed partial class SimulationPage : Page
         Grid.SetColumn(valueBlock, 1);
         return row;
     }
-
-    private void OnSymbolPickerClick(object sender, RoutedEventArgs e)
-    {
-        RenderCapsules();
-        SymbolOverlay.Visibility = Visibility.Visible;
-        // 先按「全部品种」量一遍，顶边据此固定；之后切过滤器只收缩下边距
-        RefreshSymbolMaxListHeight();
-        SymbolDialogClose.Focus(FocusState.Programmatic);
-    }
-
-    private void OnSymbolDialogCloseClick(object sender, RoutedEventArgs e) => HideSymbolDialog();
-
-    private void HideSymbolDialog() => SymbolOverlay.Visibility = Visibility.Collapsed;
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
@@ -1499,7 +1344,6 @@ public sealed partial class SimulationPage : Page
     {
         // 同一时刻只开一个弹层：收起入口弹窗、品种弹层、策略弹层与成交明细浮层
         HideDialog();
-        HideSymbolDialog();
         HideKlineSymbolDialog();
         HideStrategyDialog();
         HideTradeDetailPanel();
@@ -1913,8 +1757,7 @@ public sealed partial class SimulationPage : Page
 
     private void ShowDialog(DialogKind kind)
     {
-        // 切弹窗时收起品种 / 策略弹层，避免遮罩叠在记录列表上
-        HideSymbolDialog();
+        // 切弹窗时收起行情品种 / 策略弹层，避免遮罩叠在记录列表上
         HideKlineSymbolDialog();
         HideStrategyDialog();
         HideEntryMorePopup();
@@ -2106,7 +1949,6 @@ public sealed partial class SimulationPage : Page
     {
         // 同一时刻只开一个弹层：收起入口弹窗、品种 / 策略弹层
         HideDialog();
-        HideSymbolDialog();
         HideKlineSymbolDialog();
         HideStrategyDialog();
         HideEntryMorePopup();
@@ -2377,7 +2219,8 @@ public sealed partial class SimulationPage : Page
             text.Foreground = Brush(Palette.Ink);
             text.FontSize = 12;
         }
-        // 第 7 步「点这里」链接：主题蓝（与文档/外链同色）
+        // 第 6 / 7 步「点这里」链接：主题蓝（与文档/外链同色）
+        Step6Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         Step7Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         // 问号按钮的悬停底与描边随主题
         ServerHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -2391,15 +2234,12 @@ public sealed partial class SimulationPage : Page
         AccountEditorButton.Foreground = Brush(Palette.Primary);
         AccountHelpButton.Foreground = Brush(Palette.Primary);
         AccountHelpButton.BorderBrush = Brush(Palette.Hairline);
-        SymbolCapsule.BorderBrush = Brush(Palette.Hairline);
-        SymbolPickerButton.Foreground = Brush(Palette.Primary);
         TokenCapsule.BorderBrush = Brush(Palette.Hairline);
         // 兜底给 Button 一个前景色；实际文字色由 UpdateTokenHint 重建的 TextBlock 决定
         TokenRequestButton.Foreground = Brush(Palette.Primary);
         TokenHelpButton.Foreground = Brush(Palette.Primary);
         TokenHelpButton.BorderBrush = Brush(Palette.Hairline);
 
-        SymbolHint.Foreground = Brush(Palette.Dim);
         UpdateAccountHint();
 
         foreach (var label in new[] { PhoneLabel, PasswordLabel })
@@ -2432,15 +2272,7 @@ public sealed partial class SimulationPage : Page
         _downloadDivider.Fill = Brush(Palette.Divider);
         _accountDivider.Fill = Brush(Palette.Divider);
 
-        // 品种弹层画在页面内（不是 ContentDialog），直接按 Palette 上色
-        SymbolDialogCard.Background = Brush(Palette.Card);
-        SymbolDialogCard.BorderBrush = Brush(Palette.Hairline);
-        SymbolDialogClose.Foreground = Brush(Palette.Primary);
-        SymbolDialogClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        SymbolDialogClose.BorderBrush = Brush(Palette.Hairline);
-        SymbolDialogDivider.Fill = Brush(Palette.Divider);
-
-        // 行情品种弹层与交易品种弹层同一套配色
+        // 行情品种弹层画在页面内（不是 ContentDialog），直接按 Palette 上色
         KlineSymbolDialogCard.Background = Brush(Palette.Card);
         KlineSymbolDialogCard.BorderBrush = Brush(Palette.Hairline);
         KlineSymbolDialogClose.Foreground = Brush(Palette.Primary);
@@ -2474,10 +2306,6 @@ public sealed partial class SimulationPage : Page
         // 第 3 步胶囊的绿/蓝同样随主题走，需要按新配色重建一次
         _accountCapsuleKey = "";
         UpdateAccountEntryLabel();
-
-        // 配色变化后胶囊需要重绘
-        _symbolKey = "";
-        RenderCapsules();
 
         if (_recordsView is not null && State is not null)
         {
@@ -2551,10 +2379,7 @@ public sealed partial class SimulationPage : Page
     /// </summary>
     private void RefreshTransientState()
     {
-        RenderCapsules();
         RefreshStrategyEntryLabel();
-        SymbolHint.Text = SymbolHintText();
-        SymbolHint.Visibility = SymbolHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateTokenHint();
         // 验证结果存在 AppState 里，测试连接返回后要跟着刷一次胶囊颜色
         UpdateAccountEntryLabel();
@@ -3168,8 +2993,25 @@ public sealed partial class SimulationPage : Page
         Intro.Text = "在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：";
         // 官网链接跟在正文后面，不单独占一行；正文继承 Step2 的主题色与 15px 字号
         SetTextWithLink(Step2, "2，在快期客户端或天勤官网注册：", UrlRegister);
+        // 第 6 步「点这里」：点击等同页顶行情品种按钮——先关快速开始弹窗再开行情品种弹层
+        BuildStep6Link();
         // 第 7 步「点这里」：点击等同页顶交易策略按钮——先关快速开始弹窗再开策略弹层
         BuildStep7Link();
+    }
+
+    /// <summary>第 6 步「点这里」链接：主题蓝下划线，点击走行情品种弹层（不打开浏览器）。</summary>
+    private void BuildStep6Link()
+    {
+        Step6Link.Inlines.Clear();
+        Step6Link.FontSize = 12;
+        var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
+        link.Inlines.Add(new Run { Text = "点这里" });
+        link.Click += (_, _) =>
+        {
+            HideDialog();
+            ShowKlineSymbolDialog();
+        };
+        Step6Link.Inlines.Add(link);
     }
 
     /// <summary>第 7 步「点这里」链接：主题蓝下划线，点击走策略弹层（不打开浏览器）。</summary>
@@ -3420,120 +3262,6 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    // -------- 品种 / 策略胶囊 --------
-
-    private void RenderCapsules()
-    {
-        var symbols = AllSymbols;
-        // 入口胶囊：默认「选择交易品种」，选中后优先显示中文品种名（无映射时回退代码）
-        SymbolPickerButton.Content = SymbolEntryLabel();
-        UpdateSymbolFilterStyles();
-        var visible = symbols.Where(s => _symbolFilter.Matches(s)).ToList();
-        var symbolKey = string.Join(",", visible) + $";{_selectedSymbol};{Host.IsDark}";
-        if (symbolKey != _symbolKey)
-        {
-            _symbolKey = symbolKey;
-            SymbolPanel.Children.Clear();
-            foreach (var symbol in visible)
-            {
-                SymbolPanel.Children.Add(BuildCapsule(
-                    State.DisplaySymbol(symbol),
-                    isOn: _selectedSymbol == symbol,
-                    onToggle: on => OnSymbolToggled(symbol, on)));
-            }
-            // 过滤后一个都不剩时给出行内提示（加载中 / 失败的状态行由 SymbolHint 负责）
-            if (visible.Count == 0 && symbols.Count > 0)
-            {
-                SymbolPanel.Children.Add(new TextBlock
-                {
-                    Text = "该分类下暂无可选品种",
-                    FontSize = 12,
-                    Foreground = Brush(Palette.Dim),
-                });
-            }
-        }
-
-        // 策略按钮文案随当前账户已选策略同步刷新
-        RefreshStrategyEntryLabel();
-    }
-
-    /// <summary>入口胶囊文案：未选中显示引导语，选中后与弹窗胶囊一致显示「代码｜中文」</summary>
-    private string SymbolEntryLabel()
-    {
-        return _selectedSymbol.Length == 0
-            ? "选择交易品种"
-            : $"已选择交易品种：{State.DisplaySymbol(_selectedSymbol)}";
-    }
-
-    private Button BuildCapsule(string label, bool isOn, Action<bool> onToggle)
-    {
-        var button = new Button
-        {
-            Content = label,
-            Style = WrapPanel.CapsuleStyle(),
-            Background = new SolidColorBrush(isOn ? Palette.Primary : Microsoft.UI.Colors.Transparent),
-            BorderBrush = new SolidColorBrush(isOn ? Palette.Primary : Palette.Hairline),
-            Foreground = new SolidColorBrush(isOn ? Palette.PrimaryForeground : Palette.Ink),
-        };
-        // 再点已选中的胶囊取消选择（与 mac 壳一致）
-        button.Click += (_, _) =>
-        {
-            var next = !isOn;
-            onToggle(next);
-        };
-        return button;
-    }
-
-    /// <summary>已有账户时选中/取消即生效；账户尚未建立时只记在本地，等「保存」一起提交</summary>
-    private void OnSymbolToggled(string symbol, bool isOn)
-    {
-        _selectedSymbol = isOn ? symbol : "";
-        RenderCapsules();
-        // 选中即生效：选完直接关掉弹层（取消选中留给再次打开后取消）
-        if (isOn)
-        {
-            HideSymbolDialog();
-        }
-        var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
-        if (sim is null)
-        {
-            return;
-        }
-        _ = SaveFieldsAsync(new JsonObject
-        {
-            ["kind"] = "sim",
-            ["account_id"] = sim.Id,
-            ["symbols"] = ToJsonArray(_selectedSymbol.Length == 0 ? [] : [_selectedSymbol]),
-        });
-    }
-
-    private void OnStrategyToggled(string strategyId, bool isOn)
-    {
-        _selectedStrategy = isOn ? strategyId : "";
-        RenderCapsules();
-        var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
-        if (sim is null)
-        {
-            return;
-        }
-        _ = SaveFieldsAsync(new JsonObject
-        {
-            ["kind"] = "sim",
-            ["account_id"] = sim.Id,
-            ["strategy"] = _selectedStrategy,
-        });
-    }
-
-    private async Task SaveFieldsAsync(JsonObject parameters)
-    {
-        // 失败原因走对话框；品种弹窗在选中后会先关闭，不会与之叠加
-        var error = await State.SaveAccountAsync(parameters);
-        if (error is not null)
-        {
-            await ShowInfoAsync("输入错误", error);
-        }
-    }
-
     /// <summary>模拟页可选品种：服务器品种在前；已订阅但不在服务器列表的品种保留显示</summary>
     private List<string> AllSymbols
     {
@@ -3546,15 +3274,6 @@ public sealed partial class SimulationPage : Page
             }
             return result;
         }
-    }
-
-    /// <summary>品种区状态行：只保留获取中 / 失败 / 尚未获取等瞬时状态，数量提示在问号弹窗内</summary>
-    private string SymbolHintText()
-    {
-        if (State.SymbolsFetching) return "正在获取品种...";
-        if (State.SymbolsMessage.StartsWith("获取失败")) return State.SymbolsMessage;
-        if (State.ServerSymbols.Count > 0) return "";
-        return "尚未获取品种";
     }
 
     private string StrategyHintText()
