@@ -964,10 +964,7 @@ public sealed partial class SimulationPage : Page
     /// <summary>仓位乘数说明（原「快速开始」第 8 步问号里的内容，移到策略弹层常驻展示）</summary>
     private const string MultiplierHelpText =
         "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1，乘数最小为 1。"
-        + "\n\n每平一单结算一次：单位数怎么变由服务器按所选交易策略绑定的仓位管理策略决定"
-        + "（如「盈利加仓」累计盈利回到 1 个单位、累计亏损时本单赚加一个单位；「亏损加仓」反之），"
-        + "客户端开仓前把自身情况传给服务器换回手数。\n\n"
-        + "乘数在保存后对之后的新信号生效，不影响已持有的仓位。";
+        + "\n\n乘数在保存后对之后的新信号生效，不影响已持有的仓位。";
 
     private void OnStrategyMultiplierMinusClick(object sender, RoutedEventArgs e)
         => ApplyMultiplierFromPopup(CurrentMultiplier - 1);
