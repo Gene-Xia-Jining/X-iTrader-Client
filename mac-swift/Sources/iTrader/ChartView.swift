@@ -2169,6 +2169,14 @@ private struct CustomRangePickerSheet: View {
     }
 }
 
+/// 收集品种弹窗下部说明文字的实际高度（卡片据此算固定高度，翻转与列表上限才准）
+private struct KlineSymbolNoteHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct KlineSymbolPickerOverlay: View {
     let symbols: [String]
     let selected: String
@@ -2176,6 +2184,8 @@ struct KlineSymbolPickerOverlay: View {
     let anchor: CGRect
     /// 品种显示文案（代码｜中文名），由调用方接 AppState
     let labelFor: (String) -> String
+    /// 弹窗下部说明（原快速开始第 6 步问号内容：模拟账户范围 + 可选品种数量）
+    let note: String
     let onSelect: (String) -> Void
     let onClose: () -> Void
 
@@ -2185,6 +2195,8 @@ struct KlineSymbolPickerOverlay: View {
     @State private var listHeight: CGFloat = 0
     /// 「全部品种」那一档的列表高度：翻转 / 顶边以它为准，切换过滤器只收缩底边
     @State private var maxListHeight: CGFloat = 0
+    /// 下部说明文字的实际高度（含与列表的 12pt 间距）
+    @State private var noteHeight: CGFloat = 0
 
     private static let cardWidth: CGFloat = 640
     /// 卡片非列表部分的固定高度：上下内边距 40 + 顶栏 30 + 两处间距 24 + 分隔线 1
@@ -2203,13 +2215,16 @@ struct KlineSymbolPickerOverlay: View {
                 width: anchor.width,
                 height: anchor.height
             )
+            let chrome = Self.cardChromeHeight + (noteHeight > 0 ? noteHeight + 12 : 0)
             let layout = Self.overlayLayout(
-                size: proxy.size, anchor: local, measuredMaxListHeight: maxListHeight
+                size: proxy.size, anchor: local, measuredMaxListHeight: maxListHeight, chromeHeight: chrome
             )
             // 翻转态的顶边要跟着卡片实际高度走（底边固定贴锚点上缘）；
             // 列表高度未量到时先按「全部品种」那一档算，避免首帧闪一下居中位置
             let effectiveListHeight = listHeight > 0 ? listHeight : maxListHeight
-            let cardTop = Self.cardTopInset(layout: layout, listHeight: effectiveListHeight)
+            let cardTop = Self.cardTopInset(
+                layout: layout, listHeight: effectiveListHeight, chromeHeight: chrome
+            )
 
             ZStack(alignment: .topLeading) {
                 // 点弹层外空白收起：与成交明细浮层同款——无遮罩变暗，只用极淡色 Button 捕获点击
@@ -2232,7 +2247,7 @@ struct KlineSymbolPickerOverlay: View {
     /// 弹层几何量：卡片顶边、列表上限、卡片左边、是否向上翻转（翻转时底边对齐）。
     /// 与 server SymbolPickerOverlay.overlayLayout 同口径。
     private static func overlayLayout(
-        size: CGSize, anchor: CGRect, measuredMaxListHeight: CGFloat
+        size: CGSize, anchor: CGRect, measuredMaxListHeight: CGFloat, chromeHeight: CGFloat
     ) -> (topInset: CGFloat, maxList: CGFloat, cardLeft: CGFloat, flipsUp: Bool) {
         let edge = Self.edgeInset
         let maxLeft = max(size.width - Self.cardWidth - edge, edge)
@@ -2248,27 +2263,27 @@ struct KlineSymbolPickerOverlay: View {
 
             // 竖直：优先挂锚点下方；下方装不下整张卡片且上方空间更大、
             // 也放得下至少一行列表时，翻到锚点上方（像系统右键菜单）
-            let minCard = 31 + Self.cardChromeHeight
+            let minCard = 31 + chromeHeight
             let belowSpace = size.height - edge - (anchor.maxY + Self.anchorGap)
             let aboveSpace = anchor.minY - Self.anchorGap - edge
-            let maxListTotal = max(size.height - edge * 2 - Self.cardChromeHeight, 31)
-            let cardNeeded = min(max(measuredMaxListHeight, 31), maxListTotal) + Self.cardChromeHeight
+            let maxListTotal = max(size.height - edge * 2 - chromeHeight, 31)
+            let cardNeeded = min(max(measuredMaxListHeight, 31), maxListTotal) + chromeHeight
             if belowSpace < cardNeeded && aboveSpace > belowSpace && aboveSpace >= minCard {
-                let maxList = max(aboveSpace - Self.cardChromeHeight, 31)
+                let maxList = max(aboveSpace - chromeHeight, 31)
                 return (anchor.minY - Self.anchorGap, maxList, cardLeft, true)
             }
 
             // 不翻转：卡片贴着锚点下方弹，列表高度 = 锚点以下到视口底部的剩余空间
-            let ceiling = max(size.height - edge - Self.cardChromeHeight - 31, 24)
+            let ceiling = max(size.height - edge - chromeHeight - 31, 24)
             let topInset = min(max(anchor.maxY + Self.anchorGap, 24), ceiling)
-            let maxList = max(size.height - topInset - edge - Self.cardChromeHeight, 120)
+            let maxList = max(size.height - topInset - edge - chromeHeight, 120)
             return (topInset, maxList, cardLeft, false)
         }
 
         // 没量到按钮位置：退回居中——列表上限 = 窗口高度扣掉遮罩边距与卡片固定部分
-        let maxList = max(size.height - 48 - Self.cardChromeHeight, 120)
+        let maxList = max(size.height - 48 - chromeHeight, 120)
         let tallest = min(max(measuredMaxListHeight, 31), maxList)
-        let topInset = max((size.height - (tallest + Self.cardChromeHeight)) / 2, 24)
+        let topInset = max((size.height - (tallest + chromeHeight)) / 2, 24)
         let cardLeft = min(max((size.width - Self.cardWidth) / 2, edge), maxLeft)
         return (topInset, maxList, cardLeft, false)
     }
@@ -2276,10 +2291,11 @@ struct KlineSymbolPickerOverlay: View {
     /// 弹层实际渲染高度：翻转态要按卡片实际高度把顶边顶到锚点上方贴边
     private static func cardTopInset(
         layout: (topInset: CGFloat, maxList: CGFloat, cardLeft: CGFloat, flipsUp: Bool),
-        listHeight: CGFloat
+        listHeight: CGFloat,
+        chromeHeight: CGFloat
     ) -> CGFloat {
         guard layout.flipsUp else { return layout.topInset }
-        let cardHeight = min(max(listHeight, 31), layout.maxList) + Self.cardChromeHeight
+        let cardHeight = min(max(listHeight, 31), layout.maxList) + chromeHeight
         return max(layout.topInset - cardHeight, Self.edgeInset)
     }
 
@@ -2308,6 +2324,7 @@ struct KlineSymbolPickerOverlay: View {
             )
         }
         .frame(width: Self.cardWidth)
+        .onPreferenceChange(KlineSymbolNoteHeightKey.self) { noteHeight = $0 }
     }
 
     /// 一张品种选择卡片；listHeight 是列表区高度，onMeasure 回传列表内容的真实高度。
@@ -2360,6 +2377,17 @@ struct KlineSymbolPickerOverlay: View {
             // 因此必须给出确定高度；上限由遮罩层按窗口可用高度算出来
             .frame(height: listHeight)
             .onPreferenceChange(SymbolListHeightKey.self) { onMeasure($0) }
+
+            // 弹窗下部说明（原快速开始第 6 步问号内容）
+            if !note.isEmpty {
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundColor(AppTheme.dim(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { proxy in
+                        Color.clear.preference(key: KlineSymbolNoteHeightKey.self, value: proxy.size.height)
+                    })
+            }
         }
         .padding(20)
         .background(AppTheme.card(scheme))

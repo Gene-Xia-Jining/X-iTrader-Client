@@ -267,7 +267,7 @@
                                                VerticalAlignment="Center" Visibility="Collapsed" />
                                 </StackPanel>
 
-                                <!-- 胶囊：点文字打开品种选择弹窗，点右侧问号看说明 -->
+                                <!-- 胶囊：点文字打开品种选择弹窗（说明已移到行情品种弹窗下部，不再带问号） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock x:Name="Step6" Text="6，" VerticalAlignment="Center" />
                                     <Border x:Name="SymbolCapsule" BorderThickness="1" CornerRadius="15"
@@ -276,8 +276,6 @@
                                             <Button x:Name="SymbolPickerButton" Content="选择交易品种"
                                                     Click="OnSymbolPickerClick" BorderThickness="0"
                                                     Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
-                                            <Button x:Name="SymbolHelpButton" Content="?" Click="OnSymbolHelpClick"
-                                                    Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
@@ -425,6 +423,7 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -444,6 +443,8 @@
                                   VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="KlineSymbolDialogBody" Spacing="6" />
                     </ScrollViewer>
+                    <!-- 弹窗下部说明（原快速开始第 6 步问号内容） -->
+                    <TextBlock x:Name="KlineSymbolDialogNote" Grid.Row="3" FontSize="12" TextWrapping="Wrap" />
                 </Grid>
             </Border>
         </Grid>

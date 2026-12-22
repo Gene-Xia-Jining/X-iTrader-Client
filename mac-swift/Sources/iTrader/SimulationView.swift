@@ -634,9 +634,7 @@ struct SimulationView: View {
     @State private var multiplierSaving = false
     // 测试连接进行中（按钮置灰）
     @State private var testing = false
-    // 步骤 6 / 7 的说明弹窗（原步骤下方的提示行）
-    @State private var showSymbolHelp = false
-    @State private var symbolHelpHover = false
+    // 步骤 7 的说明弹窗（原步骤下方的提示行）；第 6 步的说明已移到行情品种弹窗下部
     // 步骤 6 的品种选择弹窗
     @State private var showSymbolPicker = false
     /// 弹窗的品类过滤器（全部品种 / 国内商品 / 股指 / 国债）：单选
@@ -852,6 +850,7 @@ struct SimulationView: View {
                     selected: appState.klineSymbol,
                     anchor: klinePickerAnchor,
                     labelFor: { appState.displaySymbol($0) },
+                    note: symbolHelpText,
                     onSelect: { appState.setKlineRequest(symbol: $0) },
                     onClose: { showKlineSymbolPicker = false }
                 )
@@ -2374,15 +2373,10 @@ struct SimulationView: View {
 
     // MARK: - 步骤 6 品种入口胶囊与选择弹窗
 
-    /// 步骤 6 入口胶囊：点文字打开品种选择弹窗，点右侧问号看说明。
+    /// 步骤 6 入口胶囊：点文字打开品种选择弹窗（说明已移到行情品种弹窗下部，不再带问号）。
     /// 默认未选中显示「选择交易品种」；选中后显示已选品种，避免必须打开弹窗才知道当前订阅。
     private var symbolEntryCapsule: some View {
-        entryCapsule(
-            symbolEntryLabel,
-            helpText: symbolHelpText,
-            isHelpPresented: $showSymbolHelp,
-            isHelpHovering: $symbolHelpHover
-        ) {
+        entryCapsule(symbolEntryLabel) {
             showSymbolPicker = true
         }
     }
@@ -2573,7 +2567,7 @@ struct SimulationView: View {
         return "尚未获取品种"
     }
 
-    /// 步骤 6 问号弹窗文案：模拟账户范围说明 + 可选品种数量
+    /// 品种说明文案（原第 6 步问号内容）：模拟账户范围说明 + 可选品种数量，现在显示在行情品种弹窗下部
     private var symbolHelpText: String {
         let note = "提示：模拟帐户不支持组合/套利和期权交易，仅国内商品和股指国债。"
         guard !appState.serverSymbols.isEmpty else { return note }

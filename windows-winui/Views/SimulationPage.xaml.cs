@@ -682,6 +682,7 @@ public sealed partial class SimulationPage : Page
     private void ShowKlineSymbolDialog()
     {
         RenderKlineSymbolCapsules();
+        KlineSymbolDialogNote.Text = SymbolHelpText();
         KlineSymbolOverlay.Visibility = Visibility.Visible;
         PositionKlineSymbolDialog();
         KlineSymbolDialogClose.Focus(FocusState.Programmatic);
@@ -698,10 +699,12 @@ public sealed partial class SimulationPage : Page
         const double cardWidth = 640;
         const double gap = 8;
         const double margin = 16;
-        // 卡片非列表部分的固定高度：上下内边距 40 + 顶栏 36 + 分隔线 1 + 两处间距 24
-        const double chromeHeight = 101;
+        // 卡片非列表部分的固定高度：上下内边距 40 + 顶栏 36 + 分隔线 1 + 三处间距 36，
+        // 再加上实测下部说明文字的高度（说明可能换行）
+        const double chromeBase = 113;
         // 列表区最矮也放一行，避免极端窄窗口下卡片塌掉
         const double minList = 31;
+        var chromeHeight = chromeBase;
 
         var transform = KlineSymbolEntryButton.TransformToVisual(KlineSymbolOverlay);
         var button = transform.TransformBounds(
@@ -722,7 +725,10 @@ public sealed partial class SimulationPage : Page
         KlineSymbolDialogCard.Width = cardWidth;
         KlineSymbolDialogCard.MaxHeight = double.PositiveInfinity;
         KlineSymbolScroll.MaxHeight = double.PositiveInfinity;
+        KlineSymbolDialogCard.UpdateLayout();
         KlineSymbolDialogBody.UpdateLayout();
+        KlineSymbolDialogNote.UpdateLayout();
+        chromeHeight += KlineSymbolDialogNote.ActualHeight;
         var naturalList = Math.Max(KlineSymbolDialogBody.ActualHeight, minList);
         var cardNeeded = naturalList + chromeHeight;
 
@@ -2389,7 +2395,6 @@ public sealed partial class SimulationPage : Page
         LotMultiplierMinus.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         LotMultiplierPlus.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         // 问号按钮的悬停底与描边随主题
-        SymbolHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         ServerHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         TokenHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
@@ -2403,8 +2408,6 @@ public sealed partial class SimulationPage : Page
         AccountHelpButton.BorderBrush = Brush(Palette.Hairline);
         SymbolCapsule.BorderBrush = Brush(Palette.Hairline);
         SymbolPickerButton.Foreground = Brush(Palette.Primary);
-        SymbolHelpButton.Foreground = Brush(Palette.Primary);
-        SymbolHelpButton.BorderBrush = Brush(Palette.Hairline);
         TokenCapsule.BorderBrush = Brush(Palette.Hairline);
         // 兜底给 Button 一个前景色；实际文字色由 UpdateTokenHint 重建的 TextBlock 决定
         TokenRequestButton.Foreground = Brush(Palette.Primary);
@@ -2463,6 +2466,7 @@ public sealed partial class SimulationPage : Page
         KlineSymbolDialogClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         KlineSymbolDialogClose.BorderBrush = Brush(Palette.Hairline);
         KlineSymbolDialogDivider.Fill = Brush(Palette.Divider);
+        KlineSymbolDialogNote.Foreground = Brush(Palette.Dim);
 
         // 交易策略弹层：无标题行（与账户信息弹窗同款），卡片内直接铺内容
         StrategyDialogCard.Background = Brush(Palette.Card);
@@ -2472,7 +2476,7 @@ public sealed partial class SimulationPage : Page
         _strategyDialogKey = "";
         UpdateStrategyMultiplierDisplay();
 
-        foreach (var help in new[] { SymbolHelpButton, ServerHelpButton, TokenHelpButton })
+        foreach (var help in new[] { ServerHelpButton, TokenHelpButton })
         {
             help.Foreground = Brush(Palette.Primary);
             help.BorderBrush = Brush(Palette.Hairline);
@@ -3612,14 +3616,15 @@ public sealed partial class SimulationPage : Page
         return "尚未获取策略";
     }
 
-    private async void OnSymbolHelpClick(object sender, RoutedEventArgs e)
+    /// <summary>品种说明文案（原快速开始第 6 步问号内容）：显示在行情品种弹窗下部</summary>
+    private string SymbolHelpText()
     {
         var note = "提示：模拟帐户不支持组合/套利和期权交易，仅国内商品和股指国债。";
-        if (State.ServerSymbols.Count > 0)
+        if (State is not null && State.ServerSymbols.Count > 0)
         {
             note += $"\n共 {State.ServerSymbols.Count} 个品种，选择一个订阅，选中即生效";
         }
-        await ShowInfoAsync("选择交易品种", note);
+        return note;
     }
 
     // -------- 数据回填与动作 --------
