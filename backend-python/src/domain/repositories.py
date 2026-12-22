@@ -73,9 +73,6 @@ class PositionStateRepository(ABC):
     @abstractmethod
     async def save(self, state: PositionState) -> None: ...
 
-    @abstractmethod
-    async def reset(self, account_id: str, symbol: str) -> PositionState: ...
-
 
 class SizingResolver(ABC):
     """向服务器取手数、查当前方向。

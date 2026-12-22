@@ -22,7 +22,7 @@ from typing import Any, Optional
 from .. import __version__
 from ..application.bootstrap import Bootstrap
 from ..application.trading_engine import TradingEngine
-from ..domain.entities import Account, PositionState, TradingConfiguration
+from ..domain.entities import Account, TradingConfiguration
 from ..domain.trading_hours import beijing_now
 from ..domain.events import (
     ConfigChangedEvent,
@@ -503,54 +503,6 @@ class BackendService:
         self.bootstrap.delete_account(account_id)
         await self._on_accounts_changed()
         return {}
-
-    async def position_state_get(self, params: dict) -> dict:
-        """查询某账户品种当前的仓位管理状态（单位数 / 累计盈亏 / 待结算 / 手数 / 绑定）。"""
-        account_id = (params.get("account_id") or "").strip()
-        symbol = (params.get("symbol") or "").strip()
-        if not account_id or not symbol:
-            raise ValueError("account_id 和 symbol 不能为空")
-        repo = await self.bootstrap.init_position_state_repo()
-        state = await repo.get(account_id, symbol)
-        return self._position_state_payload(state)
-
-    async def position_state_reset(self, params: dict) -> dict:
-        """手动复位某账户品种的仓位管理状态（单位数回到 1，累计盈亏与待结算清空）。"""
-        account_id = (params.get("account_id") or "").strip()
-        symbol = (params.get("symbol") or "").strip()
-        if not account_id or not symbol:
-            raise ValueError("account_id 和 symbol 不能为空")
-        repo = await self.bootstrap.init_position_state_repo()
-        state = await repo.reset(account_id, symbol)
-        self._log(
-            f"手动复位仓位状态: {account_id} {symbol} → 1 单位，累计盈亏与待结算清零",
-            LogLevel.INFO,
-        )
-        return self._position_state_payload(state)
-
-    def _position_state_payload(self, state: PositionState) -> dict:
-        """仓位管理状态给壳看的形态：除状态本身，带乘数、折算手数和该账户策略的绑定。"""
-        account = self.bootstrap.config_service.get_account(state.account_id)
-        multiplier = account.lot_multiplier if account is not None else 1
-        bindings = (
-            self.bootstrap.strategy_bindings(account.strategy) if account is not None else None
-        ) or {}
-        sizing = bindings.get("sizing") or {}
-        fault_tolerance = bindings.get("fault_tolerance") or {}
-        return {
-            "account_id": state.account_id,
-            "symbol": state.symbol,
-            "units": state.units,
-            "total_profit": state.total_profit,
-            "updated_at": state.updated_at,
-            "pending_profits": list(state.pending_profits),
-            "multiplier": multiplier,
-            "lots": state.units * multiplier,
-            "sizing_name": sizing.get("name", ""),
-            "sizing_description": sizing.get("description", ""),
-            "fault_tolerance_name": fault_tolerance.get("name", ""),
-            "fault_tolerance_description": fault_tolerance.get("description", ""),
-        }
 
     async def trading_records(self, params: dict) -> dict:
         """查询账户当日交易数据：资金、持仓、委托、成交。
@@ -1350,7 +1302,5 @@ def build_routes(service: BackendService) -> dict:
         "engine.status": engine_status,
         "trading.records": service.trading_records,
         "klines.subscribe": service.klines_subscribe,
-        "position.state.get": service.position_state_get,
-        "position.state.reset": service.position_state_reset,
         "app.quit": service.quit,
     }

@@ -1,10 +1,9 @@
-"""仓位管理相关 RPC 接口测试。
+"""仓位状态存储与乘数相关测试。
 
 - accounts.save 支持 lot_multiplier（最小 1：仓位管理不可关闭，0 / 负数 / 空值都按 1）
 - accounts.list 携带 lot_multiplier
-- position.state.get 查当前单位数 / 累计盈亏 / 待结算 / 乘数 / 手数 / 绑定
-- position.state.reset 手动复位（含清空待结算）
 - 旧库迁移：存量 lot_multiplier=0 的账户升级后变 1；position_state 缺待结算列时补列并保留原值
+- position_state 待结算盈亏读写往返
 """
 import asyncio
 import sqlite3
@@ -12,7 +11,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.application.bootstrap import Bootstrap
 from src.backend.service import BackendService, build_routes
 from src.domain.entities import Account, PositionState
 from src.infrastructure.config.config_service import ConfigService
@@ -78,57 +76,6 @@ class RpcPositionStateTest(unittest.TestCase):
         accounts = self._call("accounts.list", {})["accounts"]
         sim = next(a for a in accounts if a["id"] == "legacy")
         self.assertEqual(sim["lot_multiplier"], 1)
-
-    def test_position_state_payload_fields(self):
-        repo = asyncio.run(self.bootstrap.init_position_state_repo())
-        asyncio.run(
-            repo.save(
-                PositionState(
-                    "legacy", "SA", units=4, total_profit=-500.0, pending_profits=[60.0],
-                )
-            )
-        )
-        state = self._call("position.state.get", {"account_id": "legacy", "symbol": "SA"})
-        self.assertEqual(state["units"], 4)
-        self.assertAlmostEqual(state["total_profit"], -500.0)
-        self.assertEqual(state["pending_profits"], [60.0])
-        self.assertEqual(state["multiplier"], 1)
-        self.assertEqual(state["lots"], 4)
-        self.assertEqual(state["sizing_name"], "")
-        self.assertEqual(state["fault_tolerance_name"], "")
-
-    def test_position_state_get_and_reset(self):
-        # 初始未读写：返回默认 1 单位、0 累计盈亏
-        state = self._call("position.state.get", {"account_id": "legacy", "symbol": "SA"})
-        self.assertEqual(state["units"], 1)
-        self.assertEqual(state["total_profit"], 0.0)
-        self.assertEqual(state["pending_profits"], [])
-
-        # 写入一些模拟历史（含待结算）
-        repo = asyncio.run(self.bootstrap.init_position_state_repo())
-        asyncio.run(
-            repo.save(
-                PositionState("legacy", "SA", units=4, total_profit=-500.0,
-                              pending_profits=[30.0, -10.0])
-            )
-        )
-        state2 = self._call("position.state.get", {"account_id": "legacy", "symbol": "SA"})
-        self.assertEqual(state2["units"], 4)
-        self.assertAlmostEqual(state2["total_profit"], -500.0)
-        self.assertEqual(state2["pending_profits"], [30.0, -10.0])
-
-        # 手动复位：单位数回 1、累计与待结算清空
-        reset_res = self._call(
-            "position.state.reset", {"account_id": "legacy", "symbol": "SA"}
-        )
-        self.assertEqual(reset_res["units"], 1)
-        self.assertEqual(reset_res["total_profit"], 0.0)
-        self.assertEqual(reset_res["pending_profits"], [])
-
-        state3 = self._call("position.state.get", {"account_id": "legacy", "symbol": "SA"})
-        self.assertEqual(state3["units"], 1)
-        self.assertEqual(state3["total_profit"], 0.0)
-        self.assertEqual(state3["pending_profits"], [])
 
 
 class ConfigMigrationTest(unittest.TestCase):

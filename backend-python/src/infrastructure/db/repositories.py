@@ -588,13 +588,4 @@ class SQLitePositionStateRepository(PositionStateRepository):
             )
             await db.commit()
 
-    async def reset(self, account_id: str, symbol: str) -> PositionState:
-        """用户手动复位仓位状态到初值（单位数回 1、累计盈亏与待结算清空）。"""
-        state = PositionState(
-            account_id=account_id, symbol=symbol, units=1, total_profit=0.0,
-            updated_at=int(time.time()), pending_profits=[],
-        )
-        await self.save(state)
-        return state
-
 
