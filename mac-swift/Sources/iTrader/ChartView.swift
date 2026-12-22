@@ -2169,6 +2169,14 @@ private struct CustomRangePickerSheet: View {
     }
 }
 
+/// 收集弹窗底部策略区的真实高度（弹窗据此算卡片固定部分高度与翻转位置）
+private struct KlineStrategySectionHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct KlineSymbolPickerOverlay: View {
     let symbols: [String]
     let selected: String
@@ -2176,7 +2184,13 @@ struct KlineSymbolPickerOverlay: View {
     let anchor: CGRect
     /// 品种显示文案（代码｜中文名），由调用方接 AppState
     let labelFor: (String) -> String
+    /// 弹窗底部可选策略目录（单选：当前账户已选策略）
+    let strategies: [StrategyInfo]
+    let selectedStrategy: String
+    /// 策略区状态行（获取中 / 失败 / 尚未获取）
+    let strategyHint: String
     let onSelect: (String) -> Void
+    let onSelectStrategy: (String) -> Void
     let onClose: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -2185,10 +2199,13 @@ struct KlineSymbolPickerOverlay: View {
     @State private var listHeight: CGFloat = 0
     /// 「全部品种」那一档的列表高度：翻转 / 顶边以它为准，切换过滤器只收缩底边
     @State private var maxListHeight: CGFloat = 0
+    /// 底部策略区的实际高度：卡片固定高度要加上它才能算准翻转位置
+    @State private var strategyHeight: CGFloat = 0
 
     private static let cardWidth: CGFloat = 640
-    /// 卡片非列表部分的固定高度：上下内边距 40 + 顶栏 30 + 两处间距 24 + 分隔线 1
-    private static let cardChromeHeight: CGFloat = 95
+    /// 卡片固定部分高度（不含品种列表与策略区）：
+    /// 上下内边距 40 + 顶栏 30 + 四段间距 48 + 两条分隔线 2
+    private static let cardChromeBase: CGFloat = 120
     /// 卡片距视口左 / 右 / 下边缘的最小留白
     private static let edgeInset: CGFloat = 16
     /// 卡片与品种按钮的竖直间距
@@ -2204,12 +2221,19 @@ struct KlineSymbolPickerOverlay: View {
                 height: anchor.height
             )
             let layout = Self.overlayLayout(
-                size: proxy.size, anchor: local, measuredMaxListHeight: maxListHeight
+                size: proxy.size,
+                anchor: local,
+                measuredMaxListHeight: maxListHeight,
+                chromeHeight: Self.cardChromeBase + max(strategyHeight, 0)
             )
             // 翻转态的顶边要跟着卡片实际高度走（底边固定贴锚点上缘）；
             // 列表高度未量到时先按「全部品种」那一档算，避免首帧闪一下居中位置
             let effectiveListHeight = listHeight > 0 ? listHeight : maxListHeight
-            let cardTop = Self.cardTopInset(layout: layout, listHeight: effectiveListHeight)
+            let cardTop = Self.cardTopInset(
+                layout: layout,
+                listHeight: effectiveListHeight,
+                chromeHeight: Self.cardChromeBase + max(strategyHeight, 0)
+            )
 
             ZStack(alignment: .topLeading) {
                 // 点弹层外空白收起：与成交明细浮层同款——无遮罩变暗，只用极淡色 Button 捕获点击
@@ -2232,7 +2256,7 @@ struct KlineSymbolPickerOverlay: View {
     /// 弹层几何量：卡片顶边、列表上限、卡片左边、是否向上翻转（翻转时底边对齐）。
     /// 与 server SymbolPickerOverlay.overlayLayout 同口径。
     private static func overlayLayout(
-        size: CGSize, anchor: CGRect, measuredMaxListHeight: CGFloat
+        size: CGSize, anchor: CGRect, measuredMaxListHeight: CGFloat, chromeHeight: CGFloat
     ) -> (topInset: CGFloat, maxList: CGFloat, cardLeft: CGFloat, flipsUp: Bool) {
         let edge = Self.edgeInset
         let maxLeft = max(size.width - Self.cardWidth - edge, edge)
@@ -2248,27 +2272,27 @@ struct KlineSymbolPickerOverlay: View {
 
             // 竖直：优先挂锚点下方；下方装不下整张卡片且上方空间更大、
             // 也放得下至少一行列表时，翻到锚点上方（像系统右键菜单）
-            let minCard = 31 + Self.cardChromeHeight
+            let minCard = 31 + chromeHeight
             let belowSpace = size.height - edge - (anchor.maxY + Self.anchorGap)
             let aboveSpace = anchor.minY - Self.anchorGap - edge
-            let maxListTotal = max(size.height - edge * 2 - Self.cardChromeHeight, 31)
-            let cardNeeded = min(max(measuredMaxListHeight, 31), maxListTotal) + Self.cardChromeHeight
+            let maxListTotal = max(size.height - edge * 2 - chromeHeight, 31)
+            let cardNeeded = min(max(measuredMaxListHeight, 31), maxListTotal) + chromeHeight
             if belowSpace < cardNeeded && aboveSpace > belowSpace && aboveSpace >= minCard {
-                let maxList = max(aboveSpace - Self.cardChromeHeight, 31)
+                let maxList = max(aboveSpace - chromeHeight, 31)
                 return (anchor.minY - Self.anchorGap, maxList, cardLeft, true)
             }
 
             // 不翻转：卡片贴着锚点下方弹，列表高度 = 锚点以下到视口底部的剩余空间
-            let ceiling = max(size.height - edge - Self.cardChromeHeight - 31, 24)
+            let ceiling = max(size.height - edge - chromeHeight - 31, 24)
             let topInset = min(max(anchor.maxY + Self.anchorGap, 24), ceiling)
-            let maxList = max(size.height - topInset - edge - Self.cardChromeHeight, 120)
+            let maxList = max(size.height - topInset - edge - chromeHeight, 120)
             return (topInset, maxList, cardLeft, false)
         }
 
         // 没量到按钮位置：退回居中——列表上限 = 窗口高度扣掉遮罩边距与卡片固定部分
-        let maxList = max(size.height - 48 - Self.cardChromeHeight, 120)
+        let maxList = max(size.height - 48 - chromeHeight, 120)
         let tallest = min(max(measuredMaxListHeight, 31), maxList)
-        let topInset = max((size.height - (tallest + Self.cardChromeHeight)) / 2, 24)
+        let topInset = max((size.height - (tallest + chromeHeight)) / 2, 24)
         let cardLeft = min(max((size.width - Self.cardWidth) / 2, edge), maxLeft)
         return (topInset, maxList, cardLeft, false)
     }
@@ -2276,10 +2300,11 @@ struct KlineSymbolPickerOverlay: View {
     /// 弹层实际渲染高度：翻转态要按卡片实际高度把顶边顶到锚点上方贴边
     private static func cardTopInset(
         layout: (topInset: CGFloat, maxList: CGFloat, cardLeft: CGFloat, flipsUp: Bool),
-        listHeight: CGFloat
+        listHeight: CGFloat,
+        chromeHeight: CGFloat
     ) -> CGFloat {
         guard layout.flipsUp else { return layout.topInset }
-        let cardHeight = min(max(listHeight, 31), layout.maxList) + Self.cardChromeHeight
+        let cardHeight = min(max(listHeight, 31), layout.maxList) + chromeHeight
         return max(layout.topInset - cardHeight, Self.edgeInset)
     }
 
@@ -2308,10 +2333,11 @@ struct KlineSymbolPickerOverlay: View {
             )
         }
         .frame(width: Self.cardWidth)
+        .onPreferenceChange(KlineStrategySectionHeightKey.self) { strategyHeight = $0 }
     }
 
     /// 一张品种选择卡片；listHeight 是列表区高度，onMeasure 回传列表内容的真实高度。
-    /// 卡片外观画在这里而不是外层容器上，否则会按幽灵卡片的高度铺满整块。
+    /// 卡片外观画在这里而不是外层容器上，否则会按幽灵卡片的高度铺满整块
     private func symbolPickerCard(
         symbols: [String],
         listHeight: CGFloat,
@@ -2360,6 +2386,16 @@ struct KlineSymbolPickerOverlay: View {
             // 因此必须给出确定高度；上限由遮罩层按窗口可用高度算出来
             .frame(height: listHeight)
             .onPreferenceChange(SymbolListHeightKey.self) { onMeasure($0) }
+
+            HairlineDivider()
+
+            strategySection
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: KlineStrategySectionHeightKey.self,
+                        value: proxy.size.height
+                    )
+                })
         }
         .padding(20)
         .background(AppTheme.card(scheme))
@@ -2372,6 +2408,39 @@ struct KlineSymbolPickerOverlay: View {
         // 卡片整块吃掉点击：否则点在标题、留白处会穿透到遮罩被当成「点空白」
         .contentShape(RoundedRectangle(cornerRadius: 14))
         .onTapGesture {}
+    }
+
+    /// 底部可选策略区：分隔线下的单选胶囊，点选即切换当前账户策略（不关闭弹窗）
+    private var strategySection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if strategies.isEmpty {
+                Text(strategyHint.isEmpty ? "尚未获取策略" : strategyHint)
+                    .font(.system(size: 12))
+                    .foregroundColor(AppTheme.dim(scheme))
+            } else {
+                FlowLayout(spacing: 10) {
+                    ForEach(strategies) { strategy in
+                        SymbolCapsule(
+                            label: strategy.name,
+                            isOn: Binding(
+                                get: { selectedStrategy == strategy.id },
+                                set: { isOn in
+                                    onSelectStrategy(isOn ? strategy.id : "")
+                                }
+                            )
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !strategyHint.isEmpty {
+                    Text(strategyHint)
+                        .font(.system(size: 12))
+                        .foregroundColor(AppTheme.dim(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 
     /// 品种胶囊网格（单选）：点哪颗就选中并关闭弹层

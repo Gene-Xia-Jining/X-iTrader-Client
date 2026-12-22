@@ -115,12 +115,13 @@
                             <TextBlock x:Name="StartEntryLabel" Text="快速开始" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <!-- 行情品种：与入口胶囊同高，文案随订阅品种刷新（随主题由 ApplyPalette 上色） -->
+                    <!-- 行情品种：与入口胶囊同高，文案随订阅品种与当前账户策略刷新（随主题由 ApplyPalette 上色）。
+                         图标沿用底部状态栏的品种图标（square.grid.2x2 / GridView） -->
                     <Button x:Name="KlineSymbolEntryButton" Tag="symbol" Click="OnKlineSymbolChipClick"
                             Style="{StaticResource SymbolEntryButtonStyle}"
                             CornerRadius="16" MinHeight="32" Padding="14,0">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <FontIcon x:Name="KlineSymbolEntryIcon" Glyph="&#xE9D2;" FontSize="12" VerticalAlignment="Center" />
+                            <FontIcon x:Name="KlineSymbolEntryIcon" Glyph="&#xF0E2;" FontSize="12" VerticalAlignment="Center" />
                             <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12"
                                        VerticalAlignment="Center" />
                         </StackPanel>
@@ -415,6 +416,8 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -434,6 +437,13 @@
                                   VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="KlineSymbolDialogBody" Spacing="6" />
                     </ScrollViewer>
+                    <!-- 分隔线以下：当前账户已选策略与可选策略（单选，点选即生效，不关闭弹层） -->
+                    <Rectangle x:Name="KlineSymbolStrategyDivider" Grid.Row="3" Height="1" />
+                    <StackPanel x:Name="KlineSymbolStrategySection" Grid.Row="4" Spacing="6">
+                        <views:WrapPanel x:Name="KlineSymbolStrategyPanel" Spacing="10" />
+                        <TextBlock x:Name="KlineSymbolStrategyHint" FontSize="12" TextWrapping="Wrap"
+                                   Visibility="Collapsed" />
+                    </StackPanel>
                 </Grid>
             </Border>
         </Grid>

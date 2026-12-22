@@ -312,7 +312,8 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .fitAll: return "arrow.up.left.and.arrow.down.right"
         case .reset: return "arrow.counterclockwise"
         case .start: return "play.circle"
-        case .symbol: return "chart.line.uptrend.xyaxis"
+        // 品种图标与底部状态栏保持一致（square.grid.2x2）
+        case .symbol: return "square.grid.2x2"
         case .showTrade: return "eye"
         case .account: return "person.crop.circle"
         case .more: return "ellipsis"
@@ -830,7 +831,11 @@ struct SimulationView: View {
                     selected: appState.klineSymbol,
                     anchor: klinePickerAnchor,
                     labelFor: { appState.displaySymbol($0) },
+                    strategies: appState.serverStrategies,
+                    selectedStrategy: currentStrategyId,
+                    strategyHint: popupStrategyHint,
                     onSelect: { appState.setKlineRequest(symbol: $0) },
+                    onSelectStrategy: { applyStrategyFromPopup($0) },
                     onClose: { showKlineSymbolPicker = false }
                 )
             }
@@ -1095,16 +1100,16 @@ struct SimulationView: View {
                             systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme),
                             onTap: { closeTradeDetail() })
         case .symbol:
-            // 行情品种：与入口胶囊同款高度，文案随当前订阅品种刷新（代码 | 中文名），悬停淡底
+            // 行情品种：与入口胶囊同款高度，文案随当前订阅品种与当前账户已选策略刷新，悬停淡底
             Button {
                 closeTradeDetail()
                 showKlineSymbolPicker = true
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: item.systemImage ?? "chart.line.uptrend.xyaxis")
+                    Image(systemName: item.systemImage ?? "square.grid.2x2")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(item.tint(scheme))
-                    Text(klineShortSymbolLabel)
+                    Text(klineEntryButtonLabel)
                         .font(AppTheme.dimFont)
                         .foregroundColor(AppTheme.primary(scheme))
                 }
@@ -1212,6 +1217,39 @@ struct SimulationView: View {
     }
 
     private var klineVarietyCode: String { ChartTool.variety(appState.klineSymbol) }
+
+    /// 当前页面对应的账户：模拟页取模拟账户；实盘页优先取已启用且已选策略的实盘账户，退回第一个实盘账户
+    private var currentAccount: AccountInfo? {
+        let kindName: String = kind == .live ? "live" : "sim"
+        let list = appState.accounts.filter { $0.kind == kindName }
+        if kind == .live {
+            return list.first(where: { $0.enabled && !$0.strategy.isEmpty }) ?? list.first
+        }
+        return list.first
+    }
+
+    /// 当前账户已选策略 id：模拟页以页面里的选择为准（与第 7 步同源），实盘页取账户配置
+    private var currentStrategyId: String {
+        if kind == .live { return currentAccount?.strategy ?? "" }
+        return selectedStrategy
+    }
+
+    /// 当前账户策略的展示名：策略目录里有就用目录名，否则退回别名/原值
+    private var currentStrategyLabel: String {
+        let key = currentStrategyId.trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty else { return "" }
+        if let matched = appState.serverStrategies.first(where: { $0.id == key }) {
+            return matched.name
+        }
+        return appState.strategyAlias(key)
+    }
+
+    /// 品种按钮文案：品种（代码 | 中文名）后面跟当前账户已选策略，未选策略时只显示品种
+    private var klineEntryButtonLabel: String {
+        let symbol = klineShortSymbolLabel
+        let strategy = currentStrategyLabel
+        return strategy.isEmpty ? symbol : "\(symbol) · \(strategy)"
+    }
 
     /// 行情可选品种：服务器品种在前；当前订阅品种不在列表则置于首位
     private var klineChartSymbols: [String] {
@@ -2500,6 +2538,37 @@ struct SimulationView: View {
                 "kind": "sim",
                 "account_id": sim.id,
                 "strategy": selectedStrategy,
+            ])
+            if !appState.lastActionError.isEmpty {
+                alert = .inputError(appState.lastActionError)
+            }
+        }
+    }
+
+    /// 品种弹窗底部策略区的状态行（只显示获取中 / 失败等瞬时状态）
+    private var popupStrategyHint: String {
+        if appState.strategiesFetching { return "正在获取策略..." }
+        if appState.strategiesMessage.hasPrefix("获取失败") {
+            return "获取策略失败: \(appState.strategiesMessage)"
+        }
+        if !appState.serverStrategies.isEmpty { return "" }
+        return "尚未获取策略"
+    }
+
+    /// 品种弹窗底部选中/取消策略：模拟页走页面内的 selectedStrategy（与第 7 步同源），
+    /// 实盘页直接写当前账户的策略；取消传空串清除
+    private func applyStrategyFromPopup(_ strategyId: String) {
+        if kind == .sim {
+            selectedStrategy = strategyId
+            saveStrategySelection()
+            return
+        }
+        guard let account = currentAccount else { return }
+        Task {
+            await appState.runAction(method: "accounts.save", params: [
+                "kind": "live",
+                "account_id": account.id,
+                "strategy": strategyId,
             ])
             if !appState.lastActionError.isEmpty {
                 alert = .inputError(appState.lastActionError)

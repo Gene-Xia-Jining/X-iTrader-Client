@@ -147,6 +147,8 @@ public sealed partial class SimulationPage : Page
 
     private readonly Dictionary<SymbolFilter, Button> _klineSymbolFilterButtons = [];
     private SymbolFilter _klineSymbolFilter = SymbolFilter.All;
+    /// <summary>弹窗底部策略区重建签名：策略目录 / 选中态 / 主题没变就不重建</summary>
+    private string _klineSymbolStrategyKey = "";
 
     // -------- 第 1 步的下载链接弹窗（控件在代码里构建，对应 mac 壳的 downloadLinks）--------
 
@@ -691,10 +693,12 @@ public sealed partial class SimulationPage : Page
         const double cardWidth = 640;
         const double gap = 8;
         const double margin = 16;
-        // 卡片非列表部分的固定高度：上下内边距 40 + 顶栏 36 + 分隔线 1 + 两处间距 24
-        const double chromeHeight = 101;
+        // 卡片非列表部分的固定高度：上下内边距 40 + 顶栏 36 + 两条分隔线 2 + 四段间距 48，
+        // 策略区高度在下面量出来后再加上（策略胶囊可能换行）
+        const double chromeBase = 126;
         // 列表区最矮也放一行，避免极端窄窗口下卡片塌掉
         const double minList = 31;
+        var chromeHeight = chromeBase;
 
         var transform = KlineSymbolEntryButton.TransformToVisual(KlineSymbolOverlay);
         var button = transform.TransformBounds(
@@ -711,11 +715,13 @@ public sealed partial class SimulationPage : Page
         }
         left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
 
-        // 内容高度：先放开 MaxHeight 量一次胶囊列表的自然高度
+        // 内容高度：先放开 MaxHeight 量一次胶囊列表与策略区的自然高度
         KlineSymbolDialogCard.Width = cardWidth;
         KlineSymbolDialogCard.MaxHeight = double.PositiveInfinity;
         KlineSymbolScroll.MaxHeight = double.PositiveInfinity;
+        KlineSymbolDialogCard.UpdateLayout();
         KlineSymbolDialogBody.UpdateLayout();
+        chromeHeight += KlineSymbolStrategySection.ActualHeight;
         var naturalList = Math.Max(KlineSymbolDialogBody.ActualHeight, minList);
         var cardNeeded = naturalList + chromeHeight;
 
@@ -812,6 +818,68 @@ public sealed partial class SimulationPage : Page
             panel.Children.Add(capsule);
         }
         KlineSymbolDialogBody.Children.Add(panel);
+
+        RenderKlineSymbolStrategies();
+    }
+
+    /// <summary>
+    /// 重建弹窗底部可选策略区（分隔线下方）：单选胶囊，选中即提交当前账户策略并刷新按钮文案，
+    /// 不关闭弹层；取消选中同样提交空串清除
+    /// </summary>
+    private bool RenderKlineSymbolStrategies()
+    {
+        var strategies = State!.ServerStrategies;
+        var selected = CurrentStrategyId;
+        var hint = StrategyHintText();
+        var key = string.Join(",", strategies.Select(s => $"{s.Id}:{s.Name}"))
+            + $";{selected};{hint};{Host.IsDark}";
+        if (key == _klineSymbolStrategyKey)
+        {
+            return false;
+        }
+        _klineSymbolStrategyKey = key;
+        KlineSymbolStrategyPanel.Children.Clear();
+        foreach (var strategy in strategies)
+        {
+            var isOn = selected == strategy.Id;
+            var capsule = new Button
+            {
+                Content = strategy.Name,
+                FontSize = 12,
+                MinHeight = 30,
+                Padding = new Thickness(14, 0, 14, 0),
+                CornerRadius = new CornerRadius(15),
+                Background = Brush(isOn ? Palette.SidebarHover : Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Brush(isOn ? Palette.Dim : Palette.Hairline),
+                Foreground = Brush(Palette.Ink),
+            };
+            capsule.PointerEntered += (_, _) =>
+            {
+                capsule.Background = Brush(Palette.SidebarHover);
+                capsule.BorderBrush = Brush(Palette.Dim);
+            };
+            capsule.PointerExited += (_, _) =>
+            {
+                capsule.Background = Brush(isOn ? Palette.SidebarHover : Microsoft.UI.Colors.Transparent);
+                capsule.BorderBrush = Brush(isOn ? Palette.Dim : Palette.Hairline);
+            };
+            var capturedId = strategy.Id;
+            capsule.Click += (_, _) =>
+            {
+                ApplyStrategyFromKlinePopup(isOn ? "" : capturedId);
+                RefreshKlineSymbolLabel();
+                if (RenderKlineSymbolStrategies())
+                {
+                    PositionKlineSymbolDialog();
+                }
+            };
+            KlineSymbolStrategyPanel.Children.Add(capsule);
+        }
+        KlineSymbolStrategyHint.Text = hint;
+        KlineSymbolStrategyHint.Visibility = hint.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        KlineSymbolStrategyHint.Foreground = Brush(Palette.Dim);
+        return true;
     }
 
     /// <summary>成交详情弹窗（明细表行双击）：字段与账户信息页「成交明细」一致</summary>
@@ -1115,7 +1183,8 @@ public sealed partial class SimulationPage : Page
 
     /// <summary>刷新页顶入口行的品种胶囊文案（品种切换、进入页面时调用）。
     /// 跟随持仓合约时显示实际合约（如 SA701）而不是用户选的品种码；
-    /// 中文名从 ServerSymbolNames 按品种码查（列表里是裸品种码）。</summary>
+    /// 中文名从 ServerSymbolNames 按品种码查（列表里是裸品种码）。
+    /// 品种后面再跟当前账户已选策略，未选策略时只显示品种。</summary>
     private void RefreshKlineSymbolLabel()
     {
         if (State is null)
@@ -1127,18 +1196,68 @@ public sealed partial class SimulationPage : Page
         var code = AppState.IsConcreteContract(effective)
             ? effective.Split('.').Last()
             : variety;
+        string symbolLabel;
         if (State.ServerSymbolNames.TryGetValue(effective, out var name) && name.Length > 0)
         {
-            KlineSymbolEntryLabel.Text = $"{code} | {name}";
+            symbolLabel = $"{code} | {name}";
         }
         else if (State.ServerSymbolNames.TryGetValue(variety, out var varietyName) && varietyName.Length > 0)
         {
-            KlineSymbolEntryLabel.Text = $"{code} | {varietyName}";
+            symbolLabel = $"{code} | {varietyName}";
         }
         else
         {
-            KlineSymbolEntryLabel.Text = code;
+            symbolLabel = code;
         }
+        var strategy = CurrentStrategyLabel();
+        KlineSymbolEntryLabel.Text = strategy.Length > 0 ? $"{symbolLabel} · {strategy}" : symbolLabel;
+    }
+
+    /// <summary>当前页面对应的账户：模拟页取模拟账户；实盘页优先取已启用且已选策略的实盘账户，退回第一个实盘账户</summary>
+    private AccountInfo? CurrentAccount
+    {
+        get
+        {
+            if (State is null) return null;
+            var list = State.Accounts.Where(a => a.Kind == (IsLive ? "live" : "sim")).ToList();
+            if (IsLive)
+            {
+                return list.FirstOrDefault(a => a.Enabled && a.Strategy.Length > 0) ?? list.FirstOrDefault();
+            }
+            return list.FirstOrDefault();
+        }
+    }
+
+    /// <summary>当前账户已选策略 id：模拟页以页面内的选择为准（与第 7 步同源），实盘页取账户配置</summary>
+    private string CurrentStrategyId => IsLive ? (CurrentAccount?.Strategy ?? "") : _selectedStrategy;
+
+    /// <summary>当前账户策略的展示名：策略目录里有就用目录名，否则退回别名/原值</summary>
+    private string CurrentStrategyLabel()
+    {
+        var key = CurrentStrategyId.Trim();
+        if (key.Length == 0) return "";
+        var matched = State?.ServerStrategies.FirstOrDefault(s => s.Id == key);
+        if (matched is not null) return matched.Name;
+        return State?.StrategyAlias(key) ?? key;
+    }
+
+    /// <summary>弹窗底部选中/取消策略：模拟页走页面内的 _selectedStrategy（与第 7 步同源），
+    /// 实盘页直接写当前账户的策略；取消传空串清除</summary>
+    private void ApplyStrategyFromKlinePopup(string strategyId)
+    {
+        if (IsLive)
+        {
+            var account = CurrentAccount;
+            if (account is null) return;
+            _ = SaveFieldsAsync(new JsonObject
+            {
+                ["kind"] = "live",
+                ["account_id"] = account.Id,
+                ["strategy"] = strategyId,
+            });
+            return;
+        }
+        OnStrategyToggled(strategyId, strategyId.Length > 0);
     }
 
     /// <summary>页顶入口行品种胶囊 → 行情品种选择弹层（与 K 线图共用弹层）</summary>
@@ -2143,6 +2262,7 @@ public sealed partial class SimulationPage : Page
         KlineSymbolDialogClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         KlineSymbolDialogClose.BorderBrush = Brush(Palette.Hairline);
         KlineSymbolDialogDivider.Fill = Brush(Palette.Divider);
+        KlineSymbolStrategyDivider.Fill = Brush(Palette.Divider);
 
         foreach (var help in new[] { SymbolHelpButton, ServerHelpButton, TokenHelpButton })
         {
@@ -2165,7 +2285,13 @@ public sealed partial class SimulationPage : Page
         // 配色变化后胶囊需要重绘
         _symbolKey = "";
         _strategyKey = "";
+        _klineSymbolStrategyKey = "";
         RenderCapsules();
+        // 弹窗底部策略区同样按新主题重建（弹层未打开时也重建，下次打开即正确）
+        if (State is not null)
+        {
+            RenderKlineSymbolStrategies();
+        }
 
         if (_recordsView is not null && State is not null)
         {
@@ -2187,6 +2313,15 @@ public sealed partial class SimulationPage : Page
 
     private void OnStateChanged()
     {
+        // 品种按钮文案含当前账户已选策略：账户/策略变化时跟着刷新（模拟页在 FillFromAccount 里也会覆盖）
+        RefreshKlineSymbolLabel();
+        // 行情品种弹层开着时同步底部策略区（策略加载完成或账户策略变化），
+        // 策略胶囊可能换行改变卡片高度，重建后重新定位卡片
+        if (KlineSymbolOverlay.Visibility == Visibility.Visible && State is not null
+            && RenderKlineSymbolStrategies())
+        {
+            PositionKlineSymbolDialog();
+        }
         if (IsLive)
         {
             // 实盘页没有模拟表单；只刷新实盘账户配置卡片与弹窗视图
@@ -2203,6 +2338,7 @@ public sealed partial class SimulationPage : Page
             {
                 _ordersView.Refresh(State, Host.IsDark);
             }
+            RefreshKlineSymbolLabel();
             return;
         }
         FillFromAccount();
@@ -3173,6 +3309,9 @@ public sealed partial class SimulationPage : Page
                 FitStartDialog();
             }
         }
+
+        // 品种按钮文案含当前账户已选策略：选中态变化后同步刷新
+        RefreshKlineSymbolLabel();
     }
 
     /// <summary>入口胶囊文案：未选中显示引导语，选中后与弹窗胶囊一致显示「代码｜中文」</summary>
