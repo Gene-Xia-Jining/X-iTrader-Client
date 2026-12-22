@@ -2212,10 +2212,10 @@ struct KlineSymbolPickerOverlay: View {
             let cardTop = Self.cardTopInset(layout: layout, listHeight: effectiveListHeight)
 
             ZStack(alignment: .topLeading) {
-                // 用 Button 而不是 onTapGesture：遮罩盖在 ScrollView 上，
-                // 手势会被滚动视图吞掉，Button 的命中区域才稳定
+                // 点弹层外空白收起：与成交明细浮层同款——无遮罩变暗，只用极淡色 Button 捕获点击
+                // （用 Button 而不是 onTapGesture：遮罩盖在 ScrollView 上，手势会被滚动视图吞掉）
                 Button { onClose() } label: {
-                    Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
+                    Color.black.opacity(0.0001)
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
