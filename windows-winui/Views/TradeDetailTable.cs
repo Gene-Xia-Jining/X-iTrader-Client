@@ -62,6 +62,20 @@ internal sealed class TradeDetailTable : Grid
     /// <summary>当前日期范围与排序（供页面刷新标题笔数）</summary>
     public string DateRange => _dateRange;
     public bool NewestFirst => _newestFirst;
+    /// <summary>自定义区间的起止日期（页面切换后恢复过滤状态用）</summary>
+    public DateTimeOffset CustomStart => _customStart;
+    public DateTimeOffset CustomEnd => _customEnd;
+
+    /// <summary>恢复过滤状态（页面重建后从 AppState 的 PagePopupState 读回）：刷新过滤条选中态并重绘</summary>
+    public void RestoreFilter(string dateRange, bool newestFirst, DateTimeOffset customStart, DateTimeOffset customEnd)
+    {
+        _dateRange = dateRange;
+        _newestFirst = newestFirst;
+        _customStart = customStart;
+        _customEnd = customEnd;
+        RefreshFilterBar();
+        Render(_lastTrades, _lastVariety);
+    }
 
     private string? _selectedId;
     private bool _dark;

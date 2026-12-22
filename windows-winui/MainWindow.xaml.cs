@@ -898,6 +898,18 @@ public sealed partial class MainWindow : Window
     /// <summary>供页面内按钮切换导航（保留的公开入口，当前无调用方）。</summary>
     public void NavigateToTag(string tag) => NavigateTo(tag);
 
+    /// <summary>某个元素是否属于顶栏导航按钮（模拟 / 实盘等）：页面「点窗外收起」要忽略它——
+    /// 点导航是切页，浮层状态要保留（切走再切回弹窗还在），不能先被点外收起关掉。</summary>
+    public bool IsNavItemSource(object? source)
+    {
+        while (source is DependencyObject element)
+        {
+            if (_navItems.Contains(element)) return true;
+            source = VisualTreeHelper.GetParent(element);
+        }
+        return false;
+    }
+
     /// <summary>持久化键：上次打开的页面，重启后恢复（与 mac 壳同键名）</summary>
     private const string LastRouteKey = "ui_last_route";
 

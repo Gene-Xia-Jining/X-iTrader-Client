@@ -53,7 +53,7 @@ private struct TradeDetailAnchorKey: PreferenceKey {
 /// 上报自身在窗口坐标系（左下原点，与 NSEvent.locationInWindow 同源）里的矩形。
 /// 成交明细浮层的「点窗外收起」用它判断点击落在卡片 / 入口按钮内还是外。
 /// hitTest 返回 nil，不参与命中，不影响下层控件。
-private struct WindowRectReporter: NSViewRepresentable {
+struct WindowRectReporter: NSViewRepresentable {
     let onRect: (CGRect) -> Void
 
     func makeNSView(context: Context) -> ReporterView {
@@ -94,7 +94,7 @@ private struct WindowRectReporter: NSViewRepresentable {
 /// 用 NSEvent 本地监视器监听全窗口左键按下，点在卡片与「成交明细」按钮之外就收起浮层，
 /// 事件照常放行（不吞），下层按钮点击不受影响。
 @MainActor
-private final class TradeDetailClickMonitor: @unchecked Sendable {
+final class TradeDetailClickMonitor: @unchecked Sendable {
     /// 浮层卡片在窗口坐标系里的矩形（由 WindowRectReporter 实时上报）
     var cardRect: CGRect = .zero
     /// 「成交明细」入口按钮在窗口坐标系里的矩形：点它不算窗外（按钮自己 toggle 浮层）
@@ -113,6 +113,7 @@ private final class TradeDetailClickMonitor: @unchecked Sendable {
                 guard self.cardRect != .zero else { return }
                 let point = event.locationInWindow
                 if self.cardRect.contains(point) || self.buttonRect.contains(point) { return }
+                if TopBarNavRectStore.shared.contains(point) { return }
                 self.onOutsideClick?()
             }
             return event
@@ -122,6 +123,20 @@ private final class TradeDetailClickMonitor: @unchecked Sendable {
     func uninstall() {
         if let token { NSEvent.removeMonitor(token) }
         token = nil
+    }
+}
+
+/// 顶栏导航胶囊（模拟 / 实盘）的窗口矩形注册表：点它们不算「窗外」——
+/// 切页后浮层状态要保留（存在 App 级 popupState 里），切走再切回弹窗还在。
+/// 用引用类型而不是 @State：导航坐标只在布局时上报，不需要触发重算。
+@MainActor
+final class TopBarNavRectStore {
+    static let shared = TopBarNavRectStore()
+    /// 按导航项 id（route.rawValue）索引的窗口矩形
+    var rects: [String: CGRect] = [:]
+
+    func contains(_ point: CGPoint) -> Bool {
+        rects.values.contains { $0.contains(point) }
     }
 }
 
@@ -340,6 +355,54 @@ final class EntryBarOrderStore: ObservableObject {
     }
 }
 
+/// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）。
+/// 成交明细不走这里：它照 server 做成贴按钮下方弹出的浮层（无遮罩、无标题行）。
+enum SimDialog: String, Identifiable {
+    case start, account, trades
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .start: return "快速开始"
+        case .account: return "账户信息"
+        case .trades: return "历史成交"
+        }
+    }
+
+    /// 对应的页顶入口项：有值说明这个弹窗锚定到该按钮下方弹出，nil 则居中
+    var entryItem: EntryBarItem? {
+        switch self {
+        case .account: return .account
+        case .start, .trades: return nil
+        }
+    }
+}
+
+/// 行情页的弹窗状态（按页面类别 sim / live 各自独立，仅内存、不落盘）。
+/// 切页会销毁并重建 SimulationView 的 @State，弹窗开着切去另一页再切回来要还在，
+/// 所以把「开着哪个入口弹窗」「成交明细浮层开没开 + 日期/排序筛选」提到 App 级持有。
+@MainActor
+final class SimPagePopupState: ObservableObject {
+    /// 当前打开的入口弹窗（快速开始 / 账户信息 / 历史成交），nil 表示都关着
+    @Published var dialog: SimDialog?
+    /// 成交明细浮层显隐
+    @Published var showTradeDetail = false
+    /// 明细表日期范围（all/1y/30d/today/custom）与排序
+    @Published var detailDateRange = "all"
+    @Published var detailNewestFirst = false
+    /// 明细表自定义区间起止日期（北京时间日粒度）
+    @Published var detailCustomStartDate: Date = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
+    @Published var detailCustomEndDate: Date = Date()
+
+    /// 模拟页与实盘页各自一份：在模拟页开着明细切到实盘，实盘页的明细默认关着
+    static let sim = SimPagePopupState()
+    static let live = SimPagePopupState()
+
+    static func forKind(_ kind: RecordKind) -> SimPagePopupState {
+        kind == .live ? live : sim
+    }
+}
+
 /// 行情页（模拟交易 / 实盘交易共用）：主体是实时行情（K 线 + 逐笔明细），快速开始 /
 /// 账户信息 / 历史成交模块收进弹窗，由页顶入口胶囊打开（常见问题入口在顶栏）。
 /// kind 决定账户类别：行情叠加层、持仓合约跟随、弹窗内容与入口项都按它分派。
@@ -348,36 +411,20 @@ struct SimulationView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.colorScheme) private var scheme
     @ObservedObject private var entryBarOrder: EntryBarOrderStore
+    /// 弹窗状态（按 kind 各自独立，App 级持有，切页重建后仍保留）
+    @ObservedObject private var popupState: SimPagePopupState
 
     init(kind: RecordKind = .sim) {
         self.kind = kind
         _entryBarOrder = ObservedObject(wrappedValue: kind == .live ? EntryBarOrderStore.live : EntryBarOrderStore.shared)
+        _popupState = ObservedObject(wrappedValue: SimPagePopupState.forKind(kind))
     }
 
-    /// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）。
-    /// 成交明细不走这里：它照 server 做成贴按钮下方弹出的浮层（无遮罩、无标题行）。
-    private enum SimDialog: String, Identifiable {
-        case start, account, trades
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .start: return "快速开始"
-            case .account: return "账户信息"
-            case .trades: return "历史成交"
-            }
-        }
-
-        /// 对应的页顶入口项：有值说明这个弹窗锚定到该按钮下方弹出，nil 则居中
-        var entryItem: EntryBarItem? {
-            switch self {
-            case .account: return .account
-            case .start, .trades: return nil
-            }
-        }
+    /// 当前打开的入口弹窗（读写 App 级 popupState，切页重建后仍保留）
+    private var dialog: SimDialog? {
+        get { popupState.dialog }
+        nonmutating set { popupState.dialog = newValue }
     }
-
-    @State private var dialog: SimDialog?
     /// 成交标记显隐：与 K 线图共用偏好键，入口工具条开关即时生效
     @AppStorage("kline.showTradeMarks") private var showTradeMarks: Bool = true
 
@@ -459,19 +506,34 @@ struct SimulationView: View {
     @State private var chartJumpSeq = 0
     /// 页面级点击表格外空白 → 递增该 token 让明细表清除选中（照 server 的页面级 clearSelection）
     @State private var clearSelectionToken = 0
-    // 明细表日期范围与排序（本会话内有效）：默认最新在后（旧→新，符合阅读顺序）
-    @State private var detailDateRange = "all"
-    @State private var detailNewestFirst = false
+    // 明细表日期范围与排序（读写 App 级 popupState，切页重建后仍保留）
+    private var detailDateRange: String {
+        get { popupState.detailDateRange }
+        nonmutating set { popupState.detailDateRange = newValue }
+    }
+    private var detailNewestFirst: Bool {
+        get { popupState.detailNewestFirst }
+        nonmutating set { popupState.detailNewestFirst = newValue }
+    }
     /// 明细表自定义区间起止日期（北京时间日粒度）：默认近一年到今日，与 server 信号页同口径
-    @State private var detailCustomStartDate: Date = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
-    @State private var detailCustomEndDate: Date = Date()
+    private var detailCustomStartDate: Date {
+        get { popupState.detailCustomStartDate }
+        nonmutating set { popupState.detailCustomStartDate = newValue }
+    }
+    private var detailCustomEndDate: Date {
+        get { popupState.detailCustomEndDate }
+        nonmutating set { popupState.detailCustomEndDate = newValue }
+    }
 
     /// 明细表按内容算出的自然高度，浮层据此定高（避免表格内部的 GeometryReader 把卡片撑满）
     @State private var detailNaturalHeight: CGFloat = 260
     /// 明细表按内容算出的自然宽度，浮层据此定宽（客户端 8 列会比 server 基准 636 宽）
     @State private var detailNaturalWidth: CGFloat = 0
-    /// 成交明细浮层显隐（照 server：贴「成交明细」按钮下方弹出，无遮罩变暗）
-    @State private var showTradeDetail = false
+    /// 成交明细浮层显隐（读写 App 级 popupState，切页重建后仍保留）
+    private var showTradeDetail: Bool {
+        get { popupState.showTradeDetail }
+        nonmutating set { popupState.showTradeDetail = newValue }
+    }
     /// 「成交明细」按钮的屏幕坐标（由 preference 上报），供浮层锚定到按钮下方
     @State private var tradeDetailAnchor: CGRect = .zero
     /// 成交明细浮层的窗口级点外收起监视器（浮层开着时安装，关闭即卸）
@@ -526,6 +588,8 @@ struct SimulationView: View {
                 // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
                 appState.refreshTokenStatus()
             }
+            // 切页回来时浮层可能还开着（状态存在 App 级 popupState 里）：重新装上窗口级点外收起监视器
+            if showTradeDetail { installTradeDetailClickMonitor() }
         }
         .onChange(of: appState.accounts) { _, _ in
             if kind == .sim { fillFromAccount() }
@@ -609,9 +673,9 @@ struct SimulationView: View {
                 tradeDetailClickMonitor.uninstall()
             }
         }
+        // 切页离开时卸掉窗口级监视器（浮层状态留在 App 级 popupState 里，回来再装）
         .onDisappear { tradeDetailClickMonitor.uninstall() }
     }
-
     /// 安装窗口级点外收起监视器：点在卡片与「成交明细」按钮之外就收起浮层
     private func installTradeDetailClickMonitor() {
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) else {
@@ -720,10 +784,22 @@ struct SimulationView: View {
         TradeDetailTable(
             trades: appState.activeTradeHistory,
             varietyCode: ChartTool.variety(appState.klineSymbol),
-            dateRange: $detailDateRange,
-            newestFirst: $detailNewestFirst,
-            customStartDate: $detailCustomStartDate,
-            customEndDate: $detailCustomEndDate,
+            dateRange: Binding(
+                get: { popupState.detailDateRange },
+                set: { popupState.detailDateRange = $0 }
+            ),
+            newestFirst: Binding(
+                get: { popupState.detailNewestFirst },
+                set: { popupState.detailNewestFirst = $0 }
+            ),
+            customStartDate: Binding(
+                get: { popupState.detailCustomStartDate },
+                set: { popupState.detailCustomStartDate = $0 }
+            ),
+            customEndDate: Binding(
+                get: { popupState.detailCustomEndDate },
+                set: { popupState.detailCustomEndDate = $0 }
+            ),
             onRowClick: { timeMs, price in
                 chartJumpSeq += 1
                 chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)

@@ -1605,6 +1605,15 @@ public sealed class AppState : INotifyPropertyChanged
         private set => Set(ref _activeKlineKind, value);
     }
 
+    /// <summary>模拟页 / 实盘页各自的弹窗状态（仅内存，按 tag 独立）。
+    /// 切页会重建 SimulationPage，弹窗开着切去另一页再切回来要还在，故提到 App 级持有。</summary>
+    public PagePopupState SimPagePopups { get; } = new();
+    public PagePopupState LivePagePopups { get; } = new();
+
+    /// <summary>按页面 tag 取对应的弹窗状态容器</summary>
+    public PagePopupState PagePopupsFor(string tag) =>
+        tag == "live" ? LivePagePopups : SimPagePopups;
+
     /// <summary>当前行情页对应账户的全部历史成交（K 线标记、连线与明细表共用）</summary>
     public IReadOnlyList<TradeRecord> ActiveTradeHistory =>
         ActiveKlineKind == "live" ? LiveTradeHistory : SimTradeHistory;

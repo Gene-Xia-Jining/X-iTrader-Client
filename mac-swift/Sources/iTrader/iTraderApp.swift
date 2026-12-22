@@ -754,6 +754,13 @@ struct TopBar: View {
                         isSelected: selection == route) {
                     onNavigate(route)
                 }
+                // 上报导航胶囊的窗口矩形：点它不算「窗外」，切页后浮层状态保留
+                .background(
+                    WindowRectReporter { rect in
+                        TopBarNavRectStore.shared.rects[route.rawValue] = rect
+                    }
+                    .allowsHitTesting(false)
+                )
             }
         case .navLog:
             // 系统日志已收进「⋯」菜单，不再显示药丸（case 保留只为兼容旧存档解码）

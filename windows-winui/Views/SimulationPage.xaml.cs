@@ -83,10 +83,15 @@ public sealed partial class SimulationPage : Page
     // -------- 入口弹层：快速开始（原 7 步引导）/ 账户信息 / 历史成交 --------
     // 成交明细不走这里：照 server 做成贴按钮下方弹出的浮层（见 ToggleTradeDetailPanel）
 
-    /// <summary>当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）</summary>
-    private DialogKind? _activeDialog;
-
-    private enum DialogKind { Start, Account, Trades }
+    /// <summary>当前打开的入口弹窗（读写 AppState 的 PagePopupState，切页重建后仍保留）</summary>
+    private DialogKind? _activeDialog
+    {
+        get => State?.PagePopupsFor(_tag).ActiveDialog;
+        set
+        {
+            if (State is not null) State.PagePopupsFor(_tag).ActiveDialog = value;
+        }
+    }
 
     /// <summary>「账户信息」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
     private AccountInfoView? _recordsView;
@@ -220,10 +225,10 @@ public sealed partial class SimulationPage : Page
         LotMultiplierBox.KeyDown += (_, e) => OnCommitKey(e, SaveMultiplierIfChanged);
         SetupStepButtonHover(LotMultiplierMinus);
         SetupStepButtonHover(LotMultiplierPlus);
-        // 页面卸载时卸掉窗口级点击钩子（根元素在页面生命周期内复用）
+        // 页面卸载时只卸掉窗口级点击钩子（根元素在页面生命周期内复用）；
+        // 弹窗显隐状态留在 AppState 里，切页回来由 RestorePagePopups 恢复，不能在这里清
         Unloaded += (_, _) =>
         {
-            HideTradeDetailPanel();
             UnhookTradeDetailWindowClick();
         };
     }
@@ -922,6 +927,38 @@ public sealed partial class SimulationPage : Page
         // 行情区：进入页面即切换当前品类并订阅 K 线 / 历史成交（事件到达时控件自行重绘）
         EnsureMarketArea();
         State.ActivateKline(_tag);
+        // 切页重建后恢复弹窗状态（入口弹窗 / 成交明细浮层 + 筛选），切去另一页再回来仍保持
+        RestorePagePopups();
+    }
+
+    /// <summary>恢复本页上次的弹窗状态（AppState 的 PagePopupState，按 tag 各自独立）：
+    /// 入口弹窗（快速开始 / 账户信息 / 历史成交）与成交明细浮层 + 日期/排序筛选。</summary>
+    private void RestorePagePopups()
+    {
+        if (State is null || _tradeDetail is null) return;
+        var popups = State.PagePopupsFor(_tag);
+        _tradeDetail.RestoreFilter(
+            popups.DetailDateRange, popups.DetailNewestFirst,
+            popups.DetailCustomStart, popups.DetailCustomEnd);
+        if (popups.ActiveDialog is { } dialog)
+        {
+            ShowDialog(dialog);
+        }
+        if (popups.DetailShown)
+        {
+            ShowTradeDetailPanel();
+        }
+    }
+
+    /// <summary>把明细表当前过滤状态记入 AppState（切页重建后恢复用）</summary>
+    private void SaveDetailFilter()
+    {
+        if (State is null || _tradeDetail is null) return;
+        var popups = State.PagePopupsFor(_tag);
+        popups.DetailDateRange = _tradeDetail.DateRange;
+        popups.DetailNewestFirst = _tradeDetail.NewestFirst;
+        popups.DetailCustomStart = _tradeDetail.CustomStart;
+        popups.DetailCustomEnd = _tradeDetail.CustomEnd;
     }
 
     // -------- 行情区（K 线图 + 成交明细弹窗）--------
@@ -969,9 +1006,10 @@ public sealed partial class SimulationPage : Page
         _tradeDetail.SelectionCleared += () => _klineChart?.ResetView();
         // K 线右键菜单「回到最新」→ 清掉明细表选中（图表视口由 KlineChart 自己重置）
         _klineChart.BackToLatestRequested += () => _tradeDetail?.ClearSelection();
-        // 日期/排序过滤变更 → 重绘表格
+        // 日期/排序过滤变更 → 重绘表格并记入 AppState（切页回来仍保留筛选）
         _tradeDetail.FilterChanged += () =>
         {
+            SaveDetailFilter();
             _tradeDetail.Render(State.ActiveTradeHistory, ChartTool.Variety(State.KlineSymbol));
         };
         // 页面级：点表格外空白（K 线区四周）→ 取消明细表选中（照 server 信号页）。
@@ -1469,8 +1507,15 @@ public sealed partial class SimulationPage : Page
 
     // ---- 成交明细浮层（照 server signalTablePanel）----
 
-    /// <summary>浮层是否展开（成交明细不走 DialogKind，独立状态）</summary>
-    private bool _detailShown;
+    /// <summary>浮层是否展开（成交明细不走 DialogKind，独立状态；读写 AppState，切页重建后仍保留）</summary>
+    private bool _detailShown
+    {
+        get => State?.PagePopupsFor(_tag).DetailShown ?? false;
+        set
+        {
+            if (State is not null) State.PagePopupsFor(_tag).DetailShown = value;
+        }
+    }
 
     /// <summary>浮层宽度与 mac 壳 tradeDetailPanelWidth 一致：表格 636 + 内边距 12×2</summary>
     private const double DetailPanelWidth = 660;
@@ -1531,6 +1576,11 @@ public sealed partial class SimulationPage : Page
         {
             return;
         }
+        // 点顶栏导航按钮（模拟 / 实盘）也不算窗外：那是切页，浮层状态要保留（切走再切回弹窗还在）
+        if (Host.IsNavItemSource(e.OriginalSource))
+        {
+            return;
+        }
         HideTradeDetailPanel();
     }
 
@@ -1544,6 +1594,12 @@ public sealed partial class SimulationPage : Page
             HideTradeDetailPanel();
             return;
         }
+        ShowTradeDetailPanel();
+    }
+
+    /// <summary>打开成交明细浮层（切页恢复与点击按钮共用）：先收起其他弹层再定位显示</summary>
+    private void ShowTradeDetailPanel()
+    {
         // 同一时刻只开一个弹层：收起入口弹窗与品种弹层
         HideDialog();
         HideSymbolDialog();
