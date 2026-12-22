@@ -710,7 +710,7 @@ struct SimulationView: View {
     }
 
     private func closeTradeDetail() {
-        withAnimation(.easeInOut(duration: 0.15)) { showTradeDetail = false }
+        showTradeDetail = false
         clearSelectionToken += 1
     }
 
@@ -767,7 +767,7 @@ struct SimulationView: View {
             // 成交明细：贴按钮下方弹出明细浮层（照 server），按钮被拖到哪就跟着到哪
             entryCapsule(item.title, systemImage: item.systemImage ?? "list.bullet.rectangle",
                          iconTint: item.tint(scheme), height: 32) {
-                withAnimation(.easeInOut(duration: 0.15)) { showTradeDetail.toggle() }
+                showTradeDetail.toggle()
             }
             .background(
                 GeometryReader { geo in
