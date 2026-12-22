@@ -11,11 +11,12 @@ using XTrader.Shell.Theme;
 
 namespace XTrader.Shell.Views;
 
-/// <summary>显示模式：账户信息（资金、持仓、当日委托各独立成框） / 历史成交（成交记录与时间范围筛选）</summary>
+/// <summary>显示模式：账户信息（资金、持仓各独立成框） / 历史成交（成交记录与时间范围筛选） / 当日委托（当日委托表格）</summary>
 public enum AccountInfoMode
 {
     Info,
     Trades,
+    Orders,
 }
 
 /// <summary>
@@ -373,13 +374,42 @@ public sealed partial class AccountInfoView : UserControl
         return BuildCard(label);
     }
 
-    /// <summary>渲染一个账户：账户信息模式下资金、持仓、当日委托各成一张卡片。</summary>
+    /// <summary>渲染一个账户：账户信息模式下资金、持仓各成一张卡片；当日委托模式只出委托表格。</summary>
     private List<UIElement> BuildAccountCards(AccountRecords record)
     {
         // 历史成交不再套一层卡片外框：表格自带底色与描边，直接铺在页面上
         if (_mode == AccountInfoMode.Trades)
         {
             return [BuildTradeTable(FilterTrades(record.Trades), record.Label)];
+        }
+
+        // 当日委托：独立弹窗里只放委托表格，不再套卡片外框；多账户时补账户名区分归属
+        if (_mode == AccountInfoMode.Orders)
+        {
+            var ordersBody = new StackPanel { Spacing = 12 };
+            if (_records.Count > 1)
+            {
+                ordersBody.Children.Add(new TextBlock
+                {
+                    Text = record.Label,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brush(Palette.Ink),
+                });
+            }
+            if (record.Error.Length > 0)
+            {
+                ordersBody.Children.Add(new TextBlock
+                {
+                    Text = $"读取失败: {record.Error}",
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = Brush(Palette.Danger),
+                });
+                return [BuildCard(ordersBody)];
+            }
+            ordersBody.Children.Add(BuildOrderTable(record.Orders, maxHeight: 460));
+            return [ordersBody];
         }
 
         // 单账户时省略标题（页面本身已区分模拟/实盘），多账户时只留账户名用于区分归属
@@ -423,7 +453,6 @@ public sealed partial class AccountInfoView : UserControl
         [
             BuildCard(metrics),
             BuildCard(BuildSection("持仓", record.Label, BuildPositionTable(record.Positions))),
-            BuildCard(BuildSection("当日委托", record.Label, BuildOrderTable(record.Orders))),
         ];
         return cards;
     }
@@ -547,7 +576,7 @@ public sealed partial class AccountInfoView : UserControl
         return button;
     }
 
-    /// <summary>独立卡片内的分区标题（持仓 / 当日委托）；多账户时补账户名，避免分不清归属。</summary>
+    /// <summary>独立卡片内的分区标题（持仓）；多账户时补账户名，避免分不清归属。</summary>
     private StackPanel BuildSection(string title, string label, UIElement table)
     {
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -824,7 +853,7 @@ public sealed partial class AccountInfoView : UserControl
         return BuildTable(columns, cells, "当前无持仓");
     }
 
-    private Border BuildOrderTable(IReadOnlyList<OrderRecord> rows)
+    private Border BuildOrderTable(IReadOnlyList<OrderRecord> rows, double? maxHeight = null)
     {
         var maxOrderSourceLen = rows.Select(r => DisplaySource(r.Source).Length).DefaultIfEmpty(2).Max();
         var orderSourceWidth = Math.Max(70, maxOrderSourceLen * 8.5 + 16);
@@ -860,7 +889,7 @@ public sealed partial class AccountInfoView : UserControl
             ? $"共 {rows.Count} 笔委托 · 报单 {totalOrigin} 手 · 已成 {filledCount} 笔" + (canceledCount > 0 ? $" · 已撤/废单 {canceledCount} 笔" : "")
             : null;
 
-        return BuildTable(columns, cells, "无委托记录", summary: summary);
+        return BuildTable(columns, cells, "无委托记录", summary: summary, maxHeight: maxHeight);
     }
 
     private string DisplayVariety(string symbol)

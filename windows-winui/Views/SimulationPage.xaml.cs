@@ -93,12 +93,24 @@ public sealed partial class SimulationPage : Page
         }
     }
 
+    /// <summary>页顶入口「⋯」浮层是否展开（读写 AppState 的 PagePopupState，切页重建后仍保留）</summary>
+    private bool _entryMoreShown
+    {
+        get => State?.PagePopupsFor(_tag).EntryMoreShown ?? false;
+        set
+        {
+            if (State is not null) State.PagePopupsFor(_tag).EntryMoreShown = value;
+        }
+    }
+
     /// <summary>「账户信息」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
     private AccountInfoView? _recordsView;
     /// <summary>实盘页「快速开始」弹窗的主体（账户卡片列表）：懒建一次</summary>
     private LiveAccountConfigView? _liveConfig;
     /// <summary>「历史成交」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
     private AccountInfoView? _tradesView;
+    /// <summary>「当日委托」弹窗的主体：懒建一次，关了再开沿用它自己的数据</summary>
+    private AccountInfoView? _ordersView;
 
     /// <summary>行情区：K 线图与逐笔明细表（控件在构造时建，事件驱动重绘）</summary>
     private KlineChart? _klineChart;
@@ -109,10 +121,10 @@ public sealed partial class SimulationPage : Page
     // -------- 页顶入口行：整行可拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 EntryBarOrderStore）--------
 
     /// <summary>入口项键：与 XAML 里的 Tag、mac 壳 EntryBarItem.rawValue 一致</summary>
-    private string EntryOrderPrefKey => _tag == "live" ? "live.entryOrder.v1" : "sim.entryOrder.v8";
-    // 默认分区：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/全景/重置/显示交易（与 mac 壳默认一致）
+    private string EntryOrderPrefKey => _tag == "live" ? "live.entryOrder.v2" : "sim.entryOrder.v9";
+    // 默认分区：左=成交明细/行情品种/账户信息/历史成交/⋯，中=周期，右=快速开始/全景/重置/显示交易（与 mac 壳默认一致）
     // 0.8.6 起常见问题入口移到顶栏，旧存档里的 faq 由 LoadEntryOrder 的 Where(EntryKeys.Contains) 丢弃
-    private static readonly string[] EntryLeadKeys = ["detail", "symbol", "account", "trades"];
+    private static readonly string[] EntryLeadKeys = ["detail", "symbol", "account", "trades", "more"];
     private static readonly string[] EntryCenterKeys = ["period"];
     private static readonly string[] EntryTrailingKeys = ["start", "fitAll", "reset", "showTrade"];
     private string[] EntryKeys => [.. EntryLeadKeys, .. EntryCenterKeys, .. EntryTrailingKeys];
@@ -203,7 +215,7 @@ public sealed partial class SimulationPage : Page
         SetupCapsuleHover(SymbolCapsule);
         // 页顶入口行按钮：无描边，仅悬停淡底（默认模板的 PointerOver 会盖掉主题灰底，这里自己管）
         foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton,
-                                       TradesEntryButton, TradeDetailRevealButton, ShowTradeToggle })
+                                       TradesEntryButton, EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle })
         {
             SetupEntryButtonHover(button);
         }
@@ -227,6 +239,14 @@ public sealed partial class SimulationPage : Page
         SetupStepButtonHover(LotMultiplierPlus);
         // 页面卸载时只卸掉窗口级点击钩子（根元素在页面生命周期内复用）；
         // 弹窗显隐状态留在 AppState 里，切页回来由 RestorePagePopups 恢复，不能在这里清
+        // 窗口尺寸变化后入口行「⋯」按钮位置会变：浮层开着时重新贴边
+        EntryMoreOverlay.SizeChanged += (_, _) =>
+        {
+            if (_entryMoreShown)
+            {
+                PositionEntryMorePopup();
+            }
+        };
         Unloaded += (_, _) =>
         {
             UnhookTradeDetailWindowClick();
@@ -916,6 +936,7 @@ public sealed partial class SimulationPage : Page
             // 「快速开始」弹窗内容用的是实盘账户卡片（不再读取模拟页表单状态）
             _recordsView = null;
             _tradesView = null;
+            _ordersView = null;
         }
         else
         {
@@ -943,6 +964,10 @@ public sealed partial class SimulationPage : Page
         if (popups.ActiveDialog is { } dialog)
         {
             ShowDialog(dialog);
+        }
+        if (popups.EntryMoreShown)
+        {
+            ShowEntryMorePopup();
         }
         if (popups.DetailShown)
         {
@@ -1118,6 +1143,7 @@ public sealed partial class SimulationPage : Page
     /// <summary>页顶入口行品种胶囊 → 行情品种选择弹层（与 K 线图共用弹层）</summary>
     private void OnKlineSymbolChipClick(object sender, RoutedEventArgs e)
     {
+        HideEntryMorePopup();
         HideTradeDetailPanel();
         ShowKlineSymbolDialog();
     }
@@ -1145,6 +1171,116 @@ public sealed partial class SimulationPage : Page
     private void OnAccountDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Account);
 
     private void OnTradesDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Trades);
+
+    // -------- 页顶入口「⋯」浮层：锚定到「⋯」按钮下方，目前放「当日委托」 --------
+
+    private void OnEntryMoreClick(object sender, RoutedEventArgs e)
+    {
+        if (EntryMoreOverlay.Visibility == Visibility.Visible)
+        {
+            HideEntryMorePopup();
+            return;
+        }
+        ShowEntryMorePopup();
+    }
+
+    private void OnEntryMoreScrimTapped(object sender,
+        Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => HideEntryMorePopup();
+
+    private void ShowEntryMorePopup()
+    {
+        // 同一时刻只开一个弹层：收起入口弹窗、品种弹层与成交明细浮层
+        HideDialog();
+        HideSymbolDialog();
+        HideTradeDetailPanel();
+        RefreshEntryMoreOverlay();
+        _entryMoreShown = true;
+        EntryMoreOverlay.Visibility = Visibility.Visible;
+        PositionEntryMorePopup();
+    }
+
+    private void HideEntryMorePopup()
+    {
+        if (EntryMoreOverlay.Visibility != Visibility.Visible && !_entryMoreShown) return;
+        _entryMoreShown = false;
+        EntryMoreOverlay.Visibility = Visibility.Collapsed;
+        EntryMoreBody.Children.Clear();
+    }
+
+    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平左缘对齐按钮、右侧放不下改右对齐，
+    /// 最后钳回视口（与 mac EntryMoreOverlay.popupLayout 同口径）。</summary>
+    private void PositionEntryMorePopup()
+    {
+        const double cardWidth = 200;
+        const double gap = 6;
+        const double margin = 16;
+        var transform = EntryMoreButton.TransformToVisual(EntryMoreOverlay);
+        var button = transform.TransformBounds(
+            new Windows.Foundation.Rect(0, 0, EntryMoreButton.ActualWidth, EntryMoreButton.ActualHeight));
+        var hostSize = EntryMoreOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
+            EntryMoreOverlay.ActualWidth, EntryMoreOverlay.ActualHeight);
+
+        var left = button.Left;
+        if (left + cardWidth > hostSize.Width - margin)
+        {
+            left = button.Right - cardWidth;
+        }
+        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+        var top = button.Bottom + gap;
+        EntryMoreCard.Margin = new Thickness(left, top, 0, 0);
+    }
+
+    /// <summary>重建「⋯」浮层内容：目前只有「当日委托」一项（彩色图标 + 文字，悬停浅底）。</summary>
+    private void RefreshEntryMoreOverlay()
+    {
+        var palette = Palette;
+        EntryMoreCard.Width = 200;
+        EntryMoreCard.Padding = new Thickness(10);
+        EntryMoreCard.Background = Brush(palette.Card);
+        EntryMoreCard.BorderBrush = Brush(palette.Hairline);
+        EntryMoreBody.Children.Clear();
+        EntryMoreBody.Children.Add(EntryMoreMenuRow("当日委托", "\uE8FD", ThemeTokens.IconManual(Host.IsDark),
+            () => { HideEntryMorePopup(); ShowDialog(DialogKind.Orders); }));
+    }
+
+    /// <summary>「⋯」浮层里的一行菜单项：彩色图标 + 文字，悬停浅底，圆角对齐 mac 的 5pt 高亮块。</summary>
+    private Button EntryMoreMenuRow(string title, string glyph, Windows.UI.Color iconColor, Action action)
+    {
+        var palette = Palette;
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        content.Children.Add(new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 12,
+            Foreground = Brush(iconColor),
+            VerticalAlignment = VerticalAlignment.Center,
+            Width = 14,
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            Foreground = Brush(palette.Ink),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var row = new Button
+        {
+            Content = content,
+            Height = 26,
+            Padding = new Thickness(8, 0, 8, 0),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(5),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
+        row.PointerEntered += (_, _) => row.Background = Brush(palette.SidebarHover);
+        row.PointerExited += (_, _) =>
+            row.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        row.Click += (_, _) => action();
+        return row;
+    }
 
     // -------- 页顶入口行：拖动重排（顺序存 ShellPrefs，重启后保持）--------
 
@@ -1417,7 +1553,7 @@ public sealed partial class SimulationPage : Page
     private static double DialogWidthOf(DialogKind kind) => kind switch
     {
         DialogKind.Start => 780,
-        DialogKind.Account or DialogKind.Trades => 860,
+        DialogKind.Account or DialogKind.Trades or DialogKind.Orders => 860,
         _ => 860,
     };
 
@@ -1465,6 +1601,7 @@ public sealed partial class SimulationPage : Page
     {
         // 切弹窗时收起品种弹层，避免遮罩叠在记录列表上
         HideSymbolDialog();
+        HideEntryMorePopup();
         // 成交明细走独立浮层，开其他入口弹窗时一并收起
         HideTradeDetailPanel();
         _activeDialog = kind;
@@ -1473,18 +1610,23 @@ public sealed partial class SimulationPage : Page
             DialogKind.Start => "快速开始",
             DialogKind.Account => "账户信息",
             DialogKind.Trades => "历史成交",
+            DialogKind.Orders => "当日委托",
             _ => "",
         };
         Card.Visibility = kind == DialogKind.Start ? Visibility.Visible : Visibility.Collapsed;
         RecordsScroll.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
         TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
-        // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户/历史 860。
+        OrdersPanel.Visibility = kind == DialogKind.Orders ? Visibility.Visible : Visibility.Collapsed;
+        // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户/历史/当日委托 860。
         // 快速开始随后会按内容自适应（FitStartDialog 覆盖宽度与高度）
         DialogCard.Width = DialogWidthOf(kind);
-        // 历史成交弹窗四边留白统一 32（与底边对称、表格整体往里收），其余弹窗沿用 XAML 的 20
-        DialogCard.Padding = kind is DialogKind.Trades
-            ? new Thickness(32, 20, 32, 32)
-            : new Thickness(20);
+        // 历史成交弹窗四边留白统一 32（与底边对称、表格整体往里收），账户信息 / 当日委托 24，其余沿用 XAML 的 20
+        DialogCard.Padding = kind switch
+        {
+            DialogKind.Trades => new Thickness(32, 20, 32, 32),
+            DialogKind.Account or DialogKind.Orders => new Thickness(24, 20, 24, 24),
+            _ => new Thickness(20),
+        };
         DialogOverlay.Visibility = Visibility.Visible;
         PositionDialogCard(kind);
         if (kind == DialogKind.Start)
@@ -1501,6 +1643,11 @@ public sealed partial class SimulationPage : Page
         {
             EnsureTradesView();
             _tradesView?.Reload();
+        }
+        else if (kind == DialogKind.Orders)
+        {
+            EnsureOrdersView();
+            _ordersView?.Reload();
         }
         DialogClose.Focus(FocusState.Programmatic);
     }
@@ -1603,6 +1750,7 @@ public sealed partial class SimulationPage : Page
         // 同一时刻只开一个弹层：收起入口弹窗与品种弹层
         HideDialog();
         HideSymbolDialog();
+        HideEntryMorePopup();
         _detailShown = true;
         _tradeDetail?.ClearSelection();
         _tradeDetail?.SetAvailableHeight(double.MaxValue);
@@ -1764,6 +1912,21 @@ public sealed partial class SimulationPage : Page
         }
     }
 
+    /// <summary>「当日委托」弹窗的主体在第一次打开时创建</summary>
+    private void EnsureOrdersView()
+    {
+        if (_ordersView is not null)
+        {
+            return;
+        }
+        _ordersView = new AccountInfoView(_tag, NotConfiguredHint, AccountInfoMode.Orders);
+        OrdersPanel.Children.Add(_ordersView);
+        if (State is not null)
+        {
+            _ordersView.Refresh(State, Host.IsDark);
+        }
+    }
+
     private void SetupCapsuleHover(Border capsule)
     {
         capsule.PointerEntered += (_, _) =>
@@ -1792,7 +1955,7 @@ public sealed partial class SimulationPage : Page
         this.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
 
         // 页顶入口胶囊：无描边（只有悬停淡底，同 mac）
-        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton, TradesEntryButton, TradeDetailRevealButton, ShowTradeToggle })
+        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, AccountEntryButton, TradesEntryButton, EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle })
         {
             button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             button.BorderThickness = new Thickness(0);
@@ -1803,6 +1966,8 @@ public sealed partial class SimulationPage : Page
         KlineSymbolEntryIcon.Foreground = Brush(ThemeTokens.IconDashboard(Host.IsDark));
         AccountEntryIcon.Foreground = Brush(ThemeTokens.IconLive(Host.IsDark));
         TradesEntryIcon.Foreground = Brush(ThemeTokens.IconLog(Host.IsDark));
+        // 「⋯」只有图标，配色对齐顶栏「⋯」（dim 中性色）
+        EntryMoreIcon.Foreground = Brush(Palette.Dim);
         ShowTradeIcon.Foreground = Brush(ThemeTokens.IconManual(Host.IsDark));
         TradeDetailRevealIcon.Foreground = Brush(ThemeTokens.IconDesign(Host.IsDark));
         // 胶囊内的文字显式上色：Content 换成自绘 StackPanel 后不再从 Button.Foreground 继承
@@ -1822,6 +1987,14 @@ public sealed partial class SimulationPage : Page
         DialogClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         DialogClose.BorderBrush = Brush(Palette.Hairline);
         DialogDivider.Fill = Brush(Palette.Divider);
+
+        // 页顶入口「⋯」浮层卡片：与成交明细浮层同一套卡片外观
+        EntryMoreCard.Background = Brush(Palette.Card);
+        EntryMoreCard.BorderBrush = Brush(Palette.Hairline);
+        if (EntryMoreOverlay.Visibility == Visibility.Visible)
+        {
+            RefreshEntryMoreOverlay();
+        }
 
         // 成交明细浮层卡片：与入口弹窗同一套卡片外观（照 server signalTablePanel）
         DetailCard.Background = Brush(Palette.Card);
@@ -1949,6 +2122,10 @@ public sealed partial class SimulationPage : Page
         {
             _tradesView.Refresh(State, Host.IsDark);
         }
+        if (_ordersView is not null && State is not null)
+        {
+            _ordersView.Refresh(State, Host.IsDark);
+        }
         _liveConfig?.Refresh(State, Host.IsDark);
         // 行情区（K 线 + 成交明细弹窗）：配色随主题切换，Refresh 内部已重绘/重渲染
         _klineChart?.Refresh(Host.IsDark);
@@ -1969,6 +2146,10 @@ public sealed partial class SimulationPage : Page
             {
                 _tradesView.Refresh(State, Host.IsDark);
             }
+            if (_ordersView is not null && State is not null)
+            {
+                _ordersView.Refresh(State, Host.IsDark);
+            }
             return;
         }
         FillFromAccount();
@@ -1982,6 +2163,10 @@ public sealed partial class SimulationPage : Page
         if (_tradesView is not null && State is not null)
         {
             _tradesView.Refresh(State, Host.IsDark);
+        }
+        if (_ordersView is not null && State is not null)
+        {
+            _ordersView.Refresh(State, Host.IsDark);
         }
         _liveConfig?.Refresh(State, Host.IsDark);
     }

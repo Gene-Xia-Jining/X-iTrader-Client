@@ -139,6 +139,13 @@
                             <TextBlock x:Name="TradesEntryLabel" Text="历史成交" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <!-- 「⋯」：历史成交之后的入口行尾部，纯图标胶囊，点开锚定浮层（当日委托） -->
+                    <Button x:Name="EntryMoreButton" Tag="more" Click="OnEntryMoreClick"
+                            Style="{StaticResource SymbolEntryButtonStyle}"
+                            Width="32" MinWidth="32" Height="32" Padding="0" CornerRadius="16">
+                        <FontIcon x:Name="EntryMoreIcon" Glyph="&#xE712;" FontSize="12"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Button>
                     <!-- 显示交易：文字开关（照顶栏「自动交易」胶囊），开绿/关红，无描边无 ToggleSwitch -->
                     <Button x:Name="ShowTradeToggle" Tag="showTrade" Click="OnShowTradeClick"
                             Style="{StaticResource SymbolEntryButtonStyle}"
@@ -319,7 +326,23 @@
                         <StackPanel x:Name="RecordsPanel" Spacing="16" />
                     </ScrollViewer>
                     <StackPanel x:Name="TradesPanel" Spacing="16" Visibility="Collapsed" />
+                    <StackPanel x:Name="OrdersPanel" Spacing="16" Visibility="Collapsed" />
                 </StackPanel>
+            </Border>
+        </Grid>
+
+        <!--
+          页顶入口「⋯」浮层（对齐 mac EntryMoreOverlay）：锚定到「⋯」按钮下方 6pt，
+          无遮罩变暗，点浮层外空白收起；目前只放「当日委托」一项。
+          根 Grid 不参与命中（透明 Grid 默认可命中，会拦住入口行按钮），命中只交给 scrim 与卡片。
+        -->
+        <Grid x:Name="EntryMoreOverlay" Visibility="Collapsed" IsHitTestVisible="False">
+            <Grid x:Name="EntryMoreScrim" Background="Transparent" IsHitTestVisible="True"
+                  Tapped="OnEntryMoreScrimTapped" />
+            <Border x:Name="EntryMoreCard" BorderThickness="1" CornerRadius="14"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Width="200" Padding="10" IsHitTestVisible="True">
+                <StackPanel x:Name="EntryMoreBody" Spacing="2" />
             </Border>
         </Grid>
 

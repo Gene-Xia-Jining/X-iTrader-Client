@@ -50,6 +50,127 @@ private struct TradeDetailAnchorKey: PreferenceKey {
     }
 }
 
+/// 页顶入口「⋯」按钮的屏幕坐标（.global），供当日委托浮层锚定到按钮下方。
+private struct EntryMoreAnchorKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        // PillStrip 的 dragLayer 会再渲染一份未布局副本（frame 为 .zero），忽略零值
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+/// 页顶入口行「⋯」浮层：锚定在「⋯」按钮下方，目前只放「当日委托」一项。
+/// 无遮罩变暗（对齐成交明细浮层），点浮层外空白收起。
+struct EntryMoreOverlay: View {
+    let anchor: CGRect
+    let onOrders: () -> Void
+    let onClose: () -> Void
+    /// 卡片在窗口坐标系里的矩形上报（窗口级「点窗外收起」监视器用）
+    var onCardRect: ((CGRect) -> Void)? = nil
+
+    @Environment(\.colorScheme) private var scheme
+
+    private static let cardWidth: CGFloat = 200
+    private static let gap: CGFloat = 6
+    private static let edge: CGFloat = 16
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = popupLayout(in: proxy)
+            ZStack(alignment: .topLeading) {
+                Button { onClose() } label: {
+                    Color.black.opacity(0.0001)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                card
+                    .padding(.leading, layout.left)
+                    .padding(.top, layout.top)
+                    .zIndex(10)
+            }
+        }
+    }
+
+    private func popupLayout(in proxy: GeometryProxy) -> (left: CGFloat, top: CGFloat) {
+        let g = proxy.frame(in: .global)
+        let local = CGRect(x: anchor.minX - g.minX, y: anchor.minY - g.minY,
+                           width: anchor.width, height: anchor.height)
+        let maxLeft = max(Self.edge, proxy.size.width - Self.edge - Self.cardWidth)
+        guard !local.isEmpty else {
+            // 首帧锚点还没上报：贴右上角（与常见问题浮层同款兜底）
+            return (maxLeft, Self.edge + 44)
+        }
+        var left = local.minX
+        if left + Self.cardWidth > proxy.size.width - Self.edge {
+            left = local.maxX - Self.cardWidth
+        }
+        return (min(max(left, Self.edge), maxLeft), local.maxY + Self.gap)
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            EntryMoreRow(title: "当日委托", symbol: "list.bullet.rectangle",
+                         tint: AppTheme.iconManual(scheme), action: onOrders)
+        }
+        .padding(10)
+        .frame(width: Self.cardWidth, alignment: .leading)
+        .background(AppTheme.card(scheme))
+        .cornerRadius(14)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(AppTheme.hairline(scheme), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.18), radius: 18, y: 6)
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture {}
+        .background(
+            Group {
+                if let onCardRect {
+                    WindowRectReporter(onRect: onCardRect).allowsHitTesting(false)
+                }
+            }
+        )
+    }
+}
+
+/// 「⋯」浮层里的一行菜单项：彩色图标 + 文字，悬停浅底（对齐顶栏 MoreMenuRow）。
+private struct EntryMoreRow: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(tint)
+                    .frame(width: 14)
+                Text(title)
+                    .font(AppTheme.bodyFont)
+                    .foregroundColor(AppTheme.ink(scheme))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(hovering ? AppTheme.pearl(scheme) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .pointerCursor()
+    }
+}
+
 /// 上报自身在窗口坐标系（左下原点，与 NSEvent.locationInWindow 同源）里的矩形。
 /// 成交明细浮层的「点窗外收起」用它判断点击落在卡片 / 入口按钮内还是外。
 /// hitTest 返回 nil，不参与命中，不影响下层控件。
@@ -145,7 +266,7 @@ final class TopBarNavRectStore {
 /// 页顶入口行的可拖项：入口胶囊 + 「成交明细」+ 周期组 + 全景/重置。
 /// 整行所有按钮都能拖动、都能记住顺序（rawValue 直接落 JSON，新增项由 sanitized 补齐）。
 enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
-    case detail, period, fitAll, reset, start, symbol, showTrade, account, trades
+    case detail, period, fitAll, reset, start, symbol, showTrade, account, trades, more
 
     var id: String { rawValue }
 
@@ -160,6 +281,7 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .showTrade: return "显示交易"
         case .account: return "账户信息"
         case .trades: return "历史成交"
+        case .more: return "更多"
         }
     }
 
@@ -176,6 +298,7 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .showTrade: return "eye"
         case .account: return "person.crop.circle"
         case .trades: return "clock.arrow.circlepath"
+        case .more: return "ellipsis"
         }
     }
 
@@ -191,11 +314,13 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .showTrade: return AppTheme.iconManual(s)
         case .account: return AppTheme.iconLive(s)
         case .trades: return AppTheme.iconLog(s)
+        // 「⋯」只有图标，配色对齐顶栏「⋯」（dim 中性色）
+        case .more: return AppTheme.dim(s)
         }
     }
 
-    /// 默认分区：左「成交明细 / 行情品种 / 账户信息 / 历史成交」，中「周期」，右「快速开始 / 全景 / 重置 / 显示交易」。
-    static let defaultLead: [EntryBarItem] = [.detail, .symbol, .account, .trades]
+    /// 默认分区：左「成交明细 / 行情品种 / 账户信息 / 历史成交 / ⋯」，中「周期」，右「快速开始 / 全景 / 重置 / 显示交易」。
+    static let defaultLead: [EntryBarItem] = [.detail, .symbol, .account, .trades, .more]
     static let defaultCenter: [EntryBarItem] = [.period]
     static let defaultTrailing: [EntryBarItem] = [.start, .fitAll, .reset, .showTrade]
 
@@ -221,19 +346,19 @@ final class EntryBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v8：左=成交明细/行情品种/账户信息/历史成交，中=周期，右=快速开始/全景/重置/显示交易。
-    /// 旧档里的「faq」由 sanitized 丢弃（0.8.6 常见问题入口移到顶栏）。
+    /// v9：左=成交明细/行情品种/账户信息/历史成交/⋯，中=周期，右=快速开始/全景/重置/显示交易。
+    /// 旧档里的「faq」由 sanitized 丢弃（0.8.6 常见问题入口移到顶栏）；「⋯」放到历史成交之后。
     private let storageKey: String
     private let allowed: [EntryBarItem]
 
     static let shared = EntryBarOrderStore()
     /// 实盘页独立顺序存档：与模拟页同一套入口行
     @MainActor static let live = EntryBarOrderStore(
-        storageKey: "live.entryOrder.v1"
+        storageKey: "live.entryOrder.v2"
     )
 
     init(defaults: UserDefaults = .standard,
-         storageKey: String = "sim.entryOrder.v8",
+         storageKey: String = "sim.entryOrder.v9",
          allowed: [EntryBarItem] = EntryBarItem.allCases) {
         self.defaults = defaults
         self.storageKey = storageKey
@@ -357,8 +482,9 @@ final class EntryBarOrderStore: ObservableObject {
 
 /// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）。
 /// 成交明细不走这里：它照 server 做成贴按钮下方弹出的浮层（无遮罩、无标题行）。
+/// 当日委托入口在当前页面打开，由页顶入口行「⋯」按钮的浮层进入（SimDialog.more）。
 enum SimDialog: String, Identifiable {
-    case start, account, trades
+    case start, account, trades, orders
     var id: String { rawValue }
 
     var title: String {
@@ -366,6 +492,7 @@ enum SimDialog: String, Identifiable {
         case .start: return "快速开始"
         case .account: return "账户信息"
         case .trades: return "历史成交"
+        case .orders: return "当日委托"
         }
     }
 
@@ -373,7 +500,7 @@ enum SimDialog: String, Identifiable {
     var entryItem: EntryBarItem? {
         switch self {
         case .account: return .account
-        case .start, .trades: return nil
+        case .start, .trades, .orders: return nil
         }
     }
 }
@@ -385,6 +512,8 @@ enum SimDialog: String, Identifiable {
 final class SimPagePopupState: ObservableObject {
     /// 当前打开的入口弹窗（快速开始 / 账户信息 / 历史成交），nil 表示都关着
     @Published var dialog: SimDialog?
+    /// 页顶入口行「⋯」浮层显隐（目前放当日委托入口）
+    @Published var showEntryMore = false
     /// 成交明细浮层显隐
     @Published var showTradeDetail = false
     /// 明细表日期范围（all/1y/30d/today/custom）与排序
@@ -540,6 +669,16 @@ struct SimulationView: View {
     @State private var tradeDetailClickMonitor = TradeDetailClickMonitor()
 
     @State private var showKlineSymbolPicker = false
+    /// 页顶入口行「⋯」浮层显隐与按钮锚点（锚定按钮下方弹出）
+    @State private var entryMoreAnchor: CGRect = .zero
+    @State private var entryMoreHover = false
+    /// 「⋯」浮层显隐（读写 App 级 popupState，切页重建后仍保留）
+    private var showEntryMore: Bool {
+        get { popupState.showEntryMore }
+        nonmutating set { popupState.showEntryMore = newValue }
+    }
+    /// 入口「⋯」浮层的窗口级点外收起监视器（浮层开着时安装，关闭即卸）
+    @State private var entryMoreClickMonitor = TradeDetailClickMonitor()
     /// 品种按钮悬停淡底（与入口胶囊同款 hover 反馈）
     @State private var symbolHover = false
     /// 品种按钮在页面坐标系里的 frame（由 preference 上报），供弹层锚定到按钮附近
@@ -590,6 +729,7 @@ struct SimulationView: View {
             }
             // 切页回来时浮层可能还开着（状态存在 App 级 popupState 里）：重新装上窗口级点外收起监视器
             if showTradeDetail { installTradeDetailClickMonitor() }
+            if showEntryMore { installEntryMoreClickMonitor() }
         }
         .onChange(of: appState.accounts) { _, _ in
             if kind == .sim { fillFromAccount() }
@@ -627,7 +767,21 @@ struct SimulationView: View {
                 tradeDetailOverlay()
             }
         }
-        // 入口弹窗（快速开始 / 账户信息 / 历史成交）：声明在浮层之后，盖住浮层
+        // 页顶入口「⋯」浮层：锚定到「⋯」按钮下方（无遮罩变暗，点浮层外空白收起）
+        .overlay {
+            if showEntryMore {
+                EntryMoreOverlay(
+                    anchor: entryMoreAnchor,
+                    onOrders: {
+                        showEntryMore = false
+                        self.dialog = .orders
+                    },
+                    onClose: { showEntryMore = false },
+                    onCardRect: { rect in entryMoreClickMonitor.cardRect = rect }
+                )
+            }
+        }
+        // 入口弹窗（快速开始 / 账户信息 / 历史成交 / 当日委托）：声明在浮层之后，盖住浮层
         .overlay {
             if let dialog {
                 dialogContainer(for: dialog)
@@ -664,6 +818,7 @@ struct SimulationView: View {
             if width > 0 { detailNaturalWidth = width }
         }
         .onPreferenceChange(TradeDetailAnchorKey.self) { tradeDetailAnchor = $0 }
+        .onPreferenceChange(EntryMoreAnchorKey.self) { entryMoreAnchor = $0 }
         // 浮层打开时装窗口级「点窗外收起」监视器：浮层挂在页面 overlay 里覆盖不到顶栏 /
         // 入口行空白 / 状态栏，改由 NSEvent 本地监视器判断全窗口点击（见 TradeDetailClickMonitor）。
         .onChange(of: showTradeDetail) { _, shown in
@@ -673,9 +828,29 @@ struct SimulationView: View {
                 tradeDetailClickMonitor.uninstall()
             }
         }
+        // 「⋯」浮层开着时同样装窗口级点外收起监视器（覆盖顶栏 / 入口行 / 状态栏）
+        .onChange(of: showEntryMore) { _, shown in
+            if shown {
+                installEntryMoreClickMonitor()
+            } else {
+                entryMoreClickMonitor.uninstall()
+            }
+        }
         // 切页离开时卸掉窗口级监视器（浮层状态留在 App 级 popupState 里，回来再装）
-        .onDisappear { tradeDetailClickMonitor.uninstall() }
+        .onDisappear {
+            tradeDetailClickMonitor.uninstall()
+            entryMoreClickMonitor.uninstall()
+        }
     }
+    /// 安装「⋯」浮层的窗口级点外收起监视器：点在卡片与「⋯」按钮之外就收起浮层
+    private func installEntryMoreClickMonitor() {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) else {
+            return
+        }
+        entryMoreClickMonitor.onOutsideClick = { showEntryMore = false }
+        entryMoreClickMonitor.install(in: window)
+    }
+
     /// 安装窗口级点外收起监视器：点在卡片与「成交明细」按钮之外就收起浮层
     private func installTradeDetailClickMonitor() {
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) else {
@@ -843,6 +1018,7 @@ struct SimulationView: View {
             // 成交明细：贴按钮下方弹出明细浮层（照 server），按钮被拖到哪就跟着到哪
             entryCapsule(item.title, systemImage: item.systemImage ?? "list.bullet.rectangle",
                          iconTint: item.tint(scheme), height: 32) {
+                showEntryMore = false
                 showTradeDetail.toggle()
             }
             .background(
@@ -922,10 +1098,44 @@ struct SimulationView: View {
                     )
                 }
             )
+        case .more:
+            // 「⋯」：入口行右端纯图标胶囊，点开锚定浮层（目前放当日委托）
+            Button {
+                closeTradeDetail()
+                showEntryMore.toggle()
+                if showEntryMore { dialog = nil }
+            } label: {
+                Image(systemName: item.systemImage ?? "ellipsis")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(item.tint(scheme))
+                    .frame(width: 32, height: 32)
+                    .background(
+                        Capsule().fill((entryMoreHover || showEntryMore) ? AppTheme.sidebarHover(scheme) : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .onHover { entryMoreHover = $0 }
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: EntryMoreAnchorKey.self,
+                        value: geo.frame(in: .global)
+                    )
+                }
+            )
+            // 上报按钮窗口矩形：点它不算「窗外」（监视器不先收起，由按钮自己 toggle）
+            .background(
+                WindowRectReporter { rect in
+                    entryMoreClickMonitor.buttonRect = rect
+                }
+                .allowsHitTesting(false)
+            )
         case .start, .account, .trades:
             entryCapsule(item.title, systemImage: item.systemImage ?? "circle",
                          iconTint: item.tint(scheme), height: 32) {
                 closeTradeDetail()
+                showEntryMore = false
                 switch item {
                 case .start: self.dialog = .start
                 case .account: self.dialog = .account
@@ -1081,8 +1291,8 @@ struct SimulationView: View {
                 AppButton("关闭", variant: .secondary, size: .inline) { self.dialog = nil }
                     .keyboardShortcut(.cancelAction)
             }
-            // 入口弹窗左右留白：历史成交 32、账户信息 24、其余 20（成交明细已改为独立浮层）
-            .padding(.horizontal, (dialog == .trades) ? 32 : (dialog == .account ? 24 : 20))
+            // 入口弹窗左右留白：历史成交 32、账户信息 / 当日委托 24、其余 20（成交明细已改为独立浮层）
+            .padding(.horizontal, (dialog == .trades) ? 32 : ((dialog == .account || dialog == .orders) ? 24 : 20))
             .padding(.top, 16)
             .padding(.bottom, 12)
 
@@ -1138,6 +1348,15 @@ struct SimulationView: View {
                 .padding(.horizontal, 32)
                 .padding(.top, 12)
                 .padding(.bottom, 32)
+            case .orders:
+                AccountInfoView(
+                    kind: kind,
+                    mode: .orders,
+                    notConfiguredHint: notConfiguredHint
+                )
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+                .padding(.bottom, 24)
             }
         }
         .frame(width: cardWidth ?? dialogWidth(dialog))
@@ -1181,7 +1400,7 @@ struct SimulationView: View {
             let fixed = min(max(content, Self.startDialogWidth), Self.startDialogMaxWidth)
             guard let availableWidth else { return fixed }
             return min(fixed, max(availableWidth - 32, 320))
-        case .account, .trades:
+        case .account, .trades, .orders:
             return 860
         }
     }

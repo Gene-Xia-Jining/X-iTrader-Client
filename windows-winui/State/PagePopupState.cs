@@ -1,7 +1,8 @@
 namespace XTrader.Shell.State;
 
-/// <summary>入口弹窗种类：快速开始 / 账户信息 / 历史成交（对齐 mac 壳 SimDialog）。</summary>
-public enum DialogKind { Start, Account, Trades }
+/// <summary>入口弹窗种类：快速开始 / 账户信息 / 历史成交 / 当日委托（对齐 mac 壳 SimDialog）。
+/// 当日委托由页顶入口行「⋯」按钮的浮层进入。</summary>
+public enum DialogKind { Start, Account, Trades, Orders }
 
 /// <summary>
 /// 行情页（模拟 / 实盘共用 SimulationPage）的弹窗状态，按页面 tag 各自独立、仅内存持有。
@@ -12,6 +13,8 @@ public sealed class PagePopupState
 {
     /// <summary>当前打开的入口弹窗；null 表示都关着</summary>
     public DialogKind? ActiveDialog { get; set; }
+    /// <summary>页顶入口行「⋯」浮层是否展开（切页重建后仍保留，对齐 mac SimPagePopupState.showEntryMore）</summary>
+    public bool EntryMoreShown { get; set; }
     /// <summary>成交明细浮层是否展开</summary>
     public bool DetailShown { get; set; }
     /// <summary>明细表日期范围（all/1y/30d/today/custom）与排序</summary>

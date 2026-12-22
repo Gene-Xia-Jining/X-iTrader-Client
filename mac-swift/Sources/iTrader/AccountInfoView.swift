@@ -189,10 +189,11 @@ enum RecordKind: String, CaseIterable {
     var title: String { self == .sim ? "模拟交易" : "实盘交易" }
 }
 
-/// 显示模式：账户信息（资金、持仓、当日委托各独立成框） / 历史成交（成交记录与时间范围筛选）
+/// 显示模式：账户信息（资金、持仓各独立成框） / 历史成交（成交记录与时间范围筛选） / 当日委托（当日委托表格）
 enum AccountInfoMode {
     case info
     case trades
+    case orders
 }
 
 // JSON 数字经由 NSNumber 解出（JSONSerialization 不区分 Int/Double）
@@ -210,7 +211,7 @@ private extension Dictionary where Key == String, Value == Any {
 // MARK: - 一类账户的账户信息
 
 /// 按账户类别取数并展示资金、持仓、当日委托与历史成交。
-/// 实盘交易页与模拟交易页的「账户信息」tab 共用这一份实现，只按 kind 区分账户类别。
+/// 实盘交易页与模拟交易页的「账户信息」「历史成交」「当日委托」弹窗共用这一份实现，只按 kind 与 mode 区分。
 struct AccountInfoView: View {
     let kind: RecordKind
     var mode: AccountInfoMode = .info
@@ -281,6 +282,14 @@ struct AccountInfoView: View {
         VStack(alignment: .leading, spacing: 16) {
             if mode == .trades {
                 tradesToolBar
+            } else if mode == .orders {
+                HStack(spacing: 12) {
+                    Text(loading ? "正在读取账户数据…" : hintText)
+                        .font(AppTheme.dimFont)
+                        .foregroundColor(AppTheme.dim(scheme))
+                    Spacer()
+                    AppButton("刷新", variant: .secondary, disabled: loading) { load() }
+                }
             } else {
                 HStack(spacing: 12) {
                     Text(loading ? "正在读取账户数据…" : hintText)
@@ -521,7 +530,7 @@ struct AccountInfoView: View {
         }
     }
 
-    // ---- 账户卡片与分区（持仓与当日委托独立成框）----
+    // ---- 账户卡片与分区（资金与持仓独立成框；当日委托独立弹窗）----
 
     /// 账户标题：单账户时省略（页面本身已区分模拟/实盘），多账户时只留账户名用于区分归属
     private func accountHeader(_ record: AccountRecords) -> some View {
@@ -536,6 +545,18 @@ struct AccountInfoView: View {
         if mode == .trades {
             // 历史成交不再套一层卡片外框：表格自带底色与描边，直接铺在页面上
             tradeTable(filterTrades(record.trades), accountLabel: record.label)
+        } else if mode == .orders {
+            // 当日委托：独立弹窗里只放委托表格，不再套卡片外框；多账户时补账户名区分归属
+            VStack(alignment: .leading, spacing: 12) {
+                if records.count > 1 {
+                    accountHeader(record)
+                }
+                if !record.error.isEmpty {
+                    errorCard("读取失败: \(record.error)")
+                } else {
+                    orderTable(record.orders, maxHeight: 460)
+                }
+            }
         } else if !record.error.isEmpty {
             AppCard {
                 VStack(alignment: .leading, spacing: 14) {
@@ -550,7 +571,7 @@ struct AccountInfoView: View {
                 .padding(20)
             }
         } else {
-            // 账户信息：资金、持仓、当日委托各独立成框
+            // 账户信息：资金、持仓各独立成框
             AppCard {
                 VStack(alignment: .leading, spacing: 14) {
                     if records.count > 1 {
@@ -565,14 +586,6 @@ struct AccountInfoView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     sectionTitle("持仓", record: record)
                     positionTable(record.positions)
-                }
-                .padding(20)
-            }
-
-            AppCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    sectionTitle("当日委托", record: record)
-                    orderTable(record.orders)
                 }
                 .padding(20)
             }
@@ -676,7 +689,7 @@ struct AccountInfoView: View {
         }
     }
 
-    private func orderTable(_ rows: [OrderRecord]) -> some View {
+    private func orderTable(_ rows: [OrderRecord], maxHeight: CGFloat? = nil) -> some View {
         let totalOrigin = rows.reduce(0) { $0 + $1.volumeOrigin }
         let filledCount = rows.filter { $0.volumeOrigin > $0.volumeLeft }.count
         let canceledCount = rows.filter { $0.volumeLeft > 0 && $0.statusText == "已完" }.count
@@ -690,7 +703,7 @@ struct AccountInfoView: View {
             headers: ["委托时间", "合约", "买卖", "开平", "手数", "成交", "委托价", "成交价", "状态", "来源"],
             widths: orderWidths,
             alignments: orderAlignments,
-            maxHeight: nil,
+            maxHeight: maxHeight,
             empty: "无委托记录",
             isEmpty: rows.isEmpty
         ) {
