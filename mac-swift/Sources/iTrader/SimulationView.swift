@@ -68,10 +68,11 @@ private struct EntryMoreAnchorKey: PreferenceKey {
     }
 }
 
-/// 页顶入口行「⋯」浮层：锚定在「⋯」按钮下方，目前只放「当日委托」一项。
+/// 页顶入口行「⋯」浮层：锚定在「⋯」按钮下方，放「统计分析 / 当日委托」两项。
 /// 无遮罩变暗（对齐成交明细浮层），点浮层外空白收起。
 struct EntryMoreOverlay: View {
     let anchor: CGRect
+    let onStats: () -> Void
     let onOrders: () -> Void
     let onClose: () -> Void
     /// 卡片在窗口坐标系里的矩形上报（窗口级「点窗外收起」监视器用）
@@ -119,6 +120,8 @@ struct EntryMoreOverlay: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 2) {
+            EntryMoreRow(title: "统计分析", symbol: "chart.bar.xaxis",
+                         tint: AppTheme.iconLog(scheme), action: onStats)
             EntryMoreRow(title: "当日委托", symbol: "list.bullet.rectangle",
                          tint: AppTheme.iconManual(scheme), action: onOrders)
         }
@@ -274,7 +277,7 @@ final class TopBarNavRectStore {
 /// 页顶入口行的可拖项：入口胶囊 + 「成交明细」+ 周期组 + 全景/重置。
 /// 整行所有按钮都能拖动、都能记住顺序（rawValue 直接落 JSON，新增项由 sanitized 补齐）。
 enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
-    case detail, period, fitAll, reset, start, symbol, showTrade, account, trades, more
+    case detail, period, fitAll, reset, start, symbol, showTrade, account, more
 
     var id: String { rawValue }
 
@@ -288,7 +291,6 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .symbol: return "行情品种"
         case .showTrade: return "显示交易"
         case .account: return "账户信息"
-        case .trades: return "历史成交"
         case .more: return "更多"
         }
     }
@@ -305,7 +307,6 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .symbol: return "chart.line.uptrend.xyaxis"
         case .showTrade: return "eye"
         case .account: return "person.crop.circle"
-        case .trades: return "clock.arrow.circlepath"
         case .more: return "ellipsis"
         }
     }
@@ -321,14 +322,14 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .symbol: return AppTheme.iconDashboard(s)
         case .showTrade: return AppTheme.iconManual(s)
         case .account: return AppTheme.iconLive(s)
-        case .trades: return AppTheme.iconLog(s)
         // 「⋯」只有图标，配色对齐顶栏「⋯」（dim 中性色）
         case .more: return AppTheme.dim(s)
         }
     }
 
-    /// 默认分区：左「成交明细 / 行情品种 / 账户信息 / 历史成交 / ⋯」，中「周期」，右「快速开始 / 全景 / 重置 / 显示交易」。
-    static let defaultLead: [EntryBarItem] = [.detail, .symbol, .account, .trades, .more]
+    /// 默认分区：左「成交明细 / 行情品种 / 账户信息 / ⋯」，中「周期」，右「快速开始 / 全景 / 重置 / 显示交易」。
+    /// 「历史成交」自 0.8.25 起移入「⋯」浮层并更名「统计分析」，不再是入口行可拖项。
+    static let defaultLead: [EntryBarItem] = [.detail, .symbol, .account, .more]
     static let defaultCenter: [EntryBarItem] = [.period]
     static let defaultTrailing: [EntryBarItem] = [.start, .fitAll, .reset, .showTrade]
 
@@ -354,8 +355,9 @@ final class EntryBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v9：左=成交明细/行情品种/账户信息/历史成交/⋯，中=周期，右=快速开始/全景/重置/显示交易。
-    /// 旧档里的「faq」由 sanitized 丢弃（0.8.6 常见问题入口移到顶栏）；「⋯」放到历史成交之后。
+    /// v9：左=成交明细/行情品种/账户信息/⋯，中=周期，右=快速开始/全景/重置/显示交易。
+    /// 旧档里的「faq」由 sanitized 丢弃（0.8.6 常见问题入口移到顶栏）；
+    /// 旧档里的「trades」由 sanitized 丢弃（0.8.25 历史成交移入「⋯」浮层并更名「统计分析」）。
     private let storageKey: String
     private let allowed: [EntryBarItem]
 
@@ -499,7 +501,7 @@ enum SimDialog: String, Identifiable {
         switch self {
         case .start: return "快速开始"
         case .account: return "账户信息"
-        case .trades: return "历史成交"
+        case .trades: return "统计分析"
         case .orders: return "当日委托"
         }
     }
@@ -522,7 +524,7 @@ enum SimDialog: String, Identifiable {
 final class SimPagePopupState: ObservableObject {
     /// 当前打开的入口弹窗（快速开始 / 账户信息 / 历史成交），nil 表示都关着
     @Published var dialog: SimDialog?
-    /// 页顶入口行「⋯」浮层显隐（目前放当日委托入口）
+    /// 页顶入口行「⋯」浮层显隐（放统计分析 / 当日委托入口）
     @Published var showEntryMore = false
     /// 成交明细浮层显隐
     @Published var showTradeDetail = false
@@ -784,6 +786,10 @@ struct SimulationView: View {
             if showEntryMore {
                 EntryMoreOverlay(
                     anchor: entryMoreAnchor,
+                    onStats: {
+                        showEntryMore = false
+                        self.dialog = .trades
+                    },
                     onOrders: {
                         showEntryMore = false
                         self.dialog = .orders
@@ -1111,7 +1117,7 @@ struct SimulationView: View {
                 }
             )
         case .more:
-            // 「⋯」：入口行右端纯图标胶囊，点开锚定浮层（目前放当日委托）
+            // 「⋯」：入口行右端纯图标胶囊，点开锚定浮层（统计分析 / 当日委托）
             Button {
                 closeTradeDetail()
                 showEntryMore.toggle()
@@ -1149,7 +1155,7 @@ struct SimulationView: View {
                 }
                 .allowsHitTesting(false)
             )
-        case .start, .account, .trades:
+        case .start, .account:
             entryCapsule(item.title, systemImage: item.systemImage ?? "circle",
                          iconTint: item.tint(scheme), height: 32) {
                 closeTradeDetail()
@@ -1157,7 +1163,6 @@ struct SimulationView: View {
                 switch item {
                 case .start: self.dialog = .start
                 case .account: self.dialog = .account
-                case .trades: self.dialog = .trades
                 default: break
                 }
             }

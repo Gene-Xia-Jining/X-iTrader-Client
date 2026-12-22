@@ -85,7 +85,7 @@
 
                 <!--
                   入口工具条：整行所有按钮（成交明细 / 快速开始 / 行情品种 / 账户信息 /
-                  历史成交 / 显示交易 / 周期 / 全景 / 重置）都可拖动重排，顺序持久化到 ShellPrefs
+                  ⋯ / 显示交易 / 周期 / 全景 / 重置）都可拖动重排，顺序持久化到 ShellPrefs
                   （对齐 mac 壳的 EntryBarOrderStore）；胶囊高 32、圆角 16、水平内边距 14、
                   项间距 6，与 mac 壳一致。Tag 与 mac 壳 EntryBarItem.rawValue 一致，存档按 Tag 读写。
                   三区（左/中/右）：启动时 ApplyEntryOrder 按存档把控件分配到三个 StackPanel；
@@ -132,14 +132,7 @@
                             <TextBlock x:Name="AccountEntryLabel" Text="账户信息" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="TradesEntryButton" Tag="trades" Click="OnTradesDialogClick"
-                            CornerRadius="16" MinHeight="32" Padding="14,0">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <FontIcon x:Name="TradesEntryIcon" Glyph="&#xE81C;" FontSize="12" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TradesEntryLabel" Text="历史成交" FontSize="12" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <!-- 「⋯」：历史成交之后的入口行尾部，纯图标胶囊，点开锚定浮层（当日委托） -->
+                    <!-- 「⋯」：入口行尾部纯图标胶囊，点开锚定浮层（统计分析 / 当日委托） -->
                     <Button x:Name="EntryMoreButton" Tag="more" Click="OnEntryMoreClick"
                             Style="{StaticResource SymbolEntryButtonStyle}"
                             Width="32" MinWidth="32" Height="32" Padding="0" CornerRadius="16">
@@ -171,7 +164,7 @@
         </Grid>
 
         <!--
-          入口弹窗（快速开始 / 账户信息 / 历史成交）：页面内遮罩层而非 ContentDialog，
+          入口弹窗（快速开始 / 账户信息 / 统计分析）：页面内遮罩层而非 ContentDialog，
           点遮罩空白即关闭（同 mac 壳），快速开始弹窗里还要再开品种弹层 / 账号编辑 dialog，
           ContentDialog 嵌套呈现冲突。内容控件按 _activeDialog 切换 Visibility。
         -->
@@ -318,7 +311,7 @@
                         </ScrollViewer>
                     </Border>
 
-                    <!-- 账户信息 / 历史成交：与实盘交易页同一份实现，只取模拟账户。
+                    <!-- 账户信息 / 统计分析：与实盘交易页同一份实现，只取模拟账户。
                          账户信息锚定在按钮下方、卡片高度受限，内容放 ScrollViewer 里表内滚动 -->
                     <ScrollViewer x:Name="RecordsScroll" Visibility="Collapsed"
                                   HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
@@ -337,7 +330,7 @@
 
         <!--
           页顶入口「⋯」浮层（对齐 mac EntryMoreOverlay）：锚定到「⋯」按钮下方 6pt，
-          无遮罩变暗，点浮层外空白收起；目前只放「当日委托」一项。
+          无遮罩变暗，点浮层外空白收起；放「统计分析 / 当日委托」两项。
           根 Grid 不参与命中（透明 Grid 默认可命中，会拦住入口行按钮），命中只交给 scrim 与卡片。
         -->
         <Grid x:Name="EntryMoreOverlay" Visibility="Collapsed" IsHitTestVisible="False">
