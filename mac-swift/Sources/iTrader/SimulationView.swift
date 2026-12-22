@@ -1374,14 +1374,15 @@ struct SimulationView: View {
                     .onPreferenceChange(StartContentHeightKey.self) { startContentHeight = $0 }
                 }
             case .account:
-                // 无标题行，卡片高度按内容自然高度收缩（不超过锚定上限），内容多时表内滚动
+                // 无标题行，卡片高度按内容自然高度收缩（不超过锚定上限），内容多时表内滚动；
+                // 四边留白统一 16（左右与底边留白对齐）
                 ScrollView {
                     AccountInfoView(
                         kind: kind,
                         mode: .info,
                         notConfiguredHint: notConfiguredHint
                     )
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, 16)
                     .padding(.top, 16)
                     .padding(.bottom, 16)
                     .background(GeometryReader { geo in

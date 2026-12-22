@@ -1628,12 +1628,12 @@ public sealed partial class SimulationPage : Page
         // 快速开始随后会按内容自适应（FitStartDialog 覆盖宽度与高度）
         DialogCard.Width = DialogWidthOf(kind);
         // 统计分析（原历史成交）弹窗四边留白统一 32（与底边对称、表格整体往里收），当日委托 24，
-        // 账户信息无标题行（对齐 mac 的 24/16 留白），其余沿用 XAML 的 20
+        // 账户信息无标题行：四边留白统一 16（与底边留白一致），其余沿用 XAML 的 20
         DialogCard.Padding = kind switch
         {
             DialogKind.Trades => new Thickness(32, 20, 32, 32),
             DialogKind.Orders => new Thickness(24, 20, 24, 24),
-            DialogKind.Account => new Thickness(24, 16, 24, 16),
+            DialogKind.Account => new Thickness(16),
             _ => new Thickness(20),
         };
         DialogOverlay.Visibility = Visibility.Visible;
