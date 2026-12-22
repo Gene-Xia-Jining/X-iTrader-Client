@@ -621,15 +621,11 @@ struct SimulationView: View {
     @State private var keptSymbols: [String] = []
     // 交易策略单选（服务器策略目录）
     @State private var selectedStrategy = ""
-    // 仓位乘数：默认 1；最小 1（仓位管理不可关闭）
+    // 仓位乘数：默认 1；最小 1（仓位管理不可关闭；仅策略弹层里调整与保存）
     @State private var lotMultiplier = "1"
-    @FocusState private var multiplierFocused: Bool
-    // 步骤 8 的保存结果提示（说明文字已移到策略弹层的仓位乘数下方）
+    // 乘数保存结果提示（策略弹层里展示，说明文字常驻弹层）
     @State private var multiplierHint = ""
     @State private var multiplierHintError = false
-    /// 加减号按钮的悬停态：按下即改值并保存，因此不需要输入框失焦才生效
-    @State private var multiplierMinusHover = false
-    @State private var multiplierPlusHover = false
     /// 乘数保存请求在途：此时不让 accounts 刷新回填，避免刚点出来的值被旧值盖掉
     @State private var multiplierSaving = false
     // 测试连接进行中（按钮置灰）
@@ -1320,8 +1316,8 @@ struct SimulationView: View {
         return "策略｜" + (label.isEmpty ? "—" : label)
     }
 
-    /// 当前账户的仓位乘数（弹层里展示与调整，与第 8 步同源）：
-    /// 有账户时优先取账户已保存的乘数，账户尚未建立时回落到输入框里的值
+    /// 当前账户的仓位乘数（弹层里展示与调整）：
+    /// 有账户时优先取账户已保存的乘数，账户尚未建立时回落到本地暂存值
     private var currentMultiplier: Int {
         if let account = currentAccount, account.lotMultiplier > 0 {
             return max(1, account.lotMultiplier)
@@ -1331,7 +1327,7 @@ struct SimulationView: View {
         return text.isEmpty ? 1 : max(1, Int(text) ?? 1)
     }
 
-    /// 策略弹层里改乘数：走与第 8 步同一份保存逻辑（模拟页写 lotMultiplier + 保存，实盘页写账户）
+    /// 策略弹层里改乘数：模拟页写本地暂存值 + 保存，实盘页写账户
     private func applyMultiplierFromPopup(_ value: Int) {
         let mult = max(1, value)
         if kind == .sim {
@@ -1669,18 +1665,33 @@ struct SimulationView: View {
                     symbolEntryCapsule
                 }
 
-                // 标题与策略胶囊同一行：策略多时在标题右侧换行，不再单占一行
-                HStack(alignment: .top, spacing: 8) {
+                // 第 7 步：标题后跟「点这里」链接，点击等同页顶交易策略按钮——
+                // 先关掉快速开始弹窗，再打开策略弹层（弹层关闭后快速开始不恢复）
+                HStack(spacing: 8) {
                     guideLabel("7，选择交易策略：")
-                        .padding(.top, 5)
-                    strategyPicker
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    strategyEntryLink
                 }
-
-                multiplierRow
             }
             .padding(20)
         }
+    }
+
+    /// 第 7 步的「点这里」链接：点击等同页顶交易策略按钮，先关掉快速开始弹窗，
+    /// 再打开策略弹层（弹层关闭后快速开始弹窗不恢复，与用户约定）
+    private var strategyEntryLink: some View {
+        Button {
+            self.dialog = nil
+            closeTradeDetail()
+            showKlineSymbolPicker = false
+            showStrategyPicker = true
+        } label: {
+            Text("点这里")
+                .font(AppTheme.bodyFont)
+                .foregroundColor(AppTheme.link)
+                .underline()
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
     }
 
     // MARK: - 文本与链接
@@ -2591,32 +2602,9 @@ struct SimulationView: View {
         }
     }
 
-    // MARK: - 策略区（单选胶囊，对应品种区的胶囊样式）
+    // MARK: - 策略区（策略选择走页顶策略按钮弹层，快速开始第 7 步只留「点这里」入口）
 
-    private var strategyPicker: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            FlowLayout(spacing: 10) {
-                ForEach(appState.serverStrategies) { strategy in
-                    SymbolCapsule(label: strategy.name, isOn: Binding(
-                        get: { selectedStrategy == strategy.id },
-                        set: { isOn in
-                            selectedStrategy = isOn ? strategy.id : ""
-                            saveStrategySelection()
-                        }
-                    ))
-                }
-            }
-            // 数量与提示文案已移入步骤 7 问号弹窗，行内只保留获取中 / 失败等瞬时状态
-            if !strategyHint.isEmpty {
-                Text(strategyHint)
-                    .font(AppTheme.dimFont)
-                    .foregroundColor(AppTheme.dim(scheme))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// 策略区状态行：只保留获取中 / 失败 / 尚未获取等瞬时状态，数量提示在问号弹窗内
+    /// 策略区状态行：只保留获取中 / 失败 / 尚未获取等瞬时状态，策略弹层展示用
     private var strategyHint: String {
         if appState.strategiesFetching { return "正在获取策略..." }
         if appState.strategiesMessage.hasPrefix("获取失败") {
@@ -2662,91 +2650,16 @@ struct SimulationView: View {
         }
     }
 
-    // MARK: - 步骤 8 仓位乘数（标题 + 加减步进框；改值即保存）
-
-    private var multiplierRow: some View {
-        HStack(spacing: 8) {
-            guideLabel("8，选择仓位乘数：")
-                .layoutPriority(1)
-            multiplierStepper
-            if !multiplierHint.isEmpty {
-                Text(multiplierHint)
-                    .font(AppTheme.dimFont)
-                    .foregroundColor(multiplierHintError ? AppTheme.danger(scheme) : AppTheme.success(scheme))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// 左减号 / 右加号的步进框：中间仍可直接输入，回车或失焦同样保存
-    private var multiplierStepper: some View {
-        HStack(spacing: 0) {
-            stepButton("−", hovered: $multiplierMinusHover) { stepMultiplier(by: -1) }
-            TextField("", text: $lotMultiplier)
-                .textFieldStyle(.plain)
-                .font(AppTheme.bodyFont)
-                .multilineTextAlignment(.center)
-                .foregroundColor(AppTheme.ink(scheme))
-                .frame(width: 44)
-                .focused($multiplierFocused)
-                .onSubmit { saveMultiplierIfChanged() }
-            stepButton("+", hovered: $multiplierPlusHover) { stepMultiplier(by: 1) }
-        }
-        .frame(height: 36)
-        .background(AppTheme.inputBg(scheme))
-        .cornerRadius(8)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(
-                    multiplierFocused ? AppTheme.primary(scheme) : AppTheme.hairline(scheme),
-                    lineWidth: 1
-                )
-        )
-        .onChange(of: multiplierFocused) { _, isFocused in
-            if !isFocused { saveMultiplierIfChanged() }
-        }
-    }
-
-    private func stepButton(
-        _ title: String,
-        hovered: Binding<Bool>,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundColor(AppTheme.ink(scheme))
-                .frame(width: 32, height: 34)
-                .background(hovered.wrappedValue ? AppTheme.sidebarHover(scheme) : Color.clear)
-                .cornerRadius(7)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointerCursor()
-        .onHover { hovered.wrappedValue = $0 }
-    }
-
-    /// 步进一格：下限 1（仓位管理不可关闭），不设上限；改完立即保存
-    private func stepMultiplier(by delta: Int) {
-        let text = lotMultiplier.trimmingCharacters(in: .whitespaces)
-        // 空框按默认值 1 起算，与失焦时的规范化保持一致
-        let current = text.isEmpty ? 1 : max(1, Int(text) ?? 1)
-        let next = max(1, current + delta)
-        guard next != current || text != String(next) else { return }
-        lotMultiplier = String(next)
-        saveMultiplierIfChanged()
-    }
-
-    /// 乘数改值即保存（加减号、回车、失焦）：只提交 lot_multiplier，其余字段沿用已有值
+    /// 乘数改值即保存（策略弹层里改值走这里）：只提交 lot_multiplier，其余字段沿用已有值
     private func saveMultiplierIfChanged() {
         var text = lotMultiplier.trimmingCharacters(in: .whitespaces)
-        // 清空输入框视作回到默认值 1；仓位管理不可关闭，最小为 1
+        // 空串视作回到默认值 1；仓位管理不可关闭，最小为 1
         if text.isEmpty { text = "1" }
         if lotMultiplier != text { lotMultiplier = text }
         let mult = max(1, Int(text) ?? 1)
         if lotMultiplier != String(mult) { lotMultiplier = String(mult) }
         guard let sim = appState.accounts.first(where: { $0.kind == "sim" }) else {
-            // 账户尚未建立：值留在输入框里，随第 3 步首次保存一并提交
+            // 账户尚未建立：值暂存在本地，随第 3 步首次保存一并提交
             multiplierHint = ""
             return
         }
@@ -2810,8 +2723,8 @@ struct SimulationView: View {
         } else {
             preselectDefaultStrategyIfNeeded()
         }
-        // 乘数跟随已存值：输入中或保存请求在途时都不回填，避免把刚点出来的值冲掉
-        if !multiplierFocused && !multiplierSaving {
+        // 乘数跟随已存值：保存请求在途时不回填，避免刚点出来的值被旧值盖掉
+        if !multiplierSaving {
             lotMultiplier = String(max(1, sim.lotMultiplier))
         }
     }

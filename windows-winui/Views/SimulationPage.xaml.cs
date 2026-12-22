@@ -76,9 +76,8 @@ public sealed partial class SimulationPage : Page
     /// <summary>乘数保存串行化：连点加减号时保证后发的值最后落库，而不是被先发的响应覆盖</summary>
     private readonly SemaphoreSlim _multiplierSaveLock = new(1, 1);
 
-    /// <summary>品种/策略胶囊的重建签名：数据或选中态变化才重建，避免频繁刷界面</summary>
+    /// <summary>品种胶囊的重建签名：数据或选中态变化才重建，避免频繁刷界面</summary>
     private string _symbolKey = "";
-    private string _strategyKey = "";
 
     // -------- 入口弹层：快速开始（原 7 步引导）/ 账户信息 / 统计分析 --------
     // 成交明细不走这里：照 server 做成贴按钮下方弹出的浮层（见 ToggleTradeDetailPanel）
@@ -236,15 +235,6 @@ public sealed partial class SimulationPage : Page
                 SaveServerIfChanged();
             }
         };
-        LotMultiplierBox.LostFocus += (_, _) =>
-        {
-            LotMultiplierFrame.BorderBrush = Brush(Palette.Hairline);
-            SaveMultiplierIfChanged();
-        };
-        LotMultiplierBox.GotFocus += (_, _) => LotMultiplierFrame.BorderBrush = Brush(Palette.Primary);
-        LotMultiplierBox.KeyDown += (_, e) => OnCommitKey(e, SaveMultiplierIfChanged);
-        SetupStepButtonHover(LotMultiplierMinus);
-        SetupStepButtonHover(LotMultiplierPlus);
         // 页面卸载时只卸掉窗口级点击钩子（根元素在页面生命周期内复用）；
         // 弹窗显隐状态留在 AppState 里，切页回来由 RestorePagePopups 恢复，不能在这里清
         // 窗口尺寸变化后入口行「⋯」按钮位置会变：浮层开着时重新贴边
@@ -978,7 +968,7 @@ public sealed partial class SimulationPage : Page
     private void OnStrategyMultiplierPlusClick(object sender, RoutedEventArgs e)
         => ApplyMultiplierFromPopup(CurrentMultiplier + 1);
 
-    /// <summary>策略弹层里改乘数：与第 8 步同一份保存逻辑（模拟页写 lotMultiplier + 保存，实盘页写账户）</summary>
+    /// <summary>策略弹层里改乘数：模拟页写本地暂存值 + 保存，实盘页写账户</summary>
     private void ApplyMultiplierFromPopup(int value)
     {
         var mult = Math.Max(1, value);
@@ -995,7 +985,7 @@ public sealed partial class SimulationPage : Page
             UpdateStrategyMultiplierDisplay();
             return;
         }
-        LotMultiplierBox.Text = mult.ToString(CultureInfo.InvariantCulture);
+        _lotMultiplier = mult.ToString(CultureInfo.InvariantCulture);
         SaveMultiplierIfChanged();
         UpdateStrategyMultiplierDisplay();
     }
@@ -1426,8 +1416,8 @@ public sealed partial class SimulationPage : Page
         return State?.StrategyAlias(key) ?? key;
     }
 
-    /// <summary>当前账户的仓位乘数（策略弹层里展示与调整，与第 8 步同源）：
-    /// 有账户时优先取账户已保存的乘数，账户尚未建立时回落到输入框里的值</summary>
+    /// <summary>当前账户的仓位乘数（策略弹层里展示与调整）：
+    /// 有账户时优先取账户已保存的乘数，账户尚未建立时回落到本地暂存值</summary>
     private int CurrentMultiplier
     {
         get
@@ -1437,7 +1427,7 @@ public sealed partial class SimulationPage : Page
             {
                 return Math.Max(1, account.LotMultiplier);
             }
-            return IsLive ? 1 : ParseMultiplier(LotMultiplierBox.Text);
+            return IsLive ? 1 : ParseMultiplier(_lotMultiplier);
         }
     }
 
@@ -2382,18 +2372,13 @@ public sealed partial class SimulationPage : Page
         Card.Background = Brush(Palette.Card);
         Card.BorderBrush = Brush(Palette.Hairline);
 
-        foreach (var text in new[] { Intro, Step1, Step2, Step3, Step4, Step5, Step6, Step7, Step8 })
+        foreach (var text in new[] { Intro, Step1, Step2, Step3, Step4, Step5, Step6, Step7 })
         {
             text.Foreground = Brush(Palette.Ink);
             text.FontSize = 12;
         }
-        // 步进框：外描边单色，加减号与数字同色（聚焦时才变主题蓝）
-        LotMultiplierFrame.BorderBrush = Brush(Palette.Hairline);
-        LotMultiplierFrame.Background = Brush(Palette.InputBg);
-        LotMultiplierMinus.Foreground = Brush(Palette.Ink);
-        LotMultiplierPlus.Foreground = Brush(Palette.Ink);
-        LotMultiplierMinus.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        LotMultiplierPlus.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        // 第 7 步「点这里」链接：主题蓝（与文档/外链同色）
+        Step7Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         // 问号按钮的悬停底与描边随主题
         ServerHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         TokenHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -2415,7 +2400,6 @@ public sealed partial class SimulationPage : Page
         TokenHelpButton.BorderBrush = Brush(Palette.Hairline);
 
         SymbolHint.Foreground = Brush(Palette.Dim);
-        StrategyHint.Foreground = Brush(Palette.Dim);
         UpdateAccountHint();
 
         foreach (var label in new[] { PhoneLabel, PasswordLabel })
@@ -2426,9 +2410,6 @@ public sealed partial class SimulationPage : Page
         PhoneBox.Background = Brush(Palette.InputBg);
         PhoneBox.BorderBrush = Brush(Palette.Hairline);
         PhoneBox.Foreground = Brush(Palette.Ink);
-        LotMultiplierBox.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        LotMultiplierBox.Foreground = Brush(Palette.Ink);
-        LotMultiplierHint.Foreground = Brush(Palette.Dim);
         ServerBox.Background = Brush(Palette.InputBg);
         ServerBox.BorderBrush = Brush(Palette.Hairline);
         PasswordFrame.Background = Brush(Palette.InputBg);
@@ -2496,7 +2477,6 @@ public sealed partial class SimulationPage : Page
 
         // 配色变化后胶囊需要重绘
         _symbolKey = "";
-        _strategyKey = "";
         RenderCapsules();
 
         if (_recordsView is not null && State is not null)
@@ -2575,8 +2555,6 @@ public sealed partial class SimulationPage : Page
         RefreshStrategyEntryLabel();
         SymbolHint.Text = SymbolHintText();
         SymbolHint.Visibility = SymbolHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        StrategyHint.Text = StrategyHintText();
-        StrategyHint.Visibility = StrategyHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateTokenHint();
         // 验证结果存在 AppState 里，测试连接返回后要跟着刷一次胶囊颜色
         UpdateAccountEntryLabel();
@@ -2637,7 +2615,7 @@ public sealed partial class SimulationPage : Page
         }
 
         var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
-        var lotMult = ParseMultiplier(LotMultiplierBox.Text.Length == 0 ? "1" : LotMultiplierBox.Text);
+        var lotMult = ParseMultiplier(_lotMultiplier.Length == 0 ? "1" : _lotMultiplier);
         var multChanged = (sim?.LotMultiplier ?? 0) != lotMult;
         if (sim is not null && sim.TqAccount == account && password.Length == 0 && !multChanged)
         {
@@ -2766,28 +2744,13 @@ public sealed partial class SimulationPage : Page
             "这是 iTrader 智能交易服务器的地址，与顶栏「服务器状态」弹窗是同一份配置，输入完成（回车或点到别处）即时保存生效。");
     }
 
-    // -------- 第 8 步：仓位乘数 --------
+    // -------- 第 7 步「点这里」链接：点击等同页顶交易策略按钮，先关快速开始弹窗再开策略弹层 --------
 
-    private void OnLotMultiplierMinusClick(object sender, RoutedEventArgs e) => StepMultiplier(-1);
-
-    private void OnLotMultiplierPlusClick(object sender, RoutedEventArgs e) => StepMultiplier(1);
-
-    /// <summary>步进一格：下限 1（仓位管理不可关闭），不设上限；改完立即保存。</summary>
-    private void StepMultiplier(int delta)
-    {
-        // 空框按默认值 1 起算，与失焦时的规范化保持一致
-        var current = ParseMultiplier(LotMultiplierBox.Text);
-        var next = Math.Max(1, current + delta);
-        if (next == current && LotMultiplierBox.Text.Trim() == next.ToString())
-        {
-            return;
-        }
-        LotMultiplierBox.Text = next.ToString();
-        SaveMultiplierIfChanged();
-    }
+    /// <summary>本地暂存的乘数（策略弹层里调整时用，账户未建立时随第 3 步首次保存一并提交）</summary>
+    private string _lotMultiplier = "1";
 
     /// <summary>
-    /// 解析输入框里的乘数：留空按默认值 1（新账户的初始值），
+    /// 解析乘数：留空按默认值 1（新账户的初始值），
     /// 非数字或小于 1 按 1 回落（仓位管理不可关闭），避免脏值被写进账户。
     /// </summary>
     private static int ParseMultiplier(string? text)
@@ -2800,10 +2763,9 @@ public sealed partial class SimulationPage : Page
         return int.TryParse(trimmed, out var value) ? Math.Max(1, value) : 1;
     }
 
-    /// <summary>乘数改值即保存（加减号 / 回车 / 失焦）：只提交 lot_multiplier，其余字段沿用已有值。</summary>
+    /// <summary>乘数改值即保存（策略弹层里改值走这里）：只提交 lot_multiplier，其余字段沿用已有值。</summary>
     private async void SaveMultiplierIfChanged()
     {
-        NormalizeMultiplierText();
         _multiplierSaving++;
         // 连点加减号会连发多次保存：排队发送，保证最后落库的是框里的最新值
         await _multiplierSaveLock.WaitAsync();
@@ -2812,14 +2774,14 @@ public sealed partial class SimulationPage : Page
             var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
             if (sim is null)
             {
-                // 账户尚未建立：值留在输入框里，随第 3 步首次保存一并提交
-                HideLotMultiplierHint();
+                // 账户尚未建立：值暂存在本地，随第 3 步首次保存一并提交
+                HideStrategyMultiplierHint();
                 return;
             }
-            var mult = ParseMultiplier(LotMultiplierBox.Text);
+            var mult = ParseMultiplier(_lotMultiplier);
             if (sim.LotMultiplier == mult)
             {
-                HideLotMultiplierHint();
+                HideStrategyMultiplierHint();
                 return;
             }
 
@@ -2832,11 +2794,11 @@ public sealed partial class SimulationPage : Page
             var error = await State.SaveAccountAsync(parameters);
             if (error is null)
             {
-                ShowLotMultiplierHint("已保存", isError: false);
+                ShowStrategyMultiplierHint("已保存", isError: false);
             }
             else
             {
-                ShowLotMultiplierHint(error, isError: true);
+                ShowStrategyMultiplierHint(error, isError: true);
             }
         }
         finally
@@ -2846,26 +2808,16 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>规范化输入框内容并回显：去空白、空串回到默认值 1、负数/非法回落 0。</summary>
-    private void NormalizeMultiplierText()
+    private void ShowStrategyMultiplierHint(string message, bool isError)
     {
-        var display = ParseMultiplier(LotMultiplierBox.Text).ToString();
-        if (LotMultiplierBox.Text != display)
-        {
-            LotMultiplierBox.Text = display;
-        }
+        StrategyMultiplierHint.Text = message;
+        StrategyMultiplierHint.Foreground = isError ? Brush(Palette.Danger) : Brush(Palette.Success);
+        StrategyMultiplierHint.Visibility = Visibility.Visible;
     }
 
-    private void ShowLotMultiplierHint(string message, bool isError)
+    private void HideStrategyMultiplierHint()
     {
-        LotMultiplierHint.Text = message;
-        LotMultiplierHint.Foreground = isError ? Brush(Palette.Danger) : Brush(Palette.Success);
-        LotMultiplierHint.Visibility = Visibility.Visible;
-    }
-
-    private void HideLotMultiplierHint()
-    {
-        LotMultiplierHint.Visibility = Visibility.Collapsed;
+        StrategyMultiplierHint.Visibility = Visibility.Collapsed;
     }
 
     // -------- Token（未申请时直接提交；已申请过则查看申请记录）--------
@@ -3216,6 +3168,23 @@ public sealed partial class SimulationPage : Page
         Intro.Text = "在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：";
         // 官网链接跟在正文后面，不单独占一行；正文继承 Step2 的主题色与 15px 字号
         SetTextWithLink(Step2, "2，在快期客户端或天勤官网注册：", UrlRegister);
+        // 第 7 步「点这里」：点击等同页顶交易策略按钮——先关快速开始弹窗再开策略弹层
+        BuildStep7Link();
+    }
+
+    /// <summary>第 7 步「点这里」链接：主题蓝下划线，点击走策略弹层（不打开浏览器）。</summary>
+    private void BuildStep7Link()
+    {
+        Step7Link.Inlines.Clear();
+        Step7Link.FontSize = 12;
+        var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
+        link.Inlines.Add(new Run { Text = "点这里" });
+        link.Click += (_, _) =>
+        {
+            HideDialog();
+            ShowStrategyDialog();
+        };
+        Step7Link.Inlines.Add(link);
     }
 
     // -------- 步骤 1 的下载入口弹窗（手机端 / App Store / Windows 三个链接）--------
@@ -3484,26 +3453,6 @@ public sealed partial class SimulationPage : Page
             }
         }
 
-        var strategies = State.ServerStrategies;
-        var strategyKey = string.Join(",", strategies.Select(s => $"{s.Id}:{s.Name}"))
-            + $";{_selectedStrategy};{Host.IsDark}";
-        if (strategyKey != _strategyKey)
-        {
-            _strategyKey = strategyKey;
-            StrategyPanel.Children.Clear();
-            foreach (var strategy in strategies)
-            {
-                StrategyPanel.Children.Add(BuildCapsule(
-                    strategy.Name,
-                    isOn: _selectedStrategy == strategy.Id,
-                    onToggle: on => OnStrategyToggled(strategy.Id, on)));
-            }
-            // 策略异步到达会改变内容自然宽度：弹窗开着时重新按内容适配尺寸
-            if (_activeDialog == DialogKind.Start)
-            {
-                FitStartDialog();
-            }
-        }
         // 策略按钮文案随当前账户已选策略同步刷新
         RefreshStrategyEntryLabel();
     }
@@ -3680,9 +3629,9 @@ public sealed partial class SimulationPage : Page
                 // 还没有模拟账户（新建）且用户尚未选择时，预选服务器的默认策略
                 PreselectDefaultStrategyIfNeeded();
             }
-            if (_multiplierSaving == 0 && LotMultiplierBox.FocusState == FocusState.Unfocused)
+            if (_multiplierSaving == 0)
             {
-                LotMultiplierBox.Text = Math.Max(1, sim.LotMultiplier).ToString();
+                _lotMultiplier = Math.Max(1, sim.LotMultiplier).ToString();
             }
             // 策略按钮文案跟随账户回填后的选择
             RefreshStrategyEntryLabel();

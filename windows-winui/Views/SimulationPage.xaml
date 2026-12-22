@@ -280,42 +280,11 @@
                                     </Border>
                                 </StackPanel>
 
-                                <!-- 步骤 7：标题与策略胶囊同一行；策略多时在标题右侧换行 -->
-                                <StackPanel Spacing="6">
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="Step7" Text="7，选择交易策略：" VerticalAlignment="Top"
-                                                   Margin="0,5,0,0" />
-                                        <views:WrapPanel x:Name="StrategyPanel" Grid.Column="1" Spacing="10" />
-                                    </Grid>
-                                    <TextBlock x:Name="StrategyHint" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
-                                </StackPanel>
-
-                                <!-- 步骤 8：仓位乘数（标题 + 左减右加减步进框 + 问号同排；改值即保存） -->
+                                <!-- 步骤 7：标题 + 「点这里」链接，点击等同页顶交易策略按钮
+                                    （先关快速开始弹窗再开策略弹层，弹层关闭后快速开始不恢复） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step8" Text="8，选择仓位乘数：" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                    <Border x:Name="LotMultiplierFrame" BorderThickness="1" CornerRadius="8" MinHeight="36">
-                                        <StackPanel Orientation="Horizontal" Spacing="0">
-                                            <Button x:Name="LotMultiplierMinus" Content="−" Click="OnLotMultiplierMinusClick"
-                                                    Style="{StaticResource StepperButtonStyle}" />
-                                            <TextBox x:Name="LotMultiplierBox" Width="46" MinHeight="34" Text="1"
-                                                     TextAlignment="Center" BorderThickness="0" Background="Transparent"
-                                                     Padding="0" VerticalContentAlignment="Center">
-                                                <!-- 默认模板在悬停/聚焦态会换成主题底色，盖住外层步进框的边框 -->
-                                                <TextBox.Resources>
-                                                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
-                                                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
-                                                </TextBox.Resources>
-                                            </TextBox>
-                                            <Button x:Name="LotMultiplierPlus" Content="+" Click="OnLotMultiplierPlusClick"
-                                                    Style="{StaticResource StepperButtonStyle}" />
-                                        </StackPanel>
-                                    </Border>
-                                    <TextBlock x:Name="LotMultiplierHint" FontSize="12" TextWrapping="Wrap" MaxWidth="360"
-                                               VerticalAlignment="Center" Visibility="Collapsed" />
+                                    <TextBlock x:Name="Step7" Text="7，选择交易策略：" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="Step7Link" FontSize="12" IsTextSelectionEnabled="True" />
                                 </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
