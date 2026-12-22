@@ -40,6 +40,14 @@ private struct StartIdealWidthKey: PreferenceKey {
     }
 }
 
+/// 「当日委托」弹窗内容自然高度：内容少时按内容收缩，不把卡片撑到锚定上限
+private struct OrdersContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 「成交明细」入口胶囊的屏幕坐标（.global），供明细浮层锚定到按钮下方（照 server signalTablePanel）。
 private struct TradeDetailAnchorKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
@@ -696,6 +704,8 @@ struct SimulationView: View {
     @State private var startContentHeight: CGFloat = 0
     /// 快速开始弹窗内容自然宽度（不受卡片宽度约束）：卡片宽度按它自适应
     @State private var startIdealWidth: CGFloat = 0
+    /// 当日委托弹窗内容自然高度：内容少时按内容收缩
+    @State private var ordersContentHeight: CGFloat = 0
 
     var body: some View {
         // 明细表不再常驻右栏：入口行最左「成交明细」按钮，点击弹窗显示。
@@ -1223,7 +1233,7 @@ struct SimulationView: View {
                     // 当日委托行数少时卡片按内容收缩，不超过锚定高度上限
                     ZStack(alignment: .topLeading) {
                         dialogMask
-                        dialogCard(for: dialog, maxContentHeight: nil)
+                        dialogCard(for: dialog, maxContentHeight: layout.height)
                             .frame(width: layout.width, alignment: .top)
                             .frame(maxHeight: layout.height, alignment: .top)
                             .padding(.leading, layout.left)
@@ -1369,7 +1379,8 @@ struct SimulationView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 32)
             case .orders:
-                // 锚定在「⋯」按钮下方，窗口矮时卡片高度受限：内容放 ScrollView 里表内滚动
+                // 锚定在「⋯」按钮下方：ScrollView 按内容自然高度收缩，
+                // 超过锚定上限才封顶、表内滚动（与快速开始同一套量高方式）
                 ScrollView {
                     AccountInfoView(
                         kind: kind,
@@ -1379,7 +1390,14 @@ struct SimulationView: View {
                     .padding(.horizontal, 24)
                     .padding(.top, 12)
                     .padding(.bottom, 16)
+                    .background(GeometryReader { geo in
+                        Color.clear.preference(
+                            key: OrdersContentHeightKey.self, value: geo.size.height
+                        )
+                    })
                 }
+                .frame(height: ordersScrollHeight(maxContentHeight: maxContentHeight))
+                .onPreferenceChange(OrdersContentHeightKey.self) { ordersContentHeight = $0 }
             }
         }
         .frame(width: cardWidth ?? dialogWidth(dialog))
@@ -1400,6 +1418,13 @@ struct SimulationView: View {
         guard startContentHeight > 0 else { return nil }
         let cap = (maxContentHeight ?? 640) - 70
         return min(startContentHeight, max(cap, 120))
+    }
+
+    /// 「当日委托」ScrollView 高度：按内容自然高度收缩，封顶到锚定弹窗可用高度（扣标题行）
+    private func ordersScrollHeight(maxContentHeight: CGFloat?) -> CGFloat? {
+        guard ordersContentHeight > 0 else { return nil }
+        let cap = (maxContentHeight ?? Self.accountCardMaxHeight) - 70
+        return min(ordersContentHeight, max(cap, 120))
     }
 
     /// 尚未配置这类账户时的引导文案：模拟去模拟页第 3 步，实盘去实盘页「快速开始」
