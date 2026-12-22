@@ -500,7 +500,9 @@ enum SimDialog: String, Identifiable {
     var entryItem: EntryBarItem? {
         switch self {
         case .account: return .account
-        case .start, .trades, .orders: return nil
+        // 当日委托从入口行「⋯」浮层进入，弹窗也锚定到「⋯」按钮下方
+        case .orders: return .more
+        case .start, .trades: return nil
         }
     }
 }
@@ -1118,10 +1120,16 @@ struct SimulationView: View {
             .onHover { entryMoreHover = $0 }
             .background(
                 GeometryReader { geo in
-                    Color.clear.preference(
-                        key: EntryMoreAnchorKey.self,
-                        value: geo.frame(in: .global)
-                    )
+                    Color.clear
+                        .preference(
+                            key: EntryMoreAnchorKey.self,
+                            value: geo.frame(in: .global)
+                        )
+                        // 「⋯」浮层与锚定的当日委托弹窗共用同一份按钮坐标
+                        .preference(
+                            key: EntryCapsuleAnchorKey.self,
+                            value: [item.rawValue: geo.frame(in: .global)]
+                        )
                 }
             )
             // 上报按钮窗口矩形：点它不算「窗外」（监视器不先收起，由按钮自己 toggle）
@@ -1211,11 +1219,23 @@ struct SimulationView: View {
                 let layout = anchoredDialogLayout(
                     in: proxy, dialog: dialog, anchor: entryCapsuleAnchors[entryItem.rawValue] ?? .zero
                 )
-                ZStack {
-                    dialogMask
-                    dialogCard(for: dialog, maxContentHeight: nil)
-                        .frame(width: layout.width, height: layout.height, alignment: .top)
-                        .position(x: layout.left + layout.width / 2, y: layout.top + layout.height / 2)
+                if dialog == .orders {
+                    // 当日委托行数少时卡片按内容收缩，不超过锚定高度上限
+                    ZStack(alignment: .topLeading) {
+                        dialogMask
+                        dialogCard(for: dialog, maxContentHeight: nil)
+                            .frame(width: layout.width, alignment: .top)
+                            .frame(maxHeight: layout.height, alignment: .top)
+                            .padding(.leading, layout.left)
+                            .padding(.top, layout.top)
+                    }
+                } else {
+                    ZStack {
+                        dialogMask
+                        dialogCard(for: dialog, maxContentHeight: nil)
+                            .frame(width: layout.width, height: layout.height, alignment: .top)
+                            .position(x: layout.left + layout.width / 2, y: layout.top + layout.height / 2)
+                    }
                 }
             } else {
                 // 模拟页快速开始按内容自适应宽高：先量内容自然宽度（幽灵副本），
@@ -1272,7 +1292,7 @@ struct SimulationView: View {
     /// 锚定到按钮下方弹出的入口：快速开始 7 步引导与历史成交表格较高，保持居中弹窗。
     /// 与 SimDialog.entryItem 保持一致（那边决定弹窗形态，这边决定是否上报锚点）
     private static func hasAnchoredDialog(_ item: EntryBarItem) -> Bool {
-        item == .account
+        item == .account || item == .more
     }
     /// 锚定弹窗的高度上下限：账户信息内容较高，上限 700（对齐 WinUI DialogCard MaxHeight）
     private static let anchoredDialogMinHeight: CGFloat = 220
@@ -1349,14 +1369,17 @@ struct SimulationView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 32)
             case .orders:
-                AccountInfoView(
-                    kind: kind,
-                    mode: .orders,
-                    notConfiguredHint: notConfiguredHint
-                )
-                .padding(.horizontal, 24)
-                .padding(.top, 12)
-                .padding(.bottom, 24)
+                // 锚定在「⋯」按钮下方，窗口矮时卡片高度受限：内容放 ScrollView 里表内滚动
+                ScrollView {
+                    AccountInfoView(
+                        kind: kind,
+                        mode: .orders,
+                        notConfiguredHint: notConfiguredHint
+                    )
+                    .padding(.horizontal, 24)
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
+                }
             }
         }
         .frame(width: cardWidth ?? dialogWidth(dialog))

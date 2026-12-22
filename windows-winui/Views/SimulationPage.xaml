@@ -326,7 +326,11 @@
                         <StackPanel x:Name="RecordsPanel" Spacing="16" />
                     </ScrollViewer>
                     <StackPanel x:Name="TradesPanel" Spacing="16" Visibility="Collapsed" />
-                    <StackPanel x:Name="OrdersPanel" Spacing="16" Visibility="Collapsed" />
+                    <ScrollViewer x:Name="OrdersScroll" Visibility="Collapsed"
+                                  HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="OrdersPanel" Spacing="16" />
+                    </ScrollViewer>
                 </StackPanel>
             </Border>
         </Grid>

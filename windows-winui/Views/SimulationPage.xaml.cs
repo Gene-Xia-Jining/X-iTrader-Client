@@ -1616,7 +1616,7 @@ public sealed partial class SimulationPage : Page
         Card.Visibility = kind == DialogKind.Start ? Visibility.Visible : Visibility.Collapsed;
         RecordsScroll.Visibility = kind == DialogKind.Account ? Visibility.Visible : Visibility.Collapsed;
         TradesPanel.Visibility = kind == DialogKind.Trades ? Visibility.Visible : Visibility.Collapsed;
-        OrdersPanel.Visibility = kind == DialogKind.Orders ? Visibility.Visible : Visibility.Collapsed;
+        OrdersScroll.Visibility = kind == DialogKind.Orders ? Visibility.Visible : Visibility.Collapsed;
         // 弹窗宽度逐类型对齐 mac 壳 dialogWidth：快速开始 780、账户/历史/当日委托 860。
         // 快速开始随后会按内容自适应（FitStartDialog 覆盖宽度与高度）
         DialogCard.Width = DialogWidthOf(kind);
@@ -1624,7 +1624,7 @@ public sealed partial class SimulationPage : Page
         DialogCard.Padding = kind switch
         {
             DialogKind.Trades => new Thickness(32, 20, 32, 32),
-            DialogKind.Account or DialogKind.Orders => new Thickness(24, 20, 24, 24),
+            DialogKind.Orders => new Thickness(24, 20, 24, 24),
             _ => new Thickness(20),
         };
         DialogOverlay.Visibility = Visibility.Visible;
@@ -1835,6 +1835,8 @@ public sealed partial class SimulationPage : Page
         var anchorButton = kind switch
         {
             DialogKind.Account => AccountEntryButton,
+            // 当日委托从入口行「⋯」浮层进入，弹窗也锚定到「⋯」按钮下方
+            DialogKind.Orders => EntryMoreButton,
             _ => null,
         };
         if (anchorButton is null)
