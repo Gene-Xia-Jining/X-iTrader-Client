@@ -1105,6 +1105,13 @@ internal sealed class KlineChart : Grid
         }
         e.Handled = true;
         var step = key == Windows.System.VirtualKey.Left ? -1 : 1;
+        // 按住 Shift 加速横移：一次 10 根（光标移动与视口平移同一口径）
+        var shift = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+            Windows.System.VirtualKey.Shift) & down) == down;
+        if (shift)
+        {
+            step *= 10;
+        }
 
         if (!_crosshairOn)
         {

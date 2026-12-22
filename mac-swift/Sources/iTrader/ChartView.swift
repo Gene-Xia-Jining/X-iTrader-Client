@@ -444,8 +444,8 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
                 }
             }
             switch event.specialKey {
-            case .leftArrow: onArrowKey?(-1)
-            case .rightArrow: onArrowKey?(1)
+            case .leftArrow: onArrowKey?(event.modifierFlags.contains(.shift) ? -10 : -1)
+            case .rightArrow: onArrowKey?(event.modifierFlags.contains(.shift) ? 10 : 1)
             case .upArrow: onZoomKey?(1)
             case .downArrow: onZoomKey?(-1)
             default: super.keyDown(with: event)
@@ -798,7 +798,7 @@ struct MarketChartView: View {
     // ---- 键盘操作：左右移动、上下 / 加减缩放 ----
 
     /// 左右方向键：十字光标开启时逐根移动光标（既有行为，越界时平移视口）；
-    /// 光标关闭时直接平移视口——左键看历史、右键回最新。
+    /// 光标关闭时直接平移视口——左键看历史、右键回最新。按住 Shift 一次 10 根。
     private func handleArrowKey(_ step: Int) {
         guard !klineStore.bars.isEmpty else { return }
         if crosshairOn {
