@@ -115,14 +115,25 @@
                             <TextBlock x:Name="StartEntryLabel" Text="快速开始" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <!-- 行情品种：与入口胶囊同高，文案随订阅品种与当前账户策略刷新（随主题由 ApplyPalette 上色）。
-                         图标沿用底部状态栏的品种图标（square.grid.2x2 / GridView） -->
+                    <!-- 行情品种：与入口胶囊同高，文案只显示当前订阅品种（随主题由 ApplyPalette 上色）。
+                         图标与底部状态栏的品种图标一致（square.grid.2x2 / GridView） -->
                     <Button x:Name="KlineSymbolEntryButton" Tag="symbol" Click="OnKlineSymbolChipClick"
                             Style="{StaticResource SymbolEntryButtonStyle}"
                             CornerRadius="16" MinHeight="32" Padding="14,0">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <FontIcon x:Name="KlineSymbolEntryIcon" Glyph="&#xF0E2;" FontSize="12" VerticalAlignment="Center" />
                             <TextBlock x:Name="KlineSymbolEntryLabel" FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <!-- 交易策略：独立按钮，只显示当前账户已选策略名；点开策略弹层（可选策略 + 仓位乘数）。
+                         图标与底部状态栏的策略图标一致（wand.and.stars / LightningBolt） -->
+                    <Button x:Name="StrategyEntryButton" Tag="strategy" Click="OnStrategyEntryClick"
+                            Style="{StaticResource SymbolEntryButtonStyle}"
+                            CornerRadius="16" MinHeight="32" Padding="14,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="StrategyEntryIcon" Glyph="&#xE945;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="StrategyEntryLabel" FontSize="12"
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
@@ -416,8 +427,6 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -437,13 +446,67 @@
                                   VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="KlineSymbolDialogBody" Spacing="6" />
                     </ScrollViewer>
-                    <!-- 分隔线以下：当前账户已选策略与可选策略（单选，点选即生效，不关闭弹层） -->
-                    <Rectangle x:Name="KlineSymbolStrategyDivider" Grid.Row="3" Height="1" />
-                    <StackPanel x:Name="KlineSymbolStrategySection" Grid.Row="4" Spacing="6">
-                        <views:WrapPanel x:Name="KlineSymbolStrategyPanel" Spacing="10" />
-                        <TextBlock x:Name="KlineSymbolStrategyHint" FontSize="12" TextWrapping="Wrap"
-                                   Visibility="Collapsed" />
-                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 交易策略弹层（锚定到页顶策略按钮）：可选策略胶囊 + 仓位乘数；代码构建内容 -->
+        <!-- 无遮罩变暗（对齐品种弹层）：透明根 Grid 只负责捕获点外空白收起 -->
+        <Grid x:Name="StrategyOverlay" Visibility="Collapsed" Background="Transparent"
+              IsTabStop="True" KeyDown="OnStrategyOverlayKeyDown">
+            <!-- 高度随内容收缩；上限由代码按「按钮下方可用空间」设 MaxHeight，超出则策略列表内滚动 -->
+            <Border x:Name="StrategyDialogCard" BorderThickness="1" CornerRadius="14"
+                    Padding="20" HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Width="460">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="StrategyDialogTitle" Text="交易策略" FontSize="12"
+                                   VerticalAlignment="Center" />
+                        <Button x:Name="StrategyDialogClose" Grid.Column="1" Content="关闭"
+                                Click="OnStrategyDialogCloseClick" FontSize="12" MinHeight="32"
+                                Padding="14,0" CornerRadius="8" VerticalAlignment="Center" />
+                    </Grid>
+                    <Rectangle x:Name="StrategyDialogDividerTop" Grid.Row="1" Height="1" />
+                    <ScrollViewer x:Name="StrategyScroll" Grid.Row="2"
+                                  HorizontalScrollMode="Disabled"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="StrategyDialogBody" Spacing="6" />
+                    </ScrollViewer>
+                    <Rectangle x:Name="StrategyDialogDividerBottom" Grid.Row="3" Height="1" />
+                    <Grid Grid.Row="4" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="StrategyMultiplierLabel" Text="仓位乘数" FontSize="12"
+                                   VerticalAlignment="Center" />
+                        <Border x:Name="StrategyMultiplierFrame" Grid.Column="1" BorderThickness="1"
+                                CornerRadius="8" MinHeight="30">
+                            <StackPanel Orientation="Horizontal" Spacing="0">
+                                <Button x:Name="StrategyMultiplierMinus" Content="−" Click="OnStrategyMultiplierMinusClick"
+                                        Style="{StaticResource StepperButtonStyle}" Width="28" Height="28" MinWidth="28" />
+                                <TextBlock x:Name="StrategyMultiplierValue" FontSize="12" Width="36"
+                                           TextAlignment="Center" VerticalAlignment="Center" />
+                                <Button x:Name="StrategyMultiplierPlus" Content="+" Click="OnStrategyMultiplierPlusClick"
+                                        Style="{StaticResource StepperButtonStyle}" Width="28" Height="28" MinWidth="28" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="StrategyMultiplierHint" Grid.Column="2" FontSize="12"
+                                   TextWrapping="Wrap" VerticalAlignment="Center" Visibility="Collapsed" />
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>

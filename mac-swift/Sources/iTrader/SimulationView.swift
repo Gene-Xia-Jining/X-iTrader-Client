@@ -14,6 +14,16 @@ private struct KlinePickerAnchorKey: PreferenceKey {
     }
 }
 
+/// 交易策略按钮的屏幕坐标（.global），供策略弹层锚定到按钮下方。
+private struct StrategyPickerAnchorKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        // PillStrip 的 dragLayer 会再渲染一份未布局副本（frame 为 .zero），忽略零值
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
 /// 「账户信息」入口胶囊的屏幕坐标（.global），供对应弹窗锚定到按钮下方。
 /// 一个键按项 id 收集多份坐标：弹窗定位时按自己的按钮取，避免再开一套 PreferenceKey。
 private struct EntryCapsuleAnchorKey: PreferenceKey {
@@ -285,7 +295,7 @@ final class TopBarNavRectStore {
 /// 页顶入口行的可拖项：入口胶囊 + 「成交明细」+ 周期组 + 全景/重置。
 /// 整行所有按钮都能拖动、都能记住顺序（rawValue 直接落 JSON，新增项由 sanitized 补齐）。
 enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
-    case detail, period, fitAll, reset, start, symbol, showTrade, account, more
+    case detail, period, fitAll, reset, start, symbol, strategy, showTrade, account, more
 
     var id: String { rawValue }
 
@@ -297,6 +307,7 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .reset: return "重置"
         case .start: return "快速开始"
         case .symbol: return "行情品种"
+        case .strategy: return "交易策略"
         case .showTrade: return "显示交易"
         case .account: return "账户信息"
         case .more: return "更多"
@@ -314,6 +325,8 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .start: return "play.circle"
         // 品种图标与底部状态栏保持一致（square.grid.2x2）
         case .symbol: return "square.grid.2x2"
+        // 策略图标同样沿用底部状态栏的策略图标（wand.and.stars）
+        case .strategy: return "wand.and.stars"
         case .showTrade: return "eye"
         case .account: return "person.crop.circle"
         case .more: return "ellipsis"
@@ -329,6 +342,8 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .reset: return AppTheme.iconDesign(s)
         case .start: return AppTheme.iconSim(s)
         case .symbol: return AppTheme.iconDashboard(s)
+        // 策略图标配色与底部状态栏一致（手动青）
+        case .strategy: return AppTheme.iconManual(s)
         case .showTrade: return AppTheme.iconManual(s)
         case .account: return AppTheme.iconLive(s)
         // 「⋯」只有图标，配色对齐顶栏「⋯」（dim 中性色）
@@ -336,9 +351,9 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// 默认分区：左「成交明细 / 行情品种 / 账户信息 / ⋯」，中「周期」，右「快速开始 / 全景 / 重置 / 显示交易」。
+    /// 默认分区：左「成交明细 / 行情品种 / 交易策略 / 账户信息 / ⋯」，中「周期」，右「快速开始 / 全景 / 重置 / 显示交易」。
     /// 「历史成交」自 0.8.25 起移入「⋯」浮层并更名「统计分析」，不再是入口行可拖项。
-    static let defaultLead: [EntryBarItem] = [.detail, .symbol, .account, .more]
+    static let defaultLead: [EntryBarItem] = [.detail, .symbol, .strategy, .account, .more]
     static let defaultCenter: [EntryBarItem] = [.period]
     static let defaultTrailing: [EntryBarItem] = [.start, .fitAll, .reset, .showTrade]
 
@@ -364,20 +379,21 @@ final class EntryBarOrderStore: ObservableObject {
     @Published private(set) var centerEnd: Int
 
     private let defaults: UserDefaults
-    /// v9：左=成交明细/行情品种/账户信息/⋯，中=周期，右=快速开始/全景/重置/显示交易。
+    /// v10：左=成交明细/行情品种/交易策略/账户信息/⋯，中=周期，右=快速开始/全景/重置/显示交易。
     /// 旧档里的「faq」由 sanitized 丢弃（0.8.6 常见问题入口移到顶栏）；
-    /// 旧档里的「trades」由 sanitized 丢弃（0.8.25 历史成交移入「⋯」浮层并更名「统计分析」）。
+    /// 旧档里的「trades」由 sanitized 丢弃（0.8.25 历史成交移入「⋯」浮层并更名「统计分析」）；
+    /// v10 新增「strategy」入口项（品种与策略按钮分开）。
     private let storageKey: String
     private let allowed: [EntryBarItem]
 
     static let shared = EntryBarOrderStore()
     /// 实盘页独立顺序存档：与模拟页同一套入口行
     @MainActor static let live = EntryBarOrderStore(
-        storageKey: "live.entryOrder.v2"
+        storageKey: "live.entryOrder.v3"
     )
 
     init(defaults: UserDefaults = .standard,
-         storageKey: String = "sim.entryOrder.v9",
+         storageKey: String = "sim.entryOrder.v10",
          allowed: [EntryBarItem] = EntryBarItem.allCases) {
         self.defaults = defaults
         self.storageKey = storageKey
@@ -690,6 +706,8 @@ struct SimulationView: View {
     @State private var tradeDetailClickMonitor = TradeDetailClickMonitor()
 
     @State private var showKlineSymbolPicker = false
+    /// 交易策略弹层显隐（锚定到页顶策略按钮）
+    @State private var showStrategyPicker = false
     /// 页顶入口行「⋯」浮层显隐与按钮锚点（锚定按钮下方弹出）
     @State private var entryMoreAnchor: CGRect = .zero
     @State private var entryMoreHover = false
@@ -702,8 +720,12 @@ struct SimulationView: View {
     @State private var entryMoreClickMonitor = TradeDetailClickMonitor()
     /// 品种按钮悬停淡底（与入口胶囊同款 hover 反馈）
     @State private var symbolHover = false
+    /// 策略按钮悬停淡底
+    @State private var strategyHover = false
     /// 品种按钮在页面坐标系里的 frame（由 preference 上报），供弹层锚定到按钮附近
     @State private var klinePickerAnchor: CGRect = .zero
+    /// 策略按钮在页面坐标系里的 frame（由 preference 上报），供策略弹层锚定到按钮附近
+    @State private var strategyPickerAnchor: CGRect = .zero
     /// 需要锚定弹出的入口胶囊（账户信息）的屏幕坐标，按 EntryBarItem.rawValue 索引
     @State private var entryCapsuleAnchors: [String: CGRect] = [:]
     // 页顶入口工具条：整行按钮（成交明细 / 入口胶囊 / 周期 / 全景 / 重置）三区可拖，
@@ -742,6 +764,7 @@ struct SimulationView: View {
         .contentShape(Rectangle())
         .onTapGesture { clearSelectionToken += 1 }
         .onPreferenceChange(KlinePickerAnchorKey.self) { klinePickerAnchor = $0 }
+        .onPreferenceChange(StrategyPickerAnchorKey.self) { strategyPickerAnchor = $0 }
         .onPreferenceChange(EntryCapsuleAnchorKey.self) { entryCapsuleAnchors = $0 }
         .onAppear {
             // 行情页数据按页面类别取数（K 线叠加层、持仓合约跟随、明细表）
@@ -831,12 +854,25 @@ struct SimulationView: View {
                     selected: appState.klineSymbol,
                     anchor: klinePickerAnchor,
                     labelFor: { appState.displaySymbol($0) },
+                    onSelect: { appState.setKlineRequest(symbol: $0) },
+                    onClose: { showKlineSymbolPicker = false }
+                )
+            }
+        }
+        // 交易策略选择弹层（锚定到页顶策略按钮）：可选策略 + 仓位乘数
+        .overlay {
+            if showStrategyPicker {
+                StrategyPickerOverlay(
+                    anchor: strategyPickerAnchor,
                     strategies: appState.serverStrategies,
                     selectedStrategy: currentStrategyId,
-                    strategyHint: popupStrategyHint,
-                    onSelect: { appState.setKlineRequest(symbol: $0) },
+                    strategyHint: strategyHint,
+                    multiplier: currentMultiplier,
+                    multiplierHint: multiplierHint,
+                    multiplierError: multiplierHintError,
                     onSelectStrategy: { applyStrategyFromPopup($0) },
-                    onClose: { showKlineSymbolPicker = false }
+                    onMultiplierChange: { applyMultiplierFromPopup($0) },
+                    onClose: { showStrategyPicker = false }
                 )
             }
         }
@@ -1100,16 +1136,17 @@ struct SimulationView: View {
                             systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme),
                             onTap: { closeTradeDetail() })
         case .symbol:
-            // 行情品种：与入口胶囊同款高度，文案随当前订阅品种与当前账户已选策略刷新，悬停淡底
+            // 行情品种：与入口胶囊同款高度，文案只显示当前订阅品种（代码 | 中文名），悬停淡底
             Button {
                 closeTradeDetail()
+                showStrategyPicker = false
                 showKlineSymbolPicker = true
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: item.systemImage ?? "square.grid.2x2")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(item.tint(scheme))
-                    Text(klineEntryButtonLabel)
+                    Text(klineShortSymbolLabel)
                         .font(AppTheme.dimFont)
                         .foregroundColor(AppTheme.primary(scheme))
                 }
@@ -1127,6 +1164,39 @@ struct SimulationView: View {
                 GeometryReader { geo in
                     Color.clear.preference(
                         key: KlinePickerAnchorKey.self,
+                        value: geo.frame(in: .global)
+                    )
+                }
+            )
+        case .strategy:
+            // 交易策略：独立按钮，只显示当前账户已选策略名；点开策略弹层（可选策略 + 仓位乘数）
+            Button {
+                closeTradeDetail()
+                showKlineSymbolPicker = false
+                showStrategyPicker = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: item.systemImage ?? "wand.and.stars")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(item.tint(scheme))
+                    Text(strategyEntryLabel)
+                        .font(AppTheme.dimFont)
+                        .foregroundColor(AppTheme.primary(scheme))
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(
+                    Capsule().fill(strategyHover ? AppTheme.sidebarHover(scheme) : Color.clear)
+                )
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .onHover { strategyHover = $0 }
+            // 上报策略按钮屏幕坐标（global），策略弹层用同一坐标系锚定到它下方
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: StrategyPickerAnchorKey.self,
                         value: geo.frame(in: .global)
                     )
                 }
@@ -1244,11 +1314,42 @@ struct SimulationView: View {
         return appState.strategyAlias(key)
     }
 
-    /// 品种按钮文案：品种（代码 | 中文名）后面跟当前账户已选策略，未选策略时只显示品种
-    private var klineEntryButtonLabel: String {
-        let symbol = klineShortSymbolLabel
-        let strategy = currentStrategyLabel
-        return strategy.isEmpty ? symbol : "\(symbol) · \(strategy)"
+    /// 策略按钮文案：只显示当前账户已选策略名，未选策略时显示占位
+    private var strategyEntryLabel: String {
+        let label = currentStrategyLabel
+        return label.isEmpty ? "选择交易策略" : label
+    }
+
+    /// 当前账户的仓位乘数（弹层里展示与调整，与第 8 步同源）：
+    /// 有账户时优先取账户已保存的乘数，账户尚未建立时回落到输入框里的值
+    private var currentMultiplier: Int {
+        if let account = currentAccount, account.lotMultiplier > 0 {
+            return max(1, account.lotMultiplier)
+        }
+        if kind == .live { return 1 }
+        let text = lotMultiplier.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? 1 : max(1, Int(text) ?? 1)
+    }
+
+    /// 策略弹层里改乘数：走与第 8 步同一份保存逻辑（模拟页写 lotMultiplier + 保存，实盘页写账户）
+    private func applyMultiplierFromPopup(_ value: Int) {
+        let mult = max(1, value)
+        if kind == .sim {
+            lotMultiplier = String(mult)
+            saveMultiplierIfChanged()
+            return
+        }
+        guard let account = currentAccount else { return }
+        Task {
+            await appState.runAction(method: "accounts.save", params: [
+                "kind": "live",
+                "account_id": account.id,
+                "lot_multiplier": mult,
+            ])
+            if !appState.lastActionError.isEmpty {
+                alert = .inputError(appState.lastActionError)
+            }
+        }
     }
 
     /// 行情可选品种：服务器品种在前；当前订阅品种不在列表则置于首位
@@ -2545,17 +2646,7 @@ struct SimulationView: View {
         }
     }
 
-    /// 品种弹窗底部策略区的状态行（只显示获取中 / 失败等瞬时状态）
-    private var popupStrategyHint: String {
-        if appState.strategiesFetching { return "正在获取策略..." }
-        if appState.strategiesMessage.hasPrefix("获取失败") {
-            return "获取策略失败: \(appState.strategiesMessage)"
-        }
-        if !appState.serverStrategies.isEmpty { return "" }
-        return "尚未获取策略"
-    }
-
-    /// 品种弹窗底部选中/取消策略：模拟页走页面内的 selectedStrategy（与第 7 步同源），
+    /// 策略弹层里选中/取消策略：模拟页走页面内的 selectedStrategy（与第 7 步同源），
     /// 实盘页直接写当前账户的策略；取消传空串清除
     private func applyStrategyFromPopup(_ strategyId: String) {
         if kind == .sim {
