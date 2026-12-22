@@ -1063,24 +1063,59 @@ internal sealed class KlineChart : Grid
         _pointerCaptured = true;
     }
 
-    /// <summary>左右方向键按根步进十字光标；越界时同步平移视口，保证始终指向真实根。</summary>
+    /// <summary>键盘操作：左右方向键移动十字光标（光标关闭时平移视口），上下方向键 / 加减键缩放。</summary>
     private void OnChartKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
-        if (!_crosshairOn || _state.KlineBars.Count == 0)
+        if (_state.KlineBars.Count == 0)
         {
             return;
         }
-        var step = e.Key switch
+
+        // 带 Ctrl / Alt 的组合键不抢，留给系统与应用快捷键（Shift 用于输入 + 号，放行）
+        const Windows.UI.Core.CoreVirtualKeyStates down = Windows.UI.Core.CoreVirtualKeyStates.Down;
+        var ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+            Windows.System.VirtualKey.Control) & down) == down;
+        var alt = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+            Windows.System.VirtualKey.Menu) & down) == down;
+        if (ctrl || alt)
         {
-            Windows.System.VirtualKey.Left => -1,
-            Windows.System.VirtualKey.Right => 1,
-            _ => 0,
-        };
-        if (step == 0)
+            return;
+        }
+
+        var key = e.Key;
+        // 加减键：主键盘 OemPlus（= 键，Shift 后即 +）/ OemMinus，以及数字键盘 Add / Subtract
+        if (key == Windows.System.VirtualKey.Up || key == Windows.System.VirtualKey.Add
+            || key == Windows.System.VirtualKey.OemPlus)
+        {
+            e.Handled = true;
+            ZoomByKeyboard(1);
+            return;
+        }
+        if (key == Windows.System.VirtualKey.Down || key == Windows.System.VirtualKey.Subtract
+            || key == Windows.System.VirtualKey.OemMinus)
+        {
+            e.Handled = true;
+            ZoomByKeyboard(-1);
+            return;
+        }
+
+        if (key != Windows.System.VirtualKey.Left && key != Windows.System.VirtualKey.Right)
         {
             return;
         }
         e.Handled = true;
+        var step = key == Windows.System.VirtualKey.Left ? -1 : 1;
+
+        if (!_crosshairOn)
+        {
+            // 光标关闭时左右键平移视口：左键看历史、右键回最新
+            _endOffset = Math.Clamp(_endOffset - step, 0, MaxEndOffset);
+            _crossLastIdx = -1;
+            _crossLastPrice = null;
+            Redraw();
+            return;
+        }
+
         _crosshairKeyboardActive = true;
 
         var visibleCount = VisibleCount;
@@ -1105,6 +1140,17 @@ internal sealed class KlineChart : Grid
         var y = _crosshairPoint?.Y ?? _plotHeight / 2;
         var x = PlotLeft + target * _candleWidth + _candleWidth / 2;
         _crosshairPoint = new Windows.Foundation.Point(x, y);
+        Redraw();
+    }
+
+    /// <summary>上下方向键 / 加减键缩放：方向与左侧缩放圆钮一致（+ 放大、− 缩小），步进同为 2 点。</summary>
+    private void ZoomByKeyboard(int direction)
+    {
+        SetCandleWidth(_candleWidth + direction * 2);
+        // 缩小后可见根数变多，视口偏移要收回合法范围，避免右端越界
+        _endOffset = Math.Clamp(_endOffset, 0, MaxEndOffset);
+        _crossLastIdx = -1;
+        _crossLastPrice = null;
         Redraw();
     }
 

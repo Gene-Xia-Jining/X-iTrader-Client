@@ -384,6 +384,8 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
     var onHoverEnd: () -> Void
     // 方向键移动十字光标：负 = 左一根，正 = 右一根
     var onArrowKey: (Int) -> Void
+    // 缩放键（上下方向键 / 加减键）：正 = 放大，负 = 缩小
+    var onZoomKey: (Int) -> Void
     // 点击图表时递增；更新时让宿主取 first responder，方向键才能到达 keyDown。
     // 点击落在内嵌 NSHostingView 上被 SwiftUI 手势消费，宿主收不到 mouseDown，只能由此驱动。
     var focusRequest: Int
@@ -400,6 +402,7 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
         host.onHover = onHover
         host.onHoverEnd = onHoverEnd
         host.onArrowKey = onArrowKey
+        host.onZoomKey = onZoomKey
         host.onContextMenu = onContextMenu
         host.updateRootView(content())
         if host.lastFocusRequest != focusRequest {
@@ -415,6 +418,7 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
         var onHover: ((CGPoint) -> Void)?
         var onHoverEnd: (() -> Void)?
         var onArrowKey: ((Int) -> Void)?
+        var onZoomKey: ((Int) -> Void)?
         var onContextMenu: ((CGPoint) -> NSMenu?)?
         var lastFocusRequest = -1
         private var hostingView: NSHostingView<Content>?
@@ -424,9 +428,26 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
         override var acceptsFirstResponder: Bool { true }
 
         override func keyDown(with event: NSEvent) {
+            // 加减键按字符匹配：主键盘 + 需要 Shift，数字键盘 + / - 也走字符；
+            // 带 Command / Control / Option 的组合键不抢，留给系统与应用快捷键。
+            if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+               let chars = event.charactersIgnoringModifiers {
+                switch chars {
+                case "+", "=":
+                    onZoomKey?(1)
+                    return
+                case "-", "_":
+                    onZoomKey?(-1)
+                    return
+                default:
+                    break
+                }
+            }
             switch event.specialKey {
             case .leftArrow: onArrowKey?(-1)
             case .rightArrow: onArrowKey?(1)
+            case .upArrow: onZoomKey?(1)
+            case .downArrow: onZoomKey?(-1)
             default: super.keyDown(with: event)
             }
         }
@@ -740,7 +761,8 @@ struct MarketChartView: View {
                         // 键盘操控期间鼠标可能不在图内，保留光标位置不随移出清空
                         if !crosshairKeyboardActive { crosshairPoint = nil }
                     },
-                    onArrowKey: moveCrosshair,
+                    onArrowKey: handleArrowKey,
+                    onZoomKey: zoomByKeyboard,
                     focusRequest: chartFocusRequest,
                     onContextMenu: makeChartContextMenu
                 ) {
@@ -773,7 +795,26 @@ struct MarketChartView: View {
         return nil
     }
 
-    // ---- 键盘左右移动十字光标 ----
+    // ---- 键盘操作：左右移动、上下 / 加减缩放 ----
+
+    /// 左右方向键：十字光标开启时逐根移动光标（既有行为，越界时平移视口）；
+    /// 光标关闭时直接平移视口——左键看历史、右键回最新。
+    private func handleArrowKey(_ step: Int) {
+        guard !klineStore.bars.isEmpty else { return }
+        if crosshairOn {
+            moveCrosshair(step)
+        } else {
+            endOffset = min(max(0, endOffset - step), maxEndOffset)
+        }
+    }
+
+    /// 上下方向键 / 加减键缩放：方向与左侧缩放圆钮一致（+ 放大、− 缩小），步进同为 2 点。
+    /// 缩小后可见根数变多，视口偏移要收回合法范围，避免右端越界。
+    private func zoomByKeyboard(_ direction: Int) {
+        guard !klineStore.bars.isEmpty else { return }
+        setZoom(candleWidth + CGFloat(direction) * 2)
+        endOffset = min(max(0, endOffset), maxEndOffset)
+    }
 
     /// 方向键按根步进光标；光标关闭时不响应，鼠标不在图内则从视口右端最后一根起步。
     /// 目标根滑出可见窗口时同步平移视口，保证光标始终落在一根真实 K 线上。
