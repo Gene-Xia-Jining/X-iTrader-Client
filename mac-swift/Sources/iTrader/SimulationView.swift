@@ -50,6 +50,81 @@ private struct TradeDetailAnchorKey: PreferenceKey {
     }
 }
 
+/// 上报自身在窗口坐标系（左下原点，与 NSEvent.locationInWindow 同源）里的矩形。
+/// 成交明细浮层的「点窗外收起」用它判断点击落在卡片 / 入口按钮内还是外。
+/// hitTest 返回 nil，不参与命中，不影响下层控件。
+private struct WindowRectReporter: NSViewRepresentable {
+    let onRect: (CGRect) -> Void
+
+    func makeNSView(context: Context) -> ReporterView {
+        let view = ReporterView()
+        view.onRect = onRect
+        return view
+    }
+
+    func updateNSView(_ view: ReporterView, context: Context) {
+        view.onRect = onRect
+        view.report()
+    }
+
+    final class ReporterView: NSView {
+        var onRect: ((CGRect) -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            report()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            report()
+        }
+
+        func report() {
+            guard window != nil else { return }
+            onRect?(convert(bounds, to: nil))
+        }
+    }
+}
+
+/// 成交明细浮层的窗口级「点窗外收起」监视器。
+/// 浮层挂在页面 overlay 里，覆盖不到顶栏 / 入口行空白 / 状态栏；
+/// 用 NSEvent 本地监视器监听全窗口左键按下，点在卡片与「成交明细」按钮之外就收起浮层，
+/// 事件照常放行（不吞），下层按钮点击不受影响。
+@MainActor
+private final class TradeDetailClickMonitor: @unchecked Sendable {
+    /// 浮层卡片在窗口坐标系里的矩形（由 WindowRectReporter 实时上报）
+    var cardRect: CGRect = .zero
+    /// 「成交明细」入口按钮在窗口坐标系里的矩形：点它不算窗外（按钮自己 toggle 浮层）
+    var buttonRect: CGRect = .zero
+    var onOutsideClick: (() -> Void)?
+    private var token: Any?
+    private weak var window: NSWindow?
+
+    func install(in window: NSWindow) {
+        guard token == nil else { return }
+        self.window = window
+        token = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, let w = self.window, event.window === w else { return }
+                // 矩形还没上报（首帧）：不误关
+                guard self.cardRect != .zero else { return }
+                let point = event.locationInWindow
+                if self.cardRect.contains(point) || self.buttonRect.contains(point) { return }
+                self.onOutsideClick?()
+            }
+            return event
+        }
+    }
+
+    func uninstall() {
+        if let token { NSEvent.removeMonitor(token) }
+        token = nil
+    }
+}
+
 // MARK: - 页顶入口工具条（隐形三区：项可拖动重排，布局存 UserDefaults）
 
 /// 页顶入口行的可拖项：入口胶囊 + 「成交明细」+ 周期组 + 全景/重置。
@@ -399,6 +474,8 @@ struct SimulationView: View {
     @State private var showTradeDetail = false
     /// 「成交明细」按钮的屏幕坐标（由 preference 上报），供浮层锚定到按钮下方
     @State private var tradeDetailAnchor: CGRect = .zero
+    /// 成交明细浮层的窗口级点外收起监视器（浮层开着时安装，关闭即卸）
+    @State private var tradeDetailClickMonitor = TradeDetailClickMonitor()
 
     @State private var showKlineSymbolPicker = false
     /// 品种按钮悬停淡底（与入口胶囊同款 hover 反馈）
@@ -523,6 +600,25 @@ struct SimulationView: View {
             if width > 0 { detailNaturalWidth = width }
         }
         .onPreferenceChange(TradeDetailAnchorKey.self) { tradeDetailAnchor = $0 }
+        // 浮层打开时装窗口级「点窗外收起」监视器：浮层挂在页面 overlay 里覆盖不到顶栏 /
+        // 入口行空白 / 状态栏，改由 NSEvent 本地监视器判断全窗口点击（见 TradeDetailClickMonitor）。
+        .onChange(of: showTradeDetail) { _, shown in
+            if shown {
+                installTradeDetailClickMonitor()
+            } else {
+                tradeDetailClickMonitor.uninstall()
+            }
+        }
+        .onDisappear { tradeDetailClickMonitor.uninstall() }
+    }
+
+    /// 安装窗口级点外收起监视器：点在卡片与「成交明细」按钮之外就收起浮层
+    private func installTradeDetailClickMonitor() {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) else {
+            return
+        }
+        tradeDetailClickMonitor.onOutsideClick = { closeTradeDetail() }
+        tradeDetailClickMonitor.install(in: window)
     }
 
     // ---- 成交明细浮层：照 server signalTablePanel，贴按钮下方弹出、无遮罩变暗 ----
@@ -578,22 +674,22 @@ struct SimulationView: View {
             // 卡片整块吃掉点击：点在留白处不穿透到遮罩层
             .contentShape(RoundedRectangle(cornerRadius: 14))
             .onTapGesture {}
+            // 上报卡片在窗口坐标系里的矩形：窗口级「点窗外收起」监视器据此判断点击是否在卡片内
+            .background(
+                WindowRectReporter { rect in
+                    tradeDetailClickMonitor.cardRect = rect
+                }
+                .allowsHitTesting(false)
+            )
     }
 
-    /// 成交明细浮层（含点浮层外空白收起）。独立于入口弹窗：不开遮罩变暗、不居中。
+    /// 成交明细浮层：贴「成交明细」按钮下方弹出（照 server），无遮罩变暗、无标题行。
+    /// 点窗外收起由窗口级 TradeDetailClickMonitor 负责（覆盖顶栏 / 入口行 / 状态栏），
+    /// 这里只负责卡片定位与显隐。
     private func tradeDetailOverlay() -> some View {
         GeometryReader { proxy in
             let layout = tradeDetailPanelLayout(in: proxy.size, anchor: tradeDetailLocalAnchor(in: proxy))
             ZStack(alignment: .topLeading) {
-                // 点浮层外空白收起：捕获层只盖按钮所在行以下（与 server signalPanelTopInset 同思路），
-                // 不挡住同一行的其他入口按钮。用 Button + 透明 Color 而不是 Rectangle+onTapGesture：
-                // 后者在本页的 overlay 层级里命中不可靠（点了没反应），与 dialogMask 同款写法才稳定。
-                Button { closeTradeDetail() } label: {
-                    Color.black.opacity(0.0001)
-                }
-                .buttonStyle(.plain)
-                .padding(.top, max(0, layout.top - Self.tradeDetailPanelGap))
-                .zIndex(1)
                 tradeDetailPanel(maxHeight: layout.maxHeight)
                     .padding(.leading, layout.leading)
                     .padding(.top, layout.top)
@@ -680,6 +776,13 @@ struct SimulationView: View {
                         value: geo.frame(in: .global)
                     )
                 }
+            )
+            // 上报按钮窗口矩形：点它不算「窗外」（监视器不先收起，由按钮自己 toggle）
+            .background(
+                WindowRectReporter { rect in
+                    tradeDetailClickMonitor.buttonRect = rect
+                }
+                .allowsHitTesting(false)
             )
         case .period:
             // 周期组：五档平铺直接点选，整组作为一项参与拖动（不拆散分段选择）

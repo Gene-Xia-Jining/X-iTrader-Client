@@ -220,6 +220,12 @@ public sealed partial class SimulationPage : Page
         LotMultiplierBox.KeyDown += (_, e) => OnCommitKey(e, SaveMultiplierIfChanged);
         SetupStepButtonHover(LotMultiplierMinus);
         SetupStepButtonHover(LotMultiplierPlus);
+        // 页面卸载时卸掉窗口级点击钩子（根元素在页面生命周期内复用）
+        Unloaded += (_, _) =>
+        {
+            HideTradeDetailPanel();
+            UnhookTradeDetailWindowClick();
+        };
     }
 
     /// <summary>加减号按钮的悬停底色：默认模板的 PointerOver 灰底会盖掉主题色，这里自己管。</summary>
@@ -1492,6 +1498,45 @@ public sealed partial class SimulationPage : Page
         };
     }
 
+    /// <summary>
+    /// 窗口级「点窗外收起」：浮层挂在页面内，捕获层覆盖不到顶栏 / 入口行空白 / 状态栏；
+    /// 在窗口根元素上订阅 PointerPressed（handledEventsToo，避免子控件标记已处理后收不到），
+    /// 点击落在卡片与「成交明细」按钮之外就收起浮层。
+    /// </summary>
+    private void HookTradeDetailWindowClick()
+    {
+        if (_tradeDetailRootClickHooked) return;
+        if (this.XamlRoot?.Content is not UIElement root) return;
+        _tradeDetailRootClickHandler ??= OnWindowPointerPressed;
+        root.AddHandler(UIElement.PointerPressedEvent, _tradeDetailRootClickHandler, true);
+        _tradeDetailRootClickHooked = true;
+    }
+
+    private void UnhookTradeDetailWindowClick()
+    {
+        if (!_tradeDetailRootClickHooked) return;
+        if (this.XamlRoot?.Content is UIElement root && _tradeDetailRootClickHandler is not null)
+        {
+            root.RemoveHandler(UIElement.PointerPressedEvent, _tradeDetailRootClickHandler);
+        }
+        _tradeDetailRootClickHooked = false;
+    }
+
+    private void OnWindowPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_detailShown) return;
+        // 点在卡片或「成交明细」按钮内不算窗外：卡片里的表格/过滤条/行点击照常处理，
+        // 按钮自己 toggle 浮层（否则会先被这里收起、再由按钮重新打开）
+        if (IsInside(e.OriginalSource, DetailCard) || IsInside(e.OriginalSource, TradeDetailRevealButton))
+        {
+            return;
+        }
+        HideTradeDetailPanel();
+    }
+
+    private bool _tradeDetailRootClickHooked;
+    private Microsoft.UI.Xaml.Input.PointerEventHandler? _tradeDetailRootClickHandler;
+
     private void ToggleTradeDetailPanel()
     {
         if (_detailShown)
@@ -1512,6 +1557,8 @@ public sealed partial class SimulationPage : Page
         FitTradeDetailInDetailPanel();
         // 打开浮层时滚到最新一端：行集未变时 Render 内的键不触发重滚，这里显式滚一次
         _tradeDetail?.ScrollToNewest();
+        // 窗口级点外收起：顶栏 / 入口行空白 / 状态栏点击也收起浮层
+        HookTradeDetailWindowClick();
     }
 
     private void HideTradeDetailPanel()
@@ -1520,6 +1567,7 @@ public sealed partial class SimulationPage : Page
         _detailShown = false;
         DetailOverlay.Visibility = Visibility.Collapsed;
         _tradeDetail?.ClearSelection();
+        UnhookTradeDetailWindowClick();
     }
 
     /// <summary>
