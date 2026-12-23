@@ -2354,7 +2354,7 @@ struct SimulationView: View {
         HStack(spacing: 8) {
             fieldLabel("手机号：")
             AppTextField(placeholder: "手机号", text: $phone, onCommit: saveAccountIfChanged)
-                .frame(width: 140)
+                .frame(width: Self.accountInputWidth)
             fieldLabel("密码：")
                 .padding(.leading, 16)
             passwordField()
@@ -2410,8 +2410,9 @@ struct SimulationView: View {
         }
     }
 
-    /// 密码输入框固定宽度（含眼睛按钮）
-    private static let accountPasswordWidth: CGFloat = 120
+    /// 手机号与密码输入框固定宽度（密码框含眼睛按钮）
+    private static let accountInputWidth: CGFloat = 200
+    private static let accountPasswordWidth: CGFloat = 200
 
     /// 已存密码的自绘掩码：按真实密码长度绘制圆点（后端只回传长度，不回传明文），
     /// 尺寸对齐设计稿——直径 6.5pt、中心间距 9pt

@@ -286,7 +286,7 @@ public sealed partial class SimulationPage : Page
 
         var editorRow = new Grid { ColumnSpacing = 8 };
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+        editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AccountInputWidth) });
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AccountPasswordWidth) });
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1643,8 +1643,9 @@ public sealed partial class SimulationPage : Page
     private const double AccountDialogMaxWidth = 780;
     /// <summary>账户信息说明文案的折行宽度（与 mac 壳 accountHelpWrapWidth 一致）：防止长文案把卡片撑宽</summary>
     internal const double AccountHelpWrapWidth = 420;
-    /// <summary>密码输入框固定宽度（含眼睛按钮，与 mac 壳 accountPasswordWidth 一致）</summary>
-    private const double AccountPasswordWidth = 120;
+    /// <summary>手机号与密码输入框固定宽度（密码框含眼睛按钮，与 mac 壳 accountInputWidth / accountPasswordWidth 一致）</summary>
+    private const double AccountInputWidth = 200;
+    private const double AccountPasswordWidth = 200;
 
     /// <summary>快速开始引导正文字号（与 mac 壳 guideFontSize 一致）</summary>
     private const double StartGuideFontSize = 14;
