@@ -84,6 +84,14 @@ private struct AccountContentHeightKey: PreferenceKey {
     }
 }
 
+/// 「账户信息」弹窗内容的自然宽度（幽灵副本量出，不含卡片内边距）：卡片宽度按它自适应
+private struct AccountIdealWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 「成交明细」入口胶囊的屏幕坐标（.global），供明细浮层锚定到按钮下方（照 server signalTablePanel）。
 private struct TradeDetailAnchorKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
@@ -734,6 +742,8 @@ struct SimulationView: View {
     @State private var ordersContentHeight: CGFloat = 0
     /// 账户信息弹窗内容自然高度：内容少时按内容收缩
     @State private var accountContentHeight: CGFloat = 0
+    /// 账户信息弹窗内容自然宽度（幽灵副本量出）：卡片宽度按它自适应
+    @State private var accountIdealWidth: CGFloat = 0
 
     var body: some View {
         // 明细表不再常驻右栏：入口行最左「成交明细」按钮，点击弹窗显示。
@@ -1396,10 +1406,13 @@ struct SimulationView: View {
                     // 账户信息 / 当日委托 / 快速开始按内容收缩高度，不超过锚定高度上限
                     ZStack(alignment: .topLeading) {
                         dialogMask
-                        // 模拟页快速开始按内容自适应宽高：幽灵副本先量内容自然宽度，
+                        // 模拟页快速开始 / 账户信息按内容自适应宽高：幽灵副本先量内容自然宽度，
                         // 再按量出来的宽度收缩卡片（不参与布局、只上报自然宽）
                         if kind == .sim && dialog == .start {
                             startIdealWidthGhost
+                        }
+                        if dialog == .account {
+                            accountIdealWidthGhost
                         }
                         dialogCard(for: dialog, maxContentHeight: layout.height, cardWidth: layout.width)
                             .frame(width: layout.width, alignment: .top)
@@ -1444,6 +1457,46 @@ struct SimulationView: View {
             .onPreferenceChange(StartIdealWidthKey.self) { startIdealWidth = $0 }
     }
 
+    /// 账户信息内容自然宽度（不受卡片宽度约束量出来的）：幽灵副本按理想宽度排版。
+    /// 基准包含用户信息输入行（模拟页）、账户信息卡片（指标行）与说明文案（限宽折行）；
+    /// 自身带 .padding(horizontal: 16)（与卡片内边距一致），上限取弹窗最大宽。
+    private var accountIdealWidthGhost: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if kind == .sim {
+                accountEditorRow()
+            }
+            AccountInfoView(
+                kind: kind,
+                mode: .info,
+                notConfiguredHint: notConfiguredHint,
+                loadOnAppear: false
+            )
+            if kind == .sim {
+                Text(accountHelpText)
+                    .font(AppTheme.dimFont)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: Self.accountHelpWrapWidth, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 16)
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: Self.accountDialogMaxWidth)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .background(GeometryReader { geo in
+            Color.clear.preference(
+                key: AccountIdealWidthKey.self, value: geo.size.width
+            )
+        })
+        // 弹窗关闭时幽灵副本移除会上报 0：保留上次宽度，避免下次打开先按下限再跳一下
+        .onPreferenceChange(AccountIdealWidthKey.self) { width in
+            if width > 0 { accountIdealWidth = width }
+        }
+    }
+
+    /// 账户信息说明文案的折行宽度：弹窗宽度达不到它时才折行，避免长文案把卡片撑宽
+    private static let accountHelpWrapWidth: CGFloat = 420
+
     /// 锚定弹窗的几何量：贴按钮下方，水平与按钮左缘对齐（右侧放不下改右对齐）后钳进视口；
     /// 窗口矮时收缩卡片高度，至少保留最小可见高度
     private func anchoredDialogLayout(
@@ -1473,6 +1526,9 @@ struct SimulationView: View {
     /// 锚定弹窗的高度上下限：账户信息内容较高，上限 700（对齐 WinUI DialogCard MaxHeight）
     private static let anchoredDialogMinHeight: CGFloat = 220
     private static let accountCardMaxHeight: CGFloat = 700
+    /// 账户信息弹窗宽度上下限：按内容自然宽收缩（输入行决定实际宽），下限只兜住极短内容
+    private static let accountDialogMinWidth: CGFloat = 460
+    private static let accountDialogMaxWidth: CGFloat = 780
 
     @ViewBuilder
     private func dialogCard(
@@ -1645,7 +1701,12 @@ struct SimulationView: View {
             guard let availableWidth else { return fixed }
             return min(fixed, max(availableWidth - 32, 320))
         case .account:
-            return 640
+            // 卡片宽度 = 幽灵副本量出的内容自然宽（已含左右内边距 16×2），钳在上下限之间，
+            // 最后钳进视口（锚定后从按钮左缘往右最多到视口右边留 16）
+            let content = accountIdealWidth > 0 ? accountIdealWidth : Self.accountDialogMinWidth
+            let fixed = min(max(content, Self.accountDialogMinWidth), Self.accountDialogMaxWidth)
+            guard let availableWidth else { return fixed }
+            return min(fixed, max(availableWidth - 32, 320))
         case .trades, .orders:
             return 860
         }
@@ -2265,18 +2326,7 @@ struct SimulationView: View {
 
     private var accountEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // 手机号 / 密码 / 测试连接同排（原「填入快期/天勤用户信息」标题行与分隔线已去掉）；
-            // 标签改左对齐自然宽，整行从弹窗左缘依次排开
-            HStack(spacing: 8) {
-                fieldLabel("手机号：")
-                AppTextField(placeholder: "手机号", text: $phone, onCommit: saveAccountIfChanged)
-                    .frame(width: 140)
-                fieldLabel("密码：")
-                passwordField
-                AppButton(testing ? "测试中..." : "测试连接", variant: .secondary, size: .inline, disabled: testing) {
-                    testConnection()
-                }
-            }
+            accountEditorRow()
             if !accountHint.isEmpty {
                 Text(accountHint)
                     .font(AppTheme.bodyFont)
@@ -2298,6 +2348,21 @@ struct SimulationView: View {
         }
     }
 
+    /// 用户信息输入行：手机号 / 密码 / 测试连接同排（原「填入快期/天勤用户信息」标题行与分隔线已去掉）；
+    /// 标签左对齐自然宽
+    private func accountEditorRow() -> some View {
+        HStack(spacing: 8) {
+            fieldLabel("手机号：")
+            AppTextField(placeholder: "手机号", text: $phone, onCommit: saveAccountIfChanged)
+                .frame(width: 140)
+            fieldLabel("密码：")
+            passwordField()
+            AppButton(testing ? "测试中..." : "测试连接", variant: .secondary, size: .inline, disabled: testing) {
+                testConnection()
+            }
+        }
+    }
+
     /// 弹窗内字段标签：左对齐自然宽，整行控件依次从左往右排
     private func fieldLabel(_ text: String) -> some View {
         Text(text)
@@ -2305,7 +2370,7 @@ struct SimulationView: View {
             .foregroundColor(AppTheme.ink(scheme))
     }
 
-    private var passwordField: some View {
+    private func passwordField() -> some View {
         // 已存密码且未输入新密码时，用自绘圆点表示「密码已设置」：
         // placeholder 是浅灰辅助色，看起来像未填写的提示，不像真实密码。
         // 明文模式下若取回密码失败（password 仍为空）也保留圆点，避免误以为密码被清空
@@ -2330,6 +2395,8 @@ struct SimulationView: View {
             .frame(maxWidth: .infinity, minHeight: 36)
             eyeButton
         }
+        // 容器的宽度下限（量宽基准）：幽灵副本按这个宽参与自然宽计算，卡片变宽时继续撑满剩余空间
+        .frame(minWidth: Self.accountPasswordMinWidth)
         .background(AppTheme.inputBg(scheme))
         .cornerRadius(8)
         .overlay(
@@ -2341,6 +2408,9 @@ struct SimulationView: View {
             if !focused { saveAccountIfChanged() }
         }
     }
+
+    /// 密码输入框最小宽度（含眼睛按钮）：作为弹窗宽度自适应的量宽基准
+    private static let accountPasswordMinWidth: CGFloat = 220
 
     /// 已存密码的自绘掩码：按真实密码长度绘制圆点（后端只回传长度，不回传明文），
     /// 尺寸对齐设计稿——直径 6.5pt、中心间距 9pt

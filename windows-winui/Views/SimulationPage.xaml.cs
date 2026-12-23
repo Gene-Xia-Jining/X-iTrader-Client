@@ -155,6 +155,7 @@ public sealed partial class SimulationPage : Page
     // -------- 账户信息弹窗顶部的用户信息输入区（原第 2 步弹窗内容；仅模拟页）--------
 
     private StackPanel AccountEditorPanel = null!;
+    private Grid AccountEditorRow = null!;
     private TextBlock AccountHelpNote = null!;
     private Button AccountTestButton = null!;
     private TextBlock PhoneLabel = null!;
@@ -267,6 +268,8 @@ public sealed partial class SimulationPage : Page
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             MinHeight = 36,
+            // 最小宽（含眼睛按钮）：作为弹窗宽度自适应的量宽基准，卡片变宽时继续撑满剩余空间
+            MinWidth = AccountPasswordMinWidth,
             Child = passwordGrid,
         };
 
@@ -283,6 +286,7 @@ public sealed partial class SimulationPage : Page
         AccountTestButton.Click += async (_, _) => await TestAccountAsync();
 
         var editorRow = new Grid { ColumnSpacing = 8 };
+        AccountEditorRow = editorRow;
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -299,12 +303,14 @@ public sealed partial class SimulationPage : Page
         editorRow.Children.Add(AccountTestButton);
 
         AccountHint = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
-        // 原第 2 步问号里的说明：随账户信息弹窗展示
+        // 原第 2 步问号里的说明：随账户信息弹窗展示（限宽折行，避免把弹窗撑宽）
         AccountHelpNote = new TextBlock
         {
             Text = "填写快期（天勤）账号的注册手机号与密码，客户端用它登录模拟交易账户。输入完成即自动保存。",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
+            MaxWidth = AccountHelpWrapWidth,
+            HorizontalAlignment = HorizontalAlignment.Left,
         };
         TestHint = new TextBlock
         {
@@ -1631,6 +1637,14 @@ public sealed partial class SimulationPage : Page
         _ => 860,
     };
 
+    /// <summary>账户信息弹窗宽度上下限（与 mac 壳 accountDialogMinWidth / accountDialogMaxWidth 一致）</summary>
+    private const double AccountDialogMinWidth = 460;
+    private const double AccountDialogMaxWidth = 780;
+    /// <summary>账户信息说明文案的折行宽度（与 mac 壳 accountHelpWrapWidth 一致）：防止长文案把卡片撑宽</summary>
+    internal const double AccountHelpWrapWidth = 420;
+    /// <summary>密码输入框最小宽度（含眼睛按钮，与 mac 壳 accountPasswordMinWidth 一致）：弹窗宽度自适应的量宽基准</summary>
+    private const double AccountPasswordMinWidth = 220;
+
     /// <summary>快速开始引导正文字号（与 mac 壳 guideFontSize 一致）</summary>
     private const double StartGuideFontSize = 14;
     /// <summary>「快速开始」弹窗宽度下限（与 mac 壳 startDialogWidth 一致）：只兜住极短内容</summary>
@@ -1771,14 +1785,46 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 「账户信息」弹窗高度按内容自适应：量出内容自然高度，封顶到锚定弹窗可用高度；
-    /// 超出上限时由 RecordsScroll 表内滚动。无标题行，不需要扣标题行高度。
+    /// 「账户信息」弹窗宽高按内容自适应：先量内容自然宽（模拟页输入行为基准、指标卡片为星号列不撑宽），
+    /// 据此定卡片宽度；再按最终宽度量内容自然高度，封顶到锚定弹窗可用高度，超出时表内滚动。
+    /// 无标题行，不需要扣标题行高度。
     /// </summary>
     private void FitAccountDialog()
     {
         if (_activeDialog != DialogKind.Account || _recordsView is null) return;
         var padding = DialogCard.Padding;
-        var contentWidth = Math.Max(120, DialogWidthOf(DialogKind.Account) - padding.Left - padding.Right);
+
+        // 第一段：量内容自然宽。指标卡片里的星号列会撑满测量宽，量不出自然宽，
+        // 因此只拿自然宽的那部分做基准：用户信息输入行（模拟页）+ 说明文案（限宽折行），
+        // 指标卡片按固定下限兜底（AccountDialogMinWidth）。
+        var maxWidth = Math.Max(AccountDialogMinWidth, Math.Min(AccountDialogMaxWidth, availableHostWidth()));
+        var probeWidth = maxWidth - padding.Left - padding.Right;
+        var naturalWidth = AccountDialogMinWidth - padding.Left - padding.Right;
+        if (!IsLive && AccountEditorPanel.Parent is not null)
+        {
+            // 输入行里密码框那一列是星号列，测量时会撑满 probeWidth；临时改为 Auto，
+            // 让密码框按自己的最小宽（MinWidth 220）参与自然宽计算，测完恢复星号列
+            var passwordColumn = AccountEditorRow.ColumnDefinitions[3];
+            var originalWidth = passwordColumn.Width;
+            passwordColumn.Width = GridLength.Auto;
+            AccountEditorPanel.Measure(new Windows.Foundation.Size(probeWidth, double.PositiveInfinity));
+            naturalWidth = Math.Max(naturalWidth, AccountEditorPanel.DesiredSize.Width);
+            passwordColumn.Width = originalWidth;
+        }
+        AccountHelpNote.Measure(new Windows.Foundation.Size(AccountHelpWrapWidth, double.PositiveInfinity));
+        naturalWidth = Math.Max(naturalWidth, AccountHelpNote.DesiredSize.Width);
+        // 卡片宽度 = 内容自然宽 + 左右内边距，钳在上下限之间
+        var cardWidth = Math.Clamp(naturalWidth + padding.Left + padding.Right,
+            AccountDialogMinWidth, maxWidth);
+        if (Math.Abs(DialogCard.Width - cardWidth) > 0.5)
+        {
+            DialogCard.Width = cardWidth;
+            // 宽度变了重新定位（水平锚定与可用高度都按新宽度重算）
+            PositionDialogCard(DialogKind.Account);
+        }
+
+        // 第二段：用最终内容宽重新量自然高度（文本按最终宽度折行），封顶到锚定可用高度
+        var contentWidth = Math.Max(120, cardWidth - padding.Left - padding.Right);
         RecordsPanel.Measure(new Windows.Foundation.Size(contentWidth, double.PositiveInfinity));
         var natural = RecordsPanel.DesiredSize.Height;
         var maxCardHeight = DialogCard.MaxHeight;
@@ -1788,6 +1834,14 @@ public sealed partial class SimulationPage : Page
         }
         var allowed = Math.Max(120, maxCardHeight - padding.Top - padding.Bottom);
         RecordsScroll.MaxHeight = Math.Min(natural, allowed);
+    }
+
+    /// <summary>视口可用宽（窗口宽减去两侧留白 16×2），失败时退回最小卡片宽</summary>
+    private double availableHostWidth()
+    {
+        var host = DialogOverlay.XamlRoot?.Size
+            ?? new Windows.Foundation.Size(DialogOverlay.ActualWidth, DialogOverlay.ActualHeight);
+        return Math.Max(AccountDialogMinWidth, host.Width - 32);
     }
 
     // ---- 成交明细浮层（照 server signalTablePanel）----
