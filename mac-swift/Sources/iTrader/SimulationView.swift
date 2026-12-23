@@ -2349,13 +2349,14 @@ struct SimulationView: View {
     }
 
     /// 用户信息输入行：手机号 / 密码 / 测试连接同排（原「填入快期/天勤用户信息」标题行与分隔线已去掉）；
-    /// 标签左对齐自然宽
+    /// 标签左对齐自然宽；密码标签前多留一段空白，和手机号输入框拉开距离
     private func accountEditorRow() -> some View {
         HStack(spacing: 8) {
             fieldLabel("手机号：")
             AppTextField(placeholder: "手机号", text: $phone, onCommit: saveAccountIfChanged)
                 .frame(width: 140)
             fieldLabel("密码：")
+                .padding(.leading, 16)
             passwordField()
             AppButton(testing ? "测试中..." : "测试连接", variant: .secondary, size: .inline, disabled: testing) {
                 testConnection()
@@ -2395,8 +2396,8 @@ struct SimulationView: View {
             .frame(maxWidth: .infinity, minHeight: 36)
             eyeButton
         }
-        // 容器的宽度下限（量宽基准）：幽灵副本按这个宽参与自然宽计算，卡片变宽时继续撑满剩余空间
-        .frame(minWidth: Self.accountPasswordMinWidth)
+        // 固定宽度（含眼睛按钮）：整行按内容排，弹窗宽度自适应时以这一行的自然宽为准
+        .frame(width: Self.accountPasswordWidth)
         .background(AppTheme.inputBg(scheme))
         .cornerRadius(8)
         .overlay(
@@ -2409,8 +2410,8 @@ struct SimulationView: View {
         }
     }
 
-    /// 密码输入框最小宽度（含眼睛按钮）：作为弹窗宽度自适应的量宽基准
-    private static let accountPasswordMinWidth: CGFloat = 220
+    /// 密码输入框固定宽度（含眼睛按钮）
+    private static let accountPasswordWidth: CGFloat = 120
 
     /// 已存密码的自绘掩码：按真实密码长度绘制圆点（后端只回传长度，不回传明文），
     /// 尺寸对齐设计稿——直径 6.5pt、中心间距 9pt

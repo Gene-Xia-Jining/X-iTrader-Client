@@ -155,7 +155,6 @@ public sealed partial class SimulationPage : Page
     // -------- 账户信息弹窗顶部的用户信息输入区（原第 2 步弹窗内容；仅模拟页）--------
 
     private StackPanel AccountEditorPanel = null!;
-    private Grid AccountEditorRow = null!;
     private TextBlock AccountHelpNote = null!;
     private Button AccountTestButton = null!;
     private TextBlock PhoneLabel = null!;
@@ -268,8 +267,8 @@ public sealed partial class SimulationPage : Page
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             MinHeight = 36,
-            // 最小宽（含眼睛按钮）：作为弹窗宽度自适应的量宽基准，卡片变宽时继续撑满剩余空间
-            MinWidth = AccountPasswordMinWidth,
+            // 固定宽度（含眼睛按钮）：整行按内容排，弹窗宽度自适应时以这一行的自然宽为准
+            Width = AccountPasswordWidth,
             Child = passwordGrid,
         };
 
@@ -286,16 +285,18 @@ public sealed partial class SimulationPage : Page
         AccountTestButton.Click += async (_, _) => await TestAccountAsync();
 
         var editorRow = new Grid { ColumnSpacing = 8 };
-        AccountEditorRow = editorRow;
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AccountPasswordWidth) });
         editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         editorRow.Children.Add(PhoneLabel = AccountFieldLabel("手机号："));
         Grid.SetColumn(PhoneBox, 1);
         editorRow.Children.Add(PhoneBox);
-        Grid.SetColumn(PasswordLabel = AccountFieldLabel("密码："), 2);
+        PasswordLabel = AccountFieldLabel("密码：");
+        // 密码标签前多留一段空白，和手机号输入框拉开距离
+        PasswordLabel.Margin = new Thickness(16, 0, 0, 0);
+        Grid.SetColumn(PasswordLabel, 2);
         editorRow.Children.Add(PasswordLabel);
         Grid.SetColumn(PasswordFrame, 3);
         editorRow.Children.Add(PasswordFrame);
@@ -1642,8 +1643,8 @@ public sealed partial class SimulationPage : Page
     private const double AccountDialogMaxWidth = 780;
     /// <summary>账户信息说明文案的折行宽度（与 mac 壳 accountHelpWrapWidth 一致）：防止长文案把卡片撑宽</summary>
     internal const double AccountHelpWrapWidth = 420;
-    /// <summary>密码输入框最小宽度（含眼睛按钮，与 mac 壳 accountPasswordMinWidth 一致）：弹窗宽度自适应的量宽基准</summary>
-    private const double AccountPasswordMinWidth = 220;
+    /// <summary>密码输入框固定宽度（含眼睛按钮，与 mac 壳 accountPasswordWidth 一致）</summary>
+    private const double AccountPasswordWidth = 120;
 
     /// <summary>快速开始引导正文字号（与 mac 壳 guideFontSize 一致）</summary>
     private const double StartGuideFontSize = 14;
@@ -1802,14 +1803,8 @@ public sealed partial class SimulationPage : Page
         var naturalWidth = AccountDialogMinWidth - padding.Left - padding.Right;
         if (!IsLive && AccountEditorPanel.Parent is not null)
         {
-            // 输入行里密码框那一列是星号列，测量时会撑满 probeWidth；临时改为 Auto，
-            // 让密码框按自己的最小宽（MinWidth 220）参与自然宽计算，测完恢复星号列
-            var passwordColumn = AccountEditorRow.ColumnDefinitions[3];
-            var originalWidth = passwordColumn.Width;
-            passwordColumn.Width = GridLength.Auto;
             AccountEditorPanel.Measure(new Windows.Foundation.Size(probeWidth, double.PositiveInfinity));
             naturalWidth = Math.Max(naturalWidth, AccountEditorPanel.DesiredSize.Width);
-            passwordColumn.Width = originalWidth;
         }
         AccountHelpNote.Measure(new Windows.Foundation.Size(AccountHelpWrapWidth, double.PositiveInfinity));
         naturalWidth = Math.Max(naturalWidth, AccountHelpNote.DesiredSize.Width);
