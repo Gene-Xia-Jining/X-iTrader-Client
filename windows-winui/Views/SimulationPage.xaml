@@ -208,49 +208,41 @@
                             <StackPanel Spacing="12">
                                 <TextBlock x:Name="Intro" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
 
-                                <!-- 胶囊：点文字打开下载链接弹窗（样式同第 3 步） -->
+                                <!-- 步骤 1：标题 + 「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step1" Text="1，安装快期客户端：" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border x:Name="DownloadCapsule" BorderThickness="1" CornerRadius="15"
-                                            Padding="12,0" MinHeight="30">
-                                        <Button x:Name="DownloadButton" Content="下载"
-                                                Click="OnDownloadClick" BorderThickness="0"
-                                                Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
-                                    </Border>
+                                    <TextBlock x:Name="Step1" Text="1，在天勤官网注册或下载客户端注册：" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Step1Link" FontSize="12" IsTextSelectionEnabled="True" />
                                 </StackPanel>
 
-                                <!-- 正文与官网链接同行：链接在 BuildLinks 里追加，Text 仅作未初始化时的兜底 -->
-                                <TextBlock x:Name="Step2" Text="2，在快期客户端或天勤官网注册：" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-
-                                <!-- 步骤 3：标题 + 「点这里」链接，点击打开账户信息弹窗
+                                <!-- 步骤 2：标题 + 「点这里」链接，点击打开账户信息弹窗
                                     （用户信息输入与说明都在弹窗里） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step3" Text="3，输入用户信息：" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="Step3Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step2" Text="2，输入用户信息：" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Step2Link" FontSize="12" IsTextSelectionEnabled="True" />
                                 </StackPanel>
 
-                                <!-- 步骤 4：标题 + 「点这里」链接，点击打开 Token 申请记录弹窗
+                                <!-- 步骤 3：标题 + 「点这里」链接，点击打开 Token 申请记录弹窗
                                     （原问号说明与未申请时的「申请 Token」按钮都在弹窗里） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step4" Text="4，申请 Token：" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="Step4Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step3" Text="3，申请 Token：" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Step3Link" FontSize="12" IsTextSelectionEnabled="True" />
                                     <!-- 限宽换行：长提示文案不至于把整行撑得过宽 -->
                                     <TextBlock x:Name="TokenHint" FontSize="12" TextWrapping="Wrap" MaxWidth="360"
                                                VerticalAlignment="Center" Visibility="Collapsed" />
                                 </StackPanel>
 
-                                <!-- 步骤 5：标题 + 「点这里」链接，点击等同页顶行情品种按钮
+                                <!-- 步骤 4：标题 + 「点这里」链接，点击等同页顶行情品种按钮
                                     （先关快速开始弹窗再开行情品种弹层，弹层关闭后快速开始不恢复） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step5" Text="5，选择交易品种：" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="Step5Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step4" Text="4，选择交易品种：" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="Step4Link" FontSize="12" IsTextSelectionEnabled="True" />
                                 </StackPanel>
 
-                                <!-- 步骤 6：标题 + 「点这里」链接，点击等同页顶交易策略按钮
+                                <!-- 步骤 5：标题 + 「点这里」链接，点击等同页顶交易策略按钮
                                     （先关快速开始弹窗再开策略弹层，弹层关闭后快速开始不恢复） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step6" Text="6，选择交易策略：" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="Step6Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step5" Text="5，选择交易策略：" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="Step5Link" FontSize="12" IsTextSelectionEnabled="True" />
                                 </StackPanel>
                             </StackPanel>
                         </ScrollViewer>

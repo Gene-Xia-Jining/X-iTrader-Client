@@ -59,7 +59,7 @@ public sealed partial class SimulationPage : Page
     /// <summary>上一次从账号回填的值：未被编辑时才跟随 accounts 刷新</summary>
     private string _lastAccountPhone = "";
     private bool _accountHintError;
-    /// <summary>第 4 步 Token 申请进行中（按钮置灰防重复点击）</summary>
+    /// <summary>第 3 步 Token 申请进行中（按钮置灰防重复点击）</summary>
     private bool _tokenRequesting;
     /// <summary>本次申请的回执；为空时提示行改为跟随后端实时状态</summary>
     private string _tokenMessage = "";
@@ -143,15 +143,16 @@ public sealed partial class SimulationPage : Page
     /// <summary>策略弹层内容重建签名：策略目录 / 选中态 / 提示 / 主题没变就不重建</summary>
     private string _strategyDialogKey = "";
 
-    // -------- 第 1 步的下载链接弹窗（控件在代码里构建，对应 mac 壳的 downloadLinks）--------
+    // -------- 第 1 步的注册 / 下载弹窗（控件在代码里构建，对应 mac 壳的 downloadLinks）--------
 
+    private TextBlock LinkRegister = null!;
     private TextBlock LinkMobile = null!;
     private TextBlock LinkAppStore = null!;
     private TextBlock LinkWindows = null!;
     /// <summary>标题行与链接之间的分隔线</summary>
     private Microsoft.UI.Xaml.Shapes.Rectangle _downloadDivider = null!;
 
-    // -------- 账户信息弹窗顶部的用户信息输入区（原第 3 步弹窗内容；仅模拟页）--------
+    // -------- 账户信息弹窗顶部的用户信息输入区（原第 2 步弹窗内容；仅模拟页）--------
 
     private StackPanel AccountEditorPanel = null!;
     private TextBlock AccountEditorTitle = null!;
@@ -169,7 +170,7 @@ public sealed partial class SimulationPage : Page
     /// <summary>用户信息输入区里的「测试连接」结果：就地显示，不再叠对话框</summary>
     private TextBlock TestHint = null!;
 
-    // -------- 第 4 步的 Token 申请记录弹窗（点步骤 4 的「点这里」打开）--------
+    // -------- 第 3 步的 Token 申请记录弹窗（点步骤 3 的「点这里」打开）--------
 
     private ContentDialog? _tokenRecordsDialog;
     /// <summary>同一个 ContentDialog 不能并发 ShowAsync，重复点击直接忽略</summary>
@@ -196,7 +197,6 @@ public sealed partial class SimulationPage : Page
         BuildStrategyDialog();
         // 行情区依赖导航注入的 State，改在 OnNavigatedTo 里由 EnsureMarketArea 延迟构建
 
-        SetupCapsuleHover(DownloadCapsule);
         // 页顶入口行按钮：无描边，仅悬停淡底（默认模板的 PointerOver 会盖掉主题灰底，这里自己管）
         foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, StrategyEntryButton, AccountEntryButton,
                                        EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle })
@@ -228,10 +228,10 @@ public sealed partial class SimulationPage : Page
             button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
-    // -------- 账户信息弹窗顶部的用户信息输入区（原第 3 步弹窗内容；仅模拟页）--------
+    // -------- 账户信息弹窗顶部的用户信息输入区（原第 2 步弹窗内容；仅模拟页）--------
 
     /// <summary>
-    /// 用户信息输入区（手机号 / 密码 / 眼睛 / 测试连接 / 说明）：原第 3 步弹窗内容，
+    /// 用户信息输入区（手机号 / 密码 / 眼睛 / 测试连接 / 说明）：原第 2 步弹窗内容，
     /// 现嵌入「账户信息」弹窗顶部；面板在构造时建一次，首次打开模拟页账户信息弹窗时插入 RecordsPanel。
     /// </summary>
     private void BuildAccountEditor()
@@ -293,7 +293,7 @@ public sealed partial class SimulationPage : Page
             TextWrapping = TextWrapping.Wrap,
         };
         AccountHint = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
-        // 原第 3 步问号里的说明：随账户信息弹窗展示
+        // 原第 2 步问号里的说明：随账户信息弹窗展示
         AccountHelpNote = new TextBlock
         {
             Text = "填写快期（天勤）账号的注册手机号与密码，客户端用它登录模拟交易账户。输入完成即自动保存。",
@@ -698,7 +698,7 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>策略弹层的乘数显示：当前账户乘数（与第 8 步同源）+ 乘数说明（原快速开始问号内容）</summary>
+    /// <summary>策略弹层的乘数显示：当前账户乘数 + 乘数说明（原快速开始问号内容）</summary>
     private void UpdateStrategyMultiplierDisplay()
     {
         StrategyMultiplierValue.Text = CurrentMultiplier.ToString(CultureInfo.InvariantCulture);
@@ -712,7 +712,7 @@ public sealed partial class SimulationPage : Page
         StrategyMultiplierNote.Text = MultiplierHelpText;
     }
 
-    /// <summary>仓位乘数说明（原「快速开始」第 8 步问号里的内容，移到策略弹层常驻展示）</summary>
+    /// <summary>仓位乘数说明（原「快速开始」里问号的内容，移到策略弹层常驻展示）</summary>
     private const string MultiplierHelpText =
         "仓位乘数决定实际下单手数：实际手数 = 单位数 × 乘数，单位数初始为 1，乘数最小为 1。"
         + "\n\n乘数在保存后对之后的新信号生效，不影响已持有的仓位。";
@@ -806,8 +806,8 @@ public sealed partial class SimulationPage : Page
         KlineSymbolDialogBody.Children.Add(panel);
     }
 
-    /// <summary>页顶行情品种弹层选择品种时，同步保存模拟账户的交易品种（原第 5 步的职责）：
-    /// 账户尚未建立时仅本地选中，随第 3 步首次保存一并提交</summary>
+    /// <summary>页顶行情品种弹层选择品种时，同步保存模拟账户的交易品种（原第 4 步的职责）：
+    /// 账户尚未建立时仅本地选中，随第 2 步首次保存一并提交</summary>
     private void SaveAccountSymbolSelection(string symbol)
     {
         if (IsLive) return;
@@ -937,7 +937,7 @@ public sealed partial class SimulationPage : Page
         else
         {
             FillFromAccount();
-            // 第 4 步弹窗展示当前审批状态，进页面时拉一次
+            // 第 3 步弹窗展示当前审批状态，进页面时拉一次
             State.RefreshTokenStatus();
         }
         // 行情区：进入页面即切换当前品类并订阅 K 线 / 历史成交（事件到达时控件自行重绘）
@@ -1161,7 +1161,7 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>当前账户已选策略 id：模拟页以页面内的选择为准（与第 6 步同源），实盘页取账户配置</summary>
+    /// <summary>当前账户已选策略 id：模拟页以页面内的选择为准（与第 5 步同源），实盘页取账户配置</summary>
     private string CurrentStrategyId => IsLive ? (CurrentAccount?.Strategy ?? "") : _selectedStrategy;
 
     /// <summary>当前账户策略的展示名：策略目录里有就用目录名，否则退回别名/原值</summary>
@@ -1197,7 +1197,7 @@ public sealed partial class SimulationPage : Page
         StrategyEntryLabel.Text = "策略｜" + (label.Length > 0 ? label : "—");
     }
 
-    /// <summary>策略弹层里选中/取消策略：模拟页走页面内的 _selectedStrategy（与第 6 步同源），
+    /// <summary>策略弹层里选中/取消策略：模拟页走页面内的 _selectedStrategy（与第 5 步同源），
     /// 实盘页直接写当前账户的策略；取消传空串清除</summary>
     private void ApplyStrategyFromPopup(string strategyId)
     {
@@ -1609,7 +1609,7 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>尚未配置这类账户时的引导文案（模拟页第 3 步 / 实盘页「快速开始」）</summary>
+    /// <summary>尚未配置这类账户时的引导文案（模拟页第 2 步 / 实盘页「快速开始」）</summary>
     private string NotConfiguredHint => IsLive
         ? "尚未配置实盘账户，请先在「快速开始」里添加账户"
         : "尚未配置模拟账户，请先在「快速开始」里保存账户";
@@ -2140,20 +2140,17 @@ public sealed partial class SimulationPage : Page
         Card.Background = Brush(Palette.Card);
         Card.BorderBrush = Brush(Palette.Hairline);
 
-        foreach (var text in new[] { Intro, Step1, Step2, Step3, Step4, Step5, Step6 })
+        foreach (var text in new[] { Intro, Step1, Step2, Step3, Step4, Step5 })
         {
             text.Foreground = Brush(Palette.Ink);
             text.FontSize = 12;
         }
-        // 第 3 / 4 / 5 / 6 步「点这里」链接：主题蓝（与文档/外链同色）
+        // 第 1 – 5 步「点这里」链接：主题蓝（与文档/外链同色）
+        Step1Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
+        Step2Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         Step3Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         Step4Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         Step5Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
-        Step6Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
-
-        // 第 1 步的入口胶囊：外描边单色，内部文字按钮透明、只有主题蓝文字
-        DownloadCapsule.BorderBrush = Brush(Palette.Hairline);
-        DownloadButton.Foreground = Brush(Palette.Primary);
 
         UpdateAccountHint();
         // 账户信息弹窗顶部用户信息输入区：标题 / 说明 / 测试连接按钮随主题
@@ -2292,7 +2289,7 @@ public sealed partial class SimulationPage : Page
 
     // -------- 账户（手机号 / 密码，输入完成即保存）--------
 
-    /// <summary>第 3 步自动保存的结果提示：成功绿 / 失败红，空文案不显示</summary>
+    /// <summary>第 2 步自动保存的结果提示：成功绿 / 失败红，空文案不显示</summary>
     private void UpdateAccountHint()
     {
         AccountHint.Visibility = AccountHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -2402,9 +2399,9 @@ public sealed partial class SimulationPage : Page
         SetAccountHint("已保存", isError: false);
     }
 
-    // -------- 仓位乘数（策略弹层里调整；账户未建立时随第 3 步首次保存一并提交）--------
+    // -------- 仓位乘数（策略弹层里调整；账户未建立时随第 2 步首次保存一并提交）--------
 
-    /// <summary>本地暂存的乘数（策略弹层里调整时用，账户未建立时随第 3 步首次保存一并提交）</summary>
+    /// <summary>本地暂存的乘数（策略弹层里调整时用，账户未建立时随第 2 步首次保存一并提交）</summary>
     private string _lotMultiplier = "1";
 
     /// <summary>
@@ -2432,7 +2429,7 @@ public sealed partial class SimulationPage : Page
             var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
             if (sim is null)
             {
-                // 账户尚未建立：值暂存在本地，随第 3 步首次保存一并提交
+                // 账户尚未建立：值暂存在本地，随第 2 步首次保存一并提交
                 HideStrategyMultiplierHint();
                 return;
             }
@@ -2478,14 +2475,14 @@ public sealed partial class SimulationPage : Page
         StrategyMultiplierHint.Visibility = Visibility.Collapsed;
     }
 
-    // -------- Token（第 4 步「点这里」打开申请记录弹窗；未申请时弹窗里提供申请按钮）--------
+    // -------- Token（第 3 步「点这里」打开申请记录弹窗；未申请时弹窗里提供申请按钮）--------
 
-    /// <summary>Token 说明文案（原第 4 步问号内容，现显示在申请记录弹窗里；与 mac 壳逐字一致）</summary>
+    /// <summary>Token 说明文案（原第 3 步问号内容，现显示在申请记录弹窗里；与 mac 壳逐字一致）</summary>
     private const string TokenHelpText =
         "客户端连接服务器需要有效的 Token。点「申请 Token」直接向服务器提交申请，"
         + "等待审批通过后客户端会自动领取并保存；申请记录在下方查看。";
 
-    /// <summary>第 4 步 Token 记录的三种状态：可直接申请 / 已提交待审核 / 已有生效 Token</summary>
+    /// <summary>第 3 步 Token 记录的三种状态：可直接申请 / 已提交待审核 / 已有生效 Token</summary>
     private enum TokenCapsuleState
     {
         NotApplied,
@@ -2590,7 +2587,7 @@ public sealed partial class SimulationPage : Page
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
         };
-        // 原第 4 步问号里的说明：随弹窗展示
+        // 原第 3 步问号里的说明：随弹窗展示
         TokenRecordsNote = new TextBlock
         {
             Text = TokenHelpText,
@@ -2605,7 +2602,7 @@ public sealed partial class SimulationPage : Page
         };
         TokenRecordsPanel = new StackPanel { Spacing = 0 };
         TokenRecordsDivider = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 1 };
-        // 未申请时的申请入口（原第 4 步胶囊点文字即申请的能力移到弹窗里）
+        // 未申请时的申请入口（原第 3 步胶囊点文字即申请的能力移到弹窗里）
         TokenRecordsApplyButton = new Button
         {
             Content = "申请 Token",
@@ -2808,49 +2805,75 @@ public sealed partial class SimulationPage : Page
         return Palette.Warning;
     }
 
-    // -------- 引导文案与外链 --------
+    // -------- 引导文案与链接 --------
 
     private void BuildLinks()
     {
         Intro.Text = "在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：";
-        // 官网链接跟在正文后面，不单独占一行；正文继承 Step2 的主题色与 15px 字号
-        SetTextWithLink(Step2, "2，在快期客户端或天勤官网注册：", UrlRegister);
-        // 第 3 步「点这里」：点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
+        // 第 1 步「点这里」：点击打开注册 / 下载弹窗（官网注册地址 + 下载地址）
+        BuildStep1Link();
+        // 第 2 步「点这里」：点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
+        BuildStep2Link();
+        // 第 3 步「点这里」：点击打开 Token 申请记录弹窗（说明与申请按钮都在弹窗里）
         BuildStep3Link();
-        // 第 4 步「点这里」：点击打开 Token 申请记录弹窗（说明与申请按钮都在弹窗里）
+        // 第 4 步「点这里」：点击等同页顶行情品种按钮——先关快速开始弹窗再开行情品种弹层
         BuildStep4Link();
-        // 第 5 步「点这里」：点击等同页顶行情品种按钮——先关快速开始弹窗再开行情品种弹层
+        // 第 5 步「点这里」：点击等同页顶交易策略按钮——先关快速开始弹窗再开策略弹层
         BuildStep5Link();
-        // 第 6 步「点这里」：点击等同页顶交易策略按钮——先关快速开始弹窗再开策略弹层
-        BuildStep6Link();
     }
 
-    /// <summary>第 3 步「点这里」链接：主题蓝下划线，点击打开账户信息弹窗（先关快速开始弹窗）。</summary>
+    /// <summary>第 1 步「点这里」链接：主题蓝下划线，点击打开注册 / 下载弹窗。</summary>
+    private void BuildStep1Link()
+    {
+        Step1Link.Inlines.Clear();
+        Step1Link.FontSize = 12;
+        var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
+        link.Inlines.Add(new Run { Text = "点这里" });
+        link.Click += async (_, _) => await ShowDownloadDialog();
+        Step1Link.Inlines.Add(link);
+    }
+
+    /// <summary>第 2 步「点这里」链接：主题蓝下划线，点击打开账户信息弹窗（先关快速开始弹窗）。</summary>
+    private void BuildStep2Link()
+    {
+        Step2Link.Inlines.Clear();
+        Step2Link.FontSize = 12;
+        var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
+        link.Inlines.Add(new Run { Text = "点这里" });
+        link.Click += (_, _) => ShowDialog(DialogKind.Account);
+        Step2Link.Inlines.Add(link);
+    }
+
+    /// <summary>第 3 步「点这里」链接：主题蓝下划线，点击打开 Token 申请记录弹窗。</summary>
     private void BuildStep3Link()
     {
         Step3Link.Inlines.Clear();
         Step3Link.FontSize = 12;
         var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
         link.Inlines.Add(new Run { Text = "点这里" });
-        link.Click += (_, _) => ShowDialog(DialogKind.Account);
+        link.Click += async (_, _) =>
+        {
+            await ShowTokenRecordsAsync();
+        };
         Step3Link.Inlines.Add(link);
     }
 
-    /// <summary>第 4 步「点这里」链接：主题蓝下划线，点击打开 Token 申请记录弹窗。</summary>
+    /// <summary>第 4 步「点这里」链接：主题蓝下划线，点击走行情品种弹层（不打开浏览器）。</summary>
     private void BuildStep4Link()
     {
         Step4Link.Inlines.Clear();
         Step4Link.FontSize = 12;
         var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
         link.Inlines.Add(new Run { Text = "点这里" });
-        link.Click += async (_, _) =>
+        link.Click += (_, _) =>
         {
-            await ShowTokenRecordsAsync();
+            HideDialog();
+            ShowKlineSymbolDialog();
         };
         Step4Link.Inlines.Add(link);
     }
 
-    /// <summary>第 5 步「点这里」链接：主题蓝下划线，点击走行情品种弹层（不打开浏览器）。</summary>
+    /// <summary>第 5 步「点这里」链接：主题蓝下划线，点击走策略弹层（不打开浏览器）。</summary>
     private void BuildStep5Link()
     {
         Step5Link.Inlines.Clear();
@@ -2860,24 +2883,9 @@ public sealed partial class SimulationPage : Page
         link.Click += (_, _) =>
         {
             HideDialog();
-            ShowKlineSymbolDialog();
-        };
-        Step5Link.Inlines.Add(link);
-    }
-
-    /// <summary>第 6 步「点这里」链接：主题蓝下划线，点击走策略弹层（不打开浏览器）。</summary>
-    private void BuildStep6Link()
-    {
-        Step6Link.Inlines.Clear();
-        Step6Link.FontSize = 12;
-        var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
-        link.Inlines.Add(new Run { Text = "点这里" });
-        link.Click += (_, _) =>
-        {
-            HideDialog();
             ShowStrategyDialog();
         };
-        Step6Link.Inlines.Add(link);
+        Step5Link.Inlines.Add(link);
     }
 
     // -------- 步骤 1 的下载入口弹窗（手机端 / App Store / Windows 三个链接）--------
@@ -2892,11 +2900,13 @@ public sealed partial class SimulationPage : Page
     private void BuildDownloadDialog()
     {
         // ContentDialog 自身宽度有上限，App Store 那行链接较长，允许换行而不是被裁掉
+        LinkRegister = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
         LinkMobile = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
         LinkAppStore = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
         LinkWindows = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
 
         var links = new StackPanel { Spacing = 6 };
+        links.Children.Add(LinkRegister);
         links.Children.Add(LinkMobile);
         links.Children.Add(LinkAppStore);
         links.Children.Add(LinkWindows);
@@ -2916,7 +2926,7 @@ public sealed partial class SimulationPage : Page
     {
         var title = new TextBlock
         {
-            Text = "下载快期客户端",
+            Text = "注册 / 下载快期客户端",
             FontSize = 16,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
@@ -2942,7 +2952,8 @@ public sealed partial class SimulationPage : Page
         return row;
     }
 
-    private async void OnDownloadClick(object sender, RoutedEventArgs e)
+    /// <summary>打开注册 / 下载弹窗（第 1 步「点这里」触发）。</summary>
+    private async Task ShowDownloadDialog()
     {
         var dialog = _downloadDialog;
         if (dialog is null || _downloadDialogOpen)
@@ -2969,21 +2980,11 @@ public sealed partial class SimulationPage : Page
         {
             return;
         }
+        SetLink(LinkRegister, "官网注册：", UrlRegister);
         SetLink(LinkMobile, "手机端：", UrlMobile);
         // App Store 是手机端 iOS 渠道的子项，保留 Qt 版的 4 空格缩进
         SetLink(LinkAppStore, "    App Store：", UrlAppStore);
         SetLink(LinkWindows, "Windows：", UrlWindows);
-    }
-
-    /// <summary>
-    /// 正文 + 紧跟的外链放在同一个 TextBlock 里：正文颜色跟随 TextBlock（主题切换时统一刷），
-    /// 链接本身用主题蓝并带下划线。
-    /// </summary>
-    private void SetTextWithLink(TextBlock block, string text, string url)
-    {
-        block.Inlines.Clear();
-        block.Inlines.Add(new Run { Text = text });
-        block.Inlines.Add(CreateHyperlink(url));
     }
 
     private Hyperlink CreateHyperlink(string url)

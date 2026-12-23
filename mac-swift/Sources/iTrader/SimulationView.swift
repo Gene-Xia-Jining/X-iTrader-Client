@@ -602,7 +602,7 @@ struct SimulationView: View {
     @State private var revealedPassword = ""
     /// 上一次从后端回填的账号：只有输入框未被编辑时才跟随 accounts 刷新，避免冲掉正在输入的内容
     @State private var lastAccountPhone = ""
-    /// 第 3 步自动保存的结果提示（成功 / 失败），空串不显示
+    /// 第 2 步自动保存的结果提示（成功 / 失败），空串不显示
     @State private var accountHint = ""
     @State private var accountHasError = false
     @FocusState private var passwordFocused: Bool
@@ -623,13 +623,13 @@ struct SimulationView: View {
     @State private var multiplierSaving = false
     // 测试连接进行中（按钮置灰）
     @State private var testing = false
-    // 第 4 步 Token 申请记录弹窗 + 申请中的回执
+    // 第 3 步 Token 申请记录弹窗 + 申请中的回执
     @State private var tokenRequesting = false
     /// 本次申请的返回值；空串时提示行改为跟随后端实时状态
     @State private var tokenMessage = ""
     /// 已申请过（待审核 / 有有效 token）时点击胶囊改为弹出申请记录
     @State private var showTokenRecords = false
-    // 步骤 1 的下载入口弹窗（手机端 / App Store / Windows 三个链接）
+    // 第 1 步注册 / 下载弹窗（官网注册地址 + 手机端 / App Store / Windows 三个链接）
     @State private var showDownloadLinks = false
     /// 账户信息弹窗里「测试连接」的结果：就地显示，不再叠 alert
     @State private var testHint = ""
@@ -740,7 +740,7 @@ struct SimulationView: View {
             appState.activateKline(kind: kind.rawValue)
             if kind == .sim {
                 fillFromAccount()
-                // 第 4 步弹窗展示当前审批状态，进页面时拉一次
+                // 第 3 步弹窗展示当前审批状态，进页面时拉一次
                 appState.refreshTokenStatus()
             }
             // 切页回来时浮层可能还开着（状态存在 App 级 popupState 里）：重新装上窗口级点外收起监视器
@@ -1255,7 +1255,7 @@ struct SimulationView: View {
         return list.first
     }
 
-    /// 当前账户已选策略 id：模拟页以页面里的选择为准（与第 6 步同源），实盘页取账户配置
+    /// 当前账户已选策略 id：模拟页以页面里的选择为准（与第 5 步同源），实盘页取账户配置
     private var currentStrategyId: String {
         if kind == .live { return currentAccount?.strategy ?? "" }
         return selectedStrategy
@@ -1472,7 +1472,7 @@ struct SimulationView: View {
             case .account:
                 // 无标题行，卡片高度按内容自然高度收缩（不超过锚定上限），内容多时表内滚动；
                 // 四边留白统一 16（左右与底边留白对齐）
-                // 模拟页顶部嵌入用户信息输入区（原第 3 步弹窗内容：手机号/密码/测试连接 + 说明）
+                // 模拟页顶部嵌入用户信息输入区（原第 2 步弹窗内容：手机号/密码/测试连接 + 说明）
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if kind == .sim {
@@ -1564,7 +1564,7 @@ struct SimulationView: View {
         return min(accountContentHeight, max(cap, 120))
     }
 
-    /// 尚未配置这类账户时的引导文案：模拟去模拟页第 3 步，实盘去实盘页「快速开始」
+    /// 尚未配置这类账户时的引导文案：模拟去模拟页第 2 步，实盘去实盘页「快速开始」
     private var notConfiguredHint: String {
         kind == .live
             ? "尚未配置实盘账户，请先在「快速开始」里添加账户"
@@ -1602,23 +1602,22 @@ struct SimulationView: View {
             VStack(alignment: .leading, spacing: 12) {
                 guideLabel("在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：")
 
+                // 第 1 步：标题后跟「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址）
                 HStack(spacing: 8) {
-                    guideLabel("1，安装快期客户端：")
-                    entryCapsule("下载") { showDownloadLinks = true }
+                    guideLabel("1，在天勤官网注册或下载客户端注册：")
+                    registerDownloadLink
                 }
 
-                guideLabelWithLink("2，在快期客户端或天勤官网注册：", "https://account.shinnytech.com/")
-
-                // 第 3 步：标题后跟「点这里」链接，点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
+                // 第 2 步：标题后跟「点这里」链接，点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
                 HStack(spacing: 8) {
-                    guideLabel("3，输入用户信息：")
+                    guideLabel("2，输入用户信息：")
                     accountEntryLink
                 }
 
-                // 第 4 步：标题后跟「点这里」链接，点击打开 Token 申请记录弹窗
+                // 第 3 步：标题后跟「点这里」链接，点击打开 Token 申请记录弹窗
                 //（问号说明与「申请 Token」按钮都在弹窗里）
                 HStack(spacing: 8) {
-                    guideLabel("4，申请 Token：")
+                    guideLabel("3，申请 Token：")
                     tokenEntryLink
                     if !tokenHint.isEmpty {
                         Text(tokenHint)
@@ -1628,17 +1627,17 @@ struct SimulationView: View {
                     }
                 }
 
-                // 第 5 步：标题后跟「点这里」链接，点击等同页顶行情品种按钮——
+                // 第 4 步：标题后跟「点这里」链接，点击等同页顶行情品种按钮——
                 // 先关掉快速开始弹窗，再打开行情品种弹层（弹层关闭后快速开始不恢复）
                 HStack(spacing: 8) {
-                    guideLabel("5，选择交易品种：")
+                    guideLabel("4，选择交易品种：")
                     symbolEntryLink
                 }
 
-                // 第 6 步：标题后跟「点这里」链接，点击等同页顶交易策略按钮——
+                // 第 5 步：标题后跟「点这里」链接，点击等同页顶交易策略按钮——
                 // 先关掉快速开始弹窗，再打开策略弹层（弹层关闭后快速开始不恢复）
                 HStack(spacing: 8) {
-                    guideLabel("6，选择交易策略：")
+                    guideLabel("5，选择交易策略：")
                     strategyEntryLink
                 }
             }
@@ -1646,7 +1645,21 @@ struct SimulationView: View {
         }
     }
 
-    /// 第 6 步的「点这里」链接：点击等同页顶交易策略按钮，先关掉快速开始弹窗，
+    /// 第 1 步的「点这里」链接：点击打开注册 / 下载弹窗（官网注册地址 + 下载地址）
+    private var registerDownloadLink: some View {
+        Button {
+            showDownloadLinks = true
+        } label: {
+            Text("点这里")
+                .font(AppTheme.bodyFont)
+                .foregroundColor(AppTheme.link)
+                .underline()
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+    }
+
+    /// 第 5 步的「点这里」链接：点击等同页顶交易策略按钮，先关掉快速开始弹窗，
     /// 再打开策略弹层（弹层关闭后快速开始弹窗不恢复，与用户约定）
     private var strategyEntryLink: some View {
         Button {
@@ -1664,7 +1677,7 @@ struct SimulationView: View {
         .pointerCursor()
     }
 
-    /// 第 5 步的「点这里」链接：点击等同页顶行情品种按钮，先关掉快速开始弹窗，
+    /// 第 4 步的「点这里」链接：点击等同页顶行情品种按钮，先关掉快速开始弹窗，
     /// 再打开行情品种弹层（弹层关闭后快速开始弹窗不恢复）
     private var symbolEntryLink: some View {
         Button {
@@ -1689,22 +1702,6 @@ struct SimulationView: View {
             .font(AppTheme.bodyFont)
             .kerning(-0.1)
             .foregroundColor(AppTheme.ink(scheme))
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-    }
-
-    /// 正文后紧跟一条外链：两段拼在同一个 Text 里，行内折行时不会断开成两行
-    private func guideLabelWithLink(_ text: String, _ urlString: String) -> some View {
-        var plain = AttributedString(text)
-        plain.font = AppTheme.bodyFont
-        plain.foregroundColor = AppTheme.ink(scheme)
-        var link = AttributedString(urlString)
-        link.font = AppTheme.bodyFont
-        link.link = URL(string: urlString)
-        link.foregroundColor = AppTheme.link
-        link.underlineStyle = .single
-        return Text(plain + link)
-            .kerning(-0.1)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
     }
@@ -1754,7 +1751,7 @@ struct SimulationView: View {
         }
     }
 
-    // MARK: - 入口胶囊（文字按钮 + 可选右侧问号；步骤 1、3、5、6 共用）
+    // MARK: - 入口胶囊（文字按钮 + 可选右侧问号；页顶入口与引导步骤共用）
 
     /// 胶囊整体是描边圆角按钮：点文字区域执行 action，点右侧问号弹出说明；悬停提亮。
     /// 页顶入口工具条的胶囊高 32（对齐顶栏药丸）；弹窗卡片内的沿用 30。
@@ -1869,7 +1866,7 @@ struct SimulationView: View {
         }
     }
 
-    /// 第 3 步的「点这里」链接：点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
+    /// 第 2 步的「点这里」链接：点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
     private var accountEntryLink: some View {
         Button {
             self.dialog = .account
@@ -1883,14 +1880,14 @@ struct SimulationView: View {
         .pointerCursor()
     }
 
-    /// 用户信息说明（原第 3 步问号内容，现显示在账户信息弹窗的用户信息输入区下方）
+    /// 用户信息说明（原第 2 步问号内容，现显示在账户信息弹窗的用户信息输入区下方）
     private var accountHelpText: String {
         "填写快期（天勤）账号的注册手机号与密码，客户端用它登录模拟交易账户。输入完成即自动保存。"
     }
 
-    // MARK: - 步骤 4 Token 申请入口与申请记录弹窗
+    // MARK: - 第 3 步 Token 申请入口与申请记录弹窗
 
-    /// 第 4 步 Token 的三种状态（决定弹窗里是否显示「申请 Token」按钮）：可直接申请 / 已提交待审核 / 已有生效 Token
+    /// 第 3 步 Token 的三种状态（决定弹窗里是否显示「申请 Token」按钮）：可直接申请 / 已提交待审核 / 已有生效 Token
     private enum TokenCapsuleState {
         case notApplied
         case pending
@@ -1912,7 +1909,7 @@ struct SimulationView: View {
         return .notApplied
     }
 
-    /// 第 4 步的「点这里」链接：点击打开 Token 申请记录弹窗（说明与申请按钮都在弹窗里）
+    /// 第 3 步的「点这里」链接：点击打开 Token 申请记录弹窗（说明与申请按钮都在弹窗里）
     private var tokenEntryLink: some View {
         Button {
             showTokenRecords = true
@@ -1926,7 +1923,7 @@ struct SimulationView: View {
         .pointerCursor()
     }
 
-    /// 第 4 步行后的结果提示：只显示失败回执与「已拒绝」这类异常状态。
+    /// 第 3 步行后的结果提示：只显示失败回执与「已拒绝」这类异常状态。
     /// 待审核 / 已通过已由弹窗状态行表达，不再占一行重复说明。
     private var tokenHint: String {
         if tokenMessage.contains("失败") { return tokenMessage }
@@ -1956,7 +1953,7 @@ struct SimulationView: View {
         }
     }
 
-    // MARK: - 第 4 步 Token 申请记录弹窗
+    // MARK: - 第 3 步 Token 申请记录弹窗
 
     private static let tokenTimeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -1964,7 +1961,7 @@ struct SimulationView: View {
         return f
     }()
 
-    /// 申请记录弹窗：第 4 步「点这里」打开；展示状态、说明（原问号内容）与记录列表；
+    /// 申请记录弹窗：第 3 步「点这里」打开；展示状态、说明（原问号内容）与记录列表；
     /// 未申请时在弹窗底部提供「申请 Token」按钮。
     private var tokenRecordsDialog: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1986,7 +1983,7 @@ struct SimulationView: View {
                 .font(AppTheme.dimFont.weight(.semibold))
                 .foregroundColor(tokenStatusColor)
 
-            // 原第 4 步问号里的说明：随弹窗展示
+            // 原第 3 步问号里的说明：随弹窗展示
             Text(tokenHelpText)
                 .font(AppTheme.dimFont)
                 .foregroundColor(AppTheme.dim(scheme))
@@ -2081,13 +2078,13 @@ struct SimulationView: View {
         return AppTheme.warning(scheme)
     }
 
-    // MARK: - 步骤 1 下载入口弹窗（手机端 / App Store / Windows）
+    // MARK: - 步骤 1 注册 / 下载弹窗（官网注册地址 + 手机端 / App Store / Windows 下载地址）
 
     private var downloadLinks: some View {
         VStack(alignment: .leading, spacing: 12) {
             // 「关闭」放在标题行右侧，与 Token 申请记录弹窗一致，底部不再单独留按钮行
             HStack(spacing: 10) {
-                Text("下载快期客户端")
+                Text("注册 / 下载快期客户端")
                     .font(AppTheme.bodyFont.weight(.semibold))
                     .foregroundColor(AppTheme.ink(scheme))
                 Spacer(minLength: 12)
@@ -2099,6 +2096,7 @@ struct SimulationView: View {
             HairlineDivider()
 
             VStack(alignment: .leading, spacing: 6) {
+                linkRow("官网注册：", "https://account.shinnytech.com/")
                 linkRow("手机端：", "https://www.shinnytech.com/products/app")
                 // App Store 是手机端 iOS 渠道的子项，保留 Qt 版的 4 空格缩进
                 linkRow("    App Store：", "https://itunes.apple.com/us/app/快期小q/id1187762307?l=zh&ls=1&mt=8")
@@ -2110,7 +2108,7 @@ struct SimulationView: View {
         .frame(width: 580)
     }
 
-    // MARK: - 账户信息弹窗顶部的用户信息输入区（原第 3 步弹窗内容；手机号 / 密码 / 眼睛 / 测试连接）
+    // MARK: - 账户信息弹窗顶部的用户信息输入区（原第 2 步弹窗内容；手机号 / 密码 / 眼睛 / 测试连接）
 
     private var accountEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2136,7 +2134,7 @@ struct SimulationView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // 原第 3 步问号里的说明：随账户信息弹窗展示
+            // 原第 2 步问号里的说明：随账户信息弹窗展示
             Text(accountHelpText)
                 .font(AppTheme.dimFont)
                 .foregroundColor(AppTheme.dim(scheme))
@@ -2253,7 +2251,7 @@ struct SimulationView: View {
         .pointerCursor()
     }
 
-    /// Token 说明文案（原第 4 步问号内容，现显示在申请记录弹窗里；与 WinUI 壳逐字一致）
+    /// Token 说明文案（原第 3 步问号内容，现显示在申请记录弹窗里；与 WinUI 壳逐字一致）
     private var tokenHelpText: String {
         "客户端连接服务器需要有效的 Token。点「申请 Token」直接向服务器提交申请，"
         + "等待审批通过后客户端会自动领取并保存；申请记录在下方查看。"
@@ -2261,15 +2259,15 @@ struct SimulationView: View {
 
     // MARK: - 品种说明（页顶行情品种弹层下部显示）
 
-    /// 品种说明文案（原第 5 步问号内容）：模拟账户范围说明 + 可选品种数量，现在显示在行情品种弹窗下部
+    /// 品种说明文案（原第 4 步问号内容）：模拟账户范围说明 + 可选品种数量，现在显示在行情品种弹窗下部
     private var symbolHelpText: String {
         let note = "提示：模拟帐户不支持组合/套利和期权交易，仅国内商品和股指国债。"
         guard !appState.serverSymbols.isEmpty else { return note }
         return note + "\n共 \(appState.serverSymbols.count) 个品种，选择一个订阅，选中即生效"
     }
 
-    /// 页顶行情品种弹层选择品种时，同步保存模拟账户的交易品种（原第 5 步的职责）：
-    /// 账户尚未建立时仅本地选中，随第 3 步首次保存一并提交
+    /// 页顶行情品种弹层选择品种时，同步保存模拟账户的交易品种（原第 4 步的职责）：
+    /// 账户尚未建立时仅本地选中，随第 2 步首次保存一并提交
     private func saveAccountSymbolSelection(_ symbol: String) {
         guard kind == .sim else { return }
         selectedSymbol = symbol
@@ -2286,7 +2284,7 @@ struct SimulationView: View {
         }
     }
 
-    // MARK: - 策略区（策略选择走页顶策略按钮弹层，快速开始第 6 步只留「点这里」入口）
+    // MARK: - 策略区（策略选择走页顶策略按钮弹层，快速开始第 5 步只留「点这里」入口）
 
     /// 策略区状态行：只保留获取中 / 失败 / 尚未获取等瞬时状态，策略弹层展示用
     private var strategyHint: String {
@@ -2313,7 +2311,7 @@ struct SimulationView: View {
         }
     }
 
-    /// 策略弹层里选中/取消策略：模拟页走页面内的 selectedStrategy（与第 6 步同源），
+    /// 策略弹层里选中/取消策略：模拟页走页面内的 selectedStrategy（与第 5 步同源），
     /// 实盘页直接写当前账户的策略；取消传空串清除
     private func applyStrategyFromPopup(_ strategyId: String) {
         if kind == .sim {
@@ -2343,7 +2341,7 @@ struct SimulationView: View {
         let mult = max(1, Int(text) ?? 1)
         if lotMultiplier != String(mult) { lotMultiplier = String(mult) }
         guard let sim = appState.accounts.first(where: { $0.kind == "sim" }) else {
-            // 账户尚未建立：值暂存在本地，随第 3 步首次保存一并提交
+            // 账户尚未建立：值暂存在本地，随第 2 步首次保存一并提交
             multiplierHint = ""
             return
         }
