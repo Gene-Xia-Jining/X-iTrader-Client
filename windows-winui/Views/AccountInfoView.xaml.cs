@@ -454,7 +454,7 @@ public sealed partial class AccountInfoView : UserControl
     }
 
     /// <summary>
-    /// 资金指标：直接铺在账户卡片上（不套内层底色面板），3 列排三行（弹窗宽度按内容自适应，列宽收窄）。
+    /// 资金指标：直接铺在账户卡片上（不套内层底色面板），5 列排两行以减少占用高度。
     /// </summary>
     private StackPanel BuildMetrics(AccountSnapshot account)
     {
@@ -462,15 +462,16 @@ public sealed partial class AccountInfoView : UserControl
         panel.Children.Add(MetricRow(
             ("账户权益", FormatMoney(account.Balance), null, null),
             ("可用资金", FormatMoney(account.Available), null, null),
-            ("保证金", FormatMoney(account.Margin), null, null)));
-        panel.Children.Add(MetricRow(
+            ("保证金", FormatMoney(account.Margin), null, null),
             ("风险度", FormatPercent(account.RiskRatio), null, RiskRatioHelp),
-            ("昨日权益", FormatMoney(account.PreBalance), null, null),
-            ("浮动盈亏", FormatSigned(account.FloatProfit), ProfitColor(account.FloatProfit), FloatProfitHelp)));
+            ("昨日权益", FormatMoney(account.PreBalance), null, null)));
         panel.Children.Add(MetricRow(
+            ("浮动盈亏", FormatSigned(account.FloatProfit), ProfitColor(account.FloatProfit), FloatProfitHelp),
             ("持仓盈亏", FormatSigned(account.PositionProfit), ProfitColor(account.PositionProfit), PositionProfitHelp),
             ("平仓盈亏", FormatSigned(account.CloseProfit), ProfitColor(account.CloseProfit), CloseProfitHelp),
-            ("手续费", FormatMoney(account.Commission), null, CommissionHelp)));
+            ("手续费", FormatMoney(account.Commission), null, CommissionHelp),
+            // 占位保持两行列宽一致：第二行只有 4 项，缺的这格不能把上面的列挤宽
+            ("", "", null, null)));
         return panel;
     }
 
