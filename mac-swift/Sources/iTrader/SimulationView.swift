@@ -2265,14 +2265,14 @@ struct SimulationView: View {
 
     private var accountEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // 手机号 / 密码 / 测试连接同排（原「填入快期/天勤用户信息」标题行与分隔线已去掉）
+            // 手机号 / 密码 / 测试连接同排（原「填入快期/天勤用户信息」标题行与分隔线已去掉）；
+            // 标签改左对齐自然宽，整行从弹窗左缘依次排开
             HStack(spacing: 8) {
                 fieldLabel("手机号：")
                 AppTextField(placeholder: "手机号", text: $phone, onCommit: saveAccountIfChanged)
                     .frame(width: 140)
                 fieldLabel("密码：")
                 passwordField
-                eyeButton
                 AppButton(testing ? "测试中..." : "测试连接", variant: .secondary, size: .inline, disabled: testing) {
                     testConnection()
                 }
@@ -2298,12 +2298,11 @@ struct SimulationView: View {
         }
     }
 
-    /// 弹窗内字段标签：固定宽度右对齐，让两个输入框左边界对齐
+    /// 弹窗内字段标签：左对齐自然宽，整行控件依次从左往右排
     private func fieldLabel(_ text: String) -> some View {
         Text(text)
             .font(AppTheme.bodyFont)
             .foregroundColor(AppTheme.ink(scheme))
-            .frame(width: 62, alignment: .trailing)
     }
 
     private var passwordField: some View {
@@ -2311,23 +2310,26 @@ struct SimulationView: View {
         // placeholder 是浅灰辅助色，看起来像未填写的提示，不像真实密码。
         // 明文模式下若取回密码失败（password 仍为空）也保留圆点，避免误以为密码被清空
         let showMask = hasStoredPassword && password.isEmpty
-        return ZStack(alignment: .leading) {
-            if showMask { storedPasswordMask }
-            // 输入框放在上层且保持透明背景，聚焦时的插入点才能压在圆点之上
-            Group {
-                if passwordVisible {
-                    TextField("", text: $password)
-                } else {
-                    SecureField("", text: $password)
+        return HStack(spacing: 0) {
+            ZStack(alignment: .leading) {
+                if showMask { storedPasswordMask }
+                // 输入框放在上层且保持透明背景，聚焦时的插入点才能压在圆点之上
+                Group {
+                    if passwordVisible {
+                        TextField("", text: $password)
+                    } else {
+                        SecureField("", text: $password)
+                    }
                 }
+                .textFieldStyle(.plain)
+                .font(AppTheme.bodyFont)
+                .focused($passwordFocused)
+                .onSubmit { saveAccountIfChanged() }
             }
-            .textFieldStyle(.plain)
-            .font(AppTheme.bodyFont)
-            .focused($passwordFocused)
-            .onSubmit { saveAccountIfChanged() }
+            .padding(.leading, 12)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            eyeButton
         }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: 36)
         .background(AppTheme.inputBg(scheme))
         .cornerRadius(8)
         .overlay(
@@ -2354,7 +2356,8 @@ struct SimulationView: View {
         .allowsHitTesting(false)
     }
 
-    /// 眼睛图标按钮：图标表示点击后的效果（隐藏时睁眼=查看，明文时闭眼=隐藏）
+    /// 眼睛图标按钮：图标表示点击后的效果（隐藏时睁眼=查看，明文时闭眼=隐藏）；
+    /// 内嵌在密码输入框右侧（无独立底色与边框）
     private var eyeButton: some View {
         Button {
             let nextVisible = !passwordVisible
@@ -2377,16 +2380,10 @@ struct SimulationView: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 16, height: 16)
                 .foregroundColor(AppTheme.link)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: 40, height: 36)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .frame(minWidth: 40, maxWidth: 40, minHeight: 36)
-        .background(AppTheme.inputBg(scheme))
-        .cornerRadius(8)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(AppTheme.hairline(scheme), lineWidth: 1)
-        )
         .pointerCursor()
     }
 

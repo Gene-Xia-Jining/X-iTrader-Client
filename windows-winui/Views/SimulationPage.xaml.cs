@@ -345,13 +345,11 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>弹窗内字段标签：固定宽度右对齐，让两个输入框左边界对齐</summary>
+    /// <summary>弹窗内字段标签：左对齐自然宽，整行控件依次从左往右排</summary>
     private static TextBlock AccountFieldLabel(string text) => new()
     {
         Text = text,
-        Width = 62,
         VerticalAlignment = VerticalAlignment.Center,
-        TextAlignment = TextAlignment.Right,
     };
 
     // -------- 行情品种选择弹层（K 线订阅目标；与交易品种弹层同形态）--------
