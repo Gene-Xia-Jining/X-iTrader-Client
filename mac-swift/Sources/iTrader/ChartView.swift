@@ -337,6 +337,7 @@ struct ChartPositionMark {
 /// 配对结果来自后端（trade_history 平仓行的 open_price/open_time，含跨日历史开仓），
 /// 壳端只有当日成交、无法自行重放出一致配对，不再本地 FIFO。
 struct ChartTradeLine {
+    let id: String         // 成交 id，选中命中的稳定标识
     let isLong: Bool
     let openIdx: Int       // 开仓根的全局下标
     let openPrice: Double
@@ -361,6 +362,7 @@ struct ChartTradeLine {
             else { continue }
             let type = ChartTool.tradeTypeText(directionText: trade.directionText, offsetText: trade.offsetText)
             out.append(ChartTradeLine(
+                id: trade.id,
                 isLong: type.isLong,
                 openIdx: oi, openPrice: openPrice,
                 closeIdx: ci, closePrice: price
@@ -561,6 +563,8 @@ struct MarketChartView: View {
     // 拖拽平移基线：进入平移时记录的 endOffset 与指针位置
     @State private var panBase: (offset: Int, x: CGFloat)?
     @State private var chartSize: CGSize = .zero
+    /// 当前选中的历史三角形（成交 id）；点空白或再次点同一三角形取消。本单持仓三角形不参与选中。
+    @State private var selectedLineId: String?
 
     // 布局常量：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
     private let axisWidth: CGFloat = 58       // 左右两侧标注区宽
@@ -799,6 +803,49 @@ struct MarketChartView: View {
         return nil
     }
 
+    /// 点击坐标 → 命中的历史三角形（点在三角形内；多命中取面积最小者）。
+    /// 几何口径与 canvas 一致：重调 viewportGeometry 取值域与起始根，用同一套 yPrice / xGlobal 换算。
+    /// 本单（持仓中）三角形不参与命中——它没有真实平仓价，选中语义只针对已平仓的历史三角形。
+    private func hitTestTradeLine(at point: CGPoint) -> ChartTradeLine? {
+        guard showTradeMarks, !klineStore.bars.isEmpty else { return nil }
+        guard let geo = viewportGeometry(size: chartSize, candleWidth: candleWidth) else { return nil }
+        let start = geo.start
+        let priceTop: CGFloat = 2
+        let priceHeight = geo.priceAreaBottom - priceTop - 2
+        func yPrice(_ p: Double) -> CGFloat {
+            priceTop + (geo.priceHigh - CGFloat(p)) / (geo.priceHigh - geo.priceLow) * priceHeight
+        }
+        func xGlobal(_ idx: Int) -> CGFloat {
+            geo.plotLeft + CGFloat(idx - start) * candleWidth + candleWidth / 2
+        }
+        // 点在三角形内（叉积法）：点在三条边同侧才算在内，顶点顺序无关
+        func inside(_ px: CGFloat, _ py: CGFloat, _ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> Bool {
+            func sign(_ p: CGPoint, _ q: CGPoint, _ r: CGPoint) -> CGFloat {
+                (p.x - r.x) * (q.y - r.y) - (p.y - r.y) * (q.x - r.x)
+            }
+            let d1 = sign(a, b, CGPoint(x: px, y: py))
+            let d2 = sign(b, c, CGPoint(x: px, y: py))
+            let d3 = sign(c, a, CGPoint(x: px, y: py))
+            let hasNeg = d1 < 0 || d2 < 0 || d3 < 0
+            let hasPos = d1 > 0 || d2 > 0 || d3 > 0
+            return !(hasNeg && hasPos)
+        }
+        var hit: ChartTradeLine?
+        var hitArea: CGFloat = .greatestFiniteMagnitude
+        for line in geo.lines {
+            let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
+            let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
+            let o = CGPoint(x: xO, y: yO)    // 开仓点
+            let c = CGPoint(x: xC, y: yC)    // 平仓点
+            let r = CGPoint(x: xC, y: yO)    // 直角点（底边在开仓价高度）
+            if inside(point.x, point.y, o, c, r) {
+                let area = abs(xC - xO) * abs(yC - yO) / 2
+                if area < hitArea { hitArea = area; hit = line }
+            }
+        }
+        return hit
+    }
+
     // ---- 键盘操作：左右移动、上下 / 加减缩放 ----
 
     /// 左右方向键：十字光标开启时逐根移动光标（既有行为，越界时平移视口）；
@@ -986,10 +1033,12 @@ struct MarketChartView: View {
                         path.addLine(to: CGPoint(x: xC, y: yC))   // 斜边
                         path.addLine(to: CGPoint(x: xC, y: yO))   // 竖边
                         path.closeSubpath()                       // 底边（回到开仓根）
+                        // 选中：描边加粗提亮，与未选中（0.4 透明度 1pt）区分
+                        let selected = selectedLineId == line.id
                         layer.stroke(
                             path,
-                            with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(0.4)),
-                            lineWidth: 1
+                            with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(selected ? 0.9 : 0.4)),
+                            lineWidth: selected ? 2.5 : 1
                         )
                     }
                 }
@@ -1131,6 +1180,41 @@ struct MarketChartView: View {
                             layer.stroke(tri, with: .color(color.opacity(0.4)), lineWidth: 1)
                         }
                     }
+                }
+            }
+
+            // 选中历史三角形的开仓价 / 平仓价标注：两端点各画一个带底色的小标签，
+            // 虚线从标签底直抵端点价格，与明细表跳转焦点标签同款；端点落在视口外（被裁剪）不画。
+            if showTradeMarks, let selId = selectedLineId, let line = lines.first(where: { $0.id == selId }) {
+                let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
+                let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
+                for (x, y, text) in [
+                    (xO, yO, "开仓 " + ChartTool.formatPrice(line.openPrice)),
+                    (xC, yC, "平仓 " + ChartTool.formatPrice(line.closePrice)),
+                ] {
+                    guard x >= plotLeft, x <= plotRight, y > priceTop, y < priceAreaBottom else { continue }
+                    let w = labelWidth(text) + 10
+                    let h: CGFloat = 16
+                    let labelX = min(max(x - w / 2, plotLeft), max(plotLeft, plotRight - w))
+                    // 上方放不下（端点贴近价格区顶）就改放到端点下方，虚线方向随之翻转
+                    let above = y - 20 >= priceTop
+                    let labelY = above ? y - 20 : y + 4
+                    ctx.fill(
+                        Path(CGRect(x: labelX, y: labelY, width: w, height: h)),
+                        with: .color(ChartPalette.background(scheme))
+                    )
+                    ctx.draw(
+                        Text(text)
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(ChartPalette.infoText(scheme)),
+                        at: CGPoint(x: labelX + w / 2, y: labelY + h / 2),
+                        anchor: .center
+                    )
+                    var guide = Path()
+                    guide.move(to: CGPoint(x: x, y: above ? labelY + h : labelY))
+                    guide.addLine(to: CGPoint(x: x, y: y))
+                    ctx.stroke(guide, with: .color(ChartPalette.infoText(scheme).opacity(0.7)),
+                               style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             }
 
@@ -1356,12 +1440,19 @@ struct MarketChartView: View {
                 .onEnded { value in
                     // 按下图表即让图表获得键盘焦点，方向键才能移动光标
                     chartFocusRequest &+= 1
-                    // 未越过 6px 平移阈值 → 纯单击：切换十字光标显隐
+                    // 未越过 6px 平移阈值 → 纯单击：先试命中历史三角形
                     if panBase == nil {
-                        crosshairOn.toggle()
-                        // 开启时立即按点击位置显示光标，无需再动一下鼠标
-                        crosshairPoint = crosshairOn ? value.location : nil
-                        if !crosshairOn { crosshairAnchorIndex = nil }
+                        if let hit = hitTestTradeLine(at: value.location) {
+                            // 点中三角形：选中 / 再次点同一三角形取消，不切换十字光标
+                            selectedLineId = (selectedLineId == hit.id) ? nil : hit.id
+                        } else {
+                            // 点空白：清掉选中，维持原十字光标切换逻辑
+                            selectedLineId = nil
+                            crosshairOn.toggle()
+                            // 开启时立即按点击位置显示光标，无需再动一下鼠标
+                            crosshairPoint = crosshairOn ? value.location : nil
+                            if !crosshairOn { crosshairAnchorIndex = nil }
+                        }
                     }
                     panBase = nil
                 }

@@ -419,6 +419,7 @@ public sealed class ChartPositionMark
 /// <summary>画在 K 线上的一笔交易连线（开仓价 → 平仓价，FIFO 配对）</summary>
 public sealed class ChartTradeLine
 {
+    public string Id { get; init; } = "";
     public bool IsLong { get; init; }
     public int OpenIdx { get; init; }
     public double OpenPrice { get; init; }
@@ -619,6 +620,7 @@ public static class ChartTool
             var (_, isLong) = TradeTypeText(t.DirectionText, t.OffsetText);
             lines.Add(new ChartTradeLine
             {
+                Id = t.Id,
                 IsLong = isLong,
                 OpenIdx = openIdx.Value,
                 OpenPrice = openPrice,

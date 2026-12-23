@@ -107,6 +107,10 @@ internal sealed class KlineChart : Grid
     private bool _crosshairKeyboardActive;
     // 上次悬停/键盘定位到的可见根下标：鼠标移出清坐标后，方向键从此处继续而非跳到最右
     private int? _crosshairAnchorIdx;
+    // 当前选中的历史三角形（成交 id）；本单持仓三角形没有真实平仓价，不参与选中
+    private string? _selectedLineId;
+    // 缓存当前视口的历史三角形几何（与 Redraw 同一口径），供单击命中检测
+    private IReadOnlyList<(string Id, Point Open, Point Close, Point Right)> _hitTriangles = Array.Empty<(string, Point, Point, Point)>();
     // 悬停重绘节流：仅吸附根或价格档变化才重绘，避免 PointerMoved 每次重建千级 Shape
     private int _crossLastIdx = -1;
     private double? _crossLastPrice;
@@ -491,44 +495,49 @@ internal sealed class KlineChart : Grid
             }
         }
 
-        // ---- 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一用同一画笔描边，
+        // 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一用同一画笔描边，
         //      保证三边颜色/深浅完全一致。先加入画布，让蜡烛盖在上层保证可读 ----
         // 持仓区间横贯视口时端点在画布外（x 可为负或超右缘），而 Canvas 不裁剪子元素，
         // 会渗入左右轴区并越过首尾 K 线——形状各自带绘图区 Clip，只画到首尾 K 线为止
         double XGlobal(int idx) => X(idx - start);
         Rect PlotRect() => new Rect(plotLeft, PriceTopInset, plotWidth, priceAreaBottom - PriceTopInset * 2);
+        var hitTriangles = new List<(string Id, Point Open, Point Close, Point Right)>();
         if (_showTradeMarks)
         {
             foreach (var line in lines)
             {
-                var edgeBrush = new SolidColorBrush(line.IsLong ? ChartPalette.Up : ChartPalette.Down) { Opacity = 0.4 };
+                var selected = _selectedLineId == line.Id;
+                var edgeBrush = new SolidColorBrush(line.IsLong ? ChartPalette.Up : ChartPalette.Down) { Opacity = selected ? 0.9 : 0.4 };
+                var edgeThickness = selected ? 2.5 : 1;
                 var xO = XGlobal(line.OpenIdx);
                 var xC = XGlobal(line.CloseIdx);
                 var yO = PriceY(line.OpenPrice);
                 var yC = PriceY(line.ClosePrice);
+                hitTriangles.Add((line.Id, new Point(xO, yO), new Point(xC, yC), new Point(xC, yO)));
                 _plot.Children.Add(new Line
                 {
                     X1 = xO, Y1 = yO,
                     X2 = xC, Y2 = yC,
-                    Stroke = edgeBrush, StrokeThickness = 1,
+                    Stroke = edgeBrush, StrokeThickness = edgeThickness,
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
                 _plot.Children.Add(new Line
                 {
                     X1 = xO, Y1 = yO,
                     X2 = xC, Y2 = yO,
-                    Stroke = edgeBrush, StrokeThickness = 1,
+                    Stroke = edgeBrush, StrokeThickness = edgeThickness,
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
                 _plot.Children.Add(new Line
                 {
                     X1 = xC, Y1 = yC,
                     X2 = xC, Y2 = yO,
-                    Stroke = edgeBrush, StrokeThickness = 1,
+                    Stroke = edgeBrush, StrokeThickness = edgeThickness,
                     Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
             }
         }
+        _hitTriangles = hitTriangles;
 
         // ---- 蜡烛。亚像素宽度（「全景」铺满全部根时 <1/根）逐根画会整屏重叠成实心块且对象过多，
         //      改按像素列聚合：每列一根高低竖线，颜色取列内最后一根的开收色 ----
@@ -755,6 +764,47 @@ internal sealed class KlineChart : Grid
             }
         }
 
+        // 选中历史三角形的开仓价 / 平仓价标注：两端点各画一个带底色的小标签，
+        // 虚线从标签底直抵端点价格，与明细表跳转焦点标签同款；端点落在视口外不画。
+        if (_showTradeMarks && _selectedLineId is { } selId && lines.FirstOrDefault(l => l.Id == selId) is { } selectedLine)
+        {
+            var endpoints = new[]
+            {
+                (X: XGlobal(selectedLine.OpenIdx), Y: PriceY(selectedLine.OpenPrice),
+                 Text: "开仓 " + ChartTool.FormatPrice(selectedLine.OpenPrice)),
+                (X: XGlobal(selectedLine.CloseIdx), Y: PriceY(selectedLine.ClosePrice),
+                 Text: "平仓 " + ChartTool.FormatPrice(selectedLine.ClosePrice)),
+            };
+            foreach (var (x, y, text) in endpoints)
+            {
+                if (x < plotLeft || x > plotRight || y <= PriceTopInset || y >= priceAreaBottom) continue;
+                var w = text.Sum(ch => ch > 127 ? 11 : 6.6) + 10;
+                const double h = 16;
+                var labelX = Math.Clamp(x - w / 2, plotLeft, Math.Max(plotLeft, plotRight - w));
+                var above = y - 20 >= PriceTopInset;
+                var labelY = above ? y - 20 : y + 4;
+                _plot.Children.Add(new Rectangle
+                {
+                    Width = w, Height = h,
+                    Fill = new SolidColorBrush(ChartPalette.Background(_dark)),
+                    RenderTransform = new TranslateTransform { X = labelX, Y = labelY },
+                });
+                _plot.Children.Add(new TextBlock
+                {
+                    Text = text,
+                    FontSize = 11,
+                    Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
+                    RenderTransform = new TranslateTransform { X = labelX + 5, Y = labelY + 2 },
+                });
+                _plot.Children.Add(new Line
+                {
+                    X1 = x, Y1 = above ? labelY + h : labelY, X2 = x, Y2 = y,
+                    Stroke = new SolidColorBrush(ChartPalette.InfoText(_dark)) { Opacity = 0.7 },
+                    StrokeThickness = 1,
+                    StrokeDashArray = new DoubleCollection { 3, 3 },
+                });
+            }
+        }
 
         // ---- 成交量副图 ----
         // 顶部留 2pt 与价格区分隔（原 4pt，上移一点让量带更贴近主图）
@@ -1242,17 +1292,28 @@ internal sealed class KlineChart : Grid
     {
         if (!_panning)
         {
-            // 未越过 6px 平移阈值 → 纯单击：切换十字光标显隐
-            _crosshairOn = !_crosshairOn;
-            ShellPrefs.Set("kline.crosshair", _crosshairOn.ToString());
-            _crossLastIdx = -1;
-            _crossLastPrice = null;
-            // 开启时立即按按下位置显示光标，无需再动一下鼠标
-            if (_crosshairOn) UpdateCrosshair(_pressPoint);
+            // 未越过 6px 平移阈值 → 纯单击：先试命中历史三角形
+            var hit = HitTestTradeLine(_pressPoint);
+            if (hit is { } hitId)
+            {
+                // 点中三角形：选中 / 再次点同一三角形取消，不切换十字光标
+                _selectedLineId = _selectedLineId == hitId ? null : hitId;
+            }
             else
             {
-                _crosshairPoint = null;
-                _crosshairAnchorIdx = null;
+                // 点空白：清掉选中，维持原十字光标切换逻辑
+                _selectedLineId = null;
+                _crosshairOn = !_crosshairOn;
+                ShellPrefs.Set("kline.crosshair", _crosshairOn.ToString());
+                _crossLastIdx = -1;
+                _crossLastPrice = null;
+                // 开启时立即按按下位置显示光标，无需再动一下鼠标
+                if (_crosshairOn) UpdateCrosshair(_pressPoint);
+                else
+                {
+                    _crosshairPoint = null;
+                    _crosshairAnchorIdx = null;
+                }
             }
         }
         _pointerDown = false;
@@ -1281,6 +1342,35 @@ internal sealed class KlineChart : Grid
         }
         _crosshairPoint = null;
         if (_crosshairOn) Redraw();
+    }
+
+    /// <summary>
+    /// 点击坐标 → 命中的历史三角形（点在三条边同侧；多命中取面积最小者）。
+    /// 使用 Redraw 缓存的几何（与绘图同一口径），本单持仓三角形不在其中。
+    /// </summary>
+    private string? HitTestTradeLine(Point p)
+    {
+        static double Sign(Point a, Point b, Point q)
+            => (a.X - q.X) * (b.Y - q.Y) - (a.Y - q.Y) * (b.X - q.X);
+
+        string? hit = null;
+        var hitArea = double.MaxValue;
+        foreach (var (id, o, c, r) in _hitTriangles)
+        {
+            var d1 = Sign(o, c, p);
+            var d2 = Sign(c, r, p);
+            var d3 = Sign(r, o, p);
+            var hasNeg = d1 < 0 || d2 < 0 || d3 < 0;
+            var hasPos = d1 > 0 || d2 > 0 || d3 > 0;
+            if (hasNeg && hasPos) continue;
+            var area = Math.Abs(c.X - o.X) * Math.Abs(c.Y - o.Y) / 2;
+            if (area < hitArea)
+            {
+                hitArea = area;
+                hit = id;
+            }
+        }
+        return hit;
     }
 
     /// <summary>
