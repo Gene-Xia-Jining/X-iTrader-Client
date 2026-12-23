@@ -49,6 +49,11 @@ final class KlineStore: ObservableObject {
         symbol.contains(".") && !symbol.hasPrefix("KQ.")
     }
 
+    /// 该 (symbol, duration) 是否属于当前订阅（迟到事件/响应过滤口径）。
+    func acceptsRequest(symbol: String, duration: String) -> Bool {
+        accepts(symbol, duration)
+    }
+
     /// 应用 klines 数据：全量替换，或尾部增量替换（窗口上限与后端 KLINE_COUNT 一致）。
     /// 增量只带尾部几根且按时间递增，从末尾向前找第一根 datetime >= 新数据首根的索引，
     /// 直接替换尾部，不再每轮全量去重排序。

@@ -368,6 +368,14 @@ final class AppState: ObservableObject {
     /// 不持久化：重启后由持仓快照重新推导。
     @Published private(set) var effectiveKlineSymbol: String = KlineBarDefaults.symbol
     let klineStore = KlineStore()
+    /// 当前订阅品种的交易时段（状态栏时间条用）。单独一个 @Published 字段：
+    /// K 线 tick 不碰它，只有时段表真正变化时才通知状态栏重绘。
+    @Published private(set) var klineTradingTime: TradingTimeTable = .empty
+
+    private func updateKlineTradingTime(_ table: TradingTimeTable) {
+        guard table != klineTradingTime else { return }
+        klineTradingTime = table
+    }
 
     /// 持仓合约覆盖：klineSymbol 品种下仍有手数的持仓合约（取最近开仓的）。
     /// 多个合约同持时（换月残仓）优先取最近开仓那个——迁移中的残仓通常在平。
@@ -396,6 +404,7 @@ final class AppState: ObservableObject {
         guard next != effectiveKlineSymbol else { return }
         effectiveKlineSymbol = next
         klineStore.setRequest(symbol: next, duration: klineDuration)
+        updateKlineTradingTime(.empty)
         subscribeKlines()
     }
 
@@ -619,12 +628,20 @@ final class AppState: ObservableObject {
         case "klines":
             // K 线推送：迟到事件过滤与增量合并都下沉到 KlineStore，
             // 只有订阅它的 ChartView 会重建，顶栏/状态栏/模拟页表单不受影响
+            let incomingSymbol = data["symbol"] as? String ?? ""
+            let incomingDuration = data["duration"] as? String ?? ""
             klineStore.apply(
-                symbol: data["symbol"] as? String ?? "",
-                duration: data["duration"] as? String ?? "",
+                symbol: incomingSymbol,
+                duration: incomingDuration,
                 bars: data["bars"] as? [[String: Any]] ?? [],
                 full: data["full"] as? Bool == true
             )
+            // 交易时段随快照更新（仅当该事件属于当前订阅，避免迟到事件覆盖）
+            if klineStore.acceptsRequest(symbol: incomingSymbol, duration: incomingDuration) {
+                updateKlineTradingTime(
+                    TradingTimeTable.from(data["trading_time"] as? [String: Any])
+                )
+            }
         case "trading_records_updated":
             if let kind = data["kind"] as? String,
                let recordDict = data["record"] as? [String: Any],
@@ -1019,9 +1036,18 @@ final class AppState: ObservableObject {
                     bars: resp["bars"] as? [[String: Any]] ?? [],
                     full: true
                 )
+                if klineStore.acceptsRequest(
+                    symbol: resp["symbol"] as? String ?? "",
+                    duration: resp["duration"] as? String ?? ""
+                ) {
+                    updateKlineTradingTime(
+                        TradingTimeTable.from(resp["trading_time"] as? [String: Any])
+                    )
+                }
                 klineStore.error = resp["error"] as? String ?? ""
             } catch {
                 klineStore.bars = []
+                updateKlineTradingTime(.empty)
                 klineStore.error = error.localizedDescription
             }
         }
@@ -1035,6 +1061,7 @@ final class AppState: ObservableObject {
         // 切换即清空旧数据：旧品种 K 线不该继续显示，图表立即转加载态
         effectiveKlineSymbol = effective
         klineStore.setRequest(symbol: effective, duration: klineDuration)
+        updateKlineTradingTime(.empty)
         subscribeKlines()
     }
 

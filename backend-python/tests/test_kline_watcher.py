@@ -12,6 +12,7 @@ from src.infrastructure.trading.tqsdk_klines import (
     DEFAULT_DURATION,
     KlineWatcher,
     bars_from_frame,
+    trading_time_dict,
 )
 
 
@@ -67,6 +68,25 @@ class BarsFromFrameTest(unittest.TestCase):
         from src.infrastructure.trading.tqsdk_klines import DURATIONS
         for seconds in DURATIONS.values():
             self.assertGreater(seconds, 0)
+
+
+class TradingTimeDictTest(unittest.TestCase):
+    def test_dict_and_entity_like_quote(self):
+        quote = {"trading_time": {"day": [["09:00:00", "10:15:00"]], "night": [["21:00:00", "23:00:00"]]}}
+        self.assertEqual(trading_time_dict(quote), {
+            "day": [["09:00:00", "10:15:00"]],
+            "night": [["21:00:00", "23:00:00"]],
+        })
+
+    def test_missing_or_empty_returns_empty_dict(self):
+        self.assertEqual(trading_time_dict(None), {})
+        self.assertEqual(trading_time_dict({}), {})
+        self.assertEqual(trading_time_dict({"trading_time": {}}), {})
+        self.assertEqual(trading_time_dict({"trading_time": {"day": [], "night": []}}), {})
+
+    def test_dirty_periods_are_filtered(self):
+        quote = {"trading_time": {"day": [["09:00:00", "10:15:00"], ["bad"], None], "night": "x"}}
+        self.assertEqual(trading_time_dict(quote), {"day": [["09:00:00", "10:15:00"]]})
 
 
 class ToKlineSymbolTest(unittest.TestCase):
@@ -140,6 +160,28 @@ class KlineWatcherTest(unittest.TestCase):
             # 增量事件只带尾部两根，full 标志为 False
             self.assertEqual(len(updates[-1]["bars"]), 2)
             self.assertFalse(updates[-1]["full"])
+        finally:
+            watcher.stop()
+
+    def test_trading_time_published_in_snapshot_and_events(self):
+        watcher = KlineWatcher(("user", "pass"))
+        try:
+            updates = []
+            watcher._on_update = updates.append
+            watcher.set_request("KQ.m@CZCE.SA", "15m")
+            tt = {"day": [["09:00:00", "10:15:00"]], "night": [["21:00:00", "23:00:00"]]}
+            watcher._publish("KQ.m@CZCE.SA", "15m", [
+                {"datetime": 1, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0},
+            ], full=True, trading_time=tt)
+            self.assertEqual(watcher.get_snapshot(0.01)["trading_time"], tt)
+            self.assertEqual(updates[-1]["trading_time"], tt)
+
+            watcher._publish("KQ.m@CZCE.SA", "15m", [
+                {"datetime": 1, "open": 1.0, "high": 2.0, "low": 1.0, "close": 2.0, "volume": 3.0},
+            ], trading_time={"day": [["09:00:00", "10:15:00"]]})
+            self.assertEqual(watcher.get_snapshot(0.01)["trading_time"],
+                             {"day": [["09:00:00", "10:15:00"]]})
+            self.assertEqual(updates[-1]["trading_time"], {"day": [["09:00:00", "10:15:00"]]})
         finally:
             watcher.stop()
 

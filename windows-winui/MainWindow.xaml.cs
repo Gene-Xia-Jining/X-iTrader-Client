@@ -652,6 +652,7 @@ public sealed partial class MainWindow : Window
 
         _state.EnvironmentChanged += RefreshEnvironmentOverlay;
         RefreshEnvironmentOverlay();
+        StartTradingHoursTimer();
 
         // 完整更新装好后，updater 已拉起新壳：旧壳自行退出，不再向后端发 quit
         // （此时后端已由 updater 重启，旧壳的连接早已断开）
@@ -2735,6 +2736,94 @@ public sealed partial class MainWindow : Window
             StatusBarProfitValue.Text = "—";
             StatusBarProfitValue.Foreground = muted;
         }
+
+        // 中区：当前品种交易时间条（底色/绿段/指针配色）
+        RefreshTradingHoursBar();
+    }
+
+    /// <summary>交易时间条当前实际宽度（0 表示尚未布局）</summary>
+    private double TradingHoursWidth =>
+        StatusBarTradingHoursTrack.ActualWidth > 0 ? StatusBarTradingHoursTrack.ActualWidth : 0;
+
+    /// <summary>当前已渲染的时段表（时段表未变时只刷配色，不重建绿段）</summary>
+    private TradingTimeTable? _tradingHoursRenderedTable;
+    /// <summary>上次渲染绿段时的宽度（窗口/栏宽变化后按新宽度重画）</summary>
+    private double _tradingHoursRenderedWidth;
+    /// <summary>每秒推进时间条指针的定时器（持引用避免被 GC）</summary>
+    private DispatcherQueueTimer? _tradingHoursTimer;
+
+    /// <summary>刷新底部状态栏中区的交易时间条：整条红底（不可交易）+ 可交易时段绿底 +
+    /// 当前北京时间指针。时段表来自 AppState.KlineTradingTime（与 K 线订阅同源）。</summary>
+    private void RefreshTradingHoursBar()
+    {
+        var palette = ThemeTokens.For(IsDark);
+        var table = _state.KlineTradingTime;
+
+        StatusBarTradingHoursBase.Background = new SolidColorBrush(ThemeTokens.StatusRed);
+        StatusBarTradingHoursPointer.Fill = new SolidColorBrush(palette.Ink);
+
+        var width = TradingHoursWidth;
+        var tableChanged = _tradingHoursRenderedTable is null || !_tradingHoursRenderedTable.Equals(table);
+        var widthChanged = width > 0 && Math.Abs(width - _tradingHoursRenderedWidth) > 0.5;
+        if (width > 0 && (tableChanged || widthChanged))
+        {
+            _tradingHoursRenderedTable = table;
+            _tradingHoursRenderedWidth = width;
+            StatusBarTradingHoursSegments.Children.Clear();
+            // 圆角裁剪（WinUI 的 Border 不保证按 CornerRadius 裁子元素）
+            StatusBarTradingHoursSegments.Clip = new RectangleGeometry
+            {
+                Rect = new Windows.Foundation.Rect(0, 0, width, 8),
+                RadiusX = 4,
+                RadiusY = 4,
+            };
+            foreach (var seg in table.MinuteRanges())
+            {
+                var x = seg.Start / 1440.0 * width;
+                var segWidth = Math.Max(0, (seg.End - seg.Start) / 1440.0 * width);
+                var rect = new Rectangle
+                {
+                    Width = segWidth,
+                    Height = 8,
+                    Fill = new SolidColorBrush(ThemeTokens.StatusGreen),
+                };
+                Canvas.SetLeft(rect, x);
+                StatusBarTradingHoursSegments.Children.Add(rect);
+            }
+        }
+
+        UpdateTradingHoursPointer();
+    }
+
+    /// <summary>把时间条指针移到当前北京时间（UTC+8，不随本机时区）。</summary>
+    private void UpdateTradingHoursPointer()
+    {
+        var width = TradingHoursWidth;
+        if (width <= 0)
+        {
+            return;
+        }
+        var beijing = DateTime.UtcNow.AddHours(8);
+        var minutes = beijing.Hour * 60 + beijing.Minute + beijing.Second / 60.0;
+        var x = Math.Max(0, Math.Min(width - 2, minutes / 1440.0 * width - 1));
+        StatusBarTradingHoursPointer.Margin = new Thickness(x, 0, 0, 0);
+    }
+
+    /// <summary>启动时间条指针的每秒定时器（窗口构造末尾调用一次）。</summary>
+    private void StartTradingHoursTimer()
+    {
+        if (_tradingHoursTimer is not null)
+        {
+            return;
+        }
+        // 时间条吃中间剩余宽度：栏宽变化后按新宽度重画绿段与指针
+        StatusBarTradingHoursTrack.SizeChanged += (_, _) => RefreshTradingHoursBar();
+        var timer = RootGrid.DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromSeconds(1);
+        timer.IsRepeating = true;
+        timer.Tick += (_, _) => UpdateTradingHoursPointer();
+        _tradingHoursTimer = timer;
+        timer.Start();
     }
 
     /// <summary>给不透明语义色加 HUD 骨架层浓度</summary>

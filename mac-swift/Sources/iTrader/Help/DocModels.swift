@@ -127,6 +127,10 @@ enum HelpContent {
         DocItem("十字光标键盘移动",
                 title: "十字光标键盘移动",
                 detail: "点击图表后可用的键盘操作：左右方向键移动十字光标（光标关闭时改为平移视口，左键看历史、右键回最新；按住 Shift 一次 10 根），上下方向键或加减键缩放 K 线（上 / + 放大、下 / − 缩小）。鼠标移开图表后仍可用方向键继续移动十字光标，锚点索引会记住方向键的起点，不会跳回最新一根。"),
+
+        DocItem("底部状态栏：交易时间条",
+                title: "底部状态栏：交易时间条",
+                detail: "底部状态栏中区有一条当前品种的交易时间条：横轴为 00:00–23:59 的一天（北京时间），整条红底表示不可交易，可交易时段（白盘 / 夜盘，跨零点的夜盘拆成两段）叠绿底；一根指针随时间每秒滑动。交易时段来自天勤行情订阅（trading_time），随品种切换自动更新；行情未连接或拿不到时段表时显示全红。"),
     ]
 
     private static let account: [DocItem] = [
@@ -458,7 +462,7 @@ enum DesignContent {
 
         DocItem("TqSdk 的实际职责",
                 title: "TqSdk 的实际职责",
-                detail: "TqSdk 在客户端承担四件事：\n\n• 交易执行：TargetPosTask 以 ACTIVE 追价把持仓调到目标手数，持续推进 wait_update 直到 get_position 确认到位才算成功；超时或拒单判失败并撤单。\n• 账户数据：读取资金 / 持仓 / 委托 / 成交，另有按账户常驻的监听会话推送快照；当日成交沉淀到本地 SQLite。\n• 行情元信息（不驱动策略）：trading_time 用于非交易时段门控，last_price / volume_multiple 用于持仓估值与合约乘数，underlying_symbol 用于把主连换成可下单的实际合约。\n• 认证与连通：TqAuth 登录快期权限账户、启动前交易网关预探测、TqApi 握手校验账户权限。\n\n客户端不计算指标、不重复实现服务器策略；K 线只取原始 OHLCV 用于展示。"),
+                detail: "TqSdk 在客户端承担四件事：\n\n• 交易执行：TargetPosTask 以 ACTIVE 追价把持仓调到目标手数，持续推进 wait_update 直到 get_position 确认到位才算成功；超时或拒单判失败并撤单。\n• 账户数据：读取资金 / 持仓 / 委托 / 成交，另有按账户常驻的监听会话推送快照；当日成交沉淀到本地 SQLite。\n• 行情元信息（不驱动策略）：trading_time 用于非交易时段门控与状态栏交易时间条（行情会话随 K 线订阅一并下发），last_price / volume_multiple 用于持仓估值与合约乘数，underlying_symbol 用于把主连换成可下单的实际合约。\n• 认证与连通：TqAuth 登录快期权限账户、启动前交易网关预探测、TqApi 握手校验账户权限。\n\n客户端不计算指标、不重复实现服务器策略；K 线只取原始 OHLCV 用于展示。"),
 
         DocItem("顶栏分区与排列存档",
                 title: "顶栏分区与排列存档",

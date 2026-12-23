@@ -78,6 +78,41 @@ def _num(value) -> Optional[float]:
     return f
 
 
+def trading_time_dict(quote) -> dict:
+    """quote.trading_time（tqsdk Entity 或普通 dict）→ JSON 安全的纯 dict。
+
+    形如 {"day": [["09:00:00", "10:15:00"], ...], "night": [[...]]}：只保留
+    合法 [起, 止] 对，空侧省略。拿不到或未就绪时返回 {}（壳端时间条显示为全红）。
+    """
+    if quote is None:
+        return {}
+    try:
+        raw = (
+            quote.get("trading_time")
+            if hasattr(quote, "get")
+            else getattr(quote, "trading_time", None)
+        )
+    except Exception:
+        return {}
+    if not raw:
+        return {}
+    out: dict = {}
+    for side in ("day", "night"):
+        try:
+            periods = raw.get(side) if hasattr(raw, "get") else getattr(raw, side, None)
+        except Exception:
+            continue
+        if not periods:
+            continue
+        cleaned = []
+        for period in periods:
+            if isinstance(period, (list, tuple)) and len(period) >= 2:
+                cleaned.append([str(period[0]), str(period[1])])
+        if cleaned:
+            out[side] = cleaned
+    return out
+
+
 def bars_from_frame(klines) -> list[dict]:
     """TqSdk K 线 DataFrame → JSON 行数组。
 
@@ -180,6 +215,7 @@ class KlineWatcher:
                 "symbol": symbol,
                 "duration": duration,
                 "bars": [],
+                "trading_time": {},
                 "error": self._error or "正在连接天勤获取行情…",
             }
 
@@ -209,6 +245,9 @@ class KlineWatcher:
                     symbol, DURATIONS.get(duration, DURATIONS[DEFAULT_DURATION]),
                     data_length=KLINE_COUNT,
                 )
+                # 同一会话顺带订阅 quote：只取 trading_time（品种级交易时段）给
+                # 状态栏时间条用，不参与任何策略计算
+                quote = api.get_quote(symbol)
 
                 # 等待首截面：至少出现一根有效 K 线
                 deadline = time.time() + 20.0
@@ -221,7 +260,10 @@ class KlineWatcher:
                     break
 
                 self._error = ""
-                self._publish(symbol, duration, bars_from_frame(klines), full=True)
+                self._publish(
+                    symbol, duration, bars_from_frame(klines),
+                    full=True, trading_time=trading_time_dict(quote),
+                )
                 self._ready_event.set()
 
                 # 常驻收包推进循环：有变化时节流广播
@@ -239,7 +281,10 @@ class KlineWatcher:
                     if changed and now - last_push >= _PUSH_INTERVAL:
                         last_push = now
                         # 最后两根：覆盖「当前根更新」与「刚出现的新根」两种情形
-                        self._publish(symbol, duration, bars_from_frame(klines.tail(2)))
+                        self._publish(
+                            symbol, duration, bars_from_frame(klines.tail(2)),
+                            trading_time=trading_time_dict(quote),
+                        )
 
             except Exception as e:
                 _logger.warning("K 线行情监听异常 (%s %s): %s", symbol, duration, e)
@@ -262,18 +307,28 @@ class KlineWatcher:
                     break
                 time.sleep(0.5)
 
-    def _publish(self, symbol: str, duration: str, bars: list[dict], full: bool = False) -> None:
+    def _publish(
+        self,
+        symbol: str,
+        duration: str,
+        bars: list[dict],
+        full: bool = False,
+        trading_time: Optional[dict] = None,
+    ) -> None:
         """更新内存快照并触发广播回调。"""
         if (symbol, duration) != self.current_request():
             # 请求已切换：旧会话（含首截面 full）的迟到发布直接丢弃，
             # 不覆盖新请求的快照（品种与周期都要一致，防跨周期混入）
             return
+        if trading_time is None:
+            trading_time = {}
         with self._snapshot_lock:
             if full:
                 self._snapshot = {
                     "symbol": symbol,
                     "duration": duration,
                     "bars": bars,
+                    "trading_time": trading_time,
                     "error": "",
                 }
             else:
@@ -287,6 +342,7 @@ class KlineWatcher:
                     while idx > 0 and existing[idx - 1]["datetime"] >= start:
                         idx -= 1
                     snapshot["bars"] = (existing[:idx] + bars)[-KLINE_COUNT:]
+                    snapshot["trading_time"] = trading_time
                     snapshot["error"] = ""
 
         if self._on_update is not None and not self._stopped:
@@ -296,6 +352,7 @@ class KlineWatcher:
                     "duration": duration,
                     "full": full,
                     "bars": bars,
+                    "trading_time": trading_time,
                 })
             except Exception as e:
                 _logger.error("K 线更新广播回调异常: %s", e)

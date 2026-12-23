@@ -937,6 +937,7 @@ public sealed class AppState : INotifyPropertyChanged
                         KlineBars = KlineBars.Take(idx).Concat(bars).TakeLast(4000).ToList();
                     }
                     KlineError = "";
+                    KlineTradingTime = TradingTimeTable.From(data["trading_time"] as JsonObject);
                     KlinesUpdated?.Invoke();
                 }
                 break;
@@ -1553,6 +1554,7 @@ public sealed class AppState : INotifyPropertyChanged
         }
         EffectiveKlineSymbol = next;
         KlineBars = [];
+        KlineTradingTime = TradingTimeTable.Empty;
         KlineError = "";
         KlinesUpdated?.Invoke();
         SubscribeKlines();
@@ -1591,6 +1593,15 @@ public sealed class AppState : INotifyPropertyChanged
     {
         get => _klineLoading;
         private set => Set(ref _klineLoading, value);
+    }
+
+    /// <summary>当前订阅品种的交易时段（状态栏时间条用）。K 线 tick 不碰它，
+    /// 只有时段表真正变化时才发 PropertyChanged。</summary>
+    private TradingTimeTable _klineTradingTime = TradingTimeTable.Empty;
+    public TradingTimeTable KlineTradingTime
+    {
+        get => _klineTradingTime;
+        private set => Set(ref _klineTradingTime, value);
     }
 
     /// <summary>K 线序列变化通知（画布重绘用，避免整列表绑定）</summary>
@@ -1633,6 +1644,7 @@ public sealed class AppState : INotifyPropertyChanged
         {
             EffectiveKlineSymbol = next;
             KlineBars = [];
+            KlineTradingTime = TradingTimeTable.Empty;
             KlineError = "";
             KlinesUpdated?.Invoke();
             SubscribeKlines();
@@ -1775,6 +1787,7 @@ public sealed class AppState : INotifyPropertyChanged
         EffectiveKlineSymbol = PositionContractOverlay() ?? KlineSymbol;
         // 切换即清空旧数据：旧品种 K 线不该继续显示，图表立即转加载态
         KlineBars = [];
+        KlineTradingTime = TradingTimeTable.Empty;
         KlineError = "";
         KlinesUpdated?.Invoke();
         SubscribeKlines();
@@ -1834,6 +1847,7 @@ public sealed class AppState : INotifyPropertyChanged
                         return;
                     }
                     KlineBars = JsonHelpers.ObjectList(resp["bars"]).Select(KlineBar.From).OfType<KlineBar>().ToList();
+                    KlineTradingTime = TradingTimeTable.From(resp["trading_time"] as JsonObject);
                     KlineError = resp["error"]?.GetValue<string>() ?? "";
                     KlinesUpdated?.Invoke();
                 });
@@ -1843,6 +1857,7 @@ public sealed class AppState : INotifyPropertyChanged
                 Post(() =>
                 {
                     KlineBars = [];
+                    KlineTradingTime = TradingTimeTable.Empty;
                     KlineError = ex.Message;
                     KlinesUpdated?.Invoke();
                 });

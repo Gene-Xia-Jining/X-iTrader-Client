@@ -221,6 +221,118 @@ public sealed class KlineBar
     }
 }
 
+/// <summary>品种交易时段表（来源：tqsdk quote 的 trading_time）。day = 白盘、night = 夜盘，
+/// 每项为 ["HH:MM:SS", "HH:MM:SS"]。tqsdk 夜盘跨零点有把次日时间加 24 小时的写法
+/// （如 "25:00:00"），也兼容 end 早于 start 的写法；两者都归一到 00:00–24:00 轴，
+/// 跨零点拆成两段。</summary>
+public sealed class TradingTimeTable : IEquatable<TradingTimeTable>
+{
+    public static readonly TradingTimeTable Empty = new([], []);
+
+    public IReadOnlyList<string[]> Day { get; }
+    public IReadOnlyList<string[]> Night { get; }
+
+    public TradingTimeTable(IReadOnlyList<string[]> day, IReadOnlyList<string[]> night)
+    {
+        Day = day;
+        Night = night;
+    }
+
+    public bool IsEmpty => Day.Count == 0 && Night.Count == 0;
+
+    public static TradingTimeTable From(JsonObject? dict)
+    {
+        if (dict is null)
+        {
+            return Empty;
+        }
+        return new TradingTimeTable(ParseSide(dict["day"]), ParseSide(dict["night"]));
+    }
+
+    private static IReadOnlyList<string[]> ParseSide(JsonNode? node)
+    {
+        if (node is not JsonArray array)
+        {
+            return [];
+        }
+        var result = new List<string[]>();
+        foreach (var item in array)
+        {
+            if (item is JsonArray pair && pair.Count >= 2 &&
+                pair[0]?.GetValue<string>() is { } start &&
+                pair[1]?.GetValue<string>() is { } end)
+            {
+                result.Add([start, end]);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>交易时段映射到 00:00–24:00 分钟轴（0..1440，左闭右开）的区间：
+    /// 直接时段为单段；跨零点拆成 [start,1440] 与 [0,end-1440] 两段。</summary>
+    public IReadOnlyList<(double Start, double End)> MinuteRanges()
+    {
+        var result = new List<(double, double)>();
+        foreach (var side in new[] { Day, Night })
+        {
+            foreach (var pair in side)
+            {
+                if (pair.Length < 2 ||
+                    Minutes(pair[0]) is not { } start ||
+                    Minutes(pair[1]) is not { } end)
+                {
+                    continue;
+                }
+                if (end <= start)
+                {
+                    end += 1440;
+                }
+                if (end <= 1440)
+                {
+                    result.Add((start, end));
+                }
+                else
+                {
+                    result.Add((start, 1440));
+                    result.Add((0, end - 1440));
+                }
+            }
+        }
+        return result;
+    }
+
+    /// <summary>"HH:MM:SS" / "HH:MM" → 自 00:00 起的分钟数；小时可 ≥ 24（tqsdk 跨零点写法）。</summary>
+    public static double? Minutes(string text)
+    {
+        var parts = text.Split(':');
+        if (parts.Length < 2 ||
+            !int.TryParse(parts[0], out var hour) ||
+            !int.TryParse(parts[1], out var minute) ||
+            hour < 0 || minute < 0 || minute >= 60)
+        {
+            return null;
+        }
+        return hour * 60 + minute;
+    }
+
+    public bool Equals(TradingTimeTable? other)
+    {
+        if (other is null)
+        {
+            return false;
+        }
+        return Signature(this) == Signature(other);
+    }
+
+    public override bool Equals(object? obj) => obj is TradingTimeTable other && Equals(other);
+
+    public override int GetHashCode() => Signature(this).GetHashCode();
+
+    private static string Signature(TradingTimeTable table) =>
+        string.Join("|", new[] { table.Day, table.Night }
+            .Select(side => string.Join(",", side.Select(pair => string.Join("~", pair)))));
+}
+
 /// <summary>行情区周期档位（与后端 DURATIONS 一一对应；Code 即工具条胶囊文案）</summary>
 public sealed class KlineDuration
 {
