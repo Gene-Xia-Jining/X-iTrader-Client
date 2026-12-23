@@ -1628,8 +1628,12 @@ public sealed partial class SimulationPage : Page
         _ => 860,
     };
 
-    /// <summary>「快速开始」弹窗宽度下限（与 mac 壳 startDialogWidth 一致）</summary>
-    private const double StartDialogMinWidth = 520;
+    /// <summary>快速开始引导正文字号（与 mac 壳 guideFontSize 一致）</summary>
+    private const double StartGuideFontSize = 14;
+    /// <summary>「快速开始」弹窗宽度下限（与 mac 壳 startDialogWidth 一致）：只兜住极短内容</summary>
+    private const double StartDialogMinWidth = 320;
+    /// <summary>引导开头那段长文案的折行宽度（与 mac 壳 guideIntroWrapWidth 一致、XAML 里 Intro.MaxWidth 同值）</summary>
+    private const double GuideIntroWrapWidth = 340;
     /// <summary>「快速开始」弹窗宽度上限（与 mac 壳 startDialogMaxWidth 一致）</summary>
     private const double StartDialogMaxWidth = 780;
 
@@ -1650,19 +1654,18 @@ public sealed partial class SimulationPage : Page
 
         // 锚定到「快速开始」按钮下方（卡片顶部与高度上限依赖当前宽度）
         PositionDialogCard(DialogKind.Start);
-        var anchor = StartEntryButton.TransformToVisual(DialogOverlay).TransformBounds(
-            new Windows.Foundation.Rect(0, 0, StartEntryButton.ActualWidth, StartEntryButton.ActualHeight));
 
-        // 第一段：放开高度、给一个远超卡片的测量宽度，量出内容自然宽
+        // 第一段：放开高度、量内容自然宽。测量宽度取引导段落的折行宽度而不是一个远超卡片的
+        // 大值——那段长文案是卡片的内容宽度基准，给太宽的测量空间它按单行排版会把自然宽顶到上限
         scroll.MaxHeight = double.PositiveInfinity;
-        content.Measure(new Windows.Foundation.Size(Math.Max(host.Width, 2000), double.PositiveInfinity));
+        content.Measure(new Windows.Foundation.Size(
+            Math.Min(Math.Max(host.Width, 2000), GuideIntroWrapWidth + 80), double.PositiveInfinity));
         var naturalWidth = content.DesiredSize.Width;
 
         // 卡片宽度 = 内容自然宽 + 两层内边距（Card 20×2 + DialogCard 20×2 = 80），
-        // 下限不小于内容最小宽与按钮宽（左缘对齐按钮时看起来贴住按钮）
+        // 钳在固定下限与上限之间、并钳进视口
         var maxWidth = Math.Min(StartDialogMaxWidth, host.Width - 48);
-        var minWidth = Math.Max(StartDialogMinWidth, anchor.Width);
-        var cardWidth = Math.Clamp(naturalWidth + 80, minWidth, Math.Max(minWidth, maxWidth));
+        var cardWidth = Math.Clamp(naturalWidth + 80, StartDialogMinWidth, Math.Max(StartDialogMinWidth, maxWidth));
         DialogCard.Width = cardWidth;
         // 宽度变了，重新定位（水平锚定与可用高度都按新宽度重算）
         PositionDialogCard(DialogKind.Start);
@@ -2163,10 +2166,11 @@ public sealed partial class SimulationPage : Page
         Card.Background = Brush(Palette.Card);
         Card.BorderBrush = Brush(Palette.Hairline);
 
+        // 快速开始引导正文：比正文令牌（12）大一档，引导卡片要能舒服地读
         foreach (var text in new[] { Intro, Step1, Step2, Step3, Step4, Step5 })
         {
             text.Foreground = Brush(Palette.Ink);
-            text.FontSize = 12;
+            text.FontSize = StartGuideFontSize;
         }
         // 第 1 – 5 步「点这里」链接：主题蓝（与文档/外链同色）
         Step1Link.Foreground = new SolidColorBrush(ThemeTokens.Link);

@@ -1375,12 +1375,14 @@ struct SimulationView: View {
     }
 
     /// 模拟页快速开始内容自然宽度（不受卡片宽度约束量出来的）：幽灵副本按理想宽度排版，
-    /// 自身已带 .padding(16)，卡片左右内边距 20×2 要额外补上
+    /// 自身已带 .padding(16)，卡片左右内边距 20×2 要额外补上。
+    /// 上限取引导段落的折行宽度：这段长文案就是卡片的内容宽度基准，
+    /// 不设上限的话它按单行排版会把自然宽顶到弹窗最大宽，右侧留一大片空白。
     private var startIdealWidthGhost: some View {
         startGuide
             .padding(16)
             .fixedSize(horizontal: true, vertical: false)
-            .frame(maxWidth: Self.startDialogMaxWidth - 40)
+            .frame(maxWidth: Self.guideIntroWrapWidth + 32)
             .opacity(0)
             .allowsHitTesting(false)
             .background(GeometryReader { geo in
@@ -1399,7 +1401,7 @@ struct SimulationView: View {
         let g = proxy.frame(in: .global)
         let local = CGRect(x: anchor.minX - g.minX, y: anchor.minY - g.minY,
                            width: anchor.width, height: anchor.height)
-        let width = dialogWidth(dialog, availableWidth: proxy.size.width, anchorWidth: anchor.width)
+        let width = dialogWidth(dialog, availableWidth: proxy.size.width)
         let rightLimit = proxy.size.width - 16
         var left = local.minX
         if left + width > rightLimit { left = local.maxX - width }
@@ -1574,9 +1576,7 @@ struct SimulationView: View {
     }
 
     /// 弹窗宽度：快速开始（模拟页）按内容自然宽度自适应（钳进视口），其余固定宽
-    private func dialogWidth(
-        _ dialog: SimDialog, availableWidth: CGFloat? = nil, anchorWidth: CGFloat? = nil
-    ) -> CGFloat {
+    private func dialogWidth(_ dialog: SimDialog, availableWidth: CGFloat? = nil) -> CGFloat {
         switch dialog {
         case .start:
             if kind == .live {
@@ -1586,11 +1586,10 @@ struct SimulationView: View {
                 return min(fixed, max(availableWidth - 32, 320))
             }
             // 卡片宽度 = 幽灵副本量出的内容自然宽（已含其 16×2 内边距）+ 卡片左右内边距 20×2，
-            // 钳在「内容自然宽与按钮宽取大」下限与上限之间；未量到（首帧）时先按下限，
-            // 最后再钳进视口（锚定后从按钮左缘往右最多到视口右边留 16）
+            // 钳在固定下限与上限之间（下限只兜住极短内容，不再按按钮宽抬高，
+            // 否则卡片不会按内容收缩）；未量到（首帧）时先按下限，最后再钳进视口
             let content = startIdealWidth > 0 ? startIdealWidth + 40 : Self.startDialogWidth
-            let minWidth = max(Self.startDialogWidth, anchorWidth ?? 0)
-            let fixed = min(max(content, minWidth), Self.startDialogMaxWidth)
+            let fixed = min(max(content, Self.startDialogWidth), Self.startDialogMaxWidth)
             guard let availableWidth else { return fixed }
             return min(fixed, max(availableWidth - 32, 320))
         case .account:
@@ -1599,8 +1598,9 @@ struct SimulationView: View {
             return 860
         }
     }
-    /// 快速开始弹窗宽度上下限：内容少时按内容收缩，引导文案较宽时最多到 780
-    private static let startDialogWidth: CGFloat = 520
+    /// 快速开始弹窗宽度上下限：按内容自然宽收缩（引导段落的折行宽度决定实际宽），
+    /// 下限只兜住极短内容，上限留给以后更长的步骤行
+    private static let startDialogWidth: CGFloat = 320
     private static let startDialogMaxWidth: CGFloat = 780
 
     // MARK: - 快速开始（6 步引导）
@@ -1608,7 +1608,7 @@ struct SimulationView: View {
     private var startGuide: some View {
         AppCard {
             VStack(alignment: .leading, spacing: 12) {
-                guideLabel("在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：")
+                guideIntro
 
                 // 第 1 步：标题后跟「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址）
                 HStack(spacing: 8) {
@@ -1629,7 +1629,7 @@ struct SimulationView: View {
                     tokenEntryLink
                     if !tokenHint.isEmpty {
                         Text(tokenHint)
-                            .font(AppTheme.dimFont)
+                            .font(.system(size: Self.guideFontSize))
                             .foregroundColor(tokenHintColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1659,7 +1659,7 @@ struct SimulationView: View {
             showDownloadLinks = true
         } label: {
             Text("点这里")
-                .font(AppTheme.bodyFont)
+                .font(.system(size: Self.guideFontSize))
                 .foregroundColor(AppTheme.link)
                 .underline()
         }
@@ -1677,7 +1677,7 @@ struct SimulationView: View {
             showStrategyPicker = true
         } label: {
             Text("点这里")
-                .font(AppTheme.bodyFont)
+                .font(.system(size: Self.guideFontSize))
                 .foregroundColor(AppTheme.link)
                 .underline()
         }
@@ -1695,7 +1695,7 @@ struct SimulationView: View {
             showKlineSymbolPicker = true
         } label: {
             Text("点这里")
-                .font(AppTheme.bodyFont)
+                .font(.system(size: Self.guideFontSize))
                 .foregroundColor(AppTheme.link)
                 .underline()
         }
@@ -1705,9 +1705,25 @@ struct SimulationView: View {
 
     // MARK: - 文本与链接
 
+    /// 快速开始引导正文字号：比正文令牌（12）大一档，引导卡片要能舒服地读
+    private static let guideFontSize: CGFloat = 14
+    /// 引导开头那段长文案的折行宽度：它是唯一的长段落，不限宽会把弹窗撑到最大宽
+    /// （幽灵副本按单行理想宽量自然宽，段落一长就顶到上限，右侧留一大片空白）
+    private static let guideIntroWrapWidth: CGFloat = 340
+
+    private var guideIntro: some View {
+        Text("在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：")
+            .font(.system(size: Self.guideFontSize))
+            .kerning(-0.1)
+            .foregroundColor(AppTheme.ink(scheme))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: Self.guideIntroWrapWidth, alignment: .leading)
+            .textSelection(.enabled)
+    }
+
     private func guideLabel(_ text: String) -> some View {
         Text(text)
-            .font(AppTheme.bodyFont)
+            .font(.system(size: Self.guideFontSize))
             .kerning(-0.1)
             .foregroundColor(AppTheme.ink(scheme))
             .fixedSize(horizontal: false, vertical: true)
@@ -1880,7 +1896,7 @@ struct SimulationView: View {
             self.dialog = .account
         } label: {
             Text("点这里")
-                .font(AppTheme.bodyFont)
+                .font(.system(size: Self.guideFontSize))
                 .foregroundColor(AppTheme.link)
                 .underline()
         }
@@ -1923,7 +1939,7 @@ struct SimulationView: View {
             showTokenRecords = true
         } label: {
             Text("点这里")
-                .font(AppTheme.bodyFont)
+                .font(.system(size: Self.guideFontSize))
                 .foregroundColor(AppTheme.link)
                 .underline()
         }

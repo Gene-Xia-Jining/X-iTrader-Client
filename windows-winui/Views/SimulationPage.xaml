@@ -206,28 +206,29 @@
                         <ScrollViewer MaxHeight="540" HorizontalScrollMode="Disabled"
                                       HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Spacing="12">
-                                <TextBlock x:Name="Intro" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                <!-- 开头这段长文案限宽折行：不限宽会把「内容自然宽」撑到上限，卡片就永远最大宽 -->
+                                <TextBlock x:Name="Intro" TextWrapping="Wrap" MaxWidth="340" IsTextSelectionEnabled="True" />
 
                                 <!-- 步骤 1：标题 + 「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock x:Name="Step1" Text="1，在天勤官网注册或下载客户端注册：" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="Step1Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step1Link" FontSize="14" IsTextSelectionEnabled="True" />
                                 </StackPanel>
 
                                 <!-- 步骤 2：标题 + 「点这里」链接，点击打开账户信息弹窗
                                     （用户信息输入与说明都在弹窗里） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock x:Name="Step2" Text="2，输入用户信息：" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="Step2Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step2Link" FontSize="14" IsTextSelectionEnabled="True" />
                                 </StackPanel>
 
                                 <!-- 步骤 3：标题 + 「点这里」链接，点击打开 Token 申请记录弹窗
                                     （原问号说明与未申请时的「申请 Token」按钮都在弹窗里） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock x:Name="Step3" Text="3，申请 Token：" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="Step3Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step3Link" FontSize="14" IsTextSelectionEnabled="True" />
                                     <!-- 限宽换行：长提示文案不至于把整行撑得过宽 -->
-                                    <TextBlock x:Name="TokenHint" FontSize="12" TextWrapping="Wrap" MaxWidth="360"
+                                    <TextBlock x:Name="TokenHint" FontSize="14" TextWrapping="Wrap" MaxWidth="360"
                                                VerticalAlignment="Center" Visibility="Collapsed" />
                                 </StackPanel>
 
@@ -235,14 +236,14 @@
                                     （先关快速开始弹窗再开行情品种弹层，弹层关闭后快速开始不恢复） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock x:Name="Step4" Text="4，选择交易品种：" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="Step4Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step4Link" FontSize="14" IsTextSelectionEnabled="True" />
                                 </StackPanel>
 
                                 <!-- 步骤 5：标题 + 「点这里」链接，点击等同页顶交易策略按钮
                                     （先关快速开始弹窗再开策略弹层，弹层关闭后快速开始不恢复） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock x:Name="Step5" Text="5，选择交易策略：" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="Step5Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step5Link" FontSize="14" IsTextSelectionEnabled="True" />
                                 </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
