@@ -217,8 +217,6 @@ struct AccountInfoView: View {
     var mode: AccountInfoMode = .info
     /// 尚未配置这类账户时的引导文案：两个入口指向不同的配置位置
     let notConfiguredHint: String
-    /// 幽灵副本（只量宽度、不参与布局）时置 false：只从缓存取数据，不发起 trading.records
-    var loadOnAppear: Bool = true
 
     @EnvironmentObject var appState: AppState
     @Environment(\.colorScheme) private var scheme
@@ -253,12 +251,10 @@ struct AccountInfoView: View {
     private let closeProfitHelp = "本交易日内已平仓合约实现的累计盈亏金额（平仓价与持仓成本价之差）。当日未进行平仓操作时为 0.00。"
     private let commissionHelp = "本交易日内因开仓、平仓等交易产生的累计手续费支出。隔夜历史持仓产生的手续费已在以往结算中扣减并计入昨日权益；若当日无新成交则为 0.00。"
 
-    init(kind: RecordKind, mode: AccountInfoMode = .info, notConfiguredHint: String,
-         loadOnAppear: Bool = true) {
+    init(kind: RecordKind, mode: AccountInfoMode = .info, notConfiguredHint: String) {
         self.kind = kind
         self.mode = mode
         self.notConfiguredHint = notConfiguredHint
-        self.loadOnAppear = loadOnAppear
 
         if mode == .trades {
             let savedRange = UserDefaults.standard.string(forKey: "trades.dateRange.\(kind.rawValue)")
@@ -331,7 +327,7 @@ struct AccountInfoView: View {
                 records = cached
                 hasLoaded = true
             }
-            if loadOnAppear { load() }
+            load()
         }
         .onReceive(appState.$recordsRevision) { _ in
             if selectedDateRange == .today, let cached = appState.cachedRecords[kind.rawValue], !cached.isEmpty {
