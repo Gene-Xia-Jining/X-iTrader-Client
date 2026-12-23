@@ -164,14 +164,14 @@ def test_account_session(account: Account, auth: tuple[Optional[str], Optional[s
     与 _start_session 同样的构造路径：实盘走 TqAccount、模拟走 TqKq，
     构造中 tqsdk 会同步完成 auth.login 与账户权限校验，任一步失败都抛
     异常。握手成功后立即 close，不留长连接。供 engine_start 的启动前预检
-    使用——区别于 test_tq_auth_connection 只验快期权限账户，本函数能发现
-    实盘期货公司/资金账号配置错误（tqsdk 在构造时即校验账户授权）。
+    与 accounts.test_tq_auth 使用，能发现实盘期货公司/资金账号配置错误
+    以及模拟交易网关不可用（tqsdk 在构造时即校验账户授权）。
 
     另做一次交易网关预探测：tqsdk 在交易柜台连不上时会一直重试到 60 秒
     超时，最后只报「请检查客户端及网络」，既慢又指向错误方向。探测要带
     认证头，所以先登录一次快期账户，登录结果直接交给后面的 TqApi 复用。
 
-    阻塞调用，需在工作线程中执行（与 test_tq_auth_connection 一致）。
+    阻塞调用，需在工作线程中执行。
     """
     from tqsdk import TqAccount, TqApi, TqKq, TqTimeoutError
 

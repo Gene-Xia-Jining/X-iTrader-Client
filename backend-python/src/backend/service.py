@@ -45,7 +45,7 @@ from ..infrastructure.api.client import (
     reset_shared_client,
 )
 from ..infrastructure.proxy import apply_proxy_environment, server_host
-from ..infrastructure.trading.tqsdk_executor import test_account_session, test_tq_auth_connection
+from ..infrastructure.trading.tqsdk_executor import test_account_session
 from ..infrastructure.trading.tqsdk_klines import (
     DEFAULT_DURATION,
     DURATIONS,
@@ -676,21 +676,40 @@ class BackendService:
     # -------- 连接测试与品种 --------
 
     async def test_tq_auth(self, params: dict) -> dict:
+        """验证快期账户能否真正建立交易会话（权限 + 交易网关）。
+
+        只验 TqAuth 的纯行情握手会放过交易网关故障，导致「测试连接成功」
+        与账户信息「读取失败」自相矛盾，因此复用启动前预检的会话探测。
+        """
         account = params.get("account", "")
         password = params.get("password", "")
         if not account:
             raise ValueError("account 不能为空")
+        account_id = params.get("account_id")
+        existing = self.bootstrap.config_service.get_account(account_id) if account_id else None
+        if not existing:
+            existing = next((a for a in self.bootstrap.accounts if a.tq_account == account), None)
         if not password:
-            account_id = params.get("account_id")
-            existing = self.bootstrap.config_service.get_account(account_id) if account_id else None
-            if not existing:
-                existing = next((a for a in self.bootstrap.accounts if a.tq_account == account), None)
             if existing and existing.tq_password:
                 password = existing.tq_password
-        if not password:
-            raise ValueError("密码不能为空")
+            else:
+                raise ValueError("密码不能为空")
+        # 用实际账户类型构造探测：模拟走 TqKq、实盘走 TqAccount，
+        # 密码改动时沿用目标账户的其余配置，但不落库。
+        from ..domain.entities import Account
+
+        probe_account = Account(
+            id=existing.id if existing else "probe",
+            kind=existing.kind if existing else "sim",
+            label=existing.label if existing else "",
+            tq_account=account,
+            tq_password=password,
+            broker=existing.broker if existing else "",
+            trade_account=existing.trade_account if existing else "",
+            trade_password=existing.trade_password if existing else "",
+        )
         # TqApi 构造是阻塞网络调用，放线程池避免卡住 asyncio 事件循环
-        await asyncio.to_thread(test_tq_auth_connection, account, password)
+        await asyncio.to_thread(test_account_session, probe_account, (account, password))
         return {"message": "连接成功，账户密码验证通过"}
 
     async def get_account_password(self, params: dict) -> dict:

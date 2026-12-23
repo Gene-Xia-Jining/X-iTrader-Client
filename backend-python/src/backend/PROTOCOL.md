@@ -65,7 +65,7 @@ headless Python 后端与 UI 壳（SwiftUI / CLI）之间的本地通信协议�
 | `accounts.list` | - | `{accounts: [...]}` **不含密码**；每项含 `has_tq_password` / `has_trade_password` 与 `tq_password_length` / `trade_password_length`（明文长度，供 UI 按真实长度绘制掩码圆点） |
 | `accounts.save` | `{kind: "sim"\|"live", account_id?, label?, tq_account?, tq_password?, broker?, trade_account?, trade_password?, symbols?, strategy?, enabled?}` | `{account_id}` 未提供的字段沿用已有账户；symbols 支持数组或逗号分隔字符串；strategy 为服务器策略 id（空字符串 = 清除选择）；无 account_id 时 sim→`legacy`、live→`legacy-live` |
 | `accounts.delete` | `{account_id}` | `{}` |
-| `accounts.test_tq_auth` | `{account, password}` | `{message}` 验证快期权限账户 |
+| `accounts.test_tq_auth` | `{account, password, account_id?}` | `{message}` 验证快期权限账户与实际交易会话（TqKq / TqAccount） |
 | `server.test` | `{server_url?}` | `{message}` 缺省用当前配置 |
 | `symbols.fetch` | - | `{symbols: [...], message}` 服务器品种列表，元素为 `{symbol, name}`（name 为中文名，可能为空；旧版后端为纯代码字符串） |
 | `strategies.fetch` | - | `{strategies: [...], message}` 服务器策略列表，元素为 `{id, name, description}`（id 用于 accounts.save 的 strategy 与订阅上报） |
