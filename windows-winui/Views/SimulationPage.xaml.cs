@@ -1026,6 +1026,9 @@ public sealed partial class SimulationPage : Page
         _tradeDetail.SelectionCleared += () => _klineChart?.ResetView();
         // K 线右键菜单「回到最新」→ 清掉明细表选中（图表视口由 KlineChart 自己重置）
         _klineChart.BackToLatestRequested += () => _tradeDetail?.ClearSelection();
+        // K 线右键菜单「品种」「策略」→ 复用页顶对应弹层（锚在页顶按钮附近）
+        _klineChart.SymbolPickerRequested += OpenSymbolPickerFromMenu;
+        _klineChart.StrategyPickerRequested += OpenStrategyPickerFromMenu;
         // 日期/排序过滤变更 → 重绘表格并记入 AppState（切页回来仍保留筛选）
         _tradeDetail.FilterChanged += () =>
         {
@@ -1142,6 +1145,23 @@ public sealed partial class SimulationPage : Page
         HideTradeDetailPanel();
         HideStrategyDialog();
         ShowKlineSymbolDialog();
+    }
+
+    /// <summary>K 线右键菜单「品种」→ 打开行情品种弹层（复用页顶弹层）</summary>
+    private void OpenSymbolPickerFromMenu()
+    {
+        HideEntryMorePopup();
+        HideTradeDetailPanel();
+        HideStrategyDialog();
+        ShowKlineSymbolDialog();
+    }
+
+    /// <summary>K 线右键菜单「策略」→ 打开交易策略弹层（复用页顶弹层）</summary>
+    private void OpenStrategyPickerFromMenu()
+    {
+        HideEntryMorePopup();
+        HideTradeDetailPanel();
+        ShowStrategyDialog();
     }
 
     // -------- 页顶入口行策略按钮（与品种按钮分开）--------

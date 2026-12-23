@@ -746,6 +746,20 @@ struct SimulationView: View {
                                 // 清掉明细表选中与跳转焦点（照 server 的 backToLatest）
                                 chartJumpRequest = nil
                                 clearSelectionToken += 1
+                            },
+                            onOpenSymbolPicker: {
+                                // 右键「品种」复用页顶行情品种弹层（锚在页顶按钮附近）
+                                closeTradeDetail()
+                                showStrategyPicker = false
+                                showEntryMore = false
+                                showKlineSymbolPicker = true
+                            },
+                            onOpenStrategyPicker: {
+                                // 右键「策略」复用页顶交易策略弹层（锚在页顶按钮附近）
+                                closeTradeDetail()
+                                showKlineSymbolPicker = false
+                                showEntryMore = false
+                                showStrategyPicker = true
                             })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

@@ -529,6 +529,10 @@ struct MarketChartView: View {
     var controlRequest: ChartControlRequest? = nil
     /// 右键菜单「回到最新」：清掉明细表选中（由页面提供，与 server 的 onBackToLatest 同义）
     var onBackToLatest: (() -> Void)? = nil
+    /// 右键菜单「品种」：打开页顶行情品种弹层（复用页顶弹层，锚在页顶按钮附近）
+    var onOpenSymbolPicker: (() -> Void)? = nil
+    /// 右键菜单「策略」：打开页顶交易策略弹层（复用页顶弹层，锚在页顶按钮附近）
+    var onOpenStrategyPicker: (() -> Void)? = nil
 
     // 缩放状态：蜡烛宽度（点），存档跨启动记住。全景 = 全部根铺满图宽；重置 = 回默认
     @State private var candleWidth: CGFloat = KlineBarDefaults.candleWidth
@@ -1459,12 +1463,30 @@ struct MarketChartView: View {
         max(0, klineStore.bars.count - visibleCount)
     }
 
-    /// K 线右键菜单（照 server）：空白处右键弹「回到最新」——视口回跟随最新，
-    /// 并清掉明细表选中与跳转焦点。
+    /// K 线右键菜单（照 server）：品种 / 策略 / 回到最新。
+    /// 「品种」「策略」点击后复用页顶的对应弹层（锚在页顶按钮附近）；
+    /// 「回到最新」视口回跟随最新，并清掉明细表选中与跳转焦点。
     private func makeChartContextMenu(_ point: CGPoint) -> NSMenu? {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        // 菜单最小宽度：对齐 server 右键菜单的观感，避免条目短时菜单过窄
+        menu.minimumWidth = 140
         menu.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        // 品种 / 策略：彩色图标与页顶入口按钮同源（品种=蓝、策略=青）
+        let symbolItem = makeColoredMenuItem(
+            "品种", symbol: "square.grid.2x2", tint: AppTheme.iconDashboard(scheme)
+        ) { [onOpenSymbolPicker] in
+            // 等右键菜单完全收起后再弹浮层，避免两层模态抢同一帧
+            DispatchQueue.main.async { onOpenSymbolPicker?() }
+        }
+        menu.addItem(symbolItem)
+        let strategyItem = makeColoredMenuItem(
+            "策略", symbol: "wand.and.stars", tint: AppTheme.iconManual(scheme)
+        ) { [onOpenStrategyPicker] in
+            DispatchQueue.main.async { onOpenStrategyPicker?() }
+        }
+        menu.addItem(strategyItem)
+        menu.addItem(.separator())
         let latest = makeColoredMenuItem(
             "回到最新", symbol: "arrow.right.to.line", tint: AppTheme.iconManual(scheme)
         ) { [onBackToLatest] in

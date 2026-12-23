@@ -82,6 +82,10 @@ internal sealed class KlineChart : Grid
     public static event Action? TradeMarksVisibilityChanged;
     /// 右键菜单「回到最新」：页面据此清掉明细表选中（照 server 的 onBackToLatest）
     public event Action? BackToLatestRequested;
+    /// 右键菜单「品种」：页面据此打开页顶行情品种弹层（复用页顶弹层，锚在页顶按钮附近）
+    public event Action? SymbolPickerRequested;
+    /// 右键菜单「策略」：页面据此打开页顶交易策略弹层（复用页顶弹层，锚在页顶按钮附近）
+    public event Action? StrategyPickerRequested;
     private double _plotWidth;
     private double _plotHeight;
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
@@ -1023,15 +1027,59 @@ internal sealed class KlineChart : Grid
         });
     }
 
-    /// <summary>K 线右键菜单（照 server）：空白处右键弹「回到最新」——视口回跟随最新，
-    /// 并通知页面清掉明细表选中与跳转焦点。</summary>
+    /// <summary>K 线右键菜单（照 server）：品种 / 策略 / 回到最新。
+    /// 「品种」「策略」点击后复用页顶的对应弹层（锚在页顶按钮附近）；
+    /// 「回到最新」视口回跟随最新，并通知页面清掉明细表选中与跳转焦点。</summary>
     private void OnPlotRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         var flyout = new MenuFlyout();
+
+        // 品种 / 策略：彩色图标与页顶入口按钮同源（品种=蓝、策略=青）
+        var symbol = new MenuFlyoutItem
+        {
+            Text = "品种",
+            CornerRadius = new CornerRadius(5),
+            // 菜单最小宽度：对齐 server 右键菜单的观感，避免条目短时菜单过窄
+            MinWidth = 140,
+            Icon = new FontIcon
+            {
+                Glyph = "\uF0E2",   // GridView（mac: square.grid.2x2，同页顶品种按钮）
+                FontSize = 12,
+                Foreground = new SolidColorBrush(ThemeTokens.IconDashboard(_dark)),
+            },
+        };
+        symbol.Click += (_, _) =>
+        {
+            // 等右键菜单完全收起后再弹浮层，避免两层模态抢同一帧
+            DispatcherQueue.TryEnqueue(() => SymbolPickerRequested?.Invoke());
+        };
+        flyout.Items.Add(symbol);
+
+        var strategy = new MenuFlyoutItem
+        {
+            Text = "策略",
+            CornerRadius = new CornerRadius(5),
+            MinWidth = 140,
+            Icon = new FontIcon
+            {
+                Glyph = "\uE945",   // LightningBolt（mac: wand.and.stars，同页顶策略按钮）
+                FontSize = 12,
+                Foreground = new SolidColorBrush(ThemeTokens.IconManual(_dark)),
+            },
+        };
+        strategy.Click += (_, _) =>
+        {
+            DispatcherQueue.TryEnqueue(() => StrategyPickerRequested?.Invoke());
+        };
+        flyout.Items.Add(strategy);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
         var latest = new MenuFlyoutItem
         {
             Text = "回到最新",
             CornerRadius = new CornerRadius(5),
+            MinWidth = 140,
             Icon = new FontIcon
             {
                 Glyph = "\uE72A",   // Forward（mac: arrow.right.to.line）
