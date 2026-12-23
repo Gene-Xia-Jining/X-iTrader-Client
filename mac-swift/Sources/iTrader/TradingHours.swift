@@ -162,9 +162,10 @@ struct TradingHoursBar: View {
         .frame(maxHeight: .infinity)
     }
 
-    /// 交界标签的单行贪心放置：每个交界按「居中 → 右贴 → 左贴」的顺序找第一个
-    /// 不与已放置标签重叠的候选位（同一行内左右避让）；全都冲突才丢弃该标签。
+    /// 交界标签的单行避让放置：先按各自交界点居中定位，再从左到右推移保证相邻标签
+    /// 不重叠（后一个被挤到前一个右侧 gap 处）；若推到右边界外，再从右到左回推。
     /// 标签在条内左右各留 4pt 边距，轴端的 00:00 / 24:00 不会贴着条边缘。
+    /// 极窄宽度（条宽小于全部标签总宽）时不再丢弃中间标签，而是允许它们紧贴重叠。
     static func placeLabels(
         boundaries: [(minutes: Double, text: String)],
         width: CGFloat,
@@ -172,34 +173,34 @@ struct TradingHoursBar: View {
         gap: CGFloat = 2,
         edgeInset: CGFloat = 4
     ) -> [BoundaryLabelPlacement] {
-        guard width > 0 else { return [] }
+        guard width > 0, !boundaries.isEmpty else { return [] }
         let minLeft = min(edgeInset, max(0, width - labelWidth))
         let maxLeft = max(minLeft, width - labelWidth - edgeInset)
-        var occupied: [(left: CGFloat, right: CGFloat)] = []
-        var out: [BoundaryLabelPlacement] = []
-        for boundary in boundaries {
+        let count = boundaries.count
+        var lefts = [CGFloat](repeating: 0, count: count)
+        for (i, boundary) in boundaries.enumerated() {
             let center = CGFloat(boundary.minutes / 1440.0) * width
-            func clamp(_ x: CGFloat) -> CGFloat { min(max(minLeft, x), maxLeft) }
-            // 候选位：居中、右贴（左缘在交界右侧 1pt）、左贴（右缘在交界左侧 1pt）
-            let candidates = [
-                clamp(center - labelWidth / 2),
-                clamp(center + 1),
-                clamp(center - 1 - labelWidth),
-            ]
-            for left in candidates {
-                let right = left + labelWidth
-                let free = occupied.allSatisfy { right <= $0.left - gap || left >= $0.right + gap }
-                if free {
-                    occupied.append((left, right))
-                    out.append(BoundaryLabelPlacement(
-                        minutes: boundary.minutes, text: boundary.text,
-                        x: left, lane: 0
-                    ))
-                    break
+            lefts[i] = min(max(minLeft, center - labelWidth / 2), maxLeft)
+        }
+        // 正向推移：后一个至少在前一个右侧 gap 处
+        if count > 1 {
+            for i in 1..<count {
+                lefts[i] = max(lefts[i], lefts[i - 1] + labelWidth + gap)
+            }
+            // 右端越界：从右到左回推
+            if lefts[count - 1] > maxLeft {
+                lefts[count - 1] = maxLeft
+                for i in stride(from: count - 2, through: 0, by: -1) {
+                    lefts[i] = min(lefts[i], lefts[i + 1] - labelWidth - gap)
                 }
             }
         }
-        return out
+        return boundaries.enumerated().map { i, boundary in
+            BoundaryLabelPlacement(
+                minutes: boundary.minutes, text: boundary.text,
+                x: max(minLeft, lefts[i]), lane: 0
+            )
+        }
     }
 
     /// 当前北京时间自 00:00 起的分钟数（含秒，指针每秒连续滑动，不随本机时区）。

@@ -2797,34 +2797,42 @@ public sealed partial class MainWindow : Window
                 Canvas.SetLeft(rect, x);
                 StatusBarTradingHoursSegments.Children.Add(rect);
             }
-            // 红绿交界处时分：单行贪心放置（居中 → 右贴 → 左贴），互相避让；
+            // 红绿交界处时分：单行避让放置（先居中定位，再从左到右推移保证不重叠，
+            // 右端越界时从右到左回推；全部保留，不丢弃中间标签）；
             // 标签在条内左右各留 4pt 边距，轴端的 00:00 / 24:00 不贴边
-            var occupied = new List<(double Left, double Right)>();
             const double edgeInset = 4;
-            foreach (var boundary in table.BoundaryLabels())
+            var boundaries = table.BoundaryLabels();
+            if (boundaries.Count > 0)
             {
-                var center = boundary.Minutes / 1440.0 * width;
                 var minLeft = Math.Min(edgeInset, Math.Max(0, width - TradingHoursLabelWidth));
                 var maxLeft = Math.Max(minLeft, width - TradingHoursLabelWidth - edgeInset);
-                double Clamp(double x) => Math.Max(minLeft, Math.Min(maxLeft, x));
-                var candidates = new[]
+                var lefts = new double[boundaries.Count];
+                for (var i = 0; i < boundaries.Count; i++)
                 {
-                    Clamp(center - TradingHoursLabelWidth / 2),
-                    Clamp(center + 1),
-                    Clamp(center - 1 - TradingHoursLabelWidth),
-                };
-                foreach (var left in candidates)
+                    var center = boundaries[i].Minutes / 1440.0 * width;
+                    lefts[i] = Math.Max(minLeft, Math.Min(maxLeft, center - TradingHoursLabelWidth / 2));
+                }
+                if (boundaries.Count > 1)
                 {
-                    var right = left + TradingHoursLabelWidth;
-                    var free = occupied.All(o => right <= o.Left - 2 || left >= o.Right + 2);
-                    if (!free)
+                    for (var i = 1; i < boundaries.Count; i++)
                     {
-                        continue;
+                        lefts[i] = Math.Max(lefts[i], lefts[i - 1] + TradingHoursLabelWidth + 2);
                     }
-                    occupied.Add((left, right));
+                    if (lefts[^1] > maxLeft)
+                    {
+                        lefts[^1] = maxLeft;
+                        for (var i = boundaries.Count - 2; i >= 0; i--)
+                        {
+                            lefts[i] = Math.Min(lefts[i], lefts[i + 1] - TradingHoursLabelWidth - 2);
+                        }
+                    }
+                }
+                for (var i = 0; i < boundaries.Count; i++)
+                {
+                    var left = Math.Max(minLeft, lefts[i]);
                     var label = new TextBlock
                     {
-                        Text = boundary.Text,
+                        Text = boundaries[i].Text,
                         FontSize = 9,
                         Width = TradingHoursLabelWidth,
                         TextAlignment = TextAlignment.Center,
@@ -2835,7 +2843,6 @@ public sealed partial class MainWindow : Window
                     Canvas.SetLeft(label, left);
                     Canvas.SetTop(label, Math.Max(0, (height - 12) / 2));
                     StatusBarTradingHoursLabels.Children.Add(label);
-                    break;
                 }
             }
         }
