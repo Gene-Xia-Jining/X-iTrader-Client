@@ -222,21 +222,11 @@
                                 <!-- 正文与官网链接同行：链接在 BuildLinks 里追加，Text 仅作未初始化时的兜底 -->
                                 <TextBlock x:Name="Step2" Text="2，在快期客户端或天勤官网注册：" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
 
-                                <!-- 胶囊：点文字打开账号弹窗，点右侧问号看说明 -->
+                                <!-- 步骤 3：标题 + 「点这里」链接，点击打开账户信息弹窗
+                                    （用户信息输入与说明都在弹窗里） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step3" Text="3，" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border x:Name="AccountCapsule" BorderThickness="1" CornerRadius="15"
-                                            Padding="12,0,8,0" MinHeight="30">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <!-- 文字部分做成无边框按钮：整颗胶囊只有一个外描边 -->
-                                            <Button x:Name="AccountEditorButton" Content="填入快期/天勤用户信息"
-                                                    Click="OnAccountEditorClick" BorderThickness="0"
-                                                    Background="Transparent" Padding="2,0" CornerRadius="0" FontSize="12" />
-                                            <Button x:Name="AccountHelpButton" Content="?" Click="OnAccountHelpClick"
-                                                    Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10"
-                                                    FontSize="12" />
-                                        </StackPanel>
-                                    </Border>
+                                    <TextBlock x:Name="Step3" Text="3，输入用户信息：" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Step3Link" FontSize="12" IsTextSelectionEnabled="True" />
                                 </StackPanel>
 
                                 <!-- 步骤 4：标题 + 「点这里」链接，点击打开 Token 申请记录弹窗

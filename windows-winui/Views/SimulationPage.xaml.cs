@@ -58,8 +58,6 @@ public sealed partial class SimulationPage : Page
     private string _revealedPassword = "";
     /// <summary>上一次从账号回填的值：未被编辑时才跟随 accounts 刷新</summary>
     private string _lastAccountPhone = "";
-    /// <summary>第 3 步胶囊文字与颜色的签名：没变就不重建 Content，避免状态事件反复重绘按钮</summary>
-    private string _accountCapsuleKey = "";
     private bool _accountHintError;
     /// <summary>第 4 步 Token 申请进行中（按钮置灰防重复点击）</summary>
     private bool _tokenRequesting;
@@ -153,11 +151,12 @@ public sealed partial class SimulationPage : Page
     /// <summary>标题行与链接之间的分隔线</summary>
     private Microsoft.UI.Xaml.Shapes.Rectangle _downloadDivider = null!;
 
-    // -------- 第 3 步的账号弹窗（控件在代码里构建，对应 mac 壳的 accountEditor）--------
+    // -------- 账户信息弹窗顶部的用户信息输入区（原第 3 步弹窗内容；仅模拟页）--------
 
-    private ContentDialog? _accountDialog;
-    /// <summary>同一个 ContentDialog 不能并发 ShowAsync，重复点击直接忽略</summary>
-    private bool _accountDialogOpen;
+    private StackPanel AccountEditorPanel = null!;
+    private TextBlock AccountEditorTitle = null!;
+    private TextBlock AccountHelpNote = null!;
+    private Button AccountTestButton = null!;
     private TextBlock PhoneLabel = null!;
     private TextBox PhoneBox = null!;
     private TextBlock PasswordLabel = null!;
@@ -167,10 +166,8 @@ public sealed partial class SimulationPage : Page
     private TextBox PasswordShown = null!;
     private Button EyeButton = null!;
     private TextBlock AccountHint = null!;
-    /// <summary>弹窗内的「测试连接」结果：ContentDialog 打开时不能再叠一层对话框，只能就地显示</summary>
+    /// <summary>用户信息输入区里的「测试连接」结果：就地显示，不再叠对话框</summary>
     private TextBlock TestHint = null!;
-    /// <summary>标题行与表单之间的分隔线</summary>
-    private Microsoft.UI.Xaml.Shapes.Rectangle _accountDivider = null!;
 
     // -------- 第 4 步的 Token 申请记录弹窗（点步骤 4 的「点这里」打开）--------
 
@@ -200,7 +197,6 @@ public sealed partial class SimulationPage : Page
         // 行情区依赖导航注入的 State，改在 OnNavigatedTo 里由 EnsureMarketArea 延迟构建
 
         SetupCapsuleHover(DownloadCapsule);
-        SetupCapsuleHover(AccountCapsule);
         // 页顶入口行按钮：无描边，仅悬停淡底（默认模板的 PointerOver 会盖掉主题灰底，这里自己管）
         foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, StrategyEntryButton, AccountEntryButton,
                                        EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle })
@@ -232,11 +228,11 @@ public sealed partial class SimulationPage : Page
             button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
-    // -------- 第 3 步的账号弹窗（手机号 / 密码，输入完成即保存）--------
+    // -------- 账户信息弹窗顶部的用户信息输入区（原第 3 步弹窗内容；仅模拟页）--------
 
     /// <summary>
-    /// 账号弹窗的控件只在构造时建一次：页面本身不再常驻表单，
-    /// 关闭弹窗只是隐藏，再次打开沿用同一批控件和已填内容。
+    /// 用户信息输入区（手机号 / 密码 / 眼睛 / 测试连接 / 说明）：原第 3 步弹窗内容，
+    /// 现嵌入「账户信息」弹窗顶部；面板在构造时建一次，首次打开模拟页账户信息弹窗时插入 RecordsPanel。
     /// </summary>
     private void BuildAccountEditor()
     {
@@ -289,8 +285,21 @@ public sealed partial class SimulationPage : Page
         Grid.SetColumn(PasswordFrame, 1);
         passwordRow.Children.Add(PasswordFrame);
 
+        AccountEditorTitle = new TextBlock
+        {
+            Text = "填入快期/天勤用户信息",
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        };
         AccountHint = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
-        // 测试结果落在内容区最下方一行、靠左；系统按钮行（测试连接 / 关闭）在其下方贴右
+        // 原第 3 步问号里的说明：随账户信息弹窗展示
+        AccountHelpNote = new TextBlock
+        {
+            Text = "填写快期（天勤）账号的注册手机号与密码，客户端用它登录模拟交易账户。输入完成即自动保存。",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+        };
         TestHint = new TextBlock
         {
             FontSize = 12,
@@ -299,34 +308,33 @@ public sealed partial class SimulationPage : Page
             HorizontalAlignment = HorizontalAlignment.Left,
             Visibility = Visibility.Collapsed,
         };
-
-        var content = new StackPanel { Spacing = 12, Width = 400 };
-        // 说明文案在胶囊右侧问号里，弹窗内只放字段；
-        // 标题仍由 ContentDialog 绘制，分隔线放在内容顶部即标题行之下
-        content.Children.Add(_accountDivider = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 1 });
-        content.Children.Add(phoneRow);
-        content.Children.Add(passwordRow);
-        content.Children.Add(AccountHint);
-        content.Children.Add(TestHint);
-
-        var dialog = new ContentDialog
+        AccountTestButton = new Button
         {
-            Title = "填入快期/天勤用户信息",
-            Content = content,
-            // 测试连接摆在关闭按钮之前：用 Secondary 占位，关闭仍走 Close
-            SecondaryButtonText = "测试连接",
-            CloseButtonText = "关闭",
-            DefaultButton = ContentDialogButton.Close,
+            Content = "测试连接",
+            FontSize = 12,
+            MinHeight = 32,
+            Padding = new Thickness(14, 0, 14, 0),
+            CornerRadius = new CornerRadius(8),
+            HorizontalAlignment = HorizontalAlignment.Right,
         };
-        // 测试连接只跑测试，不关闭弹窗（Secondary 按钮默认会关，需 Cancel）
-        dialog.SecondaryButtonClick += async (_, args) =>
-        {
-            args.Cancel = true;
-            await TestAccountAsync();
-        };
-        // 关闭前输入框可能尚未失焦，显式补一次保存
-        dialog.Closing += (_, _) => SaveAccountIfChanged();
-        _accountDialog = dialog;
+        AccountTestButton.Click += async (_, _) => await TestAccountAsync();
+
+        // 底部一行：测试结果靠左，测试连接靠右
+        var footer = new Grid { ColumnSpacing = 8 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.Children.Add(TestHint);
+        Grid.SetColumn(AccountTestButton, 1);
+        footer.Children.Add(AccountTestButton);
+
+        AccountEditorPanel = new StackPanel { Spacing = 12 };
+        AccountEditorPanel.Children.Add(AccountEditorTitle);
+        AccountEditorPanel.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 1 });
+        AccountEditorPanel.Children.Add(phoneRow);
+        AccountEditorPanel.Children.Add(passwordRow);
+        AccountEditorPanel.Children.Add(AccountHint);
+        AccountEditorPanel.Children.Add(AccountHelpNote);
+        AccountEditorPanel.Children.Add(footer);
 
         // 输入完成即保存：回车或失焦都算
         PhoneBox.LostFocus += (_, _) => SaveAccountIfChanged();
@@ -338,9 +346,6 @@ public sealed partial class SimulationPage : Page
 
         PasswordHidden.PasswordChanged += (_, _) => UpdatePasswordMask();
         PasswordShown.TextChanged += (_, _) => UpdatePasswordMask();
-        PhoneBox.TextChanged += (_, _) => UpdateAccountEntryLabel();
-        PasswordHidden.PasswordChanged += (_, _) => UpdateAccountEntryLabel();
-        PasswordShown.TextChanged += (_, _) => UpdateAccountEntryLabel();
         PasswordHidden.GotFocus += (_, _) => PasswordFrame.BorderBrush = Brush(Palette.Primary);
         PasswordHidden.LostFocus += (_, _) => PasswordFrame.BorderBrush = Brush(Palette.Hairline);
         PasswordShown.GotFocus += (_, _) => PasswordFrame.BorderBrush = Brush(Palette.Primary);
@@ -363,85 +368,6 @@ public sealed partial class SimulationPage : Page
         VerticalAlignment = VerticalAlignment.Center,
         TextAlignment = TextAlignment.Right,
     };
-
-    /// <summary>
-    /// 第 3 步胶囊文案：手机号与密码都填好后改为「当前用户：手机号」，
-    /// 免得必须打开弹窗才知道当前登录的是谁。已存密码时输入框留空，按已设置计算。
-    /// 测试连接通过后文字转绿；手机号或密码被改动即回落主题色。
-    /// </summary>
-    private void UpdateAccountEntryLabel()
-    {
-        var account = PhoneBox.Text.Trim();
-        var hasPassword = CurrentPassword.Length > 0 || _hasStoredPassword;
-        var title = account.Length > 0 && hasPassword
-            ? $"当前用户：{account}"
-            : "填入快期/天勤用户信息";
-        // 文字颜色放在 TextBlock 上：Button 模板在悬停/按下时会覆盖 Foreground，
-        // 直接给 Button 上色会让绿色在鼠标移上去时消失
-        var color = AccountVerified ? Palette.Success : Palette.Primary;
-        var key = $"{title}|{color}";
-        if (key == _accountCapsuleKey)
-        {
-            return;
-        }
-        _accountCapsuleKey = key;
-        AccountEditorButton.Content = new TextBlock
-        {
-            Text = title,
-            FontSize = 12,
-            Foreground = Brush(color),
-        };
-    }
-
-    /// <summary>
-    /// 只有「测试连接」通过的那组手机号 / 密码还在时才算已验证：
-    /// 改了任一项胶囊立刻回到主题色，避免把旧验证结果当成本次凭据有效。
-    /// </summary>
-    private bool AccountVerified =>
-        PhoneBox.Text.Trim().Length > 0
-        && (CurrentPassword.Length > 0 || _hasStoredPassword)
-        && State.VerifiedTqCredentials?.Matches(PhoneBox.Text.Trim(), ComparablePassword) == true;
-
-    /// <summary>
-    /// 眼睛按钮取回的已存明文与输入框留空指的是同一份凭据，
-    /// 比较前统一成空串，免得只是点了一下眼睛就把绿色消掉。
-    /// </summary>
-    private string ComparablePassword
-    {
-        get
-        {
-            var password = CurrentPassword;
-            return password == _revealedPassword ? "" : password;
-        }
-    }
-
-    private async void OnAccountHelpClick(object sender, RoutedEventArgs e)
-    {
-        await ShowInfoAsync(
-            "填入快期/天勤用户信息",
-            "填写快期（天勤）账号的注册手机号与密码，客户端用它登录模拟交易账户。输入完成即自动保存。");
-    }
-
-    private async void OnAccountEditorClick(object sender, RoutedEventArgs e)
-    {
-        var dialog = _accountDialog;
-        if (dialog is null || _accountDialogOpen)
-        {
-            return;
-        }
-        SetTestHint("", isError: false);
-        // XamlRoot 在构造时还拿不到（页面尚未挂到窗口），打开时再补
-        dialog.XamlRoot = this.XamlRoot;
-        _accountDialogOpen = true;
-        try
-        {
-            await dialog.ShowAsync();
-        }
-        finally
-        {
-            _accountDialogOpen = false;
-        }
-    }
 
     // -------- 行情品种选择弹层（K 线订阅目标；与交易品种弹层同形态）--------
 
@@ -2072,12 +1998,25 @@ public sealed partial class SimulationPage : Page
         DialogOverlay.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>「账户信息」弹窗的主体在第一次打开时创建</summary>
+    /// <summary>「账户信息」弹窗的主体在第一次打开时创建（模拟页顶部先放用户信息输入区）</summary>
     private void EnsureRecordsView()
     {
         if (_recordsView is not null)
         {
             return;
+        }
+        if (!IsLive && AccountEditorPanel.Parent is null)
+        {
+            RecordsPanel.Children.Add(AccountEditorPanel);
+            RecordsPanel.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 1 });
+            // 输入区内容变化（提示行出现等）同样要重新按内容量高
+            AccountEditorPanel.SizeChanged += (_, _) =>
+            {
+                if (_activeDialog == DialogKind.Account)
+                {
+                    FitAccountDialog();
+                }
+            };
         }
         _recordsView = new AccountInfoView(_tag, NotConfiguredHint, AccountInfoMode.Info);
         RecordsPanel.Children.Add(_recordsView);
@@ -2206,21 +2145,27 @@ public sealed partial class SimulationPage : Page
             text.Foreground = Brush(Palette.Ink);
             text.FontSize = 12;
         }
-        // 第 4 / 5 / 6 步「点这里」链接：主题蓝（与文档/外链同色）
+        // 第 3 / 4 / 5 / 6 步「点这里」链接：主题蓝（与文档/外链同色）
+        Step3Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         Step4Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         Step5Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         Step6Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
 
-        // 第 1 步与第 3 步的入口胶囊：外描边单色，内部文字按钮透明、只有主题蓝文字
+        // 第 1 步的入口胶囊：外描边单色，内部文字按钮透明、只有主题蓝文字
         DownloadCapsule.BorderBrush = Brush(Palette.Hairline);
         DownloadButton.Foreground = Brush(Palette.Primary);
-        AccountCapsule.BorderBrush = Brush(Palette.Hairline);
-        // 兜底给 Button 一个前景色；实际文字色由 UpdateAccountEntryLabel 重建的 TextBlock 决定
-        AccountEditorButton.Foreground = Brush(Palette.Primary);
-        AccountHelpButton.Foreground = Brush(Palette.Primary);
-        AccountHelpButton.BorderBrush = Brush(Palette.Hairline);
 
         UpdateAccountHint();
+        // 账户信息弹窗顶部用户信息输入区：标题 / 说明 / 测试连接按钮随主题
+        AccountEditorTitle.Foreground = Brush(Palette.Ink);
+        AccountHelpNote.Foreground = Brush(Palette.Dim);
+        AccountTestButton.Foreground = Brush(Palette.Primary);
+        // 标题下的分隔线（面板里建的那条 Rectangle）：与其它分隔线同色
+        if (AccountEditorPanel.Children.Count > 1
+            && AccountEditorPanel.Children[1] is Microsoft.UI.Xaml.Shapes.Rectangle editorDivider)
+        {
+            editorDivider.Fill = Brush(Palette.Divider);
+        }
 
         foreach (var label in new[] { PhoneLabel, PasswordLabel })
         {
@@ -2234,10 +2179,6 @@ public sealed partial class SimulationPage : Page
         PasswordFrame.BorderBrush = Brush(Palette.Hairline);
         TestHint.Foreground = Brush(Palette.Dim);
         // 弹窗在独立的 popup 根下，不继承页面根的主题，需要单独指定
-        if (_accountDialog is not null)
-        {
-            _accountDialog.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
-        }
         if (_downloadDialog is not null)
         {
             _downloadDialog.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
@@ -2246,9 +2187,8 @@ public sealed partial class SimulationPage : Page
         {
             _tokenRecordsDialog.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
         }
-        // 下载 / 账号弹窗标题行下的分隔线（控件在构造时建好，这里只刷颜色）
+        // 下载弹窗标题行下的分隔线（控件在构造时建好，这里只刷颜色）
         _downloadDivider.Fill = Brush(Palette.Divider);
-        _accountDivider.Fill = Brush(Palette.Divider);
 
         // 行情品种弹层画在页面内（不是 ContentDialog），直接按 Palette 上色
         KlineSymbolDialogCard.Background = Brush(Palette.Card);
@@ -2272,9 +2212,6 @@ public sealed partial class SimulationPage : Page
         UpdateEyeButton();
         UpdatePasswordMask();
         UpdateTokenHint();
-        // 第 3 步胶囊的绿/蓝同样随主题走，需要按新配色重建一次
-        _accountCapsuleKey = "";
-        UpdateAccountEntryLabel();
 
         if (_recordsView is not null && State is not null)
         {
@@ -2349,13 +2286,8 @@ public sealed partial class SimulationPage : Page
     {
         RefreshStrategyEntryLabel();
         UpdateTokenHint();
-        // 验证结果存在 AppState 里，测试连接返回后要跟着刷一次胶囊颜色
-        UpdateAccountEntryLabel();
-        if (_accountDialog is not null)
-        {
-            _accountDialog.SecondaryButtonText = _testing ? "测试中..." : "测试连接";
-            _accountDialog.IsSecondaryButtonEnabled = !_testing;
-        }
+        AccountTestButton.Content = _testing ? "测试中..." : "测试连接";
+        AccountTestButton.IsEnabled = !_testing;
     }
 
     // -------- 账户（手机号 / 密码，输入完成即保存）--------
@@ -2468,7 +2400,6 @@ public sealed partial class SimulationPage : Page
             State.SettleVerifiedTqCredentials(newPassword, PhoneBox.Text.Trim());
         }
         SetAccountHint("已保存", isError: false);
-        UpdateAccountEntryLabel();
     }
 
     // -------- 仓位乘数（策略弹层里调整；账户未建立时随第 3 步首次保存一并提交）--------
@@ -2884,12 +2815,25 @@ public sealed partial class SimulationPage : Page
         Intro.Text = "在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：";
         // 官网链接跟在正文后面，不单独占一行；正文继承 Step2 的主题色与 15px 字号
         SetTextWithLink(Step2, "2，在快期客户端或天勤官网注册：", UrlRegister);
+        // 第 3 步「点这里」：点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
+        BuildStep3Link();
         // 第 4 步「点这里」：点击打开 Token 申请记录弹窗（说明与申请按钮都在弹窗里）
         BuildStep4Link();
         // 第 5 步「点这里」：点击等同页顶行情品种按钮——先关快速开始弹窗再开行情品种弹层
         BuildStep5Link();
         // 第 6 步「点这里」：点击等同页顶交易策略按钮——先关快速开始弹窗再开策略弹层
         BuildStep6Link();
+    }
+
+    /// <summary>第 3 步「点这里」链接：主题蓝下划线，点击打开账户信息弹窗（先关快速开始弹窗）。</summary>
+    private void BuildStep3Link()
+    {
+        Step3Link.Inlines.Clear();
+        Step3Link.FontSize = 12;
+        var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
+        link.Inlines.Add(new Run { Text = "点这里" });
+        link.Click += (_, _) => ShowDialog(DialogKind.Account);
+        Step3Link.Inlines.Add(link);
     }
 
     /// <summary>第 4 步「点这里」链接：主题蓝下划线，点击打开 Token 申请记录弹窗。</summary>
@@ -3223,7 +3167,6 @@ public sealed partial class SimulationPage : Page
                 _hasStoredPassword = false;
                 _storedPasswordLength = 0;
                 UpdatePasswordMask();
-                UpdateAccountEntryLabel();
                 RefreshStrategyEntryLabel();
                 return;
             }
@@ -3237,7 +3180,6 @@ public sealed partial class SimulationPage : Page
                 PhoneBox.Text = sim.TqAccount;
             }
             _lastAccountPhone = sim.TqAccount;
-            UpdateAccountEntryLabel();
             // 只在本地还没记下选择时回填，避免状态刷新把用户刚选的品种/策略冲掉
             if (sim.Symbols.Count > 0 && _selectedSymbol.Length == 0)
             {
@@ -3305,12 +3247,9 @@ public sealed partial class SimulationPage : Page
         try
         {
             var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
-            // 密码留空时由后端沿用已存密码；验证通过与否由 AppState 记下，
-            // 胶囊文字跟着转绿（失败则清掉验证态）
+            // 密码留空时由后端沿用已存密码；验证结果直接显示在输入区下方
             var message = await State.TestTqAuthAsync(account, CurrentPassword, sim?.Id);
-            // 账号弹窗开着时不能再叠一个 ContentDialog，结果直接显示在弹窗里
             SetTestHint(message, isError: message.StartsWith("连接失败"));
-            UpdateAccountEntryLabel();
         }
         finally
         {

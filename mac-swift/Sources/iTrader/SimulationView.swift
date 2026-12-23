@@ -631,12 +631,7 @@ struct SimulationView: View {
     @State private var showTokenRecords = false
     // 步骤 1 的下载入口弹窗（手机端 / App Store / Windows 三个链接）
     @State private var showDownloadLinks = false
-    // 步骤 3 的账号信息弹窗（手机号 / 密码 / 测试连接）
-    @State private var showAccountEditor = false
-    /// 步骤 3 胶囊右端问号的说明弹层
-    @State private var showAccountHelp = false
-    @State private var accountHelpHover = false
-    /// 弹窗内「测试连接」的结果：弹层开着时不再叠 alert，就地显示
+    /// 账户信息弹窗里「测试连接」的结果：就地显示，不再叠 alert
     @State private var testHint = ""
     @State private var testHintError = false
     // 弹窗（对应 Qt QMessageBox）
@@ -758,20 +753,12 @@ struct SimulationView: View {
         .onChange(of: appState.serverStrategies) { _, _ in
             if kind == .sim { preselectDefaultStrategyIfNeeded() }
         }
-        .onChange(of: showAccountEditor) { _, presented in
-            // 弹窗被 Esc 等非按钮方式关闭时输入框不会失焦，补一次保存
-            if !presented { saveAccountIfChanged() }
-        }
         .alert(item: $alert) { alert in
             Alert(
                 title: Text(alert.title),
                 message: Text(alert.message),
                 dismissButton: .default(Text("好"))
             )
-        }
-        .sheet(isPresented: $showAccountEditor) {
-            accountEditor
-                .onAppear { setTestHint("", isError: false) }
         }
         .sheet(isPresented: $showDownloadLinks) {
             downloadLinks
@@ -1485,12 +1472,19 @@ struct SimulationView: View {
             case .account:
                 // 无标题行，卡片高度按内容自然高度收缩（不超过锚定上限），内容多时表内滚动；
                 // 四边留白统一 16（左右与底边留白对齐）
+                // 模拟页顶部嵌入用户信息输入区（原第 3 步弹窗内容：手机号/密码/测试连接 + 说明）
                 ScrollView {
-                    AccountInfoView(
-                        kind: kind,
-                        mode: .info,
-                        notConfiguredHint: notConfiguredHint
-                    )
+                    VStack(alignment: .leading, spacing: 16) {
+                        if kind == .sim {
+                            accountEditor
+                            HairlineDivider()
+                        }
+                        AccountInfoView(
+                            kind: kind,
+                            mode: .info,
+                            notConfiguredHint: notConfiguredHint
+                        )
+                    }
                     .padding(.horizontal, 16)
                     .padding(.top, 16)
                     .padding(.bottom, 16)
@@ -1615,9 +1609,10 @@ struct SimulationView: View {
 
                 guideLabelWithLink("2，在快期客户端或天勤官网注册：", "https://account.shinnytech.com/")
 
+                // 第 3 步：标题后跟「点这里」链接，点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
                 HStack(spacing: 8) {
-                    guideLabel("3，")
-                    accountEntryCapsule
+                    guideLabel("3，输入用户信息：")
+                    accountEntryLink
                 }
 
                 // 第 4 步：标题后跟「点这里」链接，点击打开 Token 申请记录弹窗
@@ -1874,51 +1869,21 @@ struct SimulationView: View {
         }
     }
 
-    /// 步骤 3 入口胶囊：点文字打开账号弹窗，点右侧问号看说明。
-    /// 手机号与密码都填好后，文案改为当前用户手机号，避免再打开弹窗才知道登录的是谁。
-    private var accountEntryCapsule: some View {
-        entryCapsule(
-            accountEntryLabel,
-            titleColor: accountEntryColor,
-            helpText: accountHelpText,
-            isHelpPresented: $showAccountHelp,
-            isHelpHovering: $accountHelpHover
-        ) {
-            showAccountEditor = true
+    /// 第 3 步的「点这里」链接：点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
+    private var accountEntryLink: some View {
+        Button {
+            self.dialog = .account
+        } label: {
+            Text("点这里")
+                .font(AppTheme.bodyFont)
+                .foregroundColor(AppTheme.link)
+                .underline()
         }
+        .buttonStyle(.plain)
+        .pointerCursor()
     }
 
-    /// 手机号与密码都不为空即视为已填好（已存密码时输入框留空，按已设置计算）
-    private var hasAccountInfo: Bool {
-        let account = phone.trimmingCharacters(in: .whitespaces)
-        let hasPassword = !password.isEmpty || hasStoredPassword
-        return !account.isEmpty && hasPassword
-    }
-
-    private var accountEntryLabel: String {
-        guard hasAccountInfo else { return "填入快期/天勤用户信息" }
-        return "当前用户：\(phone.trimmingCharacters(in: .whitespaces))"
-    }
-
-    /// 只有「测试连接」通过的那组手机号 / 密码还在时才算已验证：
-    /// 改了任一项胶囊立刻回到主题色，避免把旧验证结果当成本次凭据有效
-    private var accountVerified: Bool {
-        guard hasAccountInfo,
-              let verified = appState.verifiedTqCredentials else { return false }
-        return verified.matches(account: phone, password: comparablePassword)
-    }
-
-    /// 眼睛按钮取回的已存明文与输入框留空指的是同一份凭据，
-    /// 比较前统一成空串，免得只是点了一下眼睛就把绿色消掉
-    private var comparablePassword: String {
-        password == revealedPassword ? "" : password
-    }
-
-    private var accountEntryColor: Color {
-        accountVerified ? AppTheme.success(scheme) : AppTheme.primary(scheme)
-    }
-
-    /// 步骤 3 问号弹窗文案：说明这两个字段从哪来、什么时候保存
+    /// 用户信息说明（原第 3 步问号内容，现显示在账户信息弹窗的用户信息输入区下方）
     private var accountHelpText: String {
         "填写快期（天勤）账号的注册手机号与密码，客户端用它登录模拟交易账户。输入完成即自动保存。"
     }
@@ -2145,7 +2110,7 @@ struct SimulationView: View {
         .frame(width: 580)
     }
 
-    // MARK: - 账号信息弹窗（手机号 / 密码 / 眼睛 / 测试连接；输入完成即保存）
+    // MARK: - 账户信息弹窗顶部的用户信息输入区（原第 3 步弹窗内容；手机号 / 密码 / 眼睛 / 测试连接）
 
     private var accountEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2171,29 +2136,29 @@ struct SimulationView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // 底部一行：测试结果靠左，测试连接紧挨关闭之前（避免结果把按钮行推高）
+            // 原第 3 步问号里的说明：随账户信息弹窗展示
+            Text(accountHelpText)
+                .font(AppTheme.dimFont)
+                .foregroundColor(AppTheme.dim(scheme))
+                .fixedSize(horizontal: false, vertical: true)
+
+            // 底部一行：测试结果靠左，测试连接靠右（避免结果把按钮行推高）
             HStack(alignment: .center, spacing: 8) {
                 if !testHint.isEmpty {
                     Text(testHint)
                         .font(AppTheme.bodyFont)
                         .foregroundColor(testHintError ? AppTheme.danger(scheme) : AppTheme.success(scheme))
                         .fixedSize(horizontal: false, vertical: true)
-                        // 长错误文案先占空间换行，不去挤右侧两个按钮
+                        // 长错误文案先占空间换行，不去挤右侧按钮
                         .layoutPriority(1)
                 }
                 Spacer(minLength: 12)
                 AppButton(testing ? "测试中..." : "测试连接", variant: .secondary, size: .inline, disabled: testing) {
                     testConnection()
                 }
-                AppButton("关闭", variant: .secondary, size: .inline) {
-                    // 保存由 onChange(of: showAccountEditor) 兜底，这里不重复提交
-                    showAccountEditor = false
-                }
             }
             .padding(.top, 4)
         }
-        .padding(20)
-        .frame(width: 480)
     }
 
     /// 弹窗内字段标签：固定宽度右对齐，让两个输入框左边界对齐
