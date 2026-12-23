@@ -587,27 +587,24 @@ struct AccountInfoView: View {
         }
     }
 
-    /// 资金指标：账户与资金四项 + 盈亏与费用。
-    /// 直接铺在账户卡片上（不再套内层底色面板），按 5 列排两行减少占用高度。
+    /// 资金指标：账户与资金 + 盈亏与费用。
+    /// 直接铺在账户卡片上（不再套内层底色面板），按 3 列排三行（弹窗宽度按内容自适应，列宽收窄）。
     private func metricsRow(_ account: AccountSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 0) {
                 metric("账户权益", formatMoney(account.balance), nil)
                 metric("可用资金", formatMoney(account.available), nil)
                 metric("保证金", formatMoney(account.margin), nil)
-                metric("风险度", formatPercent(account.riskRatio), nil, help: riskRatioHelp)
-                metric("昨日权益", formatMoney(account.preBalance), nil)
             }
             HStack(alignment: .top, spacing: 0) {
+                metric("风险度", formatPercent(account.riskRatio), nil, help: riskRatioHelp)
+                metric("昨日权益", formatMoney(account.preBalance), nil)
                 metric("浮动盈亏", formatSigned(account.floatProfit), profitColor(account.floatProfit), help: floatProfitHelp)
+            }
+            HStack(alignment: .top, spacing: 0) {
                 metric("持仓盈亏", formatSigned(account.positionProfit), profitColor(account.positionProfit), help: positionProfitHelp)
                 metric("平仓盈亏", formatSigned(account.closeProfit), profitColor(account.closeProfit), help: closeProfitHelp)
                 metric("手续费", formatMoney(account.commission), nil, help: commissionHelp)
-                // 占位保持两行列宽一致：第二行只有 4 项，缺的这格不能把上面的列挤宽。
-                // 必须用 Text("") 而不是 Color.clear —— Shape 的高度是 flexible 的，
-                // 弹窗 .frame(maxHeight:) 约束下外层会把剩余高度全分给这一行，
-                // 资金卡片被撑高、权益与持仓之间出现大片空白。
-                Text("").frame(maxWidth: .infinity)
             }
         }
     }
