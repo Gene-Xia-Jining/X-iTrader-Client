@@ -2797,8 +2797,8 @@ public sealed partial class MainWindow : Window
                 Canvas.SetLeft(rect, x);
                 StatusBarTradingHoursSegments.Children.Add(rect);
             }
-            // 红绿交界处时分：单行避让放置（先居中定位，再从左到右推移保证不重叠，
-            // 右端越界时从右到左回推；全部保留，不丢弃中间标签）；
+            // 红绿交界处时分：单行避让放置（先按交界点居中，再对相邻重叠的标签
+            // 前后各让一半——缺口一半把左边的往左推、一半把右边的往右推，迭代松弛到不重叠）；
             // 标签在条内左右各留 4pt 边距，轴端的 00:00 / 24:00 不贴边
             const double edgeInset = 4;
             var boundaries = table.BoundaryLabels();
@@ -2812,18 +2812,42 @@ public sealed partial class MainWindow : Window
                     var center = boundaries[i].Minutes / 1440.0 * width;
                     lefts[i] = Math.Max(minLeft, Math.Min(maxLeft, center - TradingHoursLabelWidth / 2));
                 }
+                var needed = TradingHoursLabelWidth + 2;
                 if (boundaries.Count > 1)
                 {
+                    for (var iteration = 0; iteration < 24; iteration++)
+                    {
+                        var moved = false;
+                        for (var i = 0; i < boundaries.Count - 1; i++)
+                        {
+                            var diff = lefts[i + 1] - lefts[i];
+                            if (diff < needed - 0.01)
+                            {
+                                var half = (needed - diff) / 2;
+                                lefts[i] -= half;
+                                lefts[i + 1] += half;
+                                moved = true;
+                            }
+                        }
+                        for (var i = 0; i < boundaries.Count; i++)
+                        {
+                            lefts[i] = Math.Max(minLeft, Math.Min(maxLeft, lefts[i]));
+                        }
+                        if (!moved)
+                        {
+                            break;
+                        }
+                    }
                     for (var i = 1; i < boundaries.Count; i++)
                     {
-                        lefts[i] = Math.Max(lefts[i], lefts[i - 1] + TradingHoursLabelWidth + 2);
+                        lefts[i] = Math.Max(lefts[i], lefts[i - 1] + needed);
                     }
                     if (lefts[^1] > maxLeft)
                     {
                         lefts[^1] = maxLeft;
                         for (var i = boundaries.Count - 2; i >= 0; i--)
                         {
-                            lefts[i] = Math.Min(lefts[i], lefts[i + 1] - TradingHoursLabelWidth - 2);
+                            lefts[i] = Math.Min(lefts[i], lefts[i + 1] - needed);
                         }
                     }
                 }

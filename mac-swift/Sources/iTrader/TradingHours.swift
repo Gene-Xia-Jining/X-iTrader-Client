@@ -162,10 +162,10 @@ struct TradingHoursBar: View {
         .frame(maxHeight: .infinity)
     }
 
-    /// 交界标签的单行避让放置：先按各自交界点居中定位，再从左到右推移保证相邻标签
-    /// 不重叠（后一个被挤到前一个右侧 gap 处）；若推到右边界外，再从右到左回推。
+    /// 交界标签的单行避让放置：先按各自交界点居中定位，再对相邻重叠的标签
+    /// 「前后各让一半」——缺口的一半把左边的往左推、一半把右边的往右推，反复松弛
+    /// 直到不再重叠（两端钳在条内边距里）。这样每个标签都只偏一点，不会只挤一边。
     /// 标签在条内左右各留 4pt 边距，轴端的 00:00 / 24:00 不会贴着条边缘。
-    /// 极窄宽度（条宽小于全部标签总宽）时不再丢弃中间标签，而是允许它们紧贴重叠。
     static func placeLabels(
         boundaries: [(minutes: Double, text: String)],
         width: CGFloat,
@@ -182,16 +182,33 @@ struct TradingHoursBar: View {
             let center = CGFloat(boundary.minutes / 1440.0) * width
             lefts[i] = min(max(minLeft, center - labelWidth / 2), maxLeft)
         }
-        // 正向推移：后一个至少在前一个右侧 gap 处
+        let needed = labelWidth + gap
         if count > 1 {
-            for i in 1..<count {
-                lefts[i] = max(lefts[i], lefts[i - 1] + labelWidth + gap)
+            // 迭代松弛：每对相邻重叠各让一半，再钳回条内；收敛后再兜一次正向推移
+            for _ in 0..<24 {
+                var moved = false
+                for i in 0..<(count - 1) {
+                    let diff = lefts[i + 1] - lefts[i]
+                    if diff < needed - 0.01 {
+                        let half = (needed - diff) / 2
+                        lefts[i] -= half
+                        lefts[i + 1] += half
+                        moved = true
+                    }
+                }
+                for i in 0..<count {
+                    lefts[i] = min(max(minLeft, lefts[i]), maxLeft)
+                }
+                if !moved { break }
             }
-            // 右端越界：从右到左回推
+            // 兜底：钳制后仍重叠（极窄宽度）时按正向推移保证单行不叠
+            for i in 1..<count {
+                lefts[i] = max(lefts[i], lefts[i - 1] + needed)
+            }
             if lefts[count - 1] > maxLeft {
                 lefts[count - 1] = maxLeft
                 for i in stride(from: count - 2, through: 0, by: -1) {
-                    lefts[i] = min(lefts[i], lefts[i + 1] - labelWidth - gap)
+                    lefts[i] = min(lefts[i], lefts[i + 1] - needed)
                 }
             }
         }
