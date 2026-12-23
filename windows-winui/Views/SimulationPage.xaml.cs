@@ -1634,10 +1634,9 @@ public sealed partial class SimulationPage : Page
     private const double StartDialogMaxWidth = 780;
 
     /// <summary>
-    /// 「快速开始」弹窗宽高按内容自适应（模拟页）：先放开 ScrollViewer 高度、给内容一个足够大的
-    /// 测量宽度量出自然宽（长文本不换行时的自然宽度），据此定卡片宽度；再用卡片内容宽度重新
-    /// 量一次自然高（文本在最终宽度下折行的高度），封顶到视口可用高度。实盘账户卡片有自己的
-    /// 按内容收缩逻辑，不改。
+    /// 「快速开始」弹窗宽高按内容自适应（模拟页）：先量内容自然宽（长文本不换行时的自然宽度），
+    /// 据此定卡片宽度；再用卡片内容宽度重新量一次自然高（文本在最终宽度下折行的高度），
+    /// 封顶到锚定后的可用高度。实盘账户卡片有自己的按内容收缩逻辑，不改。
     /// </summary>
     private void FitStartDialog()
     {
@@ -1649,22 +1648,31 @@ public sealed partial class SimulationPage : Page
         var host = DialogOverlay.XamlRoot?.Size
             ?? new Windows.Foundation.Size(DialogOverlay.ActualWidth, DialogOverlay.ActualHeight);
 
+        // 锚定到「快速开始」按钮下方（卡片顶部与高度上限依赖当前宽度）
+        PositionDialogCard(DialogKind.Start);
+        var anchor = StartEntryButton.TransformToVisual(DialogOverlay).TransformBounds(
+            new Windows.Foundation.Rect(0, 0, StartEntryButton.ActualWidth, StartEntryButton.ActualHeight));
+
         // 第一段：放开高度、给一个远超卡片的测量宽度，量出内容自然宽
         scroll.MaxHeight = double.PositiveInfinity;
         content.Measure(new Windows.Foundation.Size(Math.Max(host.Width, 2000), double.PositiveInfinity));
         var naturalWidth = content.DesiredSize.Width;
 
-        // 卡片宽度 = 内容自然宽 + 两层内边距（Card 20×2 + DialogCard 20×2 = 80），钳在 [下限, 上限] 与视口内
+        // 卡片宽度 = 内容自然宽 + 两层内边距（Card 20×2 + DialogCard 20×2 = 80），
+        // 下限不小于内容最小宽与按钮宽（左缘对齐按钮时看起来贴住按钮）
         var maxWidth = Math.Min(StartDialogMaxWidth, host.Width - 48);
-        var cardWidth = Math.Clamp(naturalWidth + 80, StartDialogMinWidth, Math.Max(StartDialogMinWidth, maxWidth));
+        var minWidth = Math.Max(StartDialogMinWidth, anchor.Width);
+        var cardWidth = Math.Clamp(naturalWidth + 80, minWidth, Math.Max(minWidth, maxWidth));
         DialogCard.Width = cardWidth;
+        // 宽度变了，重新定位（水平锚定与可用高度都按新宽度重算）
+        PositionDialogCard(DialogKind.Start);
+        var maxCardHeight = DialogCard.MaxHeight;
 
-        // 第二段：用卡片内容宽度重新量自然高（文本按最终宽度折行），封顶到视口可用高度
-        content.Measure(new Windows.Foundation.Size(cardWidth - 80, double.PositiveInfinity));
+        // 第二段：用卡片内容宽度重新量自然高（文本按最终宽度折行），封顶到锚定可用高度
+        content.Measure(new Windows.Foundation.Size(Math.Max(120, cardWidth - 80), double.PositiveInfinity));
         var naturalHeight = content.DesiredSize.Height;
-        var maxCardHeight = Math.Max(220, host.Height * 0.88);
-        DialogCard.MaxHeight = maxCardHeight;
-        var allowed = Math.Max(120, maxCardHeight - 70 - 40);
+        // 无标题行：卡片上下留白 = DialogCard 20×2 + Card 20×2 = 80
+        var allowed = Math.Max(120, maxCardHeight - 80);
         scroll.MaxHeight = Math.Min(naturalHeight, allowed);
     }
 
@@ -1685,8 +1693,8 @@ public sealed partial class SimulationPage : Page
             DialogKind.Orders => "当日委托",
             _ => "",
         };
-        // 账户信息弹窗不要标题行：点遮罩空白即可关闭（同 mac 壳）
-        var showDialogHeader = kind != DialogKind.Account;
+        // 账户信息 / 快速开始弹窗不要标题行：点遮罩空白即可关闭（同 mac 壳）
+        var showDialogHeader = kind != DialogKind.Account && kind != DialogKind.Start;
         DialogHeader.Visibility = showDialogHeader ? Visibility.Visible : Visibility.Collapsed;
         DialogDivider.Visibility = showDialogHeader ? Visibility.Visible : Visibility.Collapsed;
         Card.Visibility = kind == DialogKind.Start ? Visibility.Visible : Visibility.Collapsed;
@@ -1706,6 +1714,11 @@ public sealed partial class SimulationPage : Page
             _ => new Thickness(20),
         };
         DialogOverlay.Visibility = Visibility.Visible;
+        // 模拟页快速开始的 ScrollViewer 高度由 FitStartDialog 按内容量出，每次打开先清掉旧约束
+        if (!IsLive && kind == DialogKind.Start && Card.Child is ScrollViewer startScroll)
+        {
+            startScroll.MaxHeight = double.PositiveInfinity;
+        }
         PositionDialogCard(kind);
         if (kind == DialogKind.Start)
         {
@@ -1940,14 +1953,15 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 入口弹窗卡片定位：账户信息锚定到入口按钮下方（窗口矮时收缩卡片高度，
-    /// 不把顶边上推到按钮上方），快速开始 / 统计分析内容高且宽，维持水平居中靠上。
+    /// 入口弹窗卡片定位：账户信息 / 快速开始锚定到入口按钮下方（窗口矮时收缩卡片高度，
+    /// 不把顶边上推到按钮上方），统计分析内容高且宽，维持水平居中靠上。
     /// 与 mac 壳 anchoredDialogLayout 同口径。
     /// </summary>
     private void PositionDialogCard(DialogKind kind)
     {
         var anchorButton = kind switch
         {
+            DialogKind.Start => StartEntryButton,
             DialogKind.Account => AccountEntryButton,
             // 当日委托从入口行「⋯」浮层进入，弹窗也锚定到「⋯」按钮下方
             DialogKind.Orders => EntryMoreButton,
@@ -1964,16 +1978,25 @@ public sealed partial class SimulationPage : Page
         const double gap = 8;
         const double margin = 16;
         const double minCardHeight = 220;
-        // 宽度与 ShowDialog 给卡片设的值一致，否则锚定会按旧宽度算左边界
-        var cardWidth = DialogWidthOf(kind);
-        // 账户信息内容较高，上限 700（对齐 mac anchoredDialogLayout.accountCardMaxHeight）
+        var hostSize = DialogOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
+            DialogOverlay.ActualWidth, DialogOverlay.ActualHeight);
+        // 宽度取卡片当前值（ShowDialog / FitStartDialog 会设），否则锚定会按旧宽度算左边界；
+        // 窗口不够宽时把卡片宽度一并收窄（不改写 DialogCard.Width 会右侧溢出）
+        var cardWidth = double.IsNaN(DialogCard.Width) || DialogCard.Width <= 0
+            ? DialogWidthOf(kind)
+            : DialogCard.Width;
+        var fitWidth = Math.Max(margin * 2 + 120, hostSize.Width - margin * 2);
+        if (cardWidth > fitWidth)
+        {
+            cardWidth = fitWidth;
+            DialogCard.Width = cardWidth;
+        }
+        // 账户信息 / 快速开始内容较高，上限 700（对齐 mac anchoredDialogLayout.accountCardMaxHeight）
         var maxCardHeight = 700;
 
         var transform = anchorButton.TransformToVisual(DialogOverlay);
         var button = transform.TransformBounds(
             new Windows.Foundation.Rect(0, 0, anchorButton.ActualWidth, anchorButton.ActualHeight));
-        var hostSize = DialogOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
-            DialogOverlay.ActualWidth, DialogOverlay.ActualHeight);
 
         // 左缘先与按钮左缘对齐，右侧放不下再改右对齐，最后钳回视口内
         var left = button.Left;
