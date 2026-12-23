@@ -164,7 +164,7 @@ internal sealed class SettingsDialog : IDisposable
         _appIconPanel = BuildAppIconPanel(palette);
 
         // ---- 左右布局 ----
-        // 标题栏由 ContentDialog 的 Title 拉通整个弹窗；这里只有左导航 + 右内容两列。
+        // 无标题行（不设 ContentDialog.Title）：只有左导航 + 右内容两列。
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -190,7 +190,7 @@ internal sealed class SettingsDialog : IDisposable
             Content = _generalPanel,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            // 页头（分类标题）已并到弹窗标题栏，这里补回原先页头提供的上留白
+            // 无标题行，这里补回原页头提供的上留白
             Margin = new Thickness(20, 16, 20, 0),
         };
         panes.Children.Add(generalScroll);
@@ -203,14 +203,15 @@ internal sealed class SettingsDialog : IDisposable
         body.Children.Add(contentCol);
         Grid.SetColumn(contentCol, 1);
 
+        // 无标题行（对齐 mac 壳 SettingsSheet）：不设 Title 与 CloseButtonText——
+        // ContentDialog 模板在无 Title 时折叠标题区、无按钮时折叠按钮区，内容直接铺满弹窗。
+        // Esc 关闭由 ContentDialog 自身处理（ProcessLayoutRootKey → ExecuteCloseAction，
+        // 无 CloseButton 时直接 HideInternal），无需另挂键盘处理。
         Dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,
             RequestedTheme = isDark ? ElementTheme.Dark : ElementTheme.Light,
-            Title = "设置",
             Content = body,
-            CloseButtonText = "完成",
-            DefaultButton = ContentDialogButton.Close,
         };
         // 尺寸对齐 mac 壳 SettingsSheet：宽固定 720 居中，高 = 主窗口内容区高度 - 100（下限 420）。
         //

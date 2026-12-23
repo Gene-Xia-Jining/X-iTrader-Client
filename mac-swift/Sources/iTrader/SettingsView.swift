@@ -48,34 +48,17 @@ struct SettingsSheet: View {
     @State private var inventoryScanned = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            HairlineDivider()
-            HStack(alignment: .top, spacing: 0) {
-                sidebar
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
+        // 无标题行：左导航 + 右内容直接铺开，按 Esc 关闭
+        HStack(alignment: .top, spacing: 0) {
+            sidebar
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         // 高度吃满主窗口可用高度（上下留白），内容超长时页内滚动。
         .frame(width: 720, height: Self.sheetHeight)
         .background(AppTheme.canvas(scheme))
-    }
-
-    /// 标题栏拉通整个弹窗：左侧「设置」，右侧「完成」。
-    /// 分类由左栏选中态表达，内容区不再重复显示分类标题。
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text("设置")
-                .font(.system(size: 16))
-                .foregroundColor(AppTheme.ink(scheme))
-            Spacer(minLength: 12)
-            AppButton("完成", variant: .primary, size: .inline) { onClose() }
-                .keyboardShortcut(.cancelAction)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
+        // 无「完成」按钮后仍可按 Esc 关闭
+        .onExitCommand { onClose() }
     }
 
     /// 弹窗高度：吃满主窗口高度，上下各留一点边距（弹窗带圆角阴影，完全贴边会显得憋）。
@@ -102,7 +85,7 @@ struct SettingsSheet: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.top, 10)
+        .padding(.top, 16)
         .frame(minWidth: 148, alignment: .leading)
         .fixedSize(horizontal: true, vertical: false)
     }
