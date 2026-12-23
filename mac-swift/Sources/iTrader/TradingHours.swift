@@ -151,9 +151,9 @@ struct TradingHoursBar: View {
                             )
                     }
 
-                    // 指针：满高、正文色，深浅色都清晰
+                    // 指针：满高、半透明（同底色档），深浅色都可见
                     Rectangle()
-                        .fill(AppTheme.ink(scheme))
+                        .fill(AppTheme.ink(scheme).opacity(0.35))
                         .frame(width: pointerWidth, height: height)
                         .offset(x: max(0, min(width - pointerWidth, CGFloat(currentMinutes(context.date) / 1440.0) * width - pointerWidth / 2)))
                 }
@@ -164,19 +164,22 @@ struct TradingHoursBar: View {
 
     /// 交界标签的单行贪心放置：每个交界按「居中 → 右贴 → 左贴」的顺序找第一个
     /// 不与已放置标签重叠的候选位（同一行内左右避让）；全都冲突才丢弃该标签。
+    /// 标签在条内左右各留 4pt 边距，轴端的 00:00 / 24:00 不会贴着条边缘。
     static func placeLabels(
         boundaries: [(minutes: Double, text: String)],
         width: CGFloat,
         labelWidth: CGFloat,
-        gap: CGFloat = 2
+        gap: CGFloat = 2,
+        edgeInset: CGFloat = 4
     ) -> [BoundaryLabelPlacement] {
         guard width > 0 else { return [] }
-        let maxLeft = max(0, width - labelWidth)
+        let minLeft = min(edgeInset, max(0, width - labelWidth))
+        let maxLeft = max(minLeft, width - labelWidth - edgeInset)
         var occupied: [(left: CGFloat, right: CGFloat)] = []
         var out: [BoundaryLabelPlacement] = []
         for boundary in boundaries {
             let center = CGFloat(boundary.minutes / 1440.0) * width
-            func clamp(_ x: CGFloat) -> CGFloat { min(max(0, x), maxLeft) }
+            func clamp(_ x: CGFloat) -> CGFloat { min(max(minLeft, x), maxLeft) }
             // 候选位：居中、右贴（左缘在交界右侧 1pt）、左贴（右缘在交界左侧 1pt）
             let candidates = [
                 clamp(center - labelWidth / 2),

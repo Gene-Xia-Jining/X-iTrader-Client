@@ -2767,7 +2767,7 @@ public sealed partial class MainWindow : Window
         var table = _state.KlineTradingTime;
 
         StatusBarTradingHoursBase.Background = new SolidColorBrush(WithAlpha(ThemeTokens.StatusRed, TradingHoursAlpha));
-        StatusBarTradingHoursPointer.Fill = new SolidColorBrush(palette.Ink);
+        StatusBarTradingHoursPointer.Fill = new SolidColorBrush(WithAlpha(palette.Ink, 90));
 
         var (width, height) = TradingHoursSize;
         var tableChanged = _tradingHoursRenderedTable is null || !_tradingHoursRenderedTable.Equals(table);
@@ -2797,13 +2797,16 @@ public sealed partial class MainWindow : Window
                 Canvas.SetLeft(rect, x);
                 StatusBarTradingHoursSegments.Children.Add(rect);
             }
-            // 红绿交界处时分：单行贪心放置（居中 → 右贴 → 左贴），互相避让
+            // 红绿交界处时分：单行贪心放置（居中 → 右贴 → 左贴），互相避让；
+            // 标签在条内左右各留 4pt 边距，轴端的 00:00 / 24:00 不贴边
             var occupied = new List<(double Left, double Right)>();
+            const double edgeInset = 4;
             foreach (var boundary in table.BoundaryLabels())
             {
                 var center = boundary.Minutes / 1440.0 * width;
-                var maxLeft = Math.Max(0, width - TradingHoursLabelWidth);
-                double Clamp(double x) => Math.Max(0, Math.Min(maxLeft, x));
+                var minLeft = Math.Min(edgeInset, Math.Max(0, width - TradingHoursLabelWidth));
+                var maxLeft = Math.Max(minLeft, width - TradingHoursLabelWidth - edgeInset);
+                double Clamp(double x) => Math.Max(minLeft, Math.Min(maxLeft, x));
                 var candidates = new[]
                 {
                     Clamp(center - TradingHoursLabelWidth / 2),
