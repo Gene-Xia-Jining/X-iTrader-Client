@@ -328,7 +328,10 @@ func makeColoredMenuItem(_ title: String, symbol: String, tint: Color,
     let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
         .withSymbolConfiguration(config)
     image?.isTemplate = false
-    return MenuActionItem(title: title, image: image, handler: handler)
+    let item = MenuActionItem(title: title, image: image, handler: handler)
+    // macOS 27 SDK 起 AppKit 默认自动隐藏菜单项图标，显式要求可见（server 同款修复）
+    item.preferredImageVisibility = .visible
+    return item
 }
 
 /// NSMenuItem 只能走 target/action，SwiftUI 的 View 是 struct 不能当 target，
