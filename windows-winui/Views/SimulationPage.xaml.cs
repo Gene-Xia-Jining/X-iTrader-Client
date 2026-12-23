@@ -1634,6 +1634,8 @@ public sealed partial class SimulationPage : Page
     private const double StartDialogMinWidth = 320;
     /// <summary>引导开头那段长文案的折行宽度（与 mac 壳 guideIntroWrapWidth 一致、XAML 里 Intro.MaxWidth 同值）</summary>
     private const double GuideIntroWrapWidth = 340;
+    /// <summary>快速开始单层内边距：DialogCard 与内层 Card 各 12，两层合计 24（与 mac 壳一致）</summary>
+    private const double StartDialogPadding = 12;
     /// <summary>「快速开始」弹窗宽度上限（与 mac 壳 startDialogMaxWidth 一致）</summary>
     private const double StartDialogMaxWidth = 780;
 
@@ -1659,23 +1661,23 @@ public sealed partial class SimulationPage : Page
         // 大值——那段长文案是卡片的内容宽度基准，给太宽的测量空间它按单行排版会把自然宽顶到上限
         scroll.MaxHeight = double.PositiveInfinity;
         content.Measure(new Windows.Foundation.Size(
-            Math.Min(Math.Max(host.Width, 2000), GuideIntroWrapWidth + 80), double.PositiveInfinity));
+            Math.Min(Math.Max(host.Width, 2000), GuideIntroWrapWidth + StartDialogPadding * 2), double.PositiveInfinity));
         var naturalWidth = content.DesiredSize.Width;
 
         // 卡片宽度 = 内容自然宽 + 两层内边距（Card 20×2 + DialogCard 20×2 = 80），
         // 钳在固定下限与上限之间、并钳进视口
         var maxWidth = Math.Min(StartDialogMaxWidth, host.Width - 48);
-        var cardWidth = Math.Clamp(naturalWidth + 80, StartDialogMinWidth, Math.Max(StartDialogMinWidth, maxWidth));
+        var cardWidth = Math.Clamp(naturalWidth + StartDialogPadding * 2, StartDialogMinWidth, Math.Max(StartDialogMinWidth, maxWidth));
         DialogCard.Width = cardWidth;
         // 宽度变了，重新定位（水平锚定与可用高度都按新宽度重算）
         PositionDialogCard(DialogKind.Start);
         var maxCardHeight = DialogCard.MaxHeight;
 
         // 第二段：用卡片内容宽度重新量自然高（文本按最终宽度折行），封顶到锚定可用高度
-        content.Measure(new Windows.Foundation.Size(Math.Max(120, cardWidth - 80), double.PositiveInfinity));
+        content.Measure(new Windows.Foundation.Size(Math.Max(120, cardWidth - StartDialogPadding * 2), double.PositiveInfinity));
         var naturalHeight = content.DesiredSize.Height;
         // 无标题行：卡片上下留白 = DialogCard 20×2 + Card 20×2 = 80
-        var allowed = Math.Max(120, maxCardHeight - 80);
+        var allowed = Math.Max(120, maxCardHeight - StartDialogPadding * 2);
         scroll.MaxHeight = Math.Min(naturalHeight, allowed);
     }
 
@@ -1714,6 +1716,8 @@ public sealed partial class SimulationPage : Page
             DialogKind.Trades => new Thickness(32, 20, 32, 32),
             DialogKind.Orders => new Thickness(24, 20, 24, 24),
             DialogKind.Account => new Thickness(16),
+            // 快速开始：内层 Card 也是 12，两层合计 24（与 mac 壳一致）
+            DialogKind.Start => new Thickness(12),
             _ => new Thickness(20),
         };
         // 快速开始弹窗不要边框（其余入口弹窗保留）

@@ -1375,14 +1375,14 @@ struct SimulationView: View {
     }
 
     /// 模拟页快速开始内容自然宽度（不受卡片宽度约束量出来的）：幽灵副本按理想宽度排版，
-    /// 自身已带 .padding(16)，卡片左右内边距 20×2 要额外补上。
+    /// 自身已带 .padding(12)，卡片左右内边距 12×2 要额外补上。
     /// 上限取引导段落的折行宽度：这段长文案就是卡片的内容宽度基准，
     /// 不设上限的话它按单行排版会把自然宽顶到弹窗最大宽，右侧留一大片空白。
     private var startIdealWidthGhost: some View {
         startGuide
-            .padding(16)
+            .padding(12)
             .fixedSize(horizontal: true, vertical: false)
-            .frame(maxWidth: Self.guideIntroWrapWidth + 32)
+            .frame(maxWidth: Self.guideIntroWrapWidth + 24)
             .opacity(0)
             .allowsHitTesting(false)
             .background(GeometryReader { geo in
@@ -1463,7 +1463,7 @@ struct SimulationView: View {
                     // （自然宽度的测量在 dialogContainer 的幽灵副本里，避免宽度自依赖）
                     ScrollView {
                         startGuide
-                            .padding(16)
+                            .padding(12)
                             .background(GeometryReader { geo in
                                 Color.clear.preference(
                                     key: StartContentHeightKey.self, value: geo.size.height
@@ -1586,10 +1586,10 @@ struct SimulationView: View {
                 guard let availableWidth else { return fixed }
                 return min(fixed, max(availableWidth - 32, 320))
             }
-            // 卡片宽度 = 幽灵副本量出的内容自然宽（已含其 16×2 内边距）+ 卡片左右内边距 20×2，
+            // 卡片宽度 = 幽灵副本量出的内容自然宽（已含其 12×2 内边距）+ 卡片左右内边距 12×2，
             // 钳在固定下限与上限之间（下限只兜住极短内容，不再按按钮宽抬高，
             // 否则卡片不会按内容收缩）；未量到（首帧）时先按下限，最后再钳进视口
-            let content = startIdealWidth > 0 ? startIdealWidth + 40 : Self.startDialogWidth
+            let content = startIdealWidth > 0 ? startIdealWidth + 24 : Self.startDialogWidth
             let fixed = min(max(content, Self.startDialogWidth), Self.startDialogMaxWidth)
             guard let availableWidth else { return fixed }
             return min(fixed, max(availableWidth - 32, 320))
@@ -1650,7 +1650,7 @@ struct SimulationView: View {
                 strategyEntryLink
             }
         }
-        .padding(20)
+        .padding(12)
     }
 
     /// 第 1 步的「点这里」链接：点击打开注册 / 下载弹窗（官网注册地址 + 下载地址）
