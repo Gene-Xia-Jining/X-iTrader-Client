@@ -609,13 +609,6 @@ struct SimulationView: View {
     // 已存模拟账户 => 后端不回传密码，但会返回「已设置」与长度，用于按真实长度绘制掩码圆点
     @State private var hasStoredPassword = false
     @State private var storedPasswordLength = 0
-    // 服务器地址（与设置页同一份配置；留空时后端已写入默认地址）
-    @State private var serverUrl = ""
-    /// 上一次从后端回填的地址：只有输入框未被编辑时才跟随配置刷新，避免冲掉正在输入的内容
-    @State private var lastConfigServerUrl = ""
-    @State private var serverTesting = false
-    @State private var showServerHelp = false
-    @State private var serverHelpHover = false
     // 品种单选（服务器品种；已订阅但不在服务器列表的品种保留显示）
     @State private var selectedSymbol = ""
     @State private var keptSymbols: [String] = []
@@ -630,8 +623,7 @@ struct SimulationView: View {
     @State private var multiplierSaving = false
     // 测试连接进行中（按钮置灰）
     @State private var testing = false
-    // 步骤 7 的说明弹窗（原步骤下方的提示行）；第 6 步的说明已移到行情品种弹窗下部
-    // 步骤 5 的 Token 申请记录弹窗 + 申请中的回执
+    // 第 4 步 Token 申请记录弹窗 + 申请中的回执
     @State private var tokenRequesting = false
     /// 本次申请的返回值；空串时提示行改为跟随后端实时状态
     @State private var tokenMessage = ""
@@ -753,8 +745,7 @@ struct SimulationView: View {
             appState.activateKline(kind: kind.rawValue)
             if kind == .sim {
                 fillFromAccount()
-                fillServerUrl()
-                // 第 5 步弹窗展示当前审批状态，进页面时拉一次
+                // 第 4 步弹窗展示当前审批状态，进页面时拉一次
                 appState.refreshTokenStatus()
             }
             // 切页回来时浮层可能还开着（状态存在 App 级 popupState 里）：重新装上窗口级点外收起监视器
@@ -766,9 +757,6 @@ struct SimulationView: View {
         }
         .onChange(of: appState.serverStrategies) { _, _ in
             if kind == .sim { preselectDefaultStrategyIfNeeded() }
-        }
-        .onChange(of: appState.config) { _, _ in
-            if kind == .sim { fillServerUrl() }
         }
         .onChange(of: showAccountEditor) { _, presented in
             // 弹窗被 Esc 等非按钮方式关闭时输入框不会失焦，补一次保存
@@ -1280,7 +1268,7 @@ struct SimulationView: View {
         return list.first
     }
 
-    /// 当前账户已选策略 id：模拟页以页面里的选择为准（与第 7 步同源），实盘页取账户配置
+    /// 当前账户已选策略 id：模拟页以页面里的选择为准（与第 6 步同源），实盘页取账户配置
     private var currentStrategyId: String {
         if kind == .live { return currentAccount?.strategy ?? "" }
         return selectedStrategy
@@ -1435,7 +1423,7 @@ struct SimulationView: View {
         return (left, top, width, height)
     }
 
-    /// 锚定到按钮下方弹出的入口：快速开始 7 步引导与历史成交表格较高，保持居中弹窗。
+    /// 锚定到按钮下方弹出的入口：快速开始引导与历史成交表格较高，保持居中弹窗。
     /// 与 SimDialog.entryItem 保持一致（那边决定弹窗形态，这边决定是否上报锚点）
     private static func hasAnchoredDialog(_ item: EntryBarItem) -> Bool {
         item == .account || item == .more
@@ -1613,7 +1601,7 @@ struct SimulationView: View {
     private static let startDialogWidth: CGFloat = 520
     private static let startDialogMaxWidth: CGFloat = 780
 
-    // MARK: - 快速开始（7 步引导）
+    // MARK: - 快速开始（6 步引导）
 
     private var startGuide: some View {
         AppCard {
@@ -1632,12 +1620,10 @@ struct SimulationView: View {
                     accountEntryCapsule
                 }
 
-                serverRow
-
-                // 第 5 步：标题后跟「点这里」链接，点击打开 Token 申请记录弹窗
+                // 第 4 步：标题后跟「点这里」链接，点击打开 Token 申请记录弹窗
                 //（问号说明与「申请 Token」按钮都在弹窗里）
                 HStack(spacing: 8) {
-                    guideLabel("5，申请 Token：")
+                    guideLabel("4，申请 Token：")
                     tokenEntryLink
                     if !tokenHint.isEmpty {
                         Text(tokenHint)
@@ -1647,17 +1633,17 @@ struct SimulationView: View {
                     }
                 }
 
-                // 第 6 步：标题后跟「点这里」链接，点击等同页顶行情品种按钮——
+                // 第 5 步：标题后跟「点这里」链接，点击等同页顶行情品种按钮——
                 // 先关掉快速开始弹窗，再打开行情品种弹层（弹层关闭后快速开始不恢复）
                 HStack(spacing: 8) {
-                    guideLabel("6，选择交易品种：")
+                    guideLabel("5，选择交易品种：")
                     symbolEntryLink
                 }
 
-                // 第 7 步：标题后跟「点这里」链接，点击等同页顶交易策略按钮——
+                // 第 6 步：标题后跟「点这里」链接，点击等同页顶交易策略按钮——
                 // 先关掉快速开始弹窗，再打开策略弹层（弹层关闭后快速开始不恢复）
                 HStack(spacing: 8) {
-                    guideLabel("7，选择交易策略：")
+                    guideLabel("6，选择交易策略：")
                     strategyEntryLink
                 }
             }
@@ -1665,7 +1651,7 @@ struct SimulationView: View {
         }
     }
 
-    /// 第 7 步的「点这里」链接：点击等同页顶交易策略按钮，先关掉快速开始弹窗，
+    /// 第 6 步的「点这里」链接：点击等同页顶交易策略按钮，先关掉快速开始弹窗，
     /// 再打开策略弹层（弹层关闭后快速开始弹窗不恢复，与用户约定）
     private var strategyEntryLink: some View {
         Button {
@@ -1683,7 +1669,7 @@ struct SimulationView: View {
         .pointerCursor()
     }
 
-    /// 第 6 步的「点这里」链接：点击等同页顶行情品种按钮，先关掉快速开始弹窗，
+    /// 第 5 步的「点这里」链接：点击等同页顶行情品种按钮，先关掉快速开始弹窗，
     /// 再打开行情品种弹层（弹层关闭后快速开始弹窗不恢复）
     private var symbolEntryLink: some View {
         Button {
@@ -1743,7 +1729,7 @@ struct SimulationView: View {
             .textSelection(.enabled)
     }
 
-    /// 20x20 圆形问号按钮，点击弹出说明文案（样式同设置页 helpButton）；步骤 4–7 共用
+    /// 20x20 圆形问号按钮，点击弹出说明文案（样式同设置页 helpButton）
     private func helpButton(
         _ text: String,
         isPresented: Binding<Bool>,
@@ -1937,9 +1923,9 @@ struct SimulationView: View {
         "填写快期（天勤）账号的注册手机号与密码，客户端用它登录模拟交易账户。输入完成即自动保存。"
     }
 
-    // MARK: - 步骤 5 Token 申请入口与申请记录弹窗
+    // MARK: - 步骤 4 Token 申请入口与申请记录弹窗
 
-    /// 第 5 步 Token 的三种状态（决定弹窗里是否显示「申请 Token」按钮）：可直接申请 / 已提交待审核 / 已有生效 Token
+    /// 第 4 步 Token 的三种状态（决定弹窗里是否显示「申请 Token」按钮）：可直接申请 / 已提交待审核 / 已有生效 Token
     private enum TokenCapsuleState {
         case notApplied
         case pending
@@ -1961,7 +1947,7 @@ struct SimulationView: View {
         return .notApplied
     }
 
-    /// 步骤 5 的「点这里」链接：点击打开 Token 申请记录弹窗（说明与申请按钮都在弹窗里）
+    /// 第 4 步的「点这里」链接：点击打开 Token 申请记录弹窗（说明与申请按钮都在弹窗里）
     private var tokenEntryLink: some View {
         Button {
             showTokenRecords = true
@@ -1975,7 +1961,7 @@ struct SimulationView: View {
         .pointerCursor()
     }
 
-    /// 第 5 步行后的结果提示：只显示失败回执与「已拒绝」这类异常状态。
+    /// 第 4 步行后的结果提示：只显示失败回执与「已拒绝」这类异常状态。
     /// 待审核 / 已通过已由弹窗状态行表达，不再占一行重复说明。
     private var tokenHint: String {
         if tokenMessage.contains("失败") { return tokenMessage }
@@ -2005,7 +1991,7 @@ struct SimulationView: View {
         }
     }
 
-    // MARK: - 步骤 5 Token 申请记录弹窗
+    // MARK: - 第 4 步 Token 申请记录弹窗
 
     private static let tokenTimeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -2013,7 +1999,7 @@ struct SimulationView: View {
         return f
     }()
 
-    /// 申请记录弹窗：第 5 步「点这里」打开；展示状态、说明（原问号内容）与记录列表；
+    /// 申请记录弹窗：第 4 步「点这里」打开；展示状态、说明（原问号内容）与记录列表；
     /// 未申请时在弹窗底部提供「申请 Token」按钮。
     private var tokenRecordsDialog: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2035,7 +2021,7 @@ struct SimulationView: View {
                 .font(AppTheme.dimFont.weight(.semibold))
                 .foregroundColor(tokenStatusColor)
 
-            // 原第 5 步问号里的说明：随弹窗展示
+            // 原第 4 步问号里的说明：随弹窗展示
             Text(tokenHelpText)
                 .font(AppTheme.dimFont)
                 .foregroundColor(AppTheme.dim(scheme))
@@ -2302,88 +2288,7 @@ struct SimulationView: View {
         .pointerCursor()
     }
 
-    // MARK: - 服务器地址行（标题 + 输入框 + 测试连接 + 问号同排；结果与手机号一致走弹窗；输入完成即保存）
-
-    private var serverRow: some View {
-        HStack(spacing: 8) {
-            guideLabel("4，服务器地址：")
-                .layoutPriority(1)
-            AppTextField(
-                placeholder: Self.serverPlaceholder,
-                text: $serverUrl,
-                onCommit: saveServerIfChanged
-            )
-            .frame(width: serverFieldWidth)
-            AppButton(
-                serverTesting ? "测试中..." : "测试连接",
-                variant: .secondary,
-                size: .inline,
-                disabled: serverTesting
-            ) {
-                testServer()
-            }
-            helpButton(serverHelpText, isPresented: $showServerHelp, isHovering: $serverHelpHover)
-        }
-    }
-
-    /// 地址输入框的占位文案；同时作为输入框最小宽度的度量基准
-    private static let serverPlaceholder = "https://itrader.redboil.us.ci"
-
-    /// 输入框宽度按当前内容自适应：AppTextField 内部是 maxWidth 撑满，
-    /// 这里显式给宽度才能让它随输入增长。上下限防止空值时过窄、
-    /// 长地址把同行的「测试连接」和问号挤出卡片。
-    private var serverFieldWidth: CGFloat {
-        let font = NSFont.systemFont(ofSize: 15)
-        let text = serverUrl.isEmpty ? Self.serverPlaceholder : serverUrl
-        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
-        // +16 吸收 SwiftUI 与 NSFont 的字距差异并留出光标位置，+24 是控件左右各 12 的内边距
-        return min(ceil(textWidth) + 16 + 24, 420)
-    }
-
-    /// 步骤 4 问号弹窗文案：说明地址与顶栏服务器弹窗共用同一份配置
-    private var serverHelpText: String {
-        "这是 iTrader 智能交易服务器的地址，与顶栏「服务器状态」弹窗是同一份配置，输入完成（回车或点到别处）即时保存生效。"
-    }
-
-    /// 用配置回填服务器地址；输入框已被编辑（与上次回填值不同）时不覆盖
-    private func fillServerUrl() {
-        let current = appState.config.serverUrl
-        if serverUrl.isEmpty || serverUrl == lastConfigServerUrl {
-            serverUrl = current
-        }
-        lastConfigServerUrl = current
-    }
-
-    /// 输入完成即保存（回车或失焦）：与上次回填/提交的地址相同则不重复提交，空值视为放弃修改
-    private func saveServerIfChanged() {
-        let url = serverUrl.trimmingCharacters(in: .whitespaces)
-        guard !url.isEmpty else {
-            // 空值不落库，回退到仍在生效的地址
-            serverUrl = appState.config.serverUrl
-            lastConfigServerUrl = serverUrl
-            return
-        }
-        serverUrl = url
-        guard url != lastConfigServerUrl else { return }
-        lastConfigServerUrl = url
-        appState.saveConfig(serverUrl: url, proxyUrl: nil)
-    }
-
-    private func testServer() {
-        let url = serverUrl.trimmingCharacters(in: .whitespaces)
-        guard !url.isEmpty else {
-            alert = .inputError("服务器地址不能为空")
-            return
-        }
-        serverTesting = true
-        Task {
-            let message = await appState.testServer(url: url)
-            serverTesting = false
-            alert = .testResult(message: message)
-        }
-    }
-
-    /// Token 说明文案（原第 5 步问号内容，现显示在申请记录弹窗里；与 WinUI 壳逐字一致）
+    /// Token 说明文案（原第 4 步问号内容，现显示在申请记录弹窗里；与 WinUI 壳逐字一致）
     private var tokenHelpText: String {
         "客户端连接服务器需要有效的 Token。点「申请 Token」直接向服务器提交申请，"
         + "等待审批通过后客户端会自动领取并保存；申请记录在下方查看。"
@@ -2391,14 +2296,14 @@ struct SimulationView: View {
 
     // MARK: - 品种说明（页顶行情品种弹层下部显示）
 
-    /// 品种说明文案（原第 6 步问号内容）：模拟账户范围说明 + 可选品种数量，现在显示在行情品种弹窗下部
+    /// 品种说明文案（原第 5 步问号内容）：模拟账户范围说明 + 可选品种数量，现在显示在行情品种弹窗下部
     private var symbolHelpText: String {
         let note = "提示：模拟帐户不支持组合/套利和期权交易，仅国内商品和股指国债。"
         guard !appState.serverSymbols.isEmpty else { return note }
         return note + "\n共 \(appState.serverSymbols.count) 个品种，选择一个订阅，选中即生效"
     }
 
-    /// 页顶行情品种弹层选择品种时，同步保存模拟账户的交易品种（原第 6 步的职责）：
+    /// 页顶行情品种弹层选择品种时，同步保存模拟账户的交易品种（原第 5 步的职责）：
     /// 账户尚未建立时仅本地选中，随第 3 步首次保存一并提交
     private func saveAccountSymbolSelection(_ symbol: String) {
         guard kind == .sim else { return }
@@ -2416,7 +2321,7 @@ struct SimulationView: View {
         }
     }
 
-    // MARK: - 策略区（策略选择走页顶策略按钮弹层，快速开始第 7 步只留「点这里」入口）
+    // MARK: - 策略区（策略选择走页顶策略按钮弹层，快速开始第 6 步只留「点这里」入口）
 
     /// 策略区状态行：只保留获取中 / 失败 / 尚未获取等瞬时状态，策略弹层展示用
     private var strategyHint: String {
@@ -2443,7 +2348,7 @@ struct SimulationView: View {
         }
     }
 
-    /// 策略弹层里选中/取消策略：模拟页走页面内的 selectedStrategy（与第 7 步同源），
+    /// 策略弹层里选中/取消策略：模拟页走页面内的 selectedStrategy（与第 6 步同源），
     /// 实盘页直接写当前账户的策略；取消传空串清除
     private func applyStrategyFromPopup(_ strategyId: String) {
         if kind == .sim {

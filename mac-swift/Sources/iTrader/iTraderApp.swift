@@ -1124,6 +1124,10 @@ private struct ServerInfoSheet: View {
 
     /// 「编辑服务器信息」二级弹窗
     @State private var showEditor = false
+    /// 测试连接进行中（按钮置灰）
+    @State private var testing = false
+    /// 测试连接结果（空串不显示）
+    @State private var testResult = ""
 
     private var connected: Bool { appState.engineStatus.serverOnline }
     private var serverUrl: String { appState.config.serverUrl }
@@ -1176,6 +1180,7 @@ private struct ServerInfoSheet: View {
                             selectable: true
                         )
                         editButton
+                        testButton
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -1195,12 +1200,32 @@ private struct ServerInfoSheet: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 6)
 
+            if !testResult.isEmpty {
+                Text(testResult)
+                    .font(AppTheme.dimFont)
+                    .foregroundColor(
+                        testResult.contains("失败") || testResult.contains("错误")
+                            ? AppTheme.danger(scheme) : AppTheme.success(scheme)
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
+
             Text("客户端从该服务器获取交易品种、交易策略与交易信号。")
                 .font(AppTheme.dimFont)
                 .foregroundColor(AppTheme.dim(scheme))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
+
+            // 原快速开始第 4 步问号里的说明：随服务器信息弹窗展示
+            Text("这是 iTrader 智能交易服务器的地址，需与服务器部署地址一致，输入完成（回车或点到别处）即时保存生效。")
+                .font(AppTheme.dimFont)
+                .foregroundColor(AppTheme.dim(scheme))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
                 .padding(.bottom, 20)
         }
         .frame(width: 460)
@@ -1225,6 +1250,42 @@ private struct ServerInfoSheet: View {
         }
         .buttonStyle(.plain)
         .pointerCursor()
+    }
+
+    /// 地址行尾部的「测试连接」入口（原快速开始第 4 步按钮：
+    /// 测试当前配置的服务器地址，结果就地显示在弹窗下部）
+    private var testButton: some View {
+        Button {
+            testServer()
+        } label: {
+            Text(testing ? "测试中..." : "测试连接")
+                .font(AppTheme.dimFont.weight(.semibold))
+                .foregroundColor(testing ? AppTheme.dim(scheme) : AppTheme.ink(scheme))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 28)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8).stroke(AppTheme.hairline(scheme), lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .disabled(testing)
+        .pointerCursor()
+    }
+
+    private func testServer() {
+        let url = trimmedUrl
+        guard !url.isEmpty else {
+            testResult = "服务器地址不能为空"
+            return
+        }
+        testing = true
+        testResult = ""
+        Task {
+            let message = await appState.testServer(url: url)
+            testing = false
+            testResult = message
+        }
     }
 
     /// 一行「标签 + 取值」；长地址允许换行与选中复制

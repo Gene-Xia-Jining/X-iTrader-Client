@@ -1347,10 +1347,10 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                // 地址与「编辑」顺序排、整体靠左（同 mac 壳：按钮紧跟地址之后）。
+                // 地址与「编辑 / 测试连接」顺序排、整体靠左（同 mac 壳：按钮紧跟地址之后）。
                 // 水平 StackPanel 按无限宽测量，换行必须靠 MaxWidth 兜住，
-                // 否则超长地址会把弹窗横向撑开。320 对齐 mac 460 宽弹窗里地址列的可用宽度。
-                valueText.MaxWidth = 320;
+                // 否则超长地址会把弹窗横向撑开。230 给两个按钮留出空间不撑爆 ContentDialog 宽度上限。
+                valueText.MaxWidth = 230;
                 var valueRow = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
@@ -1390,13 +1390,67 @@ public sealed partial class MainWindow : Window
             dialog?.Hide();
         };
 
+        // 测试连接结果就地显示（ContentDialog 打开期间不能再叠一个 ContentDialog）
+        var testResult = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        // 地址行尾部的「测试连接」（原快速开始第 4 步按钮）：测试当前配置的服务器地址
+        var testButton = new Button
+        {
+            Content = "测试连接",
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(palette.Primary),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderBrush = new SolidColorBrush(palette.Hairline),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 0, 14, 0),
+            MinWidth = 0,
+            MinHeight = 0,
+            Height = 30,
+            CornerRadius = new CornerRadius(15),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        testButton.Click += async (_, _) =>
+        {
+            if (serverUrl.Length == 0)
+            {
+                testResult.Text = "服务器地址不能为空";
+                testResult.Foreground = new SolidColorBrush(palette.Danger);
+                testResult.Visibility = Visibility.Visible;
+                return;
+            }
+            testButton.IsEnabled = false;
+            testButton.Content = "测试中...";
+            testResult.Visibility = Visibility.Collapsed;
+            var message = await _state.TestServerAsync(serverUrl);
+            testButton.Content = "测试连接";
+            testButton.IsEnabled = true;
+            testResult.Text = message;
+            testResult.Foreground = new SolidColorBrush(
+                message.StartsWith("连接失败", StringComparison.Ordinal) ? palette.Danger : ThemeTokens.StatusGreen);
+            testResult.Visibility = Visibility.Visible;
+        };
+
+        var addrTrailing = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+        };
+        addrTrailing.Children.Add(editButton);
+        addrTrailing.Children.Add(testButton);
+
         AddRow("服务器类型", "策略信号服务器", palette.Ink);
         AddRow(
             "服务器地址",
             serverUrl.Length == 0 ? "未配置" : serverUrl,
             serverUrl.Length == 0 ? palette.Warning : palette.Ink,
             selectable: true,
-            trailing: editButton);
+            trailing: addrTrailing);
         AddRow("连接状态", online ? "正常" : "不可达", statusColor);
         // 失败原因单独成行并允许选中复制，方便用户排查或发给运维
         if (!online)
@@ -1438,6 +1492,7 @@ public sealed partial class MainWindow : Window
 
         content.Children.Add(header);
         content.Children.Add(rows);
+        content.Children.Add(testResult);
 
         content.Children.Add(new TextBlock
         {
@@ -1446,6 +1501,15 @@ public sealed partial class MainWindow : Window
             Foreground = new SolidColorBrush(palette.Dim),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 10, 0, 0),
+        });
+        // 原快速开始第 4 步问号里的说明：随服务器信息弹窗展示
+        content.Children.Add(new TextBlock
+        {
+            Text = "这是 iTrader 智能交易服务器的地址，需与服务器部署地址一致，输入完成（回车或点到别处）即时保存生效。",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(palette.Dim),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
         });
 
         dialog = new ContentDialog
@@ -1469,7 +1533,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// 「编辑服务器」二级对话框：改地址 + 测试连接。
-    /// 输入完成（回车或失焦）即保存，与模拟页第 4 步共用同一份配置。
+    /// 输入完成（回车或失焦）即保存。
     /// </summary>
     private async Task ShowServerEditorAsync()
     {

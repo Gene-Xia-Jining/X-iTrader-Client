@@ -200,7 +200,7 @@
                     </Grid>
                     <Rectangle x:Name="DialogDivider" Height="1" />
 
-                    <!-- 快速开始：原 7 步引导卡片整卡搬入 -->
+                    <!-- 快速开始：6 步引导卡片整卡搬入 -->
                     <Border x:Name="Card" BorderThickness="1" CornerRadius="8" Padding="20"
                             Visibility="Collapsed">
                         <ScrollViewer MaxHeight="540" HorizontalScrollMode="Disabled"
@@ -239,38 +239,28 @@
                                     </Border>
                                 </StackPanel>
 
-                                <!-- 步骤 4：标题 + 输入框 + 测试连接 + 问号同一行 -->
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step4" Text="4，服务器地址：" VerticalAlignment="Center" />
-                                    <TextBox x:Name="ServerBox" Width="380" MinHeight="36"
-                                             PlaceholderText="https://itrader.redboil.us.ci" />
-                                    <Button x:Name="ServerTestButton" Content="测试连接" Click="OnTestServerClick" />
-                                    <Button x:Name="ServerHelpButton" Content="?" Click="OnServerHelpClick"
-                                            Width="20" Height="20" MinWidth="20" Padding="0" CornerRadius="10" FontSize="12" />
-                                </StackPanel>
-
-                                <!-- 步骤 5：标题 + 「点这里」链接，点击打开 Token 申请记录弹窗
+                                <!-- 步骤 4：标题 + 「点这里」链接，点击打开 Token 申请记录弹窗
                                     （原问号说明与未申请时的「申请 Token」按钮都在弹窗里） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step5" Text="5，申请 Token：" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="Step5Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step4" Text="4，申请 Token：" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Step4Link" FontSize="12" IsTextSelectionEnabled="True" />
                                     <!-- 限宽换行：长提示文案不至于把整行撑得过宽 -->
                                     <TextBlock x:Name="TokenHint" FontSize="12" TextWrapping="Wrap" MaxWidth="360"
                                                VerticalAlignment="Center" Visibility="Collapsed" />
                                 </StackPanel>
 
-                                <!-- 步骤 6：标题 + 「点这里」链接，点击等同页顶行情品种按钮
+                                <!-- 步骤 5：标题 + 「点这里」链接，点击等同页顶行情品种按钮
                                     （先关快速开始弹窗再开行情品种弹层，弹层关闭后快速开始不恢复） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step6" Text="6，选择交易品种：" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="Step6Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step5" Text="5，选择交易品种：" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="Step5Link" FontSize="12" IsTextSelectionEnabled="True" />
                                 </StackPanel>
 
-                                <!-- 步骤 7：标题 + 「点这里」链接，点击等同页顶交易策略按钮
+                                <!-- 步骤 6：标题 + 「点这里」链接，点击等同页顶交易策略按钮
                                     （先关快速开始弹窗再开策略弹层，弹层关闭后快速开始不恢复） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock x:Name="Step7" Text="7，选择交易策略：" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="Step7Link" FontSize="12" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="Step6" Text="6，选择交易策略：" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="Step6Link" FontSize="12" IsTextSelectionEnabled="True" />
                                 </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
@@ -364,7 +354,7 @@
                                   VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="KlineSymbolDialogBody" Spacing="6" />
                     </ScrollViewer>
-                    <!-- 弹窗下部说明（原快速开始第 6 步问号内容） -->
+                    <!-- 弹窗下部说明（原快速开始第 5 步问号内容） -->
                     <TextBlock x:Name="KlineSymbolDialogNote" Grid.Row="3" FontSize="12" TextWrapping="Wrap" />
                 </Grid>
             </Border>
