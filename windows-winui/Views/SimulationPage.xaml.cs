@@ -143,14 +143,14 @@ public sealed partial class SimulationPage : Page
     /// <summary>策略弹层内容重建签名：策略目录 / 选中态 / 提示 / 主题没变就不重建</summary>
     private string _strategyDialogKey = "";
 
-    // -------- 第 1 步的注册 / 下载弹窗（控件在代码里构建，对应 mac 壳的 downloadLinks）--------
+    // -------- 第 1 步的注册 / 下载浮层（控件在代码里构建，对应 mac 壳的 downloadLinksOverlay）--------
 
     private TextBlock LinkRegister = null!;
     private TextBlock LinkMobile = null!;
     private TextBlock LinkAppStore = null!;
     private TextBlock LinkWindows = null!;
-    /// <summary>标题行与链接之间的分隔线</summary>
-    private Microsoft.UI.Xaml.Shapes.Rectangle _downloadDivider = null!;
+    /// <summary>浮层是否展开（只读 _activeDialog，快速开始弹窗关掉时一并收起）</summary>
+    private bool _downloadLinksShown;
 
     // -------- 账户信息弹窗顶部的用户信息输入区（原第 2 步弹窗内容；仅模拟页）--------
 
@@ -190,7 +190,7 @@ public sealed partial class SimulationPage : Page
         LoadEntryOrder();   // 只恢复顺序与分界；行情区的周期/全景/重置控件建成后再 ApplyEntryOrder
         ApplyEntryOrder();
         SetupEntryDrag();
-        BuildDownloadDialog();
+        BuildDownloadLinksOverlay();
         BuildAccountEditor();
         BuildTokenRecordsDialog();
         BuildKlineSymbolDialog();
@@ -2028,6 +2028,8 @@ public sealed partial class SimulationPage : Page
     {
         _activeDialog = null;
         DialogOverlay.Visibility = Visibility.Collapsed;
+        // 下载浮层是从快速开始弹窗里打开的：入口弹窗关闭时一并收起
+        HideDownloadLinks();
     }
 
     /// <summary>「账户信息」弹窗的主体在第一次打开时创建（模拟页顶部先放用户信息输入区）</summary>
@@ -2210,16 +2212,13 @@ public sealed partial class SimulationPage : Page
         PasswordFrame.BorderBrush = Brush(Palette.Hairline);
         TestHint.Foreground = Brush(Palette.Dim);
         // 弹窗在独立的 popup 根下，不继承页面根的主题，需要单独指定
-        if (_downloadDialog is not null)
-        {
-            _downloadDialog.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
-        }
         if (_tokenRecordsDialog is not null)
         {
             _tokenRecordsDialog.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
         }
-        // 下载弹窗标题行下的分隔线（控件在构造时建好，这里只刷颜色）
-        _downloadDivider.Fill = Brush(Palette.Divider);
+        // 注册 / 下载浮层画在页面内（不是 ContentDialog），直接按 Palette 上色
+        DownloadLinksCard.Background = Brush(Palette.Card);
+        DownloadLinksCard.BorderBrush = Brush(Palette.Hairline);
 
         // 行情品种弹层画在页面内（不是 ContentDialog），直接按 Palette 上色
         KlineSymbolDialogCard.Background = Brush(Palette.Card);
@@ -2863,7 +2862,7 @@ public sealed partial class SimulationPage : Page
         Step1Link.FontSize = 12;
         var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
         link.Inlines.Add(new Run { Text = "点这里" });
-        link.Click += async (_, _) => await ShowDownloadDialog();
+        link.Click += (_, _) => ShowDownloadLinks();
         Step1Link.Inlines.Add(link);
     }
 
@@ -2922,95 +2921,87 @@ public sealed partial class SimulationPage : Page
         Step5Link.Inlines.Add(link);
     }
 
-    // -------- 步骤 1 的下载入口弹窗（手机端 / App Store / Windows 三个链接）--------
+    // -------- 步骤 1 的注册 / 下载浮层（官网注册地址 + 手机端 / App Store / Windows 链接）--------
 
-    private ContentDialog? _downloadDialog;
-    /// <summary>同一个 ContentDialog 不能并发 ShowAsync，重复点击直接忽略</summary>
-    private bool _downloadDialogOpen;
+    /// <summary>浮层宽度（与 mac 壳 downloadLinksWidth 一致）：App Store 那行链接最长，窄了会折行</summary>
+    private const double DownloadLinksWidth = 660;
+    /// <summary>浮层与「点这里」链接的竖直间距（与 mac 壳 downloadLinksGap 一致）</summary>
+    private const double DownloadLinksGap = 8;
+    /// <summary>浮层距视口左 / 右 / 下边缘的最小留白（与 mac 壳 downloadLinksEdge 一致）</summary>
+    private const double DownloadLinksEdge = 16;
 
     /// <summary>
-    /// 弹窗内容只在构造时建一次：标题 + 三行链接（配色随主题，链接文字在打开时重建）
+    /// 浮层内容只在构造时建一次：四行链接（配色随主题，链接文字在主题切换时重建）。
+    /// 无标题行，字号取快速开始引导正文（14）、行距取引导步骤间距（12）。
     /// </summary>
-    private void BuildDownloadDialog()
+    private void BuildDownloadLinksOverlay()
     {
-        // ContentDialog 自身宽度有上限，App Store 那行链接较长，允许换行而不是被裁掉
-        LinkRegister = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
-        LinkMobile = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
-        LinkAppStore = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
-        LinkWindows = new TextBlock { IsTextSelectionEnabled = true, FontSize = 12, TextWrapping = TextWrapping.Wrap };
-
-        var links = new StackPanel { Spacing = 6 };
-        links.Children.Add(LinkRegister);
-        links.Children.Add(LinkMobile);
-        links.Children.Add(LinkAppStore);
-        links.Children.Add(LinkWindows);
-
-        var content = new StackPanel { Spacing = 12 };
-        // 标题行自己画在内容顶部，才能把「关闭」和标题放进同一行（同 Token 申请记录弹窗）
-        content.Children.Add(BuildDownloadTitleRow());
-        content.Children.Add(_downloadDivider = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 1 });
-        content.Children.Add(links);
-
-        // 不再用 ContentDialog 的 Title / CloseButtonText，系统按钮行会另起一行
-        _downloadDialog = new ContentDialog { Content = content };
+        LinkRegister = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
+        LinkMobile = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
+        LinkAppStore = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
+        LinkWindows = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
+        DownloadLinksBody.Children.Clear();
+        DownloadLinksBody.Children.Add(LinkRegister);
+        DownloadLinksBody.Children.Add(LinkMobile);
+        DownloadLinksBody.Children.Add(LinkAppStore);
+        DownloadLinksBody.Children.Add(LinkWindows);
+        DownloadLinksCard.SizeChanged += (_, _) => PositionDownloadLinksOverlay();
     }
 
-    /// <summary>标题行：标题靠左，「关闭」靠右（与 mac 壳同布局）</summary>
-    private Grid BuildDownloadTitleRow()
-    {
-        var title = new TextBlock
-        {
-            Text = "注册 / 下载快期客户端",
-            FontSize = 16,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var close = new Button
-        {
-            Content = "关闭",
-            FontSize = 12,
-            MinHeight = 32,
-            Padding = new Thickness(14, 0, 14, 0),
-            CornerRadius = new CornerRadius(8),
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        // 标题行是自绘的，没有系统底部按钮行，关闭只能走这里
-        close.Click += (_, _) => _downloadDialog?.Hide();
+    private void OnDownloadLinksScrimTapped(object sender,
+        Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => HideDownloadLinks();
 
-        var row = new Grid { ColumnSpacing = 12 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(title);
-        Grid.SetColumn(close, 1);
-        row.Children.Add(close);
-        return row;
+    /// <summary>打开注册 / 下载浮层（第 1 步「点这里」触发）：锚定在该链接下方</summary>
+    private void ShowDownloadLinks()
+    {
+        _downloadLinksShown = true;
+        DownloadLinksOverlay.Visibility = Visibility.Visible;
+        PositionDownloadLinksOverlay();
     }
 
-    /// <summary>打开注册 / 下载弹窗（第 1 步「点这里」触发）。</summary>
-    private async Task ShowDownloadDialog()
+    private void HideDownloadLinks()
     {
-        var dialog = _downloadDialog;
-        if (dialog is null || _downloadDialogOpen)
-        {
-            return;
-        }
-        // XamlRoot 在构造时还拿不到（页面尚未挂到窗口），打开时再补
-        dialog.XamlRoot = this.XamlRoot;
-        _downloadDialogOpen = true;
-        try
-        {
-            await dialog.ShowAsync();
-        }
-        finally
-        {
-            _downloadDialogOpen = false;
-        }
+        if (!_downloadLinksShown) return;
+        _downloadLinksShown = false;
+        DownloadLinksOverlay.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>下载弹窗里的三行链接：构建时与主题切换时各重建一次</summary>
+    /// <summary>
+    /// 浮层定位：锚定第 1 步「点这里」链接下方 8pt，水平左缘对齐链接、右侧放不下改右对齐，
+    /// 最后钳回视口；下方空间不足时上收，保证整张卡片留在视口内
+    /// （与 mac downloadLinksLayout 同口径）。
+    /// </summary>
+    private void PositionDownloadLinksOverlay()
+    {
+        var hostSize = DownloadLinksOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
+            DownloadLinksOverlay.ActualWidth, DownloadLinksOverlay.ActualHeight);
+        var width = Math.Min(DownloadLinksWidth, Math.Max(hostSize.Width - DownloadLinksEdge * 2, 320));
+        DownloadLinksCard.Width = width;
+
+        var transform = Step1Link.TransformToVisual(DownloadLinksOverlay);
+        var link = transform.TransformBounds(
+            new Windows.Foundation.Rect(0, 0, Step1Link.ActualWidth, Step1Link.ActualHeight));
+
+        var left = link.Left;
+        if (left + width > hostSize.Width - DownloadLinksEdge)
+        {
+            left = link.Right - width;
+        }
+        left = Math.Clamp(left, DownloadLinksEdge,
+            Math.Max(DownloadLinksEdge, hostSize.Width - width - DownloadLinksEdge));
+
+        // 卡片高度按内容量（链接折行时随之加高），据此决定是否需要上收
+        DownloadLinksCard.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+        var cardHeight = Math.Max(DownloadLinksCard.DesiredSize.Height, 40);
+        var maxTop = Math.Max(DownloadLinksEdge, hostSize.Height - cardHeight - DownloadLinksEdge);
+        var top = Math.Min(link.Bottom + DownloadLinksGap, maxTop);
+        DownloadLinksCard.Margin = new Thickness(left, top, 0, 0);
+    }
+
+    /// <summary>下载浮层里的四行链接：构建时与主题切换时各重建一次</summary>
     private void BuildDownloadLinks()
     {
-        if (_downloadDialog is null)
+        if (LinkRegister is null)
         {
             return;
         }
@@ -3039,11 +3030,12 @@ public sealed partial class SimulationPage : Page
         return link;
     }
 
-    /// <summary>链接行：13px 灰前缀 + 主题蓝下划线链接（点击走系统浏览器）</summary>
+    /// <summary>链接行：灰前缀 + 主题蓝下划线链接（点击走系统浏览器）；
+    /// 字号取快速开始引导正文（14）与之对齐</summary>
     private void SetLink(TextBlock block, string prefix, string url)
     {
         block.Inlines.Clear();
-        block.FontSize = 12;
+        block.FontSize = StartGuideFontSize;
         block.Inlines.Add(new Run { Text = prefix, Foreground = Brush(Palette.Dim) });
         block.Inlines.Add(CreateHyperlink(url));
     }

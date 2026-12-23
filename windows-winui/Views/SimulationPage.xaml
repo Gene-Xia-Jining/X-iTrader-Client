@@ -393,5 +393,20 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <!--
+          注册 / 下载浮层（对齐 mac downloadLinksOverlay）：从快速开始弹窗第 1 步「点这里」打开，
+          锚定在该链接下方 8pt，无遮罩变暗、无标题行；字号与行距取快速开始引导正文（14 / 12）。
+          声明在最后，盖住快速开始弹窗本身。根 Grid 不参与命中，命中只交给 scrim 与卡片。
+        -->
+        <Grid x:Name="DownloadLinksOverlay" Visibility="Collapsed" IsHitTestVisible="False">
+            <Grid x:Name="DownloadLinksScrim" Background="Transparent" IsHitTestVisible="True"
+                  Tapped="OnDownloadLinksScrimTapped" />
+            <Border x:Name="DownloadLinksCard" BorderThickness="1" CornerRadius="14"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Width="660" Padding="12" IsHitTestVisible="True">
+                <StackPanel x:Name="DownloadLinksBody" Spacing="12" />
+            </Border>
+        </Grid>
     </Grid>
 </Page>

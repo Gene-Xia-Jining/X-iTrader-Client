@@ -34,6 +34,24 @@ private struct EntryCapsuleAnchorKey: PreferenceKey {
     }
 }
 
+/// 快速开始第 1 步「点这里」链接的屏幕坐标（.global），供注册 / 下载浮层锚定到链接下方。
+private struct DownloadLinkAnchorKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        // PillStrip 的 dragLayer 会再渲染一份未布局副本（frame 为 .zero），忽略零值
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+/// 注册 / 下载浮层卡片内容的自然高度（链接行折行后的高度），浮层据此收缩底边。
+private struct DownloadLinksContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 「快速开始」弹窗内容自然高度（ScrollView 内容少时不撑满整屏，按此收缩）
 private struct StartContentHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
@@ -630,8 +648,13 @@ struct SimulationView: View {
     @State private var tokenMessage = ""
     /// 已申请过（待审核 / 有有效 token）时点击胶囊改为弹出申请记录
     @State private var showTokenRecords = false
-    // 第 1 步注册 / 下载弹窗（官网注册地址 + 手机端 / App Store / Windows 三个链接）
+    // 第 1 步注册 / 下载浮层（官网注册地址 + 手机端 / App Store / Windows 三个链接）：
+    // 锚定在「点这里」链接下方弹出，无遮罩变暗、无标题行（对齐快速开始弹窗）
     @State private var showDownloadLinks = false
+    /// 第 1 步「点这里」链接的屏幕坐标（由 preference 上报），供下载浮层锚定到链接下方
+    @State private var downloadLinkAnchor: CGRect = .zero
+    /// 下载浮层卡片内容的自然高度：链接行折行时卡片随之加高，不留大片空白
+    @State private var downloadContentHeight: CGFloat = 0
     /// 账户信息弹窗里「测试连接」的结果：就地显示，不再叠 alert
     @State private var testHint = ""
     @State private var testHintError = false
@@ -761,9 +784,6 @@ struct SimulationView: View {
                 dismissButton: .default(Text("好"))
             )
         }
-        .sheet(isPresented: $showDownloadLinks) {
-            downloadLinks
-        }
         .sheet(isPresented: $showTokenRecords) {
             tokenRecordsDialog
         }
@@ -795,6 +815,13 @@ struct SimulationView: View {
         .overlay {
             if let dialog {
                 dialogContainer(for: dialog)
+            }
+        }
+        // 注册 / 下载浮层：从快速开始弹窗里打开的二级浮层，必须盖在它之上，
+        // 所以声明在入口弹窗之后；锚定第 1 步「点这里」链接下方，无遮罩变暗、无标题行
+        .overlay {
+            if showDownloadLinks {
+                downloadLinksOverlay()
             }
         }
         // 行情品种选择弹层（锚定到页顶品种按钮）：声明在最后，盖住其他弹层
@@ -843,6 +870,16 @@ struct SimulationView: View {
         }
         .onPreferenceChange(TradeDetailAnchorKey.self) { tradeDetailAnchor = $0 }
         .onPreferenceChange(EntryMoreAnchorKey.self) { entryMoreAnchor = $0 }
+        // 下载浮层同样挂在 overlay 之后收：锚点来自快速开始弹窗里的「点这里」链接，
+        // 高度来自浮层卡片自身
+        .onPreferenceChange(DownloadLinkAnchorKey.self) { downloadLinkAnchor = $0 }
+        .onPreferenceChange(DownloadLinksContentHeightKey.self) { height in
+            if height > 0 { downloadContentHeight = height }
+        }
+        // 下载浮层是从快速开始弹窗里打开的：入口弹窗换成别的或关掉时一并收起
+        .onChange(of: dialog) { _, current in
+            if current != .start { showDownloadLinks = false }
+        }
         // 浮层打开时装窗口级「点窗外收起」监视器：浮层挂在页面 overlay 里覆盖不到顶栏 /
         // 入口行空白 / 状态栏，改由 NSEvent 本地监视器判断全窗口点击（见 TradeDetailClickMonitor）。
         .onChange(of: showTradeDetail) { _, shown in
@@ -1653,7 +1690,7 @@ struct SimulationView: View {
         .padding(12)
     }
 
-    /// 第 1 步的「点这里」链接：点击打开注册 / 下载弹窗（官网注册地址 + 下载地址）
+    /// 第 1 步的「点这里」链接：点击打开注册 / 下载浮层（锚定在本链接下方）
     private var registerDownloadLink: some View {
         Button {
             showDownloadLinks = true
@@ -1665,6 +1702,14 @@ struct SimulationView: View {
         }
         .buttonStyle(.plain)
         .pointerCursor()
+        // 上报链接屏幕坐标（global）：下载浮层贴它下方弹出
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: DownloadLinkAnchorKey.self, value: geo.frame(in: .global)
+                )
+            }
+        )
     }
 
     /// 第 5 步的「点这里」链接：点击等同页顶交易策略按钮，先关掉快速开始弹窗，
@@ -1730,13 +1775,14 @@ struct SimulationView: View {
             .textSelection(.enabled)
     }
 
-    /// 链接行：13px 灰前缀 + #007aff 下划线链接（点击打开浏览器）
-    private func linkRow(_ prefix: String, _ urlString: String) -> some View {
+    /// 链接行：灰前缀 + #007aff 下划线链接（点击打开浏览器）；
+    /// 字号默认 13，下载浮层里传快速开始的引导字号 14 与之对齐
+    private func linkRow(_ prefix: String, _ urlString: String, size: CGFloat = 13) -> some View {
         var prefixAttr = AttributedString(prefix)
-        prefixAttr.font = Font.system(size: 13)
+        prefixAttr.font = Font.system(size: size)
         prefixAttr.foregroundColor = AppTheme.dim(scheme)
         var linkAttr = AttributedString(urlString)
-        linkAttr.font = Font.system(size: 13)
+        linkAttr.font = Font.system(size: size)
         linkAttr.link = URL(string: urlString)
         linkAttr.foregroundColor = AppTheme.link
         linkAttr.underlineStyle = .single
@@ -2102,34 +2148,95 @@ struct SimulationView: View {
         return AppTheme.warning(scheme)
     }
 
-    // MARK: - 步骤 1 注册 / 下载弹窗（官网注册地址 + 手机端 / App Store / Windows 下载地址）
+    // MARK: - 步骤 1 注册 / 下载浮层（官网注册地址 + 手机端 / App Store / Windows 下载地址）
 
-    private var downloadLinks: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // 「关闭」放在标题行右侧，与 Token 申请记录弹窗一致，底部不再单独留按钮行
-            HStack(spacing: 10) {
-                Text("注册 / 下载快期客户端")
-                    .font(AppTheme.bodyFont.weight(.semibold))
-                    .foregroundColor(AppTheme.ink(scheme))
-                Spacer(minLength: 12)
-                AppButton("关闭", variant: .secondary, size: .inline) {
-                    showDownloadLinks = false
+    /// 浮层宽度：App Store 那行链接最长，窄了会折成两行
+    private static let downloadLinksWidth: CGFloat = 660
+    /// 浮层与「点这里」链接的竖直间距
+    private static let downloadLinksGap: CGFloat = 8
+    /// 浮层距视口左 / 右 / 下边缘的最小留白
+    private static let downloadLinksEdge: CGFloat = 16
+
+    /// 注册 / 下载浮层：锚定在第 1 步「点这里」链接下方弹出（同页顶入口浮层形态），
+    /// 无遮罩变暗、无标题行，点浮层外空白收起。
+    private func downloadLinksOverlay() -> some View {
+        GeometryReader { proxy in
+            // anchor 是 .global 坐标，换算到浮层（overlay）本地坐标
+            let local = CGRect(
+                x: downloadLinkAnchor.minX - proxy.frame(in: .global).minX,
+                y: downloadLinkAnchor.minY - proxy.frame(in: .global).minY,
+                width: downloadLinkAnchor.width,
+                height: downloadLinkAnchor.height
+            )
+            let layout = Self.downloadLinksLayout(size: proxy.size, anchor: local,
+                                                 contentHeight: downloadContentHeight)
+            ZStack(alignment: .topLeading) {
+                // 点浮层外空白收起：与成交明细浮层同款——无遮罩变暗，只用极淡色 Button 捕获点击
+                Button { showDownloadLinks = false } label: {
+                    Color.black.opacity(0.0001)
                 }
-            }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            HairlineDivider()
-
-            VStack(alignment: .leading, spacing: 6) {
-                linkRow("官网注册：", "https://account.shinnytech.com/")
-                linkRow("手机端：", "https://www.shinnytech.com/products/app")
-                // App Store 是手机端 iOS 渠道的子项，保留 Qt 版的 4 空格缩进
-                linkRow("    App Store：", "https://itunes.apple.com/us/app/快期小q/id1187762307?l=zh&ls=1&mt=8")
-                linkRow("Windows：", "https://www.shinnytech.com/products/q73")
+                downloadLinksCard
+                    .frame(width: layout.width, alignment: .leading)
+                    .padding(.leading, layout.left)
+                    .padding(.top, layout.top)
+                    .zIndex(10)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(20)
-        // 比账号弹窗略宽：App Store 那行链接很长，480 宽会折行
-        .frame(width: 580)
+    }
+
+    /// 浮层几何量：贴链接下方 8pt，水平左缘对齐链接、右侧放不下改右对齐后钳进视口；
+    /// 下方空间不足时上收，保证整张卡片留在视口内。
+    private static func downloadLinksLayout(
+        size: CGSize, anchor: CGRect, contentHeight: CGFloat
+    ) -> (left: CGFloat, top: CGFloat, width: CGFloat) {
+        let edge = Self.downloadLinksEdge
+        let width = min(Self.downloadLinksWidth, max(size.width - edge * 2, 320))
+        // 首帧锚点还没上报：贴左上角兜底（与页顶入口浮层同款）
+        guard !anchor.isEmpty else { return (edge, edge + 44, width) }
+
+        var left = anchor.minX
+        if left + width > size.width - edge {
+            left = anchor.maxX - width
+        }
+        left = min(max(left, edge), max(edge, size.width - width - edge))
+
+        let cardHeight = max(contentHeight, 40)
+        let maxTop = max(edge, size.height - cardHeight - edge)
+        let top = min(anchor.maxY + Self.downloadLinksGap, maxTop)
+        return (left, top, width)
+    }
+
+    /// 浮层卡片：无标题行（对齐快速开始弹窗），只铺链接行；
+    /// 字号与行距都取快速开始引导的正文字号（14）与步骤间距（12）。
+    private var downloadLinksCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            linkRow("官网注册：", "https://account.shinnytech.com/", size: Self.guideFontSize)
+            linkRow("手机端：", "https://www.shinnytech.com/products/app", size: Self.guideFontSize)
+            // App Store 是手机端 iOS 渠道的子项，保留 Qt 版的 4 空格缩进
+            linkRow("    App Store：",
+                    "https://itunes.apple.com/us/app/快期小q/id1187762307?l=zh&ls=1&mt=8",
+                    size: Self.guideFontSize)
+            linkRow("Windows：", "https://www.shinnytech.com/products/q73", size: Self.guideFontSize)
+        }
+        .padding(12)
+        .background(GeometryReader { geo in
+            Color.clear.preference(key: DownloadLinksContentHeightKey.self, value: geo.size.height)
+        })
+        .background(AppTheme.card(scheme))
+        .cornerRadius(14)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(AppTheme.hairline(scheme), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.18), radius: 24, y: 10)
+        // 卡片整块吃掉点击：点在留白处不穿透到捕获层
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture {}
+        .onExitCommand { showDownloadLinks = false }
     }
 
     // MARK: - 账户信息弹窗顶部的用户信息输入区（原第 2 步弹窗内容；手机号 / 密码 / 眼睛 / 测试连接）
