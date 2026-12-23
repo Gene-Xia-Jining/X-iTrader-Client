@@ -1885,6 +1885,9 @@ struct SimulationView: View {
 
         var body: some View {
             HStack(spacing: 6) {
+                // 整枚胶囊都是命中区（padding/frame/contentShape 放在 Button label 内，
+                // 与 BarPill / ChartPill 同款）。此前 padding 在外层，只有图标+文字那一小块
+                // 能点中，点胶囊左右留白或上下边无反应，表现为「快速开始点很多次才开」。
                 Button(action: action) {
                     HStack(spacing: 6) {
                         if let systemImage {
@@ -1896,6 +1899,10 @@ struct SimulationView: View {
                             .font(AppTheme.dimFont)
                             .foregroundColor(titleColor ?? AppTheme.primary(scheme))
                     }
+                    .padding(.leading, 14)
+                    .padding(.trailing, helpText == nil ? 14 : 0)
+                    .frame(minHeight: height)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .pointerCursor()
@@ -1904,8 +1911,7 @@ struct SimulationView: View {
                     helpButtonBuilder(helpText, isHelpPresented, isHelpHovering)
                 }
             }
-            .padding(.leading, 14)
-            .padding(.trailing, helpText == nil ? 14 : 10)
+            .padding(.trailing, helpText == nil ? 0 : 10)
             .frame(minHeight: height)
             .background(hovering ? AppTheme.sidebarHover(scheme) : Color.clear)
             .cornerRadius(height / 2)
