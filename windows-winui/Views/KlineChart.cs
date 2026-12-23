@@ -764,44 +764,35 @@ internal sealed class KlineChart : Grid
             }
         }
 
-        // 选中历史三角形的开仓价 / 平仓价标注：两端点各画一个带底色的小标签，
-        // 虚线从标签底直抵端点价格，与明细表跳转焦点标签同款；端点落在视口外不画。
+        // 选中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
+        // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前；
+        // 右缘标注只放价格（避免中文前缀超出 58pt 右标注区），端点旁「开 / 平」小字标明归属。
         if (_showTradeMarks && _selectedLineId is { } selId && lines.FirstOrDefault(l => l.Id == selId) is { } selectedLine)
         {
             var endpoints = new[]
             {
                 (X: XGlobal(selectedLine.OpenIdx), Y: PriceY(selectedLine.OpenPrice),
-                 Text: "开仓 " + ChartTool.FormatPrice(selectedLine.OpenPrice)),
+                 Price: ChartTool.FormatPrice(selectedLine.OpenPrice), Tag: "开"),
                 (X: XGlobal(selectedLine.CloseIdx), Y: PriceY(selectedLine.ClosePrice),
-                 Text: "平仓 " + ChartTool.FormatPrice(selectedLine.ClosePrice)),
+                 Price: ChartTool.FormatPrice(selectedLine.ClosePrice), Tag: "平"),
             };
-            foreach (var (x, y, text) in endpoints)
+            foreach (var (x, y, price, tag) in endpoints)
             {
                 if (x < plotLeft || x > plotRight || y <= PriceTopInset || y >= priceAreaBottom) continue;
-                var w = text.Sum(ch => ch > 127 ? 11 : 6.6) + 10;
-                const double h = 16;
-                var labelX = Math.Clamp(x - w / 2, plotLeft, Math.Max(plotLeft, plotRight - w));
-                var above = y - 20 >= PriceTopInset;
-                var labelY = above ? y - 20 : y + 4;
-                _plot.Children.Add(new Rectangle
-                {
-                    Width = w, Height = h,
-                    Fill = new SolidColorBrush(ChartPalette.Background(_dark)),
-                    RenderTransform = new TranslateTransform { X = labelX, Y = labelY },
-                });
-                _plot.Children.Add(new TextBlock
-                {
-                    Text = text,
-                    FontSize = 11,
-                    Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
-                    RenderTransform = new TranslateTransform { X = labelX + 5, Y = labelY + 2 },
-                });
                 _plot.Children.Add(new Line
                 {
-                    X1 = x, Y1 = above ? labelY + h : labelY, X2 = x, Y2 = y,
-                    Stroke = new SolidColorBrush(ChartPalette.InfoText(_dark)) { Opacity = 0.7 },
+                    X1 = x, Y1 = y,
+                    X2 = _plotWidth - LabelW(price) - 5, Y2 = y,
+                    Stroke = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 },
                     StrokeThickness = 1,
-                    StrokeDashArray = new DoubleCollection { 3, 3 },
+                });
+                AddRightLabel(price, y, ChartPalette.AxisText(_dark));
+                _plot.Children.Add(new TextBlock
+                {
+                    Text = tag,
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
+                    RenderTransform = new TranslateTransform { X = x - 5, Y = y - 18 },
                 });
             }
         }

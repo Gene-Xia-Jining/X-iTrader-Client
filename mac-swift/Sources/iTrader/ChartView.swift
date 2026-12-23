@@ -1183,38 +1183,38 @@ struct MarketChartView: View {
                 }
             }
 
-            // 选中历史三角形的开仓价 / 平仓价标注：两端点各画一个带底色的小标签，
-            // 虚线从标签底直抵端点价格，与明细表跳转焦点标签同款；端点落在视口外（被裁剪）不画。
+            // 选中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
+            // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前 1pt；
+            // 右缘标注用轴文字色 11pt 等宽数字右对齐（只放价格，避免中文前缀超出 58pt 右标注区）。
+            // 端点在视口外（被裁剪）或高度超出价格区时不画，避免引导线指向视口外的数据。
             if showTradeMarks, let selId = selectedLineId, let line = lines.first(where: { $0.id == selId }) {
                 let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
                 let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
-                for (x, y, text) in [
-                    (xO, yO, "开仓 " + ChartTool.formatPrice(line.openPrice)),
-                    (xC, yC, "平仓 " + ChartTool.formatPrice(line.closePrice)),
+                for (x, y, price, tag) in [
+                    (xO, yO, ChartTool.formatPrice(line.openPrice), "开"),
+                    (xC, yC, ChartTool.formatPrice(line.closePrice), "平"),
                 ] {
                     guard x >= plotLeft, x <= plotRight, y > priceTop, y < priceAreaBottom else { continue }
-                    let w = labelWidth(text) + 10
-                    let h: CGFloat = 16
-                    let labelX = min(max(x - w / 2, plotLeft), max(plotLeft, plotRight - w))
-                    // 上方放不下（端点贴近价格区顶）就改放到端点下方，虚线方向随之翻转
-                    let above = y - 20 >= priceTop
-                    let labelY = above ? y - 20 : y + 4
-                    ctx.fill(
-                        Path(CGRect(x: labelX, y: labelY, width: w, height: h)),
-                        with: .color(ChartPalette.background(scheme))
-                    )
+                    var guide = Path()
+                    guide.move(to: CGPoint(x: x, y: y))
+                    guide.addLine(to: CGPoint(x: guideEndX(price), y: y))
+                    ctx.stroke(guide, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
+                               style: StrokeStyle(lineWidth: 1))
                     ctx.draw(
-                        Text(text)
+                        Text(price)
                             .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(ChartPalette.axisText(scheme)),
+                        at: CGPoint(x: width - 4, y: y),
+                        anchor: .trailing
+                    )
+                    // 端点旁「开 / 平」小字标明该水平线归属，避免与最新价右缘标注混淆
+                    ctx.draw(
+                        Text(tag)
+                            .font(.system(size: 10))
                             .foregroundColor(ChartPalette.infoText(scheme)),
-                        at: CGPoint(x: labelX + w / 2, y: labelY + h / 2),
+                        at: CGPoint(x: x, y: y - 8),
                         anchor: .center
                     )
-                    var guide = Path()
-                    guide.move(to: CGPoint(x: x, y: above ? labelY + h : labelY))
-                    guide.addLine(to: CGPoint(x: x, y: y))
-                    ctx.stroke(guide, with: .color(ChartPalette.infoText(scheme).opacity(0.7)),
-                               style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             }
 
