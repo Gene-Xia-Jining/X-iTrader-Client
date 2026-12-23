@@ -1460,7 +1460,8 @@ struct SimulationView: View {
     /// 账户信息内容自然宽度（不受卡片宽度约束量出来的）：幽灵副本按理想宽度排版。
     /// 只以用户信息输入行与说明文案（限宽折行）为宽度基准；账户信息指标卡片是星号列，
     /// 它会填满给定宽度，不能参与量宽（否则数据一到就把弹窗顶到上限）。
-    /// 自身带 .padding(horizontal: 16)（与卡片内边距一致），上限取弹窗最大宽。
+    /// 自身带 .padding(horizontal: 16)（与卡片内边距一致）；不要再套 .frame(maxWidth:)，
+    /// 否则 GeometryReader 量的是那个 frame 被父级撑满后的宽度（780 上限），而不是内部理想宽。
     private var accountIdealWidthGhost: some View {
         VStack(alignment: .leading, spacing: 12) {
             if kind == .sim {
@@ -1473,7 +1474,6 @@ struct SimulationView: View {
         }
         .padding(.horizontal, 16)
         .fixedSize(horizontal: true, vertical: false)
-        .frame(maxWidth: Self.accountDialogMaxWidth)
         .opacity(0)
         .allowsHitTesting(false)
         .background(GeometryReader { geo in
