@@ -1536,8 +1536,9 @@ struct SimulationView: View {
         .background(AppTheme.card(scheme))
         .cornerRadius(14)
         .overlay(
+            // 快速开始弹窗不要边框（引导卡片本身也不再套内层描边）
             RoundedRectangle(cornerRadius: 14)
-                .stroke(AppTheme.hairline(scheme), lineWidth: 1)
+                .stroke(dialog == .start ? Color.clear : AppTheme.hairline(scheme), lineWidth: 1)
         )
         .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.18), radius: 24, y: 10)
         // 卡片整块吃掉点击：点在标题、留白处不穿透到遮罩
@@ -1606,51 +1607,50 @@ struct SimulationView: View {
     // MARK: - 快速开始（6 步引导）
 
     private var startGuide: some View {
-        AppCard {
-            VStack(alignment: .leading, spacing: 12) {
-                guideIntro
+        // 直接铺内容、不套 AppCard：弹窗卡片已经给了底色，再套一层就多出一圈描边
+        VStack(alignment: .leading, spacing: 12) {
+            guideIntro
 
-                // 第 1 步：标题后跟「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址）
-                HStack(spacing: 8) {
-                    guideLabel("1，在天勤官网注册或下载客户端注册：")
-                    registerDownloadLink
-                }
+            // 第 1 步：标题后跟「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址）
+            HStack(spacing: 8) {
+                guideLabel("1，在天勤官网注册或下载客户端注册：")
+                registerDownloadLink
+            }
 
-                // 第 2 步：标题后跟「点这里」链接，点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
-                HStack(spacing: 8) {
-                    guideLabel("2，输入用户信息：")
-                    accountEntryLink
-                }
+            // 第 2 步：标题后跟「点这里」链接，点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
+            HStack(spacing: 8) {
+                guideLabel("2，输入用户信息：")
+                accountEntryLink
+            }
 
-                // 第 3 步：标题后跟「点这里」链接，点击打开 Token 申请记录弹窗
-                //（问号说明与「申请 Token」按钮都在弹窗里）
-                HStack(spacing: 8) {
-                    guideLabel("3，申请 Token：")
-                    tokenEntryLink
-                    if !tokenHint.isEmpty {
-                        Text(tokenHint)
-                            .font(.system(size: Self.guideFontSize))
-                            .foregroundColor(tokenHintColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                // 第 4 步：标题后跟「点这里」链接，点击等同页顶行情品种按钮——
-                // 先关掉快速开始弹窗，再打开行情品种弹层（弹层关闭后快速开始不恢复）
-                HStack(spacing: 8) {
-                    guideLabel("4，选择交易品种：")
-                    symbolEntryLink
-                }
-
-                // 第 5 步：标题后跟「点这里」链接，点击等同页顶交易策略按钮——
-                // 先关掉快速开始弹窗，再打开策略弹层（弹层关闭后快速开始不恢复）
-                HStack(spacing: 8) {
-                    guideLabel("5，选择交易策略：")
-                    strategyEntryLink
+            // 第 3 步：标题后跟「点这里」链接，点击打开 Token 申请记录弹窗
+            //（问号说明与「申请 Token」按钮都在弹窗里）
+            HStack(spacing: 8) {
+                guideLabel("3，申请 Token：")
+                tokenEntryLink
+                if !tokenHint.isEmpty {
+                    Text(tokenHint)
+                        .font(.system(size: Self.guideFontSize))
+                        .foregroundColor(tokenHintColor)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(20)
+
+            // 第 4 步：标题后跟「点这里」链接，点击等同页顶行情品种按钮——
+            // 先关掉快速开始弹窗，再打开行情品种弹层（弹层关闭后快速开始不恢复）
+            HStack(spacing: 8) {
+                guideLabel("4，选择交易品种：")
+                symbolEntryLink
+            }
+
+            // 第 5 步：标题后跟「点这里」链接，点击等同页顶交易策略按钮——
+            // 先关掉快速开始弹窗，再打开策略弹层（弹层关闭后快速开始不恢复）
+            HStack(spacing: 8) {
+                guideLabel("5，选择交易策略：")
+                strategyEntryLink
+            }
         }
+        .padding(20)
     }
 
     /// 第 1 步的「点这里」链接：点击打开注册 / 下载弹窗（官网注册地址 + 下载地址）

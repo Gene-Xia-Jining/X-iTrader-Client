@@ -1716,6 +1716,8 @@ public sealed partial class SimulationPage : Page
             DialogKind.Account => new Thickness(16),
             _ => new Thickness(20),
         };
+        // 快速开始弹窗不要边框（其余入口弹窗保留）
+        DialogCard.BorderThickness = kind == DialogKind.Start ? new Thickness(0) : new Thickness(1);
         DialogOverlay.Visibility = Visibility.Visible;
         // 模拟页快速开始的 ScrollViewer 高度由 FitStartDialog 按内容量出，每次打开先清掉旧约束
         if (!IsLive && kind == DialogKind.Start && Card.Child is ScrollViewer startScroll)
@@ -2165,6 +2167,7 @@ public sealed partial class SimulationPage : Page
 
         Card.Background = Brush(Palette.Card);
         Card.BorderBrush = Brush(Palette.Hairline);
+        Card.BorderThickness = new Thickness(0);
 
         // 快速开始引导正文：比正文令牌（12）大一档，引导卡片要能舒服地读
         foreach (var text in new[] { Intro, Step1, Step2, Step3, Step4, Step5 })

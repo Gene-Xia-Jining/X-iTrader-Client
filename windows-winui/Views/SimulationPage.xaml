@@ -201,7 +201,8 @@
                     <Rectangle x:Name="DialogDivider" Height="1" />
 
                     <!-- 快速开始：6 步引导卡片整卡搬入 -->
-                    <Border x:Name="Card" BorderThickness="1" CornerRadius="8" Padding="20"
+                    <!-- 快速开始引导卡片不再套边框：弹窗卡片本身有底色，再套一层就多一圈描边 -->
+                    <Border x:Name="Card" BorderThickness="0" CornerRadius="8" Padding="20"
                             Visibility="Collapsed">
                         <ScrollViewer MaxHeight="540" HorizontalScrollMode="Disabled"
                                       HorizontalScrollBarVisibility="Disabled">
