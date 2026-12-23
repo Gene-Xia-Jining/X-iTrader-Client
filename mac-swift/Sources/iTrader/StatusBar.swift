@@ -28,10 +28,11 @@ struct StatusBar: View {
                     .frame(maxWidth: 260, alignment: .leading)
             }
             .fixedSize(horizontal: true, vertical: false)
+            .padding(.vertical, 6)
 
-            // 中区：当前品种交易时间条（吃左、右两区之间的剩余宽度）
+            // 中区：当前品种交易时间条（吃左、右两区之间的剩余宽度，吃满状态栏高度）
             TradingHoursBar(table: appState.klineTradingTime)
-                .frame(minWidth: 120, maxWidth: .infinity)
+                .frame(minWidth: 120, maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 16)
 
             // 右区：当前品种 + 策略 + 模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）。
@@ -54,11 +55,11 @@ struct StatusBar: View {
                     .monospacedDigit()
                     .foregroundColor(profitColor ?? HUDTheme.mutedForeground(dark))
             }
+            .padding(.vertical, 6)
         }
         .font(.system(size: 12))
         .foregroundColor(HUDTheme.mutedForeground(dark))
         .padding(.horizontal, 14)
-        .padding(.vertical, 6)
         .frame(height: 32)
         .background(HUDTheme.hudTopBar(dark, glass: preferences.isGlassEnabled))
         .overlay(alignment: .top) {

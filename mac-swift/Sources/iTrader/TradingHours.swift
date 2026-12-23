@@ -65,53 +65,138 @@ struct TradingTimeTable: Equatable {
               hour >= 0, (0..<60).contains(minute) else { return nil }
         return Double(hour * 60 + minute)
     }
+
+    /// 红绿交界处（每段交易时段的起止点，去重升序）与对应的时分文案（如 "09:00"）。
+    /// 轴两端固定标出起止时间（00:00 / 24:00），0 分钟显示 "00:00"、1440 分钟显示 "24:00"。
+    func boundaryLabels() -> [(minutes: Double, text: String)] {
+        var seen = Set<Int>()
+        var out: [(minutes: Double, text: String)] = []
+        for seg in minuteRanges() {
+            for m in [seg.start, seg.end] {
+                let key = Int(m.rounded())
+                if seen.insert(key).inserted {
+                    out.append((m, Self.formatMinutes(m)))
+                }
+            }
+        }
+        // 轴两端起止时间
+        for m in [0.0, 1440.0] {
+            let key = Int(m)
+            if seen.insert(key).inserted {
+                out.append((m, Self.formatMinutes(m)))
+            }
+        }
+        return out.sorted { $0.minutes < $1.minutes }
+    }
+
+    static func formatMinutes(_ minutes: Double) -> String {
+        let total = Int(minutes.rounded())
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+}
+
+/// 一个交界时分标签的放置结果：x 为相对条左缘的偏移，lane 为所在行（0 上 / 1 下）。
+struct BoundaryLabelPlacement: Equatable {
+    let minutes: Double
+    let text: String
+    let x: CGFloat
+    let lane: Int
 }
 
 /// 底部状态栏中间的「当前品种交易时间条」：横轴为 00:00–23:59 的一天，
-/// 整条红底（不可交易），可交易时段叠绿底，当前时间（北京时间）的指针每秒滑动。
+/// 整条半透明红底（不可交易），可交易时段叠半透明绿底，红绿交界处标出时分，
+/// 当前时间（北京时间）的指针每秒滑动。吃满状态栏高度（高度由父级决定）。
 /// 时段表为空时只显示红底（保持布局稳定，也表达当前不可交易）。
 struct TradingHoursBar: View {
     let table: TradingTimeTable
 
     @Environment(\.colorScheme) private var scheme
 
-    private let barHeight: CGFloat = 8
     private let pointerWidth: CGFloat = 2
+    /// 交界时分标签宽（9pt 等宽「09:00」约 27pt，留 3pt 余量且不折行）
+    private let labelWidth: CGFloat = 32
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             GeometryReader { geo in
                 let width = geo.size.width
-                let totalHeight = geo.size.height
-                let trackY = (totalHeight - barHeight) / 2
+                let height = geo.size.height
+                let labels = Self.placeLabels(
+                    boundaries: table.boundaryLabels(), width: width, labelWidth: labelWidth
+                )
 
                 ZStack(alignment: .topLeading) {
-                    // 底层：整条红底 + 可交易时段的绿底（绿段直角，由外层统一裁圆角，
-                    // 避免中间时段两端也圆角而出现视觉缝隙）
-                    ZStack(alignment: .topLeading) {
-                        Rectangle().fill(AppTheme.statusRed)
-                        ForEach(Array(table.minuteRanges().enumerated()), id: \.offset) { _, seg in
-                            let x = CGFloat(seg.start / 1440.0) * width
-                            let segWidth = max(0, CGFloat((seg.end - seg.start) / 1440.0) * width)
-                            Rectangle()
-                                .fill(AppTheme.statusGreen)
-                                .frame(width: segWidth, height: barHeight)
-                                .offset(x: x)
-                        }
+                    // 底层：高度透明的红底 + 可交易时段的半透明绿底，吃满整条状态栏高度
+                    Rectangle().fill(AppTheme.statusRed.opacity(0.10))
+                    ForEach(Array(table.minuteRanges().enumerated()), id: \.offset) { _, seg in
+                        let x = CGFloat(seg.start / 1440.0) * width
+                        let segWidth = max(0, CGFloat((seg.end - seg.start) / 1440.0) * width)
+                        Rectangle()
+                            .fill(AppTheme.statusGreen.opacity(0.10))
+                            .frame(width: segWidth, height: height)
+                            .offset(x: x)
                     }
-                    .frame(width: width, height: barHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .offset(y: trackY)
 
-                    // 指针：高度略超出条（占满 totalHeight），颜色用正文色，深浅色都清晰
+                    // 红绿交界处的时分：单行垂直居中，相邻过近时向左右避让
+                    ForEach(Array(labels.enumerated()), id: \.offset) { _, item in
+                        Text(item.text)
+                            .font(.system(size: 9).monospacedDigit())
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundColor(AppTheme.ink(scheme))
+                            .frame(width: labelWidth)
+                            .offset(
+                                x: item.x,
+                                y: max(0, (height - 12) / 2)
+                            )
+                    }
+
+                    // 指针：满高、正文色，深浅色都清晰
                     Rectangle()
                         .fill(AppTheme.ink(scheme))
-                        .frame(width: pointerWidth, height: totalHeight)
+                        .frame(width: pointerWidth, height: height)
                         .offset(x: max(0, min(width - pointerWidth, CGFloat(currentMinutes(context.date) / 1440.0) * width - pointerWidth / 2)))
                 }
             }
         }
-        .frame(height: barHeight + 4)
+        .frame(maxHeight: .infinity)
+    }
+
+    /// 交界标签的单行贪心放置：每个交界按「居中 → 右贴 → 左贴」的顺序找第一个
+    /// 不与已放置标签重叠的候选位（同一行内左右避让）；全都冲突才丢弃该标签。
+    static func placeLabels(
+        boundaries: [(minutes: Double, text: String)],
+        width: CGFloat,
+        labelWidth: CGFloat,
+        gap: CGFloat = 2
+    ) -> [BoundaryLabelPlacement] {
+        guard width > 0 else { return [] }
+        let maxLeft = max(0, width - labelWidth)
+        var occupied: [(left: CGFloat, right: CGFloat)] = []
+        var out: [BoundaryLabelPlacement] = []
+        for boundary in boundaries {
+            let center = CGFloat(boundary.minutes / 1440.0) * width
+            func clamp(_ x: CGFloat) -> CGFloat { min(max(0, x), maxLeft) }
+            // 候选位：居中、右贴（左缘在交界右侧 1pt）、左贴（右缘在交界左侧 1pt）
+            let candidates = [
+                clamp(center - labelWidth / 2),
+                clamp(center + 1),
+                clamp(center - 1 - labelWidth),
+            ]
+            for left in candidates {
+                let right = left + labelWidth
+                let free = occupied.allSatisfy { right <= $0.left - gap || left >= $0.right + gap }
+                if free {
+                    occupied.append((left, right))
+                    out.append(BoundaryLabelPlacement(
+                        minutes: boundary.minutes, text: boundary.text,
+                        x: left, lane: 0
+                    ))
+                    break
+                }
+            }
+        }
+        return out
     }
 
     /// 当前北京时间自 00:00 起的分钟数（含秒，指针每秒连续滑动，不随本机时区）。

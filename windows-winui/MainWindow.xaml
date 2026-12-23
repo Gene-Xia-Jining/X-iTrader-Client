@@ -286,7 +286,7 @@
         <!-- 底部状态栏：左=服务器连通性 + 地址，中=当前品种交易时间条，右=品种/策略/浮动盈亏。
              后端进程状态 / 当前页面 / 自动交易不再占位（顶栏已有对应指示）。
              配色随主题由 ApplyPalette 上色，文案由 RefreshStatusBar 刷新 -->
-        <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="14,6" MinHeight="32">
+        <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="14,0" MinHeight="32">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -313,17 +313,19 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- 中区：当前品种交易时间条（吃中间剩余宽度，最小 120；00:00–23:59，
-                     红底=不可交易、绿底=可交易，指针每秒滑动；时段表来自 klines 的 trading_time） -->
-                <Grid Grid.Column="1" x:Name="StatusBarTradingHours" Height="12" MinWidth="120"
-                      HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                    <Grid x:Name="StatusBarTradingHoursTrack" Height="8" VerticalAlignment="Center">
-                        <Border x:Name="StatusBarTradingHoursBase" CornerRadius="4" />
-                        <Canvas x:Name="StatusBarTradingHoursSegments"
-                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
-                    </Grid>
-                    <Rectangle x:Name="StatusBarTradingHoursPointer" Width="2" Height="12"
-                               HorizontalAlignment="Left" VerticalAlignment="Center" />
+                <!-- 中区：当前品种交易时间条（吃中间剩余宽度与状态栏整高；00:00–23:59，
+                     半透明红底=不可交易、半透明绿底=可交易，红绿交界处标时分，指针每秒滑动；
+                     时段表来自 klines 的 trading_time） -->
+                <Grid Grid.Column="1" x:Name="StatusBarTradingHours" MinWidth="120"
+                      HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                    <Border x:Name="StatusBarTradingHoursBase" />
+                    <Canvas x:Name="StatusBarTradingHoursSegments"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                    <Canvas x:Name="StatusBarTradingHoursLabels"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                            IsHitTestVisible="False" />
+                    <Rectangle x:Name="StatusBarTradingHoursPointer" Width="2"
+                               HorizontalAlignment="Left" VerticalAlignment="Stretch" />
                 </Grid>
 
                 <!-- 右区：当前品种 + 策略 + 模拟账户浮动盈亏（口径同 K 线图原先的浮动盈亏标签）。

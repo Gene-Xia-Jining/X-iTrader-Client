@@ -2741,41 +2741,48 @@ public sealed partial class MainWindow : Window
         RefreshTradingHoursBar();
     }
 
-    /// <summary>交易时间条当前实际宽度（0 表示尚未布局）</summary>
-    private double TradingHoursWidth =>
-        StatusBarTradingHoursTrack.ActualWidth > 0 ? StatusBarTradingHoursTrack.ActualWidth : 0;
+    /// <summary>交易时间条当前实际尺寸（0 表示尚未布局）</summary>
+    private (double Width, double Height) TradingHoursSize =>
+        StatusBarTradingHours.ActualWidth > 0 && StatusBarTradingHours.ActualHeight > 0
+            ? (StatusBarTradingHours.ActualWidth, StatusBarTradingHours.ActualHeight)
+            : (0, 0);
 
     /// <summary>当前已渲染的时段表（时段表未变时只刷配色，不重建绿段）</summary>
     private TradingTimeTable? _tradingHoursRenderedTable;
-    /// <summary>上次渲染绿段时的宽度（窗口/栏宽变化后按新宽度重画）</summary>
-    private double _tradingHoursRenderedWidth;
+    /// <summary>上次渲染时的尺寸（窗口/栏宽/栏高变化后按新尺寸重画）</summary>
+    private (double Width, double Height) _tradingHoursRenderedSize;
     /// <summary>每秒推进时间条指针的定时器（持引用避免被 GC）</summary>
     private DispatcherQueueTimer? _tradingHoursTimer;
+    /// <summary>交界时分标签的宽度（与 mac 壳 labelWidth 一致）</summary>
+    private const double TradingHoursLabelWidth = 32;
+    /// <summary>时间条底色透明度（高度透明，与 mac 壳 opacity 0.10 一致：255*0.10≈26）</summary>
+    private const byte TradingHoursAlpha = 26;
 
-    /// <summary>刷新底部状态栏中区的交易时间条：整条红底（不可交易）+ 可交易时段绿底 +
-    /// 当前北京时间指针。时段表来自 AppState.KlineTradingTime（与 K 线订阅同源）。</summary>
+    /// <summary>刷新底部状态栏中区的交易时间条：高度透明红底（不可交易）+ 可交易时段半透明绿底 +
+    /// 红绿交界处单行时分标签（左右避让）+ 当前北京时间指针，吃满状态栏高度。
+    /// 时段表来自 AppState.KlineTradingTime（与 K 线订阅同源）。</summary>
     private void RefreshTradingHoursBar()
     {
         var palette = ThemeTokens.For(IsDark);
         var table = _state.KlineTradingTime;
 
-        StatusBarTradingHoursBase.Background = new SolidColorBrush(ThemeTokens.StatusRed);
+        StatusBarTradingHoursBase.Background = new SolidColorBrush(WithAlpha(ThemeTokens.StatusRed, TradingHoursAlpha));
         StatusBarTradingHoursPointer.Fill = new SolidColorBrush(palette.Ink);
 
-        var width = TradingHoursWidth;
+        var (width, height) = TradingHoursSize;
         var tableChanged = _tradingHoursRenderedTable is null || !_tradingHoursRenderedTable.Equals(table);
-        var widthChanged = width > 0 && Math.Abs(width - _tradingHoursRenderedWidth) > 0.5;
-        if (width > 0 && (tableChanged || widthChanged))
+        var sizeChanged = width > 0 && height > 0 &&
+            (Math.Abs(width - _tradingHoursRenderedSize.Width) > 0.5 ||
+             Math.Abs(height - _tradingHoursRenderedSize.Height) > 0.5);
+        if (width > 0 && height > 0 && (tableChanged || sizeChanged))
         {
             _tradingHoursRenderedTable = table;
-            _tradingHoursRenderedWidth = width;
+            _tradingHoursRenderedSize = (width, height);
             StatusBarTradingHoursSegments.Children.Clear();
-            // 圆角裁剪（WinUI 的 Border 不保证按 CornerRadius 裁子元素）
+            StatusBarTradingHoursLabels.Children.Clear();
             StatusBarTradingHoursSegments.Clip = new RectangleGeometry
             {
-                Rect = new Windows.Foundation.Rect(0, 0, width, 8),
-                RadiusX = 4,
-                RadiusY = 4,
+                Rect = new Windows.Foundation.Rect(0, 0, width, height),
             };
             foreach (var seg in table.MinuteRanges())
             {
@@ -2784,11 +2791,49 @@ public sealed partial class MainWindow : Window
                 var rect = new Rectangle
                 {
                     Width = segWidth,
-                    Height = 8,
-                    Fill = new SolidColorBrush(ThemeTokens.StatusGreen),
+                    Height = height,
+                    Fill = new SolidColorBrush(WithAlpha(ThemeTokens.StatusGreen, TradingHoursAlpha)),
                 };
                 Canvas.SetLeft(rect, x);
                 StatusBarTradingHoursSegments.Children.Add(rect);
+            }
+            // 红绿交界处时分：单行贪心放置（居中 → 右贴 → 左贴），互相避让
+            var occupied = new List<(double Left, double Right)>();
+            foreach (var boundary in table.BoundaryLabels())
+            {
+                var center = boundary.Minutes / 1440.0 * width;
+                var maxLeft = Math.Max(0, width - TradingHoursLabelWidth);
+                double Clamp(double x) => Math.Max(0, Math.Min(maxLeft, x));
+                var candidates = new[]
+                {
+                    Clamp(center - TradingHoursLabelWidth / 2),
+                    Clamp(center + 1),
+                    Clamp(center - 1 - TradingHoursLabelWidth),
+                };
+                foreach (var left in candidates)
+                {
+                    var right = left + TradingHoursLabelWidth;
+                    var free = occupied.All(o => right <= o.Left - 2 || left >= o.Right + 2);
+                    if (!free)
+                    {
+                        continue;
+                    }
+                    occupied.Add((left, right));
+                    var label = new TextBlock
+                    {
+                        Text = boundary.Text,
+                        FontSize = 9,
+                        Width = TradingHoursLabelWidth,
+                        TextAlignment = TextAlignment.Center,
+                        TextWrapping = TextWrapping.NoWrap,
+                        Foreground = new SolidColorBrush(palette.Ink),
+                        FontFamily = new FontFamily("Consolas"),
+                    };
+                    Canvas.SetLeft(label, left);
+                    Canvas.SetTop(label, Math.Max(0, (height - 12) / 2));
+                    StatusBarTradingHoursLabels.Children.Add(label);
+                    break;
+                }
             }
         }
 
@@ -2798,7 +2843,7 @@ public sealed partial class MainWindow : Window
     /// <summary>把时间条指针移到当前北京时间（UTC+8，不随本机时区）。</summary>
     private void UpdateTradingHoursPointer()
     {
-        var width = TradingHoursWidth;
+        var (width, _) = TradingHoursSize;
         if (width <= 0)
         {
             return;
@@ -2816,8 +2861,8 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        // 时间条吃中间剩余宽度：栏宽变化后按新宽度重画绿段与指针
-        StatusBarTradingHoursTrack.SizeChanged += (_, _) => RefreshTradingHoursBar();
+        // 时间条吃中间剩余宽度与状态栏整高：尺寸变化后按新尺寸重画绿段与标签
+        StatusBarTradingHours.SizeChanged += (_, _) => RefreshTradingHoursBar();
         var timer = RootGrid.DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromSeconds(1);
         timer.IsRepeating = true;

@@ -315,6 +315,39 @@ public sealed class TradingTimeTable : IEquatable<TradingTimeTable>
         return hour * 60 + minute;
     }
 
+    /// <summary>红绿交界处（每段交易时段的起止点，去重升序）与对应的时分文案（如 "09:00"），
+    /// 轴两端固定标出起止时间（00:00 / 24:00）。</summary>
+    public IReadOnlyList<(double Minutes, string Text)> BoundaryLabels()
+    {
+        var seen = new HashSet<int>();
+        var result = new List<(double, string)>();
+        foreach (var seg in MinuteRanges())
+        {
+            foreach (var m in new[] { seg.Start, seg.End })
+            {
+                if (seen.Add((int)Math.Round(m)))
+                {
+                    result.Add((m, FormatMinutes(m)));
+                }
+            }
+        }
+        foreach (var m in new[] { 0.0, 1440.0 })
+        {
+            if (seen.Add((int)m))
+            {
+                result.Add((m, FormatMinutes(m)));
+            }
+        }
+        result.Sort((a, b) => a.Item1.CompareTo(b.Item1));
+        return result;
+    }
+
+    public static string FormatMinutes(double minutes)
+    {
+        var total = (int)Math.Round(minutes);
+        return $"{total / 60:00}:{total % 60:00}";
+    }
+
     public bool Equals(TradingTimeTable? other)
     {
         if (other is null)
