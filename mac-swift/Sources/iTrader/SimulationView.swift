@@ -2265,25 +2265,28 @@ struct SimulationView: View {
 
     private var accountEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("填入快期/天勤用户信息")
-                .font(AppTheme.bodyFont.weight(.semibold))
-                .foregroundColor(AppTheme.ink(scheme))
-
-            HairlineDivider()
-
+            // 手机号 / 密码 / 测试连接同排（原「填入快期/天勤用户信息」标题行与分隔线已去掉）
             HStack(spacing: 8) {
                 fieldLabel("手机号：")
                 AppTextField(placeholder: "手机号", text: $phone, onCommit: saveAccountIfChanged)
-            }
-            HStack(spacing: 8) {
+                    .frame(width: 140)
                 fieldLabel("密码：")
                 passwordField
                 eyeButton
+                AppButton(testing ? "测试中..." : "测试连接", variant: .secondary, size: .inline, disabled: testing) {
+                    testConnection()
+                }
             }
             if !accountHint.isEmpty {
                 Text(accountHint)
                     .font(AppTheme.bodyFont)
                     .foregroundColor(accountHasError ? AppTheme.danger(scheme) : AppTheme.success(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !testHint.isEmpty {
+                Text(testHint)
+                    .font(AppTheme.bodyFont)
+                    .foregroundColor(testHintError ? AppTheme.danger(scheme) : AppTheme.success(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -2292,23 +2295,6 @@ struct SimulationView: View {
                 .font(AppTheme.dimFont)
                 .foregroundColor(AppTheme.dim(scheme))
                 .fixedSize(horizontal: false, vertical: true)
-
-            // 底部一行：测试结果靠左，测试连接靠右（避免结果把按钮行推高）
-            HStack(alignment: .center, spacing: 8) {
-                if !testHint.isEmpty {
-                    Text(testHint)
-                        .font(AppTheme.bodyFont)
-                        .foregroundColor(testHintError ? AppTheme.danger(scheme) : AppTheme.success(scheme))
-                        .fixedSize(horizontal: false, vertical: true)
-                        // 长错误文案先占空间换行，不去挤右侧按钮
-                        .layoutPriority(1)
-                }
-                Spacer(minLength: 12)
-                AppButton(testing ? "测试中..." : "测试连接", variant: .secondary, size: .inline, disabled: testing) {
-                    testConnection()
-                }
-            }
-            .padding(.top, 4)
         }
     }
 

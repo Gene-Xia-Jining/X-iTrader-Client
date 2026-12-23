@@ -155,7 +155,6 @@ public sealed partial class SimulationPage : Page
     // -------- 账户信息弹窗顶部的用户信息输入区（原第 2 步弹窗内容；仅模拟页）--------
 
     private StackPanel AccountEditorPanel = null!;
-    private TextBlock AccountEditorTitle = null!;
     private TextBlock AccountHelpNote = null!;
     private Button AccountTestButton = null!;
     private TextBlock PhoneLabel = null!;
@@ -271,27 +270,34 @@ public sealed partial class SimulationPage : Page
             Child = passwordGrid,
         };
 
-        var phoneRow = new Grid { ColumnSpacing = 8 };
-        phoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        phoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        phoneRow.Children.Add(PhoneLabel = AccountFieldLabel("手机号："));
-        Grid.SetColumn(PhoneBox, 1);
-        phoneRow.Children.Add(PhoneBox);
-
-        var passwordRow = new Grid { ColumnSpacing = 8 };
-        passwordRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        passwordRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        passwordRow.Children.Add(PasswordLabel = AccountFieldLabel("密码："));
-        Grid.SetColumn(PasswordFrame, 1);
-        passwordRow.Children.Add(PasswordFrame);
-
-        AccountEditorTitle = new TextBlock
+        // 手机号 / 密码 / 测试连接同排（原「填入快期/天勤用户信息」标题行与分隔线已去掉）
+        AccountTestButton = new Button
         {
-            Text = "填入快期/天勤用户信息",
+            Content = "测试连接",
             FontSize = 12,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 32,
+            Padding = new Thickness(14, 0, 14, 0),
+            CornerRadius = new CornerRadius(8),
+            VerticalAlignment = VerticalAlignment.Center,
         };
+        AccountTestButton.Click += async (_, _) => await TestAccountAsync();
+
+        var editorRow = new Grid { ColumnSpacing = 8 };
+        editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+        editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        editorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        editorRow.Children.Add(PhoneLabel = AccountFieldLabel("手机号："));
+        Grid.SetColumn(PhoneBox, 1);
+        editorRow.Children.Add(PhoneBox);
+        Grid.SetColumn(PasswordLabel = AccountFieldLabel("密码："), 2);
+        editorRow.Children.Add(PasswordLabel);
+        Grid.SetColumn(PasswordFrame, 3);
+        editorRow.Children.Add(PasswordFrame);
+        Grid.SetColumn(AccountTestButton, 4);
+        editorRow.Children.Add(AccountTestButton);
+
         AccountHint = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
         // 原第 2 步问号里的说明：随账户信息弹窗展示
         AccountHelpNote = new TextBlock
@@ -308,33 +314,12 @@ public sealed partial class SimulationPage : Page
             HorizontalAlignment = HorizontalAlignment.Left,
             Visibility = Visibility.Collapsed,
         };
-        AccountTestButton = new Button
-        {
-            Content = "测试连接",
-            FontSize = 12,
-            MinHeight = 32,
-            Padding = new Thickness(14, 0, 14, 0),
-            CornerRadius = new CornerRadius(8),
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        AccountTestButton.Click += async (_, _) => await TestAccountAsync();
-
-        // 底部一行：测试结果靠左，测试连接靠右
-        var footer = new Grid { ColumnSpacing = 8 };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.Children.Add(TestHint);
-        Grid.SetColumn(AccountTestButton, 1);
-        footer.Children.Add(AccountTestButton);
 
         AccountEditorPanel = new StackPanel { Spacing = 12 };
-        AccountEditorPanel.Children.Add(AccountEditorTitle);
-        AccountEditorPanel.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 1 });
-        AccountEditorPanel.Children.Add(phoneRow);
-        AccountEditorPanel.Children.Add(passwordRow);
+        AccountEditorPanel.Children.Add(editorRow);
         AccountEditorPanel.Children.Add(AccountHint);
+        AccountEditorPanel.Children.Add(TestHint);
         AccountEditorPanel.Children.Add(AccountHelpNote);
-        AccountEditorPanel.Children.Add(footer);
 
         // 输入完成即保存：回车或失焦都算
         PhoneBox.LostFocus += (_, _) => SaveAccountIfChanged();
@@ -2209,16 +2194,9 @@ public sealed partial class SimulationPage : Page
         Step5Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
 
         UpdateAccountHint();
-        // 账户信息弹窗顶部用户信息输入区：标题 / 说明 / 测试连接按钮随主题
-        AccountEditorTitle.Foreground = Brush(Palette.Ink);
+        // 账户信息弹窗顶部用户信息输入区：说明 / 测试连接按钮随主题
         AccountHelpNote.Foreground = Brush(Palette.Dim);
         AccountTestButton.Foreground = Brush(Palette.Primary);
-        // 标题下的分隔线（面板里建的那条 Rectangle）：与其它分隔线同色
-        if (AccountEditorPanel.Children.Count > 1
-            && AccountEditorPanel.Children[1] is Microsoft.UI.Xaml.Shapes.Rectangle editorDivider)
-        {
-            editorDivider.Fill = Brush(Palette.Divider);
-        }
 
         foreach (var label in new[] { PhoneLabel, PasswordLabel })
         {
