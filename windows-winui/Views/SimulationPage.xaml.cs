@@ -66,8 +66,6 @@ public sealed partial class SimulationPage : Page
     private bool _tokenRequesting;
     /// <summary>本次申请的回执；为空时提示行改为跟随后端实时状态</summary>
     private string _tokenMessage = "";
-    /// <summary>胶囊文字与颜色的签名：没变就不重建 Content，避免状态事件反复重绘按钮</summary>
-    private string _tokenCapsuleKey = "";
     /// <summary>上一次从配置回填的服务器地址：输入框未被编辑时才跟随配置刷新</summary>
     private string _lastConfigServerUrl = "";
     private bool _filling;
@@ -177,15 +175,17 @@ public sealed partial class SimulationPage : Page
     /// <summary>标题行与表单之间的分隔线</summary>
     private Microsoft.UI.Xaml.Shapes.Rectangle _accountDivider = null!;
 
-    // -------- 第 5 步的 Token 申请记录弹窗（已申请过时点胶囊打开）--------
+    // -------- 第 5 步的 Token 申请记录弹窗（点步骤 5 的「点这里」打开）--------
 
     private ContentDialog? _tokenRecordsDialog;
     /// <summary>同一个 ContentDialog 不能并发 ShowAsync，重复点击直接忽略</summary>
     private bool _tokenRecordsDialogOpen;
     private TextBlock TokenRecordsStatus = null!;
+    private TextBlock TokenRecordsNote = null!;
     private TextBlock TokenRecordsEmptyHint = null!;
     private Microsoft.UI.Xaml.Shapes.Rectangle TokenRecordsDivider = null!;
     private StackPanel TokenRecordsPanel = null!;
+    private Button TokenRecordsApplyButton = null!;
 
     public SimulationPage()
     {
@@ -204,7 +204,6 @@ public sealed partial class SimulationPage : Page
 
         SetupCapsuleHover(DownloadCapsule);
         SetupCapsuleHover(AccountCapsule);
-        SetupCapsuleHover(TokenCapsule);
         // 页顶入口行按钮：无描边，仅悬停淡底（默认模板的 PointerOver 会盖掉主题灰底，这里自己管）
         foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, StrategyEntryButton, AccountEntryButton,
                                        EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle })
@@ -389,7 +388,7 @@ public sealed partial class SimulationPage : Page
             ? $"当前用户：{account}"
             : "填入快期/天勤用户信息";
         // 文字颜色放在 TextBlock 上：Button 模板在悬停/按下时会覆盖 Foreground，
-        // 直接给 Button 上色会让绿色在鼠标移上去时消失（与第 5 步胶囊一致）
+        // 直接给 Button 上色会让绿色在鼠标移上去时消失
         var color = AccountVerified ? Palette.Success : Palette.Primary;
         var key = $"{title}|{color}";
         if (key == _accountCapsuleKey)
@@ -1024,7 +1023,7 @@ public sealed partial class SimulationPage : Page
         {
             FillFromAccount();
             FillServerUrl();
-            // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
+            // 第 5 步弹窗展示当前审批状态，进页面时拉一次
             State.RefreshTokenStatus();
         }
         // 行情区：进入页面即切换当前品类并订阅 K 线 / 历史成交（事件到达时控件自行重绘）
@@ -2219,12 +2218,12 @@ public sealed partial class SimulationPage : Page
             text.Foreground = Brush(Palette.Ink);
             text.FontSize = 12;
         }
-        // 第 6 / 7 步「点这里」链接：主题蓝（与文档/外链同色）
+        // 第 5 / 6 / 7 步「点这里」链接：主题蓝（与文档/外链同色）
+        Step5Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         Step6Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         Step7Link.Foreground = new SolidColorBrush(ThemeTokens.Link);
         // 问号按钮的悬停底与描边随主题
         ServerHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        TokenHelpButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         // 第 1 步与第 3 步的入口胶囊：外描边单色，内部文字按钮透明、只有主题蓝文字
         DownloadCapsule.BorderBrush = Brush(Palette.Hairline);
@@ -2234,11 +2233,6 @@ public sealed partial class SimulationPage : Page
         AccountEditorButton.Foreground = Brush(Palette.Primary);
         AccountHelpButton.Foreground = Brush(Palette.Primary);
         AccountHelpButton.BorderBrush = Brush(Palette.Hairline);
-        TokenCapsule.BorderBrush = Brush(Palette.Hairline);
-        // 兜底给 Button 一个前景色；实际文字色由 UpdateTokenHint 重建的 TextBlock 决定
-        TokenRequestButton.Foreground = Brush(Palette.Primary);
-        TokenHelpButton.Foreground = Brush(Palette.Primary);
-        TokenHelpButton.BorderBrush = Brush(Palette.Hairline);
 
         UpdateAccountHint();
 
@@ -2289,7 +2283,7 @@ public sealed partial class SimulationPage : Page
         _strategyDialogKey = "";
         UpdateStrategyMultiplierDisplay();
 
-        foreach (var help in new[] { ServerHelpButton, TokenHelpButton })
+        foreach (var help in new[] { ServerHelpButton })
         {
             help.Foreground = Brush(Palette.Primary);
             help.BorderBrush = Brush(Palette.Hairline);
@@ -2300,8 +2294,6 @@ public sealed partial class SimulationPage : Page
         BuildDownloadLinks();
         UpdateEyeButton();
         UpdatePasswordMask();
-        // 主题切换后语义色也跟着换：清掉签名强制重建胶囊文字
-        _tokenCapsuleKey = "";
         UpdateTokenHint();
         // 第 3 步胶囊的绿/蓝同样随主题走，需要按新配色重建一次
         _accountCapsuleKey = "";
@@ -2645,9 +2637,14 @@ public sealed partial class SimulationPage : Page
         StrategyMultiplierHint.Visibility = Visibility.Collapsed;
     }
 
-    // -------- Token（未申请时直接提交；已申请过则查看申请记录）--------
+    // -------- Token（第 5 步「点这里」打开申请记录弹窗；未申请时弹窗里提供申请按钮）--------
 
-    /// <summary>第 5 步胶囊的三种状态：可直接申请 / 已提交待审核 / 已有生效 Token</summary>
+    /// <summary>Token 说明文案（原第 5 步问号内容，现显示在申请记录弹窗里；与 mac 壳逐字一致）</summary>
+    private const string TokenHelpText =
+        "客户端连接服务器需要有效的 Token。点「申请 Token」直接向服务器提交申请，"
+        + "等待审批通过后客户端会自动领取并保存；申请记录在下方查看。";
+
+    /// <summary>第 5 步 Token 记录的三种状态：可直接申请 / 已提交待审核 / 已有生效 Token</summary>
     private enum TokenCapsuleState
     {
         NotApplied,
@@ -2655,10 +2652,7 @@ public sealed partial class SimulationPage : Page
         Active,
     }
 
-    /// <summary>
-    /// 已提交未审核、或已有有效 Token 时，胶囊文字改为「Token 管理」并用语义色，
-    /// 点击改为弹出申请记录——此时再点「申请」只会重复提交同一用途的申请。
-    /// </summary>
+    /// <summary>当前 Token 状态（决定弹窗里是否显示「申请 Token」按钮）：已申请过就不再重复提交。</summary>
     private TokenCapsuleState CurrentTokenState()
     {
         var status = State.TokenStatus;
@@ -2686,24 +2680,11 @@ public sealed partial class SimulationPage : Page
         return TokenCapsuleState.NotApplied;
     }
 
-    private async void OnTokenHelpClick(object sender, RoutedEventArgs e)
-    {
-        await ShowInfoAsync(
-            "申请 Token",
-            "客户端连接服务器需要有效的 Token。点「申请 Token」直接向服务器提交申请，"
-            + "等待审批通过后客户端会自动领取并保存；已提交或已通过后，点「Token 管理」查看申请记录。");
-    }
-
-    private async void OnTokenRequestClick(object sender, RoutedEventArgs e)
+    /// <summary>申请 Token（Token 申请记录弹窗里未申请时的按钮）：提交后由状态事件刷新按钮可见性。</summary>
+    private async void RequestTokenFromDialog()
     {
         if (_tokenRequesting)
         {
-            return;
-        }
-        // 已申请过就不再重复提交，改为查看进度
-        if (CurrentTokenState() != TokenCapsuleState.NotApplied)
-        {
-            await ShowTokenRecordsAsync();
             return;
         }
         _tokenRequesting = true;
@@ -2752,35 +2733,6 @@ public sealed partial class SimulationPage : Page
             text.Contains("失败") || text.Contains("拒绝") || text.Contains("错误")
                 ? Hex(0xE3342F)
                 : text.Contains("已通过") ? Hex(0x34C759) : Palette.Dim);
-
-        var state = CurrentTokenState();
-        var title = _tokenRequesting
-            ? "申请中..."
-            : state == TokenCapsuleState.NotApplied ? "申请 Token" : "Token 管理";
-        // 文字颜色放在 TextBlock 上：Button 模板在悬停/按下时会把 Foreground 换成
-        // 默认资源色，直接给 Button 上色会让黄/绿在鼠标移上去时消失
-        var capsuleColor = _tokenRequesting
-            ? Palette.Primary
-            : state switch
-            {
-                TokenCapsuleState.Pending => Palette.Warning,
-                TokenCapsuleState.Active => Palette.Success,
-                _ => Palette.Primary,
-            };
-        // 状态事件很频繁，文案与颜色没变时不重建 Content，避免按钮反复重绘
-        var capsuleKey = $"{title}|{capsuleColor}";
-        if (capsuleKey != _tokenCapsuleKey)
-        {
-            _tokenCapsuleKey = capsuleKey;
-            TokenRequestButton.Content = new TextBlock
-            {
-                Text = title,
-                FontSize = 12,
-                Foreground = Brush(capsuleColor),
-            };
-        }
-        // 申请中虽不重复提交，但也没必要弹记录，直接置灰防误触
-        TokenRequestButton.IsEnabled = !_tokenRequesting;
         // 只有弹窗开着时才需要重建记录列表（审批状态变化时同步刷新）
         if (_tokenRecordsDialogOpen)
         {
@@ -2788,13 +2740,20 @@ public sealed partial class SimulationPage : Page
         }
     }
 
-    /// <summary>Token 申请记录弹窗：只读展示进度，申请入口在步骤 5 的胶囊上。</summary>
+    /// <summary>Token 申请记录弹窗：展示状态 / 说明 / 记录；未申请时底部提供「申请 Token」按钮。</summary>
     private void BuildTokenRecordsDialog()
     {
         TokenRecordsStatus = new TextBlock
         {
             FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        // 原第 5 步问号里的说明：随弹窗展示
+        TokenRecordsNote = new TextBlock
+        {
+            Text = TokenHelpText,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
         };
         TokenRecordsEmptyHint = new TextBlock
@@ -2805,15 +2764,28 @@ public sealed partial class SimulationPage : Page
         };
         TokenRecordsPanel = new StackPanel { Spacing = 0 };
         TokenRecordsDivider = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 1 };
+        // 未申请时的申请入口（原第 5 步胶囊点文字即申请的能力移到弹窗里）
+        TokenRecordsApplyButton = new Button
+        {
+            Content = "申请 Token",
+            FontSize = 12,
+            MinHeight = 32,
+            Padding = new Thickness(14, 0, 14, 0),
+            CornerRadius = new CornerRadius(8),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        TokenRecordsApplyButton.Click += (_, _) => RequestTokenFromDialog();
 
         var content = new StackPanel { Spacing = 12, Width = 460 };
         // 标题行自己画在内容顶部：只有这样才能把「刷新状态」「关闭」和标题放进同一行
         content.Children.Add(BuildTokenRecordsTitleRow());
         content.Children.Add(TokenRecordsStatus);
+        content.Children.Add(TokenRecordsNote);
         content.Children.Add(TokenRecordsDivider);
         content.Children.Add(TokenRecordsEmptyHint);
         // 记录多时弹窗内滚动，避免窗口被撑高
         content.Children.Add(new ScrollViewer { Content = TokenRecordsPanel, MaxHeight = 320 });
+        content.Children.Add(TokenRecordsApplyButton);
 
         // 不再用 ContentDialog 的 Title / CloseButtonText，系统按钮行会另起一行
         _tokenRecordsDialog = new ContentDialog { Content = content };
@@ -2903,7 +2875,16 @@ public sealed partial class SimulationPage : Page
         }
         TokenRecordsStatus.Text = State.TokenStatus.Length == 0 ? "未申请" : State.TokenStatus;
         TokenRecordsStatus.Foreground = Brush(TokenStatusColor(State.TokenStatus));
+        TokenRecordsNote.Foreground = Brush(Palette.Dim);
         TokenRecordsDivider.Fill = Brush(Palette.Divider);
+        // 未申请时显示「申请 Token」按钮；申请中置灰；已申请隐藏
+        var state = CurrentTokenState();
+        TokenRecordsApplyButton.Visibility = state == TokenCapsuleState.NotApplied
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        TokenRecordsApplyButton.IsEnabled = !_tokenRequesting;
+        TokenRecordsApplyButton.Content = _tokenRequesting ? "申请中..." : "申请 Token";
+        TokenRecordsApplyButton.Foreground = Brush(Palette.Primary);
 
         var records = State.TokenRecords;
         TokenRecordsEmptyHint.Foreground = Brush(Palette.Dim);
@@ -2993,10 +2974,26 @@ public sealed partial class SimulationPage : Page
         Intro.Text = "在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：";
         // 官网链接跟在正文后面，不单独占一行；正文继承 Step2 的主题色与 15px 字号
         SetTextWithLink(Step2, "2，在快期客户端或天勤官网注册：", UrlRegister);
+        // 第 5 步「点这里」：点击打开 Token 申请记录弹窗（说明与申请按钮都在弹窗里）
+        BuildStep5Link();
         // 第 6 步「点这里」：点击等同页顶行情品种按钮——先关快速开始弹窗再开行情品种弹层
         BuildStep6Link();
         // 第 7 步「点这里」：点击等同页顶交易策略按钮——先关快速开始弹窗再开策略弹层
         BuildStep7Link();
+    }
+
+    /// <summary>第 5 步「点这里」链接：主题蓝下划线，点击打开 Token 申请记录弹窗。</summary>
+    private void BuildStep5Link()
+    {
+        Step5Link.Inlines.Clear();
+        Step5Link.FontSize = 12;
+        var link = new Hyperlink { Foreground = new SolidColorBrush(ThemeTokens.Link) };
+        link.Inlines.Add(new Run { Text = "点这里" });
+        link.Click += async (_, _) =>
+        {
+            await ShowTokenRecordsAsync();
+        };
+        Step5Link.Inlines.Add(link);
     }
 
     /// <summary>第 6 步「点这里」链接：主题蓝下划线，点击走行情品种弹层（不打开浏览器）。</summary>

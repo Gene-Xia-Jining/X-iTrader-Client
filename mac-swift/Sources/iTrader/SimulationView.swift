@@ -631,9 +631,7 @@ struct SimulationView: View {
     // 测试连接进行中（按钮置灰）
     @State private var testing = false
     // 步骤 7 的说明弹窗（原步骤下方的提示行）；第 6 步的说明已移到行情品种弹窗下部
-    // 步骤 5「申请 Token」的说明弹窗 + 申请中的回执
-    @State private var showTokenHelp = false
-    @State private var tokenHelpHover = false
+    // 步骤 5 的 Token 申请记录弹窗 + 申请中的回执
     @State private var tokenRequesting = false
     /// 本次申请的返回值；空串时提示行改为跟随后端实时状态
     @State private var tokenMessage = ""
@@ -756,7 +754,7 @@ struct SimulationView: View {
             if kind == .sim {
                 fillFromAccount()
                 fillServerUrl()
-                // 第 5 步要在胶囊后显示当前审批状态，进页面时拉一次
+                // 第 5 步弹窗展示当前审批状态，进页面时拉一次
                 appState.refreshTokenStatus()
             }
             // 切页回来时浮层可能还开着（状态存在 App 级 popupState 里）：重新装上窗口级点外收起监视器
@@ -1636,10 +1634,11 @@ struct SimulationView: View {
 
                 serverRow
 
-                // 第 5 步：胶囊内直接向服务器申请 Token，结果紧随其后显示
+                // 第 5 步：标题后跟「点这里」链接，点击打开 Token 申请记录弹窗
+                //（问号说明与「申请 Token」按钮都在弹窗里）
                 HStack(spacing: 8) {
-                    guideLabel("5，")
-                    tokenEntryCapsule
+                    guideLabel("5，申请 Token：")
+                    tokenEntryLink
                     if !tokenHint.isEmpty {
                         Text(tokenHint)
                             .font(AppTheme.dimFont)
@@ -1938,17 +1937,16 @@ struct SimulationView: View {
         "填写快期（天勤）账号的注册手机号与密码，客户端用它登录模拟交易账户。输入完成即自动保存。"
     }
 
-    // MARK: - 步骤 5 Token 申请胶囊
+    // MARK: - 步骤 5 Token 申请入口与申请记录弹窗
 
-    /// 第 5 步胶囊的三种状态：可直接申请 / 已提交待审核 / 已有生效 Token
+    /// 第 5 步 Token 的三种状态（决定弹窗里是否显示「申请 Token」按钮）：可直接申请 / 已提交待审核 / 已有生效 Token
     private enum TokenCapsuleState {
         case notApplied
         case pending
         case active
     }
 
-    /// 已提交未审核、或已有有效 Token 时，胶囊文字改为「Token 管理」并用语义色，
-    /// 点击改为弹出申请记录——此时再点「申请」只会重复提交同一用途的申请。
+    /// 已提交未审核、或已有有效 Token 时不再提供「申请 Token」按钮（重复提交同一用途无意义）。
     private var tokenCapsuleState: TokenCapsuleState {
         let status = appState.tokenStatus
         // 后端只在本地确实持有凭据时才报「已通过…已加密保存」；
@@ -1963,40 +1961,22 @@ struct SimulationView: View {
         return .notApplied
     }
 
-    /// 步骤 5 入口胶囊：点文字直接向服务器提交申请，点右侧问号看说明。
-    private var tokenEntryCapsule: some View {
-        entryCapsule(
-            tokenCapsuleTitle,
-            titleColor: tokenCapsuleColor,
-            helpText: tokenHelpText,
-            isHelpPresented: $showTokenHelp,
-            isHelpHovering: $tokenHelpHover
-        ) {
-            if tokenRequesting { return }
-            if tokenCapsuleState == .notApplied {
-                applyToken()
-            } else {
-                showTokenRecords = true
-            }
+    /// 步骤 5 的「点这里」链接：点击打开 Token 申请记录弹窗（说明与申请按钮都在弹窗里）
+    private var tokenEntryLink: some View {
+        Button {
+            showTokenRecords = true
+        } label: {
+            Text("点这里")
+                .font(AppTheme.bodyFont)
+                .foregroundColor(AppTheme.link)
+                .underline()
         }
+        .buttonStyle(.plain)
+        .pointerCursor()
     }
 
-    private var tokenCapsuleTitle: String {
-        if tokenRequesting { return "申请中..." }
-        return tokenCapsuleState == .notApplied ? "申请 Token" : "Token 管理"
-    }
-
-    private var tokenCapsuleColor: Color {
-        guard !tokenRequesting else { return AppTheme.primary(scheme) }
-        switch tokenCapsuleState {
-        case .notApplied: return AppTheme.primary(scheme)
-        case .pending: return AppTheme.warning(scheme)
-        case .active: return AppTheme.success(scheme)
-        }
-    }
-
-    /// 胶囊后的结果提示：只显示失败回执与「已拒绝」这类异常状态。
-    /// 待审核 / 已通过已由胶囊文字与颜色表达，不再占一行重复说明。
+    /// 第 5 步行后的结果提示：只显示失败回执与「已拒绝」这类异常状态。
+    /// 待审核 / 已通过已由弹窗状态行表达，不再占一行重复说明。
     private var tokenHint: String {
         if tokenMessage.contains("失败") { return tokenMessage }
         let status = appState.tokenStatus
@@ -2033,7 +2013,8 @@ struct SimulationView: View {
         return f
     }()
 
-    /// 申请记录弹窗：已申请过（待审核 / 已通过）时点胶囊打开，只读展示进度。
+    /// 申请记录弹窗：第 5 步「点这里」打开；展示状态、说明（原问号内容）与记录列表；
+    /// 未申请时在弹窗底部提供「申请 Token」按钮。
     private var tokenRecordsDialog: some View {
         VStack(alignment: .leading, spacing: 12) {
             // 标题行右侧就放刷新与关闭：记录列表占满剩余高度，底部不再单独留一行按钮
@@ -2053,6 +2034,13 @@ struct SimulationView: View {
             Text(appState.tokenStatus.isEmpty ? "未申请" : appState.tokenStatus)
                 .font(AppTheme.dimFont.weight(.semibold))
                 .foregroundColor(tokenStatusColor)
+
+            // 原第 5 步问号里的说明：随弹窗展示
+            Text(tokenHelpText)
+                .font(AppTheme.dimFont)
+                .foregroundColor(AppTheme.dim(scheme))
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
 
             HairlineDivider()
 
@@ -2075,6 +2063,17 @@ struct SimulationView: View {
                 }
                 // 记录多时弹窗内滚动，避免窗口被撑高
                 .frame(maxHeight: 320)
+            }
+
+            // 未申请时保留申请入口（原胶囊点文字即申请的能力移到弹窗里）
+            if tokenCapsuleState == .notApplied {
+                HStack {
+                    Spacer(minLength: 0)
+                    AppButton(tokenRequesting ? "申请中..." : "申请 Token",
+                              variant: .primary, size: .inline, disabled: tokenRequesting) {
+                        applyToken()
+                    }
+                }
             }
         }
         .padding(20)
@@ -2384,10 +2383,10 @@ struct SimulationView: View {
         }
     }
 
-    /// 步骤 5 问号弹窗文案：说明 Token 与服务器鉴权的关系
+    /// Token 说明文案（原第 5 步问号内容，现显示在申请记录弹窗里；与 WinUI 壳逐字一致）
     private var tokenHelpText: String {
         "客户端连接服务器需要有效的 Token。点「申请 Token」直接向服务器提交申请，"
-        + "等待审批通过后客户端会自动领取并保存；已提交或已通过后，点「Token 管理」查看申请记录。"
+        + "等待审批通过后客户端会自动领取并保存；申请记录在下方查看。"
     }
 
     // MARK: - 品种说明（页顶行情品种弹层下部显示）
