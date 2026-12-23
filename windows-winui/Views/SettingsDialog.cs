@@ -164,12 +164,13 @@ internal sealed class SettingsDialog : IDisposable
         _appIconPanel = BuildAppIconPanel(palette);
 
         // ---- 左右布局 ----
-        // 无标题行（不设 ContentDialog.Title）：只有左导航 + 右内容两列。
+        // 无标题行（不设 ContentDialog.Title）：左导航 + 分隔线 + 右内容三列。
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // 左列：导航宽度随内容自适应（minWidth 兜底），不铺底色、不画分隔线，
+        // 左列：导航宽度随内容自适应（minWidth 兜底），不铺底色，
         // 选中项靠实底高亮区分
         var navCol = new Border
         {
@@ -179,6 +180,16 @@ internal sealed class SettingsDialog : IDisposable
         };
         body.Children.Add(navCol);
         Grid.SetColumn(navCol, 0);
+
+        // 左栏与右列之间一条发丝线（对齐 mac 壳 sidebar 右侧的 Rectangle）
+        var divider = new Border
+        {
+            Width = 1,
+            Background = new SolidColorBrush(palette.Hairline),
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        body.Children.Add(divider);
+        Grid.SetColumn(divider, 1);
 
         // 右列：内容区用 Grid 撑满，内部的 ScrollViewer 才能拿到确定高度并滚动。
         var contentCol = new Grid();
@@ -201,7 +212,7 @@ internal sealed class SettingsDialog : IDisposable
         Grid.SetRow(panes, 0);
 
         body.Children.Add(contentCol);
-        Grid.SetColumn(contentCol, 1);
+        Grid.SetColumn(contentCol, 2);
 
         // 无标题行（对齐 mac 壳 SettingsSheet）：不设 Title 与 CloseButtonText——
         // ContentDialog 模板在无 Title 时折叠标题区、无按钮时折叠按钮区，内容直接铺满弹窗。

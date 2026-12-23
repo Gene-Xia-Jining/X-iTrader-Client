@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import iTraderCore
 
 /// 设置弹窗：左侧分类导航 + 右侧内容（由应用菜单「设置…」(⌘,) 弹出）。
@@ -46,11 +47,16 @@ struct SettingsSheet: View {
     /// 运行环境清单：只在首次切到「运行环境」时扫描一次，来回切分类不重扫
     @State private var inventory: RuntimeInventory?
     @State private var inventoryScanned = false
+    /// 点弹窗外关闭的窗口级监视器（sheet 开着时安装，关闭即卸）
+    @State private var outsideClickMonitor = SheetOutsideClickMonitor()
 
     var body: some View {
-        // 无标题行：左导航 + 右内容直接铺开，按 Esc 关闭
+        // 无标题行：左导航 + 分隔线 + 右内容直接铺开，按 Esc 或点弹窗外关闭
         HStack(alignment: .top, spacing: 0) {
             sidebar
+            Rectangle()
+                .fill(AppTheme.hairline(scheme))
+                .frame(width: 1)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -59,6 +65,11 @@ struct SettingsSheet: View {
         .background(AppTheme.canvas(scheme))
         // 无「完成」按钮后仍可按 Esc 关闭
         .onExitCommand { onClose() }
+        // 点弹窗外关闭：sheet 是独立窗口，监听左键按下，目标窗口不是 sheet 即视为点在外面
+        .background(SheetWindowReporter { window in
+            outsideClickMonitor.install(in: window, onOutsideClick: onClose)
+        })
+        .onDisappear { outsideClickMonitor.uninstall() }
     }
 
     /// 弹窗高度：吃满主窗口高度，上下各留一点边距（弹窗带圆角阴影，完全贴边会显得憋）。
@@ -808,5 +819,75 @@ private struct AppIconSettingsPane: View {
         }
         .buttonStyle(.plain)
         .pointerCursor()
+    }
+}
+
+// MARK: - 设置弹窗：点弹窗外关闭
+
+/// 上报承载本视图的 NSWindow（sheet 自身窗口），供点外关闭监视器安装使用。
+/// hitTest 返回 nil，不参与命中，不影响弹窗内容。
+private struct SheetWindowReporter: NSViewRepresentable {
+    let onWindow: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> ReporterView {
+        let view = ReporterView()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ view: ReporterView, context: Context) {
+        view.onWindow = onWindow
+        view.report()
+    }
+
+    final class ReporterView: NSView {
+        var onWindow: ((NSWindow) -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            report()
+        }
+
+        func report() {
+            guard let window else { return }
+            onWindow?(window)
+        }
+    }
+}
+
+/// 设置 sheet 的窗口级「点弹窗外关闭」监视器。
+/// sheet 是独立窗口：点主窗口等 sheet 以外的区域时 AppKit 默认只响一声把点击吃掉，
+/// 这里用 NSEvent 本地监视器监听本 App 的左键按下，目标窗口不是 sheet 自身即视为
+/// 点在弹窗外，关闭弹窗并吞掉这次点击（避免穿透触发下层控件）。
+@MainActor
+final class SheetOutsideClickMonitor: @unchecked Sendable {
+    private var token: Any?
+    private var onOutsideClick: (() -> Void)?
+    private weak var sheetWindow: NSWindow?
+
+    func install(in window: NSWindow, onOutsideClick: @escaping () -> Void) {
+        sheetWindow = window
+        self.onOutsideClick = onOutsideClick
+        guard token == nil else { return }
+        token = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            var swallow = false
+            MainActor.assumeIsolated {
+                guard let self, let sheet = self.sheetWindow else { return }
+                // 点在 sheet 自身（卡片内部）：不关
+                guard let target = event.window, target !== sheet else { return }
+                self.onOutsideClick?()
+                swallow = true
+            }
+            return swallow ? nil : event
+        }
+    }
+
+    func uninstall() {
+        if let token { NSEvent.removeMonitor(token) }
+        token = nil
+        onOutsideClick = nil
+        sheetWindow = nil
     }
 }
