@@ -1775,12 +1775,12 @@ struct SimulationView: View {
             .textSelection(.enabled)
     }
 
-    /// 链接行：灰前缀 + #007aff 下划线链接（点击打开浏览器）；
+    /// 链接行：前缀与链接同用快速开始的正文字色（ink），链接加 #007aff 下划线（点击打开浏览器）；
     /// 字号默认 13，下载浮层里传快速开始的引导字号 14 与之对齐
     private func linkRow(_ prefix: String, _ urlString: String, size: CGFloat = 13) -> some View {
         var prefixAttr = AttributedString(prefix)
         prefixAttr.font = Font.system(size: size)
-        prefixAttr.foregroundColor = AppTheme.dim(scheme)
+        prefixAttr.foregroundColor = AppTheme.ink(scheme)
         var linkAttr = AttributedString(urlString)
         linkAttr.font = Font.system(size: size)
         linkAttr.link = URL(string: urlString)
@@ -2233,9 +2233,11 @@ struct SimulationView: View {
                 .stroke(AppTheme.hairline(scheme), lineWidth: 1)
         )
         .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.18), radius: 24, y: 10)
-        // 卡片整块吃掉点击：点在留白处不穿透到捕获层
+        // 卡片整块吃掉点击：点在留白处不穿透到捕获层。
+        // 用 simultaneousGesture 而不是 onTapGesture——后者独占手势，会把链接文字的
+        // 拖选（选中复制）一并吃掉，链接就没法选中了
         .contentShape(RoundedRectangle(cornerRadius: 14))
-        .onTapGesture {}
+        .simultaneousGesture(TapGesture().onEnded {})
         .onExitCommand { showDownloadLinks = false }
     }
 

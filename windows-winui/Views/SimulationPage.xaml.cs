@@ -3030,13 +3030,13 @@ public sealed partial class SimulationPage : Page
         return link;
     }
 
-    /// <summary>链接行：灰前缀 + 主题蓝下划线链接（点击走系统浏览器）；
+    /// <summary>链接行：前缀与链接同用快速开始的正文色（Ink），链接为主题蓝下划线（点击走系统浏览器）；
     /// 字号取快速开始引导正文（14）与之对齐</summary>
     private void SetLink(TextBlock block, string prefix, string url)
     {
         block.Inlines.Clear();
         block.FontSize = StartGuideFontSize;
-        block.Inlines.Add(new Run { Text = prefix, Foreground = Brush(Palette.Dim) });
+        block.Inlines.Add(new Run { Text = prefix, Foreground = Brush(Palette.Ink) });
         block.Inlines.Add(CreateHyperlink(url));
     }
 
