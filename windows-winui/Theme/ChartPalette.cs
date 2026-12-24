@@ -21,6 +21,12 @@ internal static class ChartPalette
     /// <summary>固定色：绿跌（开空/亏损为绿）</summary>
     internal static Color Down { get; } = Hex(0x4EB87A);
 
+    /// <summary>失败信号标记：警示黄（失败既不是盈利也不是亏损，用成交方向色画会
+    /// 让人以为图上多了一笔单），与 mac 壳 ChartPalette.failedMark 同口径</summary>
+    internal static Color FailedMark(bool dark) => dark
+        ? Hex(0xF2BD4C)
+        : Hex(0xC88A19);
+
     /// <summary>明细表底 / 跳转标签文字底（深色跟随暖棕黑阶梯，对齐 mac 壳）</summary>
     internal static Color Background(bool dark) => dark
         ? Hex(0x30302E)

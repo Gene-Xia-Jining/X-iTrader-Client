@@ -54,6 +54,12 @@ enum ChartPalette {
     // 固定色：红涨绿跌（开多/盈利为红）
     static let up = Color(red: 0.878, green: 0.322, blue: 0.302)
     static let down = Color(red: 0.306, green: 0.722, blue: 0.478)
+    /// 失败信号标记：警示黄（不与红涨绿跌混淆——失败既不是盈利也不是亏损，
+    /// 用成交方向色画会让人以为图上多了一笔单）
+    static func failedMark(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(red: 0.949, green: 0.741, blue: 0.298)
+                   : Color(red: 0.784, green: 0.541, blue: 0.098)
+    }
 }
 
 /// 行情图区通用药丸：周期档位与明细表过滤条共用（高 32、12 号字、选中/悬停淡底、胶囊）。
@@ -333,6 +339,49 @@ struct ChartPositionMark {
     let openTimeMs: Int64?  // 从成交标记里配到的同合约同方向开仓时间，配不到为 nil
 }
 
+/// 画在 K 线上的失败信号标记（信号没成交，与绿/红成交三角形区分开）。
+///
+/// 定位：收盘确认策略按信号自带的 exec_time 落到「可成交那根」，标记画在该根
+/// 右缘（该根结束时信号才成立，用户确认口径）；逐 tick 策略没有 exec_time，
+/// 按 received_at 近似到最近一根，isApproximate 为 true 时标记上注明「近似」。
+struct ChartFailedMark: Identifiable {
+    let id: String          // signal_id
+    let barIdx: Int         // 全局根下标
+    let price: Double?      // 标记价位（exec_price / 信号价 / 该根收盘）
+    let isShort: Bool
+    let isApproximate: Bool
+
+    /// 失败信号 → 图上标记。符号按品种码对齐 K 线，与成交标记同一套匹配规则。
+    static func marks(
+        from signals: [FailedSignalRecord], varietyCode: String, bars: [KlineBar],
+        contractSymbol: String? = nil,
+        barIndex: (Int64, [KlineBar]) -> Int?
+    ) -> [ChartFailedMark] {
+        var out: [ChartFailedMark] = []
+        for signal in signals {
+            guard ChartTool.matchesKlineTarget(signal.symbol, varietyCode: varietyCode, contractSymbol: contractSymbol) else { continue }
+            // 优先用信号自带定位（exec_time 是秒），退回收到时间
+            let locateMs: Int64?
+            if let execTime = signal.execTime {
+                locateMs = Int64(execTime) * 1000
+            } else if signal.receivedAt > 0 {
+                locateMs = Int64(signal.receivedAt) * 1000
+            } else {
+                locateMs = nil
+            }
+            guard let ms = locateMs, let idx = barIndex(ms, bars) else { continue }
+            out.append(ChartFailedMark(
+                id: signal.signalID,
+                barIdx: idx,
+                price: signal.execPrice ?? signal.price ?? bars[idx].close,
+                isShort: signal.isShort,
+                isApproximate: signal.isApproximate
+            ))
+        }
+        return out
+    }
+}
+
 /// 画在 K 线上的一笔交易连线（配对开仓价 → 平仓价）。
 /// 配对结果来自后端（trade_history 平仓行的 open_price/open_time，含跨日历史开仓），
 /// 壳端只有当日成交、无法自行重放出一致配对，不再本地 FIFO。
@@ -565,6 +614,12 @@ struct MarketChartView: View {
     @State private var chartSize: CGSize = .zero
     /// 当前悬停命中的历史三角形（成交 id）；鼠标移开即失效。本单持仓三角形不参与。
     @State private var hoveredLineId: String?
+    /// 当前悬停命中的失败标记（signal_id）：加粗 + 近似标注；鼠标移开即失效。
+    @State private var hoveredFailedId: String?
+    /// 点击失败标记后待确认的信号（弹确认框再补单，避免误点直接下单）
+    @State private var pendingRetry: FailedSignalRecord?
+    /// 补单结果提示（失败原因 / 成功文案）
+    @State private var retryNotice: String?
 
     // 布局常量：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
     private let axisWidth: CGFloat = 58       // 左右两侧标注区宽
@@ -646,6 +701,7 @@ struct MarketChartView: View {
         let end: Int
         let visible: [KlineBar]
         let lines: [ChartTradeLine]
+        let failedMarks: [ChartFailedMark]
         let priceHigh: CGFloat
         let priceLow: CGFloat
         let candleHigh: CGFloat
@@ -712,6 +768,21 @@ struct MarketChartView: View {
                 priceLow = min(priceLow, CGFloat(line.openPrice), CGFloat(line.closePrice))
             }
         }
+        // 失败标记：只在「显示交易」开着时出现（与成交标记同一个开关），
+        // 价位也纳入值域，否则标记可能画在价格区外看不见
+        let failedMarks = showTradeMarks
+            ? ChartFailedMark.marks(
+                from: appState.activeFailedSignals, varietyCode: varietyCode, bars: bars,
+                contractSymbol: klineContractSymbol,
+                barIndex: { Self.strictBarIndex(ofTimeMs: $0, in: $1, durationSeconds: currentDuration.seconds) }
+            ).filter { $0.barIdx >= start && $0.barIdx < end }
+            : []
+        for mark in failedMarks {
+            if let p = mark.price {
+                priceHigh = max(priceHigh, CGFloat(p))
+                priceLow = min(priceLow, CGFloat(p))
+            }
+        }
         guard priceHigh > priceLow else { return nil }
         let pad = (priceHigh - priceLow) * 0.08
         priceHigh += pad
@@ -719,6 +790,7 @@ struct MarketChartView: View {
 
         return ViewportGeometry(
             start: start, end: end, visible: visible, lines: lines,
+            failedMarks: failedMarks,
             priceHigh: priceHigh, priceLow: priceLow,
             candleHigh: candleHigh, candleLow: candleLow,
             priceAreaBottom: priceAreaBottom,
@@ -760,6 +832,8 @@ struct MarketChartView: View {
                         crosshairKeyboardActive = false
                         // 悬停命中历史三角形：驱动高亮与开/平仓价线，与十字光标互不阻塞
                         hoveredLineId = hitTestTradeLine(at: point)?.id
+                        // 失败标记优先于十字光标：命中时给加粗 + 近似标注反馈
+                        hoveredFailedId = hitTestFailedMark(at: point)?.signalID
                         // 仅在开启光标时更新；拖动平移中仍实时跟随（看盘习惯）
                         if crosshairOn {
                             crosshairPoint = point
@@ -772,6 +846,7 @@ struct MarketChartView: View {
                     onHoverEnd: {
                         // 鼠标移出图区即取消 hover 高亮
                         hoveredLineId = nil
+                        hoveredFailedId = nil
                         // 键盘操控期间鼠标可能不在图内，保留光标位置不随移出清空
                         if !crosshairKeyboardActive { crosshairPoint = nil }
                     },
@@ -852,6 +927,37 @@ struct MarketChartView: View {
             if inside(point.x, point.y, o, c, r) {
                 let area = abs(xC - xO) * abs(yC - yO) / 2
                 if area < hitArea { hitArea = area; hit = line }
+            }
+        }
+        return hit
+    }
+
+    /// 点击 / 悬停坐标 → 命中的失败标记（方框外扩 3pt 作为容差，标记本身很小）。
+    /// 几何口径与 canvas 完全一致：标记画在该根右缘（xGlobal + candleWidth/2）。
+    private func hitTestFailedMark(at point: CGPoint) -> FailedSignalRecord? {
+        guard showTradeMarks else { return nil }
+        guard let geo = viewportGeometry(size: chartSize, candleWidth: candleWidth) else { return nil }
+        let priceTop: CGFloat = 2
+        let priceHeight = geo.priceAreaBottom - priceTop - 2
+        func yPrice(_ p: Double) -> CGFloat {
+            priceTop + (geo.priceHigh - CGFloat(p)) / (geo.priceHigh - geo.priceLow) * priceHeight
+        }
+        let tolerance: CGFloat = 3
+        var hit: FailedSignalRecord?
+        var hitDistance: CGFloat = .greatestFiniteMagnitude
+        for mark in geo.failedMarks {
+            guard let price = mark.price else { continue }
+            let rightEdge = geo.plotLeft + CGFloat(mark.barIdx - geo.start) * candleWidth + candleWidth / 2
+            let cx = min(max(rightEdge, geo.plotLeft + 4), geo.plotRight - 4)
+            let cy = yPrice(price)
+            let dx = abs(point.x - cx)
+            let dy = abs(point.y - cy)
+            guard dx <= 4 + tolerance, dy <= 4 + tolerance else { continue }
+            // 多命中取离鼠标最近的
+            let distance = dx * dx + dy * dy
+            if distance < hitDistance {
+                hitDistance = distance
+                hit = appState.activeFailedSignals.first { $0.signalID == mark.id }
             }
         }
         return hit
@@ -956,6 +1062,7 @@ struct MarketChartView: View {
             let priceHigh = geo.priceHigh
             let priceLow = geo.priceLow
             let lines = geo.lines
+            let failedMarks = geo.failedMarks
             let bars = klineStore.bars
 
             // 价格区上下各留 2pt（原 6pt）：顶部留白过多显得空，收到 2 后蜡烛更贴近顶部刻度线
@@ -1129,6 +1236,48 @@ struct MarketChartView: View {
             // 右缘标注文字左缘前 1pt：指示线连到这里，与文字留一点距离（最新价/量、开仓价共用）
             func guideEndX(_ label: String) -> CGFloat {
                 width - 4 - labelWidth(label) - 1
+            }
+
+            // 失败信号标记：画在该根 K 线的右缘（收盘确认策略在下一根开盘成交，
+            // 信号那根结束时才成立；用户确认的定位口径就是「右缘」）。
+            // 红色空心方框 + 中间叉，与成交的实心三角形明显区分；鼠标悬停加粗并
+            // 在右上角标出「近似」（逐 tick 策略按收到时间定位的情况）。
+            // 与成交标记共用「显示交易」开关。
+            if showTradeMarks, !failedMarks.isEmpty {
+                let half: CGFloat = 4
+                for mark in failedMarks {
+                    guard let price = mark.price else { continue }
+                    let rightEdge = xGlobal(mark.barIdx) + candleWidth / 2
+                    let cx = min(max(rightEdge, plotLeft + half), plotRight - half)
+                    let cy = yPrice(price)
+                    guard cy >= priceTop && cy <= priceAreaBottom else { continue }
+                    let hovered = hoveredFailedId == mark.id
+                    let box = CGRect(x: cx - half, y: cy - half, width: half * 2, height: half * 2)
+                    let color = ChartPalette.failedMark(scheme)
+                    ctx.stroke(Path(box), with: .color(color.opacity(hovered ? 1.0 : 0.85)),
+                               lineWidth: hovered ? 2 : 1.2)
+                    var cross = Path()
+                    cross.move(to: CGPoint(x: box.minX + 1, y: box.minY + 1))
+                    cross.addLine(to: CGPoint(x: box.maxX - 1, y: box.maxY - 1))
+                    cross.move(to: CGPoint(x: box.maxX - 1, y: box.minY + 1))
+                    cross.addLine(to: CGPoint(x: box.minX + 1, y: box.maxY - 1))
+                    ctx.stroke(cross, with: .color(color.opacity(hovered ? 1.0 : 0.85)),
+                               lineWidth: hovered ? 2 : 1.2)
+                    if hovered && mark.isApproximate {
+                        // 逐 tick 策略没有信号自带定位，位置是按收到时间近似的
+                        let tag = "近似"
+                        let tw = labelWidth(tag) + 4
+                        let tagRect = CGRect(x: box.maxX + 3, y: cy - 7, width: tw, height: 14)
+                        ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
+                                 with: .color(color.opacity(0.85)))
+                        ctx.draw(
+                            Text(tag)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(ChartPalette.background(scheme)),
+                            at: CGPoint(x: tagRect.midX, y: tagRect.midY)
+                        )
+                    }
+                }
             }
 
             // 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
@@ -1464,8 +1613,14 @@ struct MarketChartView: View {
                 .onEnded { value in
                     // 按下图表即让图表获得键盘焦点，方向键才能移动光标
                     chartFocusRequest &+= 1
-                    // 未越过 6px 平移阈值 → 纯单击：切换十字光标显隐（三角形已改 hover 驱动）
+                    // 未越过 6px 平移阈值 → 纯单击。
+                    // 命中失败标记则先弹确认（补单会真下单，不能误点即执行），
+                    // 否则维持既有行为：切换十字光标显隐（三角形已改 hover 驱动）
                     if panBase == nil {
+                        if let failed = hitTestFailedMark(at: value.location) {
+                            pendingRetry = failed
+                            return
+                        }
                         crosshairOn.toggle()
                         // 开启时立即按点击位置显示光标，无需再动一下鼠标
                         crosshairPoint = crosshairOn ? value.location : nil
@@ -1474,6 +1629,65 @@ struct MarketChartView: View {
                     panBase = nil
                 }
         )
+        // 失败标记点击确认：补单会真下单，先让用户看清是哪条信号、什么方向、什么原因。
+        // 后端还会二次校验服务器当前方向是否仍一致，不一致会直接拒绝并回原因。
+        .alert(
+            "补做失败信号？",
+            isPresented: Binding(
+                get: { pendingRetry != nil },
+                set: { if !$0 { pendingRetry = nil } }
+            ),
+            presenting: pendingRetry
+        ) { signal in
+            Button("取消", role: .cancel) { pendingRetry = nil }
+            Button("确认补单") {
+                pendingRetry = nil
+                retry(signal)
+            }
+        } message: { signal in
+            Text(retryMessage(signal))
+        }
+        .alert(
+            "补单结果",
+            isPresented: Binding(
+                get: { retryNotice != nil },
+                set: { if !$0 { retryNotice = nil } }
+            )
+        ) {
+            Button("好") { retryNotice = nil }
+        } message: {
+            Text(retryNotice ?? "")
+        }
+    }
+
+    private func retryMessage(_ signal: FailedSignalRecord) -> String {
+        let direction = signal.isShort ? "空" : "多"
+        let price = signal.price.map { ChartTool.formatPrice($0) } ?? "—"
+        var lines = [
+            "品种：\(ChartTool.variety(signal.symbol).uppercased())",
+            "方向：\(direction) \(abs(signal.targetPosition)) 手（信号价 \(price)）",
+        ]
+        if signal.isApproximate {
+            lines.append("该策略盘中即成交，图上位置为按收到时间近似。")
+        }
+        if !signal.error.isEmpty {
+            lines.append("失败原因：\(signal.error)")
+        }
+        lines.append("补单按当前市场价成交，执行前会核对服务器当前方向是否仍一致。")
+        return lines.joined(separator: "\n")
+    }
+
+    private func retry(_ signal: FailedSignalRecord) {
+        // 补单必须落到一个具体账户上：由 AppState 按当前行情页类别（sim / live）取
+        let accountID = appState.activeAccountID
+        Task {
+            if let error = await appState.retryFailedSignal(signal, accountID: accountID) {
+                retryNotice = "补单失败：\(error)"
+            } else {
+                retryNotice = "补单已完成：\(ChartTool.variety(signal.symbol).uppercased()) "
+                    + (signal.isShort ? "空" : "多") + " \(abs(signal.targetPosition)) 手"
+            }
+        }
     }
 
     private static let labelFormatter: DateFormatter = {

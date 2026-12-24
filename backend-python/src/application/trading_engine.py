@@ -447,6 +447,9 @@ class TradingEngine:
                     target_position=signal.target_position,
                     received_at=signal.updated_at,
                     status=TradeCommandStatus.PENDING,
+                    # 成交定位随信号一起落库：失败后要在 K 线上标出是哪一根、什么价位
+                    exec_time=signal.exec_time,
+                    exec_price=signal.exec_price,
                 )
             )
         elif existing.status == TradeCommandStatus.EXECUTED:
@@ -464,6 +467,14 @@ class TradingEngine:
             self._log("自动交易关闭", LogLevel.INFO)
             return
 
+        await self._run_signal(signal)
+
+    async def _run_signal(self, signal: StrategySignal, manual: bool = False) -> None:
+        """信号的实际执行：时段门控 → 串行执行 → 失败留痕。
+
+        manual=True 是用户点 K 线失败标记手动重试：调用方已校验过服务器方向，
+        但仍要过时段门控（非交易时段报单不会成交）与信号锁。
+        """
         # 非交易时段不下单：服务器已做了时段门控，这里是第二道防线。快期模拟
         # 柜台在非交易时段也会照常撮合，漏下来就是账户里一笔莫名其妙的持仓。
         # 信号停在 pending（不记失败），等服务器下一笔交易时段的信号再执行；
@@ -473,6 +484,8 @@ class TradingEngine:
                 f"非交易时段，暂不执行: {signal.symbol} 仓位 {signal.target_position}",
                 LogLevel.WARNING,
             )
+            if manual:
+                raise RuntimeError("当前不在交易时段，无法补单")
             return
 
         # 与巡检串行：两者都操作同一账户同一品种的 TargetPosTask，必须排队，
@@ -484,8 +497,22 @@ class TradingEngine:
                 await self.trade_repo.set_status(
                     self.account_id, signal.id, TradeCommandStatus.FAILED, error=str(e)
                 )
-                self.event_bus.publish(TradeFailedEvent(symbol=signal.symbol, error=str(e)))
+                self.event_bus.publish(
+                    TradeFailedEvent(
+                        symbol=signal.symbol,
+                        error=str(e),
+                        signal_id=signal.id,
+                        target_position=signal.target_position,
+                        side=signal.side,
+                        exec_time=signal.exec_time,
+                        exec_price=signal.exec_price,
+                        received_at=signal.updated_at,
+                    )
+                )
                 self._log(f"交易执行失败: {e}", LogLevel.ERROR)
+                # 手动重试的失败要回给调用方（RPC 要带原因），自动路径维持原样
+                if manual:
+                    raise
 
     async def _execute_signal(self, signal: StrategySignal) -> None:
         """按信号调仓。开仓的手数来自服务器；平仓不依赖服务器。
@@ -642,3 +669,110 @@ class TradingEngine:
                 f"仓位结算未完成（本单盈亏已留存，下一单开仓时补结算）: {e}",
                 LogLevel.WARNING,
             )
+
+    async def failed_commands(self, symbols: Optional[list[str]] = None) -> list[TradeCommand]:
+        """当前仍「有效」的失败信号（供 K 线失败标记与重试入口）。
+
+        过滤两条：
+        - 同一品种之后已有 executed 信号（更晚 received_at）→ 那次调仓已经落地，
+          旧失败不再有意义，留着会在图上多画一个红标；
+        - 服务器当前方向已经变了 → 该失败信号作废（「错过不追」的反面：方向都变了
+          再补就是按过期方向开仓）。查询失败时保守保留，由重试入口再做二次校验。
+        """
+        wanted = tuple(symbols or self._symbols)
+        if not wanted:
+            return []
+        rows = await self.trade_repo.failed_recent(self.account_id, list(wanted))
+        if not rows:
+            return []
+        latest_executed: dict[str, TradeCommand] = {}
+        for symbol in wanted:
+            latest = await self.trade_repo.latest_executed(self.account_id, symbol)
+            if latest is not None:
+                latest_executed[symbol] = latest
+        current: dict[str, int] = {}
+        if self._sizing_resolver is not None and self._strategy_id:
+            try:
+                targets = await self._sizing_resolver.current_targets(
+                    self._strategy_id, tuple(wanted)
+                )
+                current = {
+                    symbol: sig.target_position for symbol, sig in targets.signals.items()
+                }
+            except Exception as e:
+                # 查不到就只按「之后有没有 executed」过滤，不因服务器抖动把标记全清空
+                self._log(f"失败信号筛选：查询服务器方向失败（先不过滤方向）: {e}", LogLevel.WARNING)
+        out: list[TradeCommand] = []
+        for row in rows:
+            done = latest_executed.get(row.symbol)
+            if done is not None and done.received_at >= row.received_at:
+                continue
+            if row.symbol in current and current[row.symbol] != row.target_position:
+                continue
+            out.append(row)
+        return out
+
+    async def retry_failed(self, signal_id: str) -> TradeCommand:
+        """手动补单：校验服务器当前方向仍等于该失败信号的目标后重新执行一次。
+
+        为什么不直接按 trade_commands 里的 target_position 下单：服务器可能已经
+        推了新信号（甚至已离场），按旧方向补就是逆着当前策略开仓。容错模式是
+        「错过不追」，补单也必须是「方向还对才补」，这里就是那道闸。
+        """
+        row = await self.trade_repo.get(self.account_id, signal_id)
+        if row is None:
+            raise ValueError(f"未知信号: {signal_id}")
+        if row.status == TradeCommandStatus.EXECUTED:
+            raise RuntimeError("该信号已执行，无需补单")
+        if row.status == TradeCommandStatus.EXECUTING:
+            raise RuntimeError("该信号正在执行，请稍后查看结果")
+        if self._sizing_resolver is None or not self._strategy_id:
+            raise RuntimeError("未选择交易策略或取手数通道不可用，无法补单")
+        targets = await self._sizing_resolver.current_targets(
+            self._strategy_id, (row.symbol,)
+        )
+        current = targets.signals.get(row.symbol)
+        if current is None:
+            raise RuntimeError("服务器上该品种已无当前信号，无法补单")
+        if current.target_position != row.target_position:
+            raise RuntimeError(
+                f"服务器方向已变为 {current.target_position}，与失败信号的 "
+                f"{row.target_position} 不一致，本次信号作废（不按过期方向补单）"
+            )
+        if not self.auto_trade:
+            raise RuntimeError("自动交易已关闭，请先开启自动交易再补单")
+
+        signal = StrategySignal(
+            id=row.id,
+            symbol=row.symbol,
+            side=row.side,
+            price=row.price,
+            target_position=row.target_position,
+            updated_at=row.received_at,
+            strategy_id=self._strategy_id,
+            exec_price=row.exec_price,
+            exec_time=row.exec_time,
+        )
+        await self.trade_repo.set_status(
+            self.account_id, row.id, TradeCommandStatus.PENDING
+        )
+        self._log(
+            f"手动补单: {row.symbol} 目标 {row.target_position} 手（信号 {row.id}）",
+            LogLevel.INFO,
+        )
+        try:
+            await self._run_signal(signal, manual=True)
+        except Exception:
+            # 时段门控在 _run_signal 的 try 之前，不会自己落 failed；
+            # 统一在这里兜底，避免记录停在 pending 让入口一直显示「执行中」
+            latest = await self.trade_repo.get(self.account_id, row.id)
+            if latest is not None and latest.status == TradeCommandStatus.PENDING:
+                await self.trade_repo.set_status(
+                    self.account_id, row.id, TradeCommandStatus.FAILED,
+                    error=latest.error or "补单未执行",
+                )
+            raise
+        result = await self.trade_repo.get(self.account_id, row.id)
+        if result is None or result.status != TradeCommandStatus.EXECUTED:
+            raise RuntimeError(f"补单未成功: {result.error if result else '记录丢失'}")
+        return result

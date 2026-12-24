@@ -539,6 +539,13 @@ class TqSdkTradingExecutor(TradingExecutor):
             task = self._get_task(session, symbol, order_symbol)
             task.set_target_volume(target_position)
 
+            # 断线基线：tqsdk 的断线/恢复写在 api._data["notify"] 里（code
+            # 2019112911=断开、2019112902=重连恢复）。等成交期间只看「本次新增」
+            # 的通知——调仓前就存在的历史断线记录不能让这次调仓一开始就判失败。
+            # 不传 _debug=False 时这些通知只会打日志，不会有人读；不读它就只能
+            # 白等 60 秒再把原因猜成「可能是非交易时段」。
+            seen_notify = self._notify_snapshot(api)
+
             deadline = time.time() + self._fill_timeout
             try:
                 while True:
@@ -564,6 +571,15 @@ class TqSdkTradingExecutor(TradingExecutor):
                     )
                     if error:
                         raise RuntimeError(error)
+                    # 断线了就不可能再报单成交：直接判失败并撤单，不要白等到超时。
+                    # 断线状态（断开多于恢复）才是判据——刚恢复的这一次仍有新通知，
+                    # 但它已经连上了，继续等是合理的。
+                    if self._disconnected(api, seen_notify):
+                        raise RuntimeError(
+                            f"{symbol}（{order_symbol}）调仓至 {target_position} 手失败："
+                            "天勤交易连接已断开，委托无法报出。"
+                            "连接恢复后可在 K 线失败标记上点击补单"
+                        )
                     if time.time() >= deadline:
                         raise TimeoutError(
                             f"{symbol}（{order_symbol}）调仓至 {target_position} 手未在 "
@@ -701,6 +717,55 @@ class TqSdkTradingExecutor(TradingExecutor):
                 f"{order.last_msg or '未返回原因'}"
             )
         return ""
+
+    # tqsdk 连接通知 code（见 tqsdk/connect.py）：断开与重连恢复各一条。
+    # 只认这两个：其它通知（运维时段、登录成功）与「能否报单」无关
+    _NOTIFY_DISCONNECT = 2019112911
+    _NOTIFY_RECONNECTED = 2019112902
+
+    @classmethod
+    def _notify_snapshot(cls, api) -> set:
+        """当前已收到的连接通知 id 集合（用于只看「本次调仓之后新增的」）。
+
+        tqsdk 没有公开的连接状态 API，断线/恢复只体现为 notify 条目。
+        私有结构读不到就返回空集合，退化为「不做断线判断」——预检只是让失败
+        原因更准确、少白等 60 秒，读不到不该影响调仓本身。
+        """
+        try:
+            data = getattr(api, "_data", None)
+            if data is None:
+                return set()
+            notify = data.get("notify")
+            if not notify:
+                return set()
+            return {k for k in notify if not k.startswith("_")}
+        except Exception:
+            return set()
+
+    @classmethod
+    def _disconnected(cls, api, seen: set) -> bool:
+        """本次调仓期间新增的连接通知里，断开是否多于恢复（即当前处于断线）。
+
+        只看新增通知：调仓前就断着的连接在快照里已存在，不会因它误判；而
+        「断开 → 恢复 → 断开」这种抖动会被正确判为当前断线。
+        """
+        try:
+            data = getattr(api, "_data", None)
+            if data is None:
+                return False
+            entries = data.get("notify") or {}
+            down = up = 0
+            for key, item in entries.items():
+                if key.startswith("_") or key in seen:
+                    continue
+                code = item.get("code") if hasattr(item, "get") else None
+                if code == cls._NOTIFY_DISCONNECT:
+                    down += 1
+                elif code == cls._NOTIFY_RECONNECTED:
+                    up += 1
+            return down > up
+        except Exception:
+            return False
 
     async def current_position(self, symbol: str, account_id: str = "") -> int:
         """读取该账户在 symbol 上的当前净持仓（正多负空），供引擎判断反手。

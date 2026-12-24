@@ -158,6 +158,57 @@ public sealed class TradeRecord
     }
 }
 
+/// <summary>
+/// 一条失败信号（K 线失败标记 + 点击补单的数据源）。
+///
+/// ExecTime / ExecPrice 来自信号本身（收盘确认策略）：服务器按上一根收盘价判定、
+/// 下一根开盘成交，ExecTime 就是那根「可成交」K 线的起点。逐 tick 策略
+/// （1006 包络 / 比价回归）盘中即成交、不带这两个字段，Locator 为 "received"，
+/// 壳端按 ReceivedAt 近似到最近一根并在标记上注明位置为近似。
+/// </summary>
+public sealed class FailedSignalRecord
+{
+    public string SignalId { get; init; } = "";
+    public string Symbol { get; init; } = "";
+    public string Side { get; init; } = "";
+    public double? Price { get; init; }
+    public int TargetPosition { get; init; }
+    public int ReceivedAt { get; init; }
+    public string Error { get; init; } = "";
+    public int? ExecTime { get; init; }
+    public double? ExecPrice { get; init; }
+    /// <summary>"exec" = 信号自带定位；"received" = 按收到时间近似</summary>
+    public string Locator { get; init; } = "received";
+
+    public bool IsShort => Side == "short" || TargetPosition < 0;
+    public bool IsApproximate => Locator != "exec";
+
+    public static FailedSignalRecord? From(JsonObject dict)
+    {
+        if (dict["signal_id"]?.GetValue<string>() is not { Length: > 0 } id)
+        {
+            return null;
+        }
+        if (dict["symbol"]?.GetValue<string>() is not { Length: > 0 } symbol)
+        {
+            return null;
+        }
+        return new FailedSignalRecord
+        {
+            SignalId = id,
+            Symbol = symbol,
+            Side = dict["side"]?.GetValue<string>() ?? "",
+            Price = JsonHelpers.Double(dict["price"]),
+            TargetPosition = JsonHelpers.Int(dict["target_position"]) ?? 0,
+            ReceivedAt = JsonHelpers.Int(dict["received_at"]) ?? 0,
+            Error = dict["error"]?.GetValue<string>() ?? "",
+            ExecTime = JsonHelpers.Int(dict["exec_time"]),
+            ExecPrice = JsonHelpers.Double(dict["exec_price"]),
+            Locator = dict["locator"]?.GetValue<string>() ?? "received",
+        };
+    }
+}
+
 
 /// <summary>单个账户的交易记录快照（取数失败时 Error 非空，其余为空）</summary>
 public sealed class AccountRecords
@@ -667,6 +718,61 @@ public static class ChartTool
         }
         return lo;
     }
+
+    /// <summary>
+    /// 失败信号 → 图上标记。符号按品种码对齐 K 线，与成交标记同一套匹配规则。
+    /// 定位：收盘确认策略按信号自带 ExecTime 落到「可成交那根」（服务器按上一根
+    /// 收盘价判定、下一根开盘成交）；逐 tick 策略没有 ExecTime，按 ReceivedAt 近似。
+    /// </summary>
+    public static IReadOnlyList<ChartFailedMark> FailedMarksFrom(
+        IReadOnlyList<FailedSignalRecord> signals, string varietyCode,
+        IReadOnlyList<KlineBar> bars, int durationSeconds, string? contractSymbol = null)
+    {
+        var marks = new List<ChartFailedMark>();
+        if (bars.Count == 0)
+        {
+            return marks;
+        }
+        foreach (var s in signals)
+        {
+            if (!MatchesKlineTarget(s.Symbol, varietyCode, contractSymbol))
+            {
+                continue;
+            }
+            long? locateMs = s.ExecTime is { } execTime
+                ? execTime * 1000L
+                : s.ReceivedAt > 0 ? s.ReceivedAt * 1000L : null;
+            if (locateMs is not { } ms)
+            {
+                continue;
+            }
+            var idx = StrictBarIndex(bars, ms, durationSeconds);
+            if (idx is null)
+            {
+                continue;
+            }
+            marks.Add(new ChartFailedMark
+            {
+                Id = s.SignalId,
+                BarIdx = idx.Value,
+                Price = s.ExecPrice ?? s.Price ?? bars[idx.Value].Close,
+                IsShort = s.IsShort,
+                IsApproximate = s.IsApproximate,
+            });
+        }
+        return marks;
+    }
+}
+
+/// <summary>画在 K 线上的失败信号标记（信号没成交，与成交三角形区分开）</summary>
+public sealed class ChartFailedMark
+{
+    public string Id { get; init; } = "";
+    public int BarIdx { get; init; }
+    public double? Price { get; init; }
+    public bool IsShort { get; init; }
+    /// <summary>逐 tick 策略没有信号自带定位，位置是按收到时间近似的</summary>
+    public bool IsApproximate { get; init; }
 }
 
 /// <summary>逐笔交易明细表行：类型 / 盈亏% 在装配时算好</summary>

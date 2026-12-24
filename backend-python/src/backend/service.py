@@ -113,6 +113,27 @@ def _dataclass_dict(obj) -> dict:
     return result
 
 
+def _failed_payload(row) -> dict:
+    """失败信号 → 壳端 K 线标记用的精简 payload。
+
+    只带标记与重试需要的字段：定位（exec_time/exec_price）、方向、目标手数、原因。
+    locator="received" 表示逐 tick 策略没有 exec_time，壳端按 received_at 近似到
+    最近一根 K 线并在标记上注明「位置为近似」。
+    """
+    return {
+        "signal_id": row.id,
+        "symbol": row.symbol,
+        "side": row.side,
+        "price": row.price,
+        "target_position": row.target_position,
+        "received_at": row.received_at,
+        "error": row.error or "",
+        "exec_time": row.exec_time,
+        "exec_price": row.exec_price,
+        "locator": "exec" if row.exec_time else "received",
+    }
+
+
 # 启动各阶段在总进度里的权重（按经验耗时分配，非精确计时）：
 # 天勤握手要连天勤并校验账户，是唯一可能耗时数十秒的阶段，占主要份额；
 # 其余阶段基本是毫秒到数秒。改这里的比例只会影响进度条推进的快慢观感。
@@ -1109,6 +1130,43 @@ class BackendService:
 
         return issues
 
+    async def trades_failed(self, params: dict) -> dict:
+        """K 线失败标记的数据源：当前仍有效的失败信号（方向未变、未被后续执行取代）。
+
+        引擎没启动时退回「直接查库 + 只按品种过滤」：界面至少要能把失败标出来，
+        引擎未跑不该让红标整片消失。
+        """
+        account_id = (params.get("account_id") or "").strip()
+        raw_symbols = [str(s) for s in (params.get("symbols") or []) if s]
+        # 库里 trade_commands.symbol 存的是主连形式（引擎按 to_kline_symbol 规范化），
+        # 壳端可能传裸品种码，这里统一归一，否则按裸码永远查不到记录
+        symbols = [to_kline_symbol(s) for s in raw_symbols]
+        engine = self._engines.get(account_id) if account_id else None
+        if engine is not None:
+            rows = await engine.failed_commands(symbols or None)
+        else:
+            repo = await self.bootstrap.init_db()
+            account = next(
+                (a for a in self.bootstrap.accounts if a.id == account_id), None
+            )
+            wanted = symbols or (
+                [to_kline_symbol(s) for s in account.symbols] if account else []
+            )
+            rows = await repo.failed_recent(account_id, wanted) if account_id else []
+        return {"failed": [_failed_payload(row) for row in rows]}
+
+    async def trades_retry(self, params: dict) -> dict:
+        """按失败信号补单：先校验服务器当前方向仍一致，再走一次正常执行流程。"""
+        account_id = (params.get("account_id") or "").strip()
+        signal_id = (params.get("signal_id") or "").strip()
+        if not account_id or not signal_id:
+            raise ValueError("account_id 与 signal_id 都不能为空")
+        engine = self._engines.get(account_id)
+        if engine is None or not engine.is_running:
+            raise RuntimeError("自动交易未启动，请先开启自动交易再补单")
+        row = await engine.retry_failed(signal_id)
+        return {"failed": _failed_payload(row), "status": row.status.value}
+
     async def engine_stop(self, params: dict) -> dict:
         # 停止要等每个引擎退出（单账户最多 5 秒），同样给个阶段提示。
         # 文案不带「自动交易」前缀：壳展示时会加上「自动交易：」。
@@ -1320,6 +1378,8 @@ def build_routes(service: BackendService) -> dict:
         "engine.set_auto_trade": set_auto_trade,
         "engine.status": engine_status,
         "trading.records": service.trading_records,
+        "trades.failed": service.trades_failed,
+        "trades.retry": service.trades_retry,
         "klines.subscribe": service.klines_subscribe,
         "app.quit": service.quit,
     }

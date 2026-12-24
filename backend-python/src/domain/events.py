@@ -56,6 +56,15 @@ class TradeExecutedEvent:
 class TradeFailedEvent:
     symbol: str
     error: str
+    # 失败信号在 K 线上的定位（信号 exec_time / exec_price 原样透传）：
+    # 壳端据此在图上画失败标记并支持点击重试。逐 tick 策略无这两个字段，
+    # 壳端按 received_at 近似定位。
+    signal_id: str = ""
+    target_position: Optional[int] = None
+    side: Optional[str] = None
+    exec_time: Optional[int] = None
+    exec_price: Optional[float] = None
+    received_at: Optional[int] = None
 
 
 @dataclass

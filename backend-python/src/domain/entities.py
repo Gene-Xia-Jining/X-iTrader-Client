@@ -59,6 +59,11 @@ class StrategySignal:
     target_position: int
     updated_at: int
     strategy_id: str = ""
+    # 收盘确认策略（supertrend / 海龟 / MA 交叉）的成交定位：服务器按 iloc[-2] 收盘价
+    # 判定信号、下一根开盘成交，exec_time 是那根「可成交」K 线的起点、exec_price 是
+    # 它的开盘价。逐 tick 策略（1006 包络 / 比价回归）盘中即成交、不带这两个字段。
+    exec_price: Optional[float] = None
+    exec_time: Optional[int] = None
 
 
 @dataclass
@@ -77,6 +82,10 @@ class TradeCommand:
     # 实际下发的目标手数（含符号）：信号里的 target_position 是服务器的方向基准，
     # 开启仓位乘数后两者不再相等，留痕便于事后核对
     actual_target: Optional[int] = None
+    # 成交定位（信号 exec_time / exec_price 的原样落库）：失败信号要在 K 线上标出
+    # 是哪一根、什么价位。重启后仍能标，所以必须持久化而不是只放内存事件里。
+    exec_time: Optional[int] = None
+    exec_price: Optional[float] = None
 
 
 @dataclass

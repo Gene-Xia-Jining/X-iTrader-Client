@@ -908,9 +908,13 @@ public sealed class AppState : INotifyPropertyChanged
                 break;
             case "trade_executed":
                 AppendLog("SUCCESS", $"交易已执行: {data["symbol"]?.GetValue<string>() ?? "?"} 仓位 {data["target_position"]?.GetValue<string>() ?? "?"}");
+                // 补单成功 / 新信号执行成功后，之前那条失败记录会从标记里消失
+                FetchFailedSignals();
                 break;
             case "trade_failed":
                 AppendLog("ERROR", $"交易失败: {data["symbol"]?.GetValue<string>() ?? "?"} {data["error"]?.GetValue<string>() ?? ""}");
+                // K 线失败标记随失败信号刷新（后端已按「方向未变」过滤）
+                FetchFailedSignals();
                 break;
             case "klines":
                 {
@@ -1535,6 +1539,8 @@ public sealed class AppState : INotifyPropertyChanged
         KlineError = "";
         KlinesUpdated?.Invoke();
         SubscribeKlines();
+        // 换品种后失败标记要换成新物种的记录（trades.failed 按当前品种查）
+        FetchFailedSignals();
     }
 
     // 同名实例属性会遮蔽 KlineDuration 配置类，这里必须写全限定名取默认值
@@ -1610,12 +1616,17 @@ public sealed class AppState : INotifyPropertyChanged
     public IReadOnlyList<PositionRecord> ActivePositions =>
         ActiveKlineKind == "live" ? LivePositions : SimPositions;
 
+    /// <summary>当前行情页对应的失败信号（K 线失败标记与点击补单用）</summary>
+    public IReadOnlyList<FailedSignalRecord> ActiveFailedSignals =>
+        ActiveKlineKind == "live" ? LiveFailedSignals : SimFailedSignals;
+
     /// <summary>进入模拟 / 实盘页时调用：切换行情数据所属账户类别并补拉该类别的全历史成交。
     /// K 线订阅目标与账户类别无关（恒为用户所选品种），故类别切换不重订阅行情。</summary>
     internal void ActivateKline(string kind)
     {
         ActiveKlineKind = kind;
         FetchActiveTradeHistory();
+        FetchFailedSignals(kind);
     }
 
     internal void FetchActiveTradeHistory()
@@ -1627,6 +1638,99 @@ public sealed class AppState : INotifyPropertyChanged
         else
         {
             FetchSimTradeHistory();
+        }
+    }
+
+    /// <summary>模拟 / 实盘页各自的失败信号（后端 trades.failed 已按「方向未变、
+    /// 未被后续执行信号取代」过滤）。拉不到时保留上一次结果，避免偶发 RPC 失败让红标整片消失。</summary>
+    private IReadOnlyList<FailedSignalRecord> _simFailedSignals = [];
+    public IReadOnlyList<FailedSignalRecord> SimFailedSignals
+    {
+        get => _simFailedSignals;
+        private set => Set(ref _simFailedSignals, value);
+    }
+
+    private IReadOnlyList<FailedSignalRecord> _liveFailedSignals = [];
+    public IReadOnlyList<FailedSignalRecord> LiveFailedSignals
+    {
+        get => _liveFailedSignals;
+        private set => Set(ref _liveFailedSignals, value);
+    }
+
+    /// <summary>拉取失败信号（进入行情页 / 交易失败 / 交易成功后刷新）。
+    /// 后端在引擎未启动时会退回直接查库，因此这里不判断引擎状态。</summary>
+    internal void FetchFailedSignals(string? kind = null)
+    {
+        var targetKind = kind ?? ActiveKlineKind;
+        // 账户与品种在 UI 线程先取好：后台线程只做 RPC，不读可能触发视图逻辑的属性
+        var accountId = ActiveAccountId;
+        var symbol = EffectiveKlineSymbol;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var resp = await CallAsync("trades.failed", new JsonObject
+                {
+                    ["account_id"] = accountId,
+                    // 只查当前行情页在看的品种：失败标记只画在图上，
+                    // 别的品种的失败信号带回来也没地方显示
+                    ["symbols"] = new JsonArray { symbol },
+                });
+                var rows = JsonHelpers.ObjectList(resp["failed"])
+                    .Select(FailedSignalRecord.From).OfType<FailedSignalRecord>().ToList();
+                Post(() =>
+                {
+                    if (targetKind == "live")
+                    {
+                        LiveFailedSignals = rows;
+                    }
+                    else
+                    {
+                        SimFailedSignals = rows;
+                    }
+                    KlinesUpdated?.Invoke();
+                });
+            }
+            catch
+            {
+                // 拉不到就保留上一次结果：偶发 RPC 失败不该让失败标记整片消失
+            }
+        });
+    }
+
+    /// <summary>当前行情页对应的账户 id（补单 RPC 要落到具体账户上）。
+    /// 模拟恒为那个唯一模拟账户；实盘取该类别第一个启用账户。</summary>
+    public string ActiveAccountId
+    {
+        get
+        {
+            var matched = Accounts.Where(a => a.Kind == ActiveKlineKind && a.Enabled).ToList();
+            if (matched.Count > 0)
+            {
+                return matched[0].Id;
+            }
+            return Accounts.FirstOrDefault(a => a.Kind == ActiveKlineKind)?.Id ?? "";
+        }
+    }
+
+    /// <summary>对某条失败信号补单（后端会先校验服务器当前方向是否仍一致）。
+    /// 返回 null 表示成功，否则返回给用户看的失败原因。</summary>
+    internal async Task<string?> RetryFailedSignalAsync(FailedSignalRecord signal, string accountId)
+    {
+        try
+        {
+            await CallAsync("trades.retry", new JsonObject
+            {
+                ["account_id"] = accountId,
+                ["signal_id"] = signal.SignalId,
+            });
+            FetchFailedSignals();
+            FetchActiveTradeHistory();
+            return null;
+        }
+        catch (Exception e)
+        {
+            return e.Message;
         }
     }
 

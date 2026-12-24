@@ -54,7 +54,21 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
             """)
             await self._migrate_account_id(db)
             await self._migrate_actual_target(db)
+            await self._migrate_exec_fields(db)
             await db.commit()
+
+    @staticmethod
+    async def _migrate_exec_fields(db) -> None:
+        """为 trade_commands 补信号成交定位列（K 线失败标记用）。
+
+        老数据两列都是 NULL：那时没落库，失败信号只能按 received_at 近似定位。
+        """
+        cursor = await db.execute("PRAGMA table_info(trade_commands)")
+        columns = {row[1] for row in await cursor.fetchall()}
+        if "exec_time" not in columns:
+            await db.execute("ALTER TABLE trade_commands ADD COLUMN exec_time INTEGER")
+        if "exec_price" not in columns:
+            await db.execute("ALTER TABLE trade_commands ADD COLUMN exec_price REAL")
 
     @staticmethod
     async def _migrate_actual_target(db) -> None:
@@ -125,8 +139,9 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
             await db.execute(
                 """
                 INSERT INTO trade_commands (
-                    account_id, id, symbol, side, price, target_position, received_at, status, actual_target
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    account_id, id, symbol, side, price, target_position, received_at,
+                    status, actual_target, exec_time, exec_price
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     command.account_id,
@@ -138,6 +153,8 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
                     command.received_at,
                     command.status.value,
                     command.actual_target,
+                    command.exec_time,
+                    command.exec_price,
                 ),
             )
             await db.commit()
@@ -174,6 +191,34 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
                 return None
             return self._row_to_command(row)
 
+    async def failed_recent(
+        self, account_id: str, symbols: list[str], limit: int = 50
+    ) -> list[TradeCommand]:
+        """该账户在指定品种上最近失败、且还没被后续执行信号取代的记录。
+
+        供 K 线失败标记与「重试」使用。按 received_at 升序返回：壳端按时间顺序
+        逐个画标记，重试时也按时间顺序补，保证与信号发生顺序一致。
+
+        「还没被后续执行信号取代」的判定放在调用方（引擎）：这里只按品种筛出
+        全部失败记录，由引擎比对每条之后是否有更新的 executed 信号——否则同一
+        根 K 线先失败后成功，图上会同时留一个红标和一个绿三角，看着像两笔单。
+        """
+        if not symbols:
+            return []
+        placeholders = ",".join("?" for _ in symbols)
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                f"""
+                SELECT * FROM trade_commands
+                WHERE account_id = ? AND status = ? AND symbol IN ({placeholders})
+                ORDER BY received_at ASC, rowid ASC LIMIT ?
+                """,
+                (account_id, TradeCommandStatus.FAILED.value, *symbols, limit),
+            )
+            rows = await cursor.fetchall()
+        return [self._row_to_command(row) for row in rows]
+
     @staticmethod
     def _row_to_command(row) -> TradeCommand:
         return TradeCommand(
@@ -189,6 +234,8 @@ class SQLiteTradeCommandRepository(TradeCommandRepository):
             order_id=row["order_id"],
             error=row["error"],
             actual_target=row["actual_target"] if "actual_target" in row.keys() else None,
+            exec_time=row["exec_time"] if "exec_time" in row.keys() else None,
+            exec_price=row["exec_price"] if "exec_price" in row.keys() else None,
         )
 
     async def set_status(

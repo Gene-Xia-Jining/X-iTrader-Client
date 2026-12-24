@@ -111,6 +111,10 @@ internal sealed class KlineChart : Grid
     private string? _hoveredLineId;
     // 缓存当前视口的历史三角形几何（与 Redraw 同一口径），供悬停命中检测
     private IReadOnlyList<(string Id, Point Open, Point Close, Point Right)> _hitTriangles = Array.Empty<(string, Point, Point, Point)>();
+    // 当前悬停命中的失败标记（signal_id）：加粗 + 近似标注；鼠标移开即失效
+    private string? _hoveredFailedId;
+    // 缓存当前视口的失败标记几何（与 Redraw 同一口径），供悬停与点击命中
+    private IReadOnlyList<(string Id, Point Center)> _hitFailedMarks = Array.Empty<(string, Point)>();
     // 悬停重绘节流：仅吸附根或价格档变化才重绘，避免 PointerMoved 每次重建千级 Shape
     private int _crossLastIdx = -1;
     private double? _crossLastPrice;
@@ -415,6 +419,21 @@ internal sealed class KlineChart : Grid
                 priceLow = Math.Min(priceLow, Math.Min(line.OpenPrice, line.ClosePrice));
             }
         }
+        // 失败标记：只在「显示交易」开着时出现（与成交标记同一个开关），价位也纳入值域，
+        // 否则标记可能画在价格区外看不见
+        var failedMarks = _showTradeMarks
+            ? ChartTool.FailedMarksFrom(_state.ActiveFailedSignals, KlineVarietyCode, bars, duration.Seconds, KlineContractSymbol)
+                .Where(m => m.BarIdx >= start && m.BarIdx < end)
+                .ToList()
+            : new List<ChartFailedMark>();
+        foreach (var mark in failedMarks)
+        {
+            if (mark.Price is { } p)
+            {
+                priceHigh = Math.Max(priceHigh, p);
+                priceLow = Math.Min(priceLow, p);
+            }
+        }
         if (priceHigh <= priceLow)
         {
             return;
@@ -644,6 +663,74 @@ internal sealed class KlineChart : Grid
 
         // 右缘标注文字左缘前：指示线连到这里，与文字留一点距离（最新价/量、开仓价共用）
         double LabelW(string t) => t.Sum(ch => ch > 127 ? 11 : 6.6);
+
+        // ---- 失败信号标记：画在该根 K 线右缘（收盘确认策略在下一根开盘成交，信号那根
+        //      结束时才成立，与 mac 壳同一口径）。警示黄空心方框 + 叉，与成交三角形区分；
+        //      悬停加粗，逐 tick 策略（按收到时间近似定位）在方框右上标「近似」。
+        //      与成交标记共用「显示交易」开关 ----
+        var hitFailed = new List<(string Id, Point Center)>();
+        foreach (var mark in failedMarks)
+        {
+            if (mark.Price is not { } markPrice)
+            {
+                continue;
+            }
+            const double half = 4;
+            var rightEdge = XGlobal(mark.BarIdx) + _candleWidth / 2;
+            var cx = Math.Min(Math.Max(rightEdge, plotLeft + half), plotRight - half);
+            var cy = PriceY(markPrice);
+            if (cy < PriceTopInset || cy > priceAreaBottom)
+            {
+                continue;
+            }
+            var hovered = _hoveredFailedId == mark.Id;
+            var color = ChartPalette.FailedMark(_dark);
+            var brush = new SolidColorBrush(color) { Opacity = hovered ? 1.0 : 0.85 };
+            var thickness = hovered ? 2 : 1.2;
+            hitFailed.Add((mark.Id, new Point(cx, cy)));
+            var boxRect = new Rect(cx - half, cy - half, half * 2, half * 2);
+            var box = new Rectangle
+            {
+                Width = half * 2, Height = half * 2,
+                Stroke = brush, StrokeThickness = thickness,
+                Fill = null,
+            };
+            Canvas.SetLeft(box, boxRect.Left);
+            Canvas.SetTop(box, boxRect.Top);
+            _plot.Children.Add(box);
+            _plot.Children.Add(new Line
+            {
+                X1 = boxRect.Left + 1, Y1 = boxRect.Top + 1,
+                X2 = boxRect.Right - 1, Y2 = boxRect.Bottom - 1,
+                Stroke = brush, StrokeThickness = thickness,
+            });
+            _plot.Children.Add(new Line
+            {
+                X1 = boxRect.Right - 1, Y1 = boxRect.Top + 1,
+                X2 = boxRect.Left + 1, Y2 = boxRect.Bottom - 1,
+                Stroke = brush, StrokeThickness = thickness,
+            });
+            if (hovered && mark.IsApproximate)
+            {
+                // 逐 tick 策略没有信号自带定位，位置是按收到时间近似的
+                var tag = new Border
+                {
+                    Background = brush,
+                    CornerRadius = new CornerRadius(3),
+                    Padding = new Thickness(3, 1, 3, 1),
+                    Child = new TextBlock
+                    {
+                        Text = "近似",
+                        FontSize = 9,
+                        Foreground = new SolidColorBrush(ChartPalette.Background(_dark)),
+                    },
+                };
+                Canvas.SetLeft(tag, cx + half + 3);
+                Canvas.SetTop(tag, cy - 8);
+                _plot.Children.Add(tag);
+            }
+        }
+        _hitFailedMarks = hitFailed;
 
         // ---- 本单开仓价线（仅持仓中）+ 盈亏三角形：横线（开仓根→最新根）多空色实线为三角形底边，
         //      开仓根不在视口内时不画横线（避免看似贯穿图表）；图外段（最新根→右缘标注）中性色，
@@ -1272,9 +1359,12 @@ internal sealed class KlineChart : Grid
             _crosshairKeyboardActive = false;
             // 悬停命中历史三角形：驱动高亮与开/平仓价线，仅命中 id 变化才重绘
             var hoverId = HitTestTradeLine(position);
-            if (hoverId != _hoveredLineId)
+            // 失败标记优先：命中时加粗 + 近似标注
+            var failedId = HitTestFailedMark(position);
+            if (hoverId != _hoveredLineId || failedId != _hoveredFailedId)
             {
                 _hoveredLineId = hoverId;
+                _hoveredFailedId = failedId;
                 Redraw();
             }
             // 悬停：更新十字光标位置（受吸附节流，仅目标变化才重绘）
@@ -1303,7 +1393,21 @@ internal sealed class KlineChart : Grid
     {
         if (!_panning)
         {
-            // 未越过 6px 平移阈值 → 纯单击：切换十字光标显隐（三角形已改 hover 驱动）
+            // 命中失败标记则先弹确认（补单会真下单，不能误点即执行）；
+            // 否则维持既有行为：切换十字光标显隐（三角形已改 hover 驱动）
+            var failedId = HitTestFailedMark(_pressPoint);
+            if (failedId is not null)
+            {
+                _pointerDown = false;
+                _panning = false;
+                if (_pointerCaptured)
+                {
+                    _plot.ReleasePointerCapture(e.Pointer);
+                    _pointerCaptured = false;
+                }
+                _ = ConfirmRetryAsync(failedId);
+                return;
+            }
             _crosshairOn = !_crosshairOn;
             ShellPrefs.Set("kline.crosshair", _crosshairOn.ToString());
             _crossLastIdx = -1;
@@ -1333,6 +1437,112 @@ internal sealed class KlineChart : Grid
         _pointerCaptured = false;
     }
 
+    /// <summary>
+    /// 点击失败标记：先弹确认（补单会真下单），确认后调 trades.retry。
+    /// 后端会二次校验服务器当前方向是否仍与失败信号一致，不一致直接拒绝并回原因。
+    /// </summary>
+    private async Task ConfirmRetryAsync(string signalId)
+    {
+        var signal = _state.ActiveFailedSignals.FirstOrDefault(s => s.SignalId == signalId);
+        if (signal is null)
+        {
+            return;
+        }
+        var xamlRoot = XamlRoot;
+        if (xamlRoot is null)
+        {
+            return;
+        }
+        var lines = new List<string>
+        {
+            $"品种：{ChartTool.Variety(signal.Symbol).ToUpperInvariant()}",
+            $"方向：{(signal.IsShort ? "空" : "多")} {Math.Abs(signal.TargetPosition)} 手（信号价 {signal.Price?.ToString("0.##") ?? "—"}）",
+        };
+        if (signal.IsApproximate)
+        {
+            lines.Add("该策略盘中即成交，图上位置为按收到时间近似。");
+        }
+        if (signal.Error.Length > 0)
+        {
+            lines.Add($"失败原因：{signal.Error}");
+        }
+        lines.Add("补单按当前市场价成交，执行前会核对服务器当前方向是否仍一致。");
+
+        var content = new StackPanel { Spacing = 6 };
+        content.Children.Add(new TextBlock
+        {
+            Text = "补做失败信号？",
+            FontSize = 16,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
+        });
+        foreach (var line in lines)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = line,
+                FontSize = 12,
+                Foreground = new SolidColorBrush(ChartPalette.DimText(_dark)),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        var confirm = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            RequestedTheme = _dark ? ElementTheme.Dark : ElementTheme.Light,
+            Content = content,
+            PrimaryButtonText = "确认补单",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        ContentDialogResult result;
+        try
+        {
+            result = await confirm.ShowAsync();
+        }
+        catch
+        {
+            // 同一时间只能打开一个 ContentDialog；被占用时放弃本次点击
+            return;
+        }
+        if (result != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var error = await _state.RetryFailedSignalAsync(signal, _state.ActiveAccountId);
+        var notice = error is null
+            ? $"补单已完成：{ChartTool.Variety(signal.Symbol).ToUpperInvariant()} "
+                + (signal.IsShort ? "空" : "多") + $" {Math.Abs(signal.TargetPosition)} 手"
+            : $"补单失败：{error}";
+        if (XamlRoot is not { } rootAfter)
+        {
+            return;
+        }
+        var noticeDialog = new ContentDialog
+        {
+            XamlRoot = rootAfter,
+            RequestedTheme = _dark ? ElementTheme.Dark : ElementTheme.Light,
+            Content = new TextBlock
+            {
+                Text = notice,
+                FontSize = 13,
+                Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
+                TextWrapping = TextWrapping.Wrap,
+            },
+            CloseButtonText = "好",
+        };
+        try
+        {
+            await noticeDialog.ShowAsync();
+        }
+        catch
+        {
+            // 结果提示弹不出来不影响补单本身，忽略
+        }
+    }
+
     private void OnPlotPointerExited(object sender, PointerRoutedEventArgs e)
     {
         // 键盘操控期间鼠标可能不在图上，保留光标位置不随移出清空
@@ -1341,9 +1551,10 @@ internal sealed class KlineChart : Grid
             return;
         }
         _crosshairPoint = null;
-        // 鼠标移出图区即取消 hover 高亮
-        var hadHover = _hoveredLineId is not null;
+        // 鼠标移出图区即取消 hover 高亮（三角形与失败标记都要清）
+        var hadHover = _hoveredLineId is not null || _hoveredFailedId is not null;
         _hoveredLineId = null;
+        _hoveredFailedId = null;
         if (hadHover || _crosshairOn) Redraw();
     }
 
@@ -1374,6 +1585,30 @@ internal sealed class KlineChart : Grid
             if (area < hitArea)
             {
                 hitArea = area;
+                hit = id;
+            }
+        }
+        return hit;
+    }
+
+    /// <summary>
+    /// 命中坐标 → 失败标记（方框外扩 3pt 容差，标记本身很小；多命中取最近）。
+    /// 使用 Redraw 缓存的几何（与绘图同一口径）。
+    /// </summary>
+    private string? HitTestFailedMark(Point p)
+    {
+        const double reach = 4 + 3;
+        string? hit = null;
+        var best = double.MaxValue;
+        foreach (var (id, center) in _hitFailedMarks)
+        {
+            var dx = Math.Abs(p.X - center.X);
+            var dy = Math.Abs(p.Y - center.Y);
+            if (dx > reach || dy > reach) continue;
+            var distance = dx * dx + dy * dy;
+            if (distance < best)
+            {
+                best = distance;
                 hit = id;
             }
         }

@@ -386,6 +386,8 @@ final class AppState: ObservableObject {
         klineStore.setRequest(symbol: klineSymbol, duration: klineDuration)
         updateKlineTradingTime(.empty)
         subscribeKlines()
+        // 换品种后失败标记要换成新物种的记录（trades.failed 按当前品种查）
+        fetchFailedSignals()
     }
 
     private var backend: BackendProcess?
@@ -603,8 +605,12 @@ final class AppState: ObservableObject {
         case "trade_executed":
             appendLog(level: "SUCCESS", message: "交易已执行: \(data["symbol"] ?? "?") 仓位 \(data["target_position"] ?? "?")")
             simTradesRevision += 1
+            // 补单成功 / 新信号执行成功后，之前那条失败记录会从标记里消失
+            fetchFailedSignals()
         case "trade_failed":
             appendLog(level: "ERROR", message: "交易失败: \(data["symbol"] ?? "?") \(data["error"] ?? "")")
+            // K 线失败标记随失败信号刷新（后端已按「方向未变」过滤）
+            fetchFailedSignals()
         case "klines":
             // K 线推送：迟到事件过滤与增量合并都下沉到 KlineStore，
             // 只有订阅它的 ChartView 会重建，顶栏/状态栏/模拟页表单不受影响
@@ -1063,9 +1069,18 @@ final class AppState: ObservableObject {
 
     /// 进入模拟 / 实盘页时调用：切换行情数据所属账户类别并补拉该类别的全历史成交。
     /// K 线订阅目标与账户类别无关（恒为用户所选品种），故类别切换不重订阅行情。
+    /// 当前行情页对应的账户 id（补单 RPC 要落到具体账户上）。
+    /// 模拟恒为那个唯一模拟账户；实盘取该类别第一个启用账户（多实盘时与行情页口径一致）。
+    var activeAccountID: String {
+        let kind = activeKlineKind
+        let matched = accounts.filter { $0.kind == kind && $0.enabled }
+        return matched.first?.id ?? accounts.first(where: { $0.kind == kind })?.id ?? ""
+    }
+
     func activateKline(kind: String) {
         activeKlineKind = kind
         fetchActiveTradeHistory()
+        fetchFailedSignals(kind: kind)
     }
 
     func fetchActiveTradeHistory() {
@@ -1095,6 +1110,55 @@ final class AppState: ObservableObject {
     private var _lastPushedLiveTradeIds: [String: Set<String>] = [:]
     /// 实盘持仓按账户分开存，合并后给 livePositions
     private var _livePositionsByAccount: [String: [PositionRecord]] = [:]
+
+    /// 仍有效的失败信号（K 线失败标记与点击补单用）。按账户类别分开存。
+    /// 数据源是后端 trades.failed：已按「方向未变、未被后续执行信号取代」过滤。
+    @Published var simFailedSignals: [FailedSignalRecord] = []
+    @Published var liveFailedSignals: [FailedSignalRecord] = []
+
+    /// 当前行情页对应的失败信号
+    var activeFailedSignals: [FailedSignalRecord] {
+        activeKlineKind == "live" ? liveFailedSignals : simFailedSignals
+    }
+
+    /// 拉取失败信号（进入行情页 / 交易失败 / 交易成功后刷新）。
+    /// 后端在引擎未启动时会退回直接查库，因此这里不判断引擎状态。
+    func fetchFailedSignals(kind: String? = nil) {
+        let targetKind = kind ?? activeKlineKind
+        Task {
+            do {
+                let resp = try await call(
+                    method: "trades.failed",
+                    params: [
+                        "account_id": activeAccountID,
+                        // 只查当前行情页在看的品种：失败标记只画在图上，
+                        // 别的品种的失败信号带回来也没地方显示
+                        "symbols": [effectiveKlineSymbol],
+                    ]
+                )
+                let rows = (resp["failed"] as? [[String: Any]] ?? []).compactMap(FailedSignalRecord.from)
+                if targetKind == "live" { liveFailedSignals = rows } else { simFailedSignals = rows }
+            } catch {
+                // 拉不到就保留上一次结果：偶发 RPC 失败不该让红标整片消失
+            }
+        }
+    }
+
+    /// 对某条失败信号补单（后端会先校验服务器当前方向是否仍一致）。
+    /// 返回 nil 表示成功，否则返回给用户看的失败原因。
+    func retryFailedSignal(_ signal: FailedSignalRecord, accountID: String) async -> String? {
+        do {
+            _ = try await call(
+                method: "trades.retry",
+                params: ["account_id": accountID, "signal_id": signal.signalID]
+            )
+            fetchFailedSignals()
+            if activeKlineKind == "live" { fetchLiveTradeHistory() } else { fetchSimTradeHistory() }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
 
     private func simPositionsKey(_ positions: [PositionRecord]) -> String {
         positions.map {

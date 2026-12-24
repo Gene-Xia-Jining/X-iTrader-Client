@@ -26,6 +26,15 @@ class TradeCommandRepository(ABC):
         """
         return None
 
+    async def failed_recent(
+        self, account_id: str, symbols: list[str], limit: int = 50
+    ) -> list[TradeCommand]:
+        """该账户在指定品种上失败的信号（按 received_at 升序），供 K 线失败标记与重试。
+
+        默认返回空列表（测试桩不必实现）；真实仓储覆盖。
+        """
+        return []
+
     @abstractmethod
     async def set_status(
         self,

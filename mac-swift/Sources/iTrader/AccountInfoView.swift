@@ -130,6 +130,48 @@ struct TradeRecord: Identifiable {
     }
 }
 
+/// 一条失败信号（K 线失败标记 + 点击补单的数据源）。
+///
+/// execTime / execPrice 来自信号本身（收盘确认策略）：服务器按上一根收盘价判定、
+/// 下一根开盘成交，execTime 就是那根「可成交」K 线的起点。逐 tick 策略
+/// （1006 包络 / 比价回归）盘中即成交、不带这两个字段，locator 为 "received"，
+/// 壳端按 receivedAt 近似到最近一根并在标记上注明位置为近似。
+struct FailedSignalRecord: Identifiable {
+    var id: String { signalID }
+    let signalID: String
+    let symbol: String
+    let side: String
+    let price: Double?
+    let targetPosition: Int
+    let receivedAt: Int
+    let error: String
+    let execTime: Int?
+    let execPrice: Double?
+    /// "exec" = 有信号自带定位；"received" = 按收到时间近似
+    let locator: String
+
+    var isShort: Bool { side == "short" || targetPosition < 0 }
+    var isApproximate: Bool { locator != "exec" }
+
+    static func from(_ dict: [String: Any]) -> FailedSignalRecord? {
+        guard let signalID = dict["signal_id"] as? String, !signalID.isEmpty else { return nil }
+        let symbol = dict["symbol"] as? String ?? ""
+        guard !symbol.isEmpty else { return nil }
+        return FailedSignalRecord(
+            signalID: signalID,
+            symbol: symbol,
+            side: dict["side"] as? String ?? "",
+            price: (dict["price"] as? NSNumber)?.doubleValue,
+            targetPosition: (dict["target_position"] as? NSNumber)?.intValue ?? 0,
+            receivedAt: (dict["received_at"] as? NSNumber)?.intValue ?? 0,
+            error: dict["error"] as? String ?? "",
+            execTime: (dict["exec_time"] as? NSNumber)?.intValue,
+            execPrice: (dict["exec_price"] as? NSNumber)?.doubleValue,
+            locator: dict["locator"] as? String ?? "received"
+        )
+    }
+}
+
 /// 成交明细弹窗载体
 struct TradeDetailModal: Identifiable {
     var id: String { trade.id }
