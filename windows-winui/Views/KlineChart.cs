@@ -767,8 +767,8 @@ internal sealed class KlineChart : Grid
         // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
         // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前；
         // 右缘标注只放价格（避免中文前缀超出 58pt 右标注区）。
-        // 命中已要求开仓点 O 与平仓点 C 两个端点都落在绘图区内；满足后两条线都画，
-        // 水平线裁进绘图区，右缘标注落在右轴区不裁。
+        // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；满足后两条线都画，
+        // 水平线裁进绘图区（开仓点 xO 可在视口左外，线自然止于绘图区左缘），右缘标注不裁。
         if (_showTradeMarks && _hoveredLineId is { } hoverId && lines.FirstOrDefault(l => l.Id == hoverId) is { } hoveredLine)
         {
             var endpoints = new[]
@@ -1331,7 +1331,7 @@ internal sealed class KlineChart : Grid
 
     /// <summary>
     /// 命中坐标 → 历史三角形（点在三条边同侧；多命中取面积最小者）。
-    /// 仅开仓点 O 与平仓点 C 两个端点都落在绘图区内才参与命中——hover 高亮与指示线共用此门槛。
+    /// 仅直角点 R 与平仓点 C 两个端点都落在绘图区内才参与命中——hover 高亮与指示线共用此门槛。
     /// 使用 Redraw 缓存的几何（与绘图同一口径），本单持仓三角形不在其中。
     /// </summary>
     private string? HitTestTradeLine(Point p)
@@ -1345,7 +1345,7 @@ internal sealed class KlineChart : Grid
         {
             bool InPlot(Point q)
                 => q.X >= PlotLeft && q.X <= PlotRight && q.Y >= PriceTopInset && q.Y <= _crossPriceAreaBottom;
-            if (!InPlot(o) || !InPlot(c)) continue;
+            if (!InPlot(r) || !InPlot(c)) continue;
             var d1 = Sign(o, c, p);
             var d2 = Sign(c, r, p);
             var d3 = Sign(r, o, p);

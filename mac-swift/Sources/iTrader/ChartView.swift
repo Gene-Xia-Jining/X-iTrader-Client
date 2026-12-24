@@ -808,7 +808,7 @@ struct MarketChartView: View {
     }
 
     /// 点击坐标 → 命中的历史三角形（点在三角形内；多命中取面积最小者）。
-    /// 仅开仓点 O 与平仓点 C 两个端点都落在绘图区内才参与命中——hover 高亮与指示线共用此门槛，
+    /// 仅直角点 R 与平仓点 C 两个端点都落在绘图区内才参与命中——hover 高亮与指示线共用此门槛，
     /// 避免只剩一个端点可见时出现「高亮了但没指示线」或「指示线指向视口外数据」。
     /// 几何口径与 canvas 一致：重调 viewportGeometry 取值域与起始根，用同一套 yPrice / xGlobal 换算。
     private func hitTestTradeLine(at point: CGPoint) -> ChartTradeLine? {
@@ -846,7 +846,7 @@ struct MarketChartView: View {
             func inPlot(_ p: CGPoint) -> Bool {
                 p.x >= geo.plotLeft && p.x <= geo.plotRight && p.y >= priceTop && p.y <= geo.priceAreaBottom
             }
-            guard inPlot(o), inPlot(c) else { continue }
+            guard inPlot(r), inPlot(c) else { continue }
             if inside(point.x, point.y, o, c, r) {
                 let area = abs(xC - xO) * abs(yC - yO) / 2
                 if area < hitArea { hitArea = area; hit = line }
@@ -1195,8 +1195,8 @@ struct MarketChartView: View {
             // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
             // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前 1pt；
             // 右缘标注用轴文字色 11pt 等宽数字右对齐（只放价格，避免中文前缀超出 58pt 右标注区）。
-            // 命中已要求开仓点 O 与平仓点 C 两个端点都落在绘图区内；满足后两条线都画，
-            // 水平线裁进绘图区，右缘价格标注不裁。
+            // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；满足后两条线都画，
+            // 水平线裁进绘图区（开仓点 xO 可在视口左外，线自然止于绘图区左缘），右缘价格标注不裁。
             if showTradeMarks, let hoverId = hoveredLineId, let line = lines.first(where: { $0.id == hoverId }) {
                 let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
                 let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
