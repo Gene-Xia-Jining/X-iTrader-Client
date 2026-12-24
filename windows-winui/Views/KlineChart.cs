@@ -764,11 +764,11 @@ internal sealed class KlineChart : Grid
             }
         }
 
-        // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
-        // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前；
+        // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款——
+        // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前
+        // （不裁进绘图区，与最新价指示线一样一直连到文字前）；
         // 右缘标注只放价格（避免中文前缀超出 58pt 右标注区）。
-        // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；满足后两条线都画，
-        // 水平线裁进绘图区（开仓点 xO 可在视口左外，线自然止于绘图区左缘），右缘标注不裁。
+        // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；开仓点 xO 可在视口左外，起点钳到绘图区左缘。
         if (_showTradeMarks && _hoveredLineId is { } hoverId && lines.FirstOrDefault(l => l.Id == hoverId) is { } hoveredLine)
         {
             var endpoints = new[]
@@ -782,11 +782,10 @@ internal sealed class KlineChart : Grid
             {
                 _plot.Children.Add(new Line
                 {
-                    X1 = x, Y1 = y,
+                    X1 = Math.Max(x, plotLeft), Y1 = y,
                     X2 = _plotWidth - LabelW(price) - 5, Y2 = y,
                     Stroke = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 },
                     StrokeThickness = 1,
-                    Clip = new RectangleGeometry { Rect = PlotRect() },
                 });
                 AddRightLabel(price, y, ChartPalette.AxisText(_dark));
             }

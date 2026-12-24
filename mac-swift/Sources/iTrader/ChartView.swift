@@ -1192,26 +1192,23 @@ struct MarketChartView: View {
                 }
             }
 
-            // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
-            // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前 1pt；
+            // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款——
+            // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前 1pt
+            // （不裁进绘图区，与最新价指示线一样一直连到文字前）；
             // 右缘标注用轴文字色 11pt 等宽数字右对齐（只放价格，避免中文前缀超出 58pt 右标注区）。
-            // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；满足后两条线都画，
-            // 水平线裁进绘图区（开仓点 xO 可在视口左外，线自然止于绘图区左缘），右缘价格标注不裁。
+            // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；开仓点 xO 可在视口左外，起点钳到绘图区左缘。
             if showTradeMarks, let hoverId = hoveredLineId, let line = lines.first(where: { $0.id == hoverId }) {
                 let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
                 let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
-                ctx.drawLayer { layer in
-                    layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
-                    for (x, y, price) in [
-                        (xO, yO, ChartTool.formatPrice(line.openPrice)),
-                        (xC, yC, ChartTool.formatPrice(line.closePrice)),
-                    ] {
-                        var guide = Path()
-                        guide.move(to: CGPoint(x: x, y: y))
-                        guide.addLine(to: CGPoint(x: guideEndX(price), y: y))
-                        layer.stroke(guide, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
-                                     style: StrokeStyle(lineWidth: 1))
-                    }
+                for (x, y, price) in [
+                    (xO, yO, ChartTool.formatPrice(line.openPrice)),
+                    (xC, yC, ChartTool.formatPrice(line.closePrice)),
+                ] {
+                    var guide = Path()
+                    guide.move(to: CGPoint(x: max(x, plotLeft), y: y))
+                    guide.addLine(to: CGPoint(x: guideEndX(price), y: y))
+                    ctx.stroke(guide, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
+                               style: StrokeStyle(lineWidth: 1))
                 }
                 // 右缘价格标注落在右轴区，不能被绘图区 clip 裁掉
                 for (y, price) in [
