@@ -622,11 +622,13 @@ struct MarketChartView: View {
 
     // ---- 图区 ----
 
-    /// K 线当前显示的目标合约（effectiveKlineSymbol）：看实际合约时叠加层精确匹配它，
-    /// 看主连/裸码时按品种码匹配。varietyCode 始终是品种码（明细表、持仓按品种过滤用）。
+    /// K 线当前显示的目标合约（effectiveKlineSymbol）：恒为用户所选品种（通常是主连）。
+    /// varietyCode 始终是品种码（明细表、持仓按品种过滤用）。
     private var varietyCode: String { ChartTool.variety(appState.effectiveKlineSymbol) }
 
-    /// 非 nil 表示 K 线看的是实际合约（需要叠加层精确匹配）
+    /// 非 nil 表示 K 线看的是实际合约（需要叠加层精确匹配）。
+    /// 订阅目标恒为主连后这里实际总是 nil，叠加层按品种码匹配，同品种各合约的历史成交都画出来；
+    /// 保留判定是为了将来若恢复「跟随持仓合约」不用再改这里。
     private var klineContractSymbol: String? {
         KlineStore.isConcreteContract(appState.effectiveKlineSymbol)
             ? appState.effectiveKlineSymbol

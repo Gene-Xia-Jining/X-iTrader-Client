@@ -1286,8 +1286,8 @@ struct SimulationView: View {
     }
 
     /// 品种短文案：代码 | 中文名（与设计稿「SA | 纯碱」一致）。
-    /// 跟随持仓合约时显示实际合约（如 SA701），而不是用户选的品种码；
-    /// 中文名从 serverSymbolNames 按品种码查（列表里是裸品种码）。
+    /// K 线订阅目标恒为用户所选品种，故这里一般显示品种码；
+    /// 仍保留实际合约分支（effectiveKlineSymbol 若是具体合约则显示它），中文名按品种码查。
     private var klineShortSymbolLabel: String {
         let effective = appState.effectiveKlineSymbol
         let code: String

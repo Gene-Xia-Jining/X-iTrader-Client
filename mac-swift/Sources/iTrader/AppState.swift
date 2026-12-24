@@ -363,9 +363,10 @@ final class AppState: ObservableObject {
     @Published var klineDuration: String = KlineBarDefaults.duration {
         didSet { UserDefaults.standard.set(klineDuration, forKey: "kline.duration") }
     }
-    /// 实际用于 K 线订阅与叠加层过滤的合约：该品种有持仓合约时取持仓合约
-    /// （与账户持仓、本单三角形同价），无持仓时回落 klineSymbol（主连）。
-    /// 不持久化：重启后由持仓快照重新推导。
+    /// 实际用于 K 线订阅与叠加层过滤的合约：恒等于 klineSymbol（用户所选品种，通常是主连）。
+    /// 曾跟随持仓合约（0.7.53~0.8.73），但那样会把同品种其它合约的历史成交整体过滤掉、
+    /// 换月后图上只剩当前合约那几笔三角形，故改回按品种显示（0.8.74）。
+    /// 不持久化：重启后由 klineSymbol 重新推导。
     @Published private(set) var effectiveKlineSymbol: String = KlineBarDefaults.symbol
     let klineStore = KlineStore()
     /// 当前订阅品种的交易时段（状态栏时间条用）。单独一个 @Published 字段：
@@ -377,33 +378,12 @@ final class AppState: ObservableObject {
         klineTradingTime = table
     }
 
-    /// 持仓合约覆盖：klineSymbol 品种下仍有手数的持仓合约（取最近开仓的）。
-    /// 多个合约同持时（换月残仓）优先取最近开仓那个——迁移中的残仓通常在平。
-    private func positionContractOverlay() -> String? {
-        let variety = ChartTool.variety(klineSymbol)
-        let candidates = activePositions.filter {
-            $0.volume > 0 && ChartTool.variety($0.symbol) == variety
-        }
-        guard !candidates.isEmpty else { return nil }
-        // 最近开仓：按该合约同方向最后一笔开仓成交时间排序，配不到排最后
-        let history = activeTradeHistory
-        func lastOpenAt(_ pos: PositionRecord) -> String {
-            let isLong = pos.direction == "多"
-            let mark = history.last {
-                let type = ChartTool.tradeTypeText(directionText: $0.directionText, offsetText: $0.offsetText)
-                return $0.symbol == pos.symbol && type.text.hasPrefix("开") && type.isLong == isLong
-            }
-            return mark?.tradeTime ?? ""
-        }
-        return candidates.max { lastOpenAt($0) < lastOpenAt($1) }?.symbol
-    }
-
-    /// 持仓 / 成交变化后重算有效合约；变了就重订阅（周期不变）。
+    /// 品种 / 成交变化后重算订阅目标。K 线恒按用户所选品种显示（见 effectiveKlineSymbol），
+    /// 所以这里只在 klineSymbol 本身变化时才重订阅；持仓与成交变化不再影响订阅目标。
     func syncEffectiveKlineSymbol() {
-        let next = positionContractOverlay() ?? klineSymbol
-        guard next != effectiveKlineSymbol else { return }
-        effectiveKlineSymbol = next
-        klineStore.setRequest(symbol: next, duration: klineDuration)
+        guard klineSymbol != effectiveKlineSymbol else { return }
+        effectiveKlineSymbol = klineSymbol
+        klineStore.setRequest(symbol: klineSymbol, duration: klineDuration)
         updateKlineTradingTime(.empty)
         subscribeKlines()
     }
@@ -1057,10 +1037,9 @@ final class AppState: ObservableObject {
     func setKlineRequest(symbol: String? = nil, duration: String? = nil) {
         if let symbol, !symbol.isEmpty { klineSymbol = symbol }
         if let duration { klineDuration = duration }
-        let effective = positionContractOverlay() ?? klineSymbol
         // 切换即清空旧数据：旧品种 K 线不该继续显示，图表立即转加载态
-        effectiveKlineSymbol = effective
-        klineStore.setRequest(symbol: effective, duration: klineDuration)
+        effectiveKlineSymbol = klineSymbol
+        klineStore.setRequest(symbol: klineSymbol, duration: klineDuration)
         updateKlineTradingTime(.empty)
         subscribeKlines()
     }
@@ -1083,16 +1062,9 @@ final class AppState: ObservableObject {
     }
 
     /// 进入模拟 / 实盘页时调用：切换行情数据所属账户类别并补拉该类别的全历史成交。
-    /// 有效合约（跟随持仓合约）变了或类别切了才重订阅 K 线。
+    /// K 线订阅目标与账户类别无关（恒为用户所选品种），故类别切换不重订阅行情。
     func activateKline(kind: String) {
-        let changed = activeKlineKind != kind
         activeKlineKind = kind
-        let next = positionContractOverlay() ?? klineSymbol
-        if changed || next != effectiveKlineSymbol {
-            effectiveKlineSymbol = next
-            klineStore.setRequest(symbol: next, duration: klineDuration)
-            subscribeKlines()
-        }
         fetchActiveTradeHistory()
     }
 
