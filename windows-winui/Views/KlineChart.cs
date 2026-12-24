@@ -790,7 +790,7 @@ internal sealed class KlineChart : Grid
                 AddRightLabel(price, y, ChartPalette.AxisText(_dark));
             }
             // 竖边（直角点→平仓点）右侧显示方向调整后的盈亏价差：带符号一位小数，按盈亏着色；
-            // 带底色小标签避免与 K 线重叠，位于竖边中点右侧 4pt
+            // 无底色，位于竖边中点右侧 4pt
             var spread = hoveredLine.IsLong
                 ? hoveredLine.ClosePrice - hoveredLine.OpenPrice
                 : hoveredLine.OpenPrice - hoveredLine.ClosePrice;
@@ -799,22 +799,14 @@ internal sealed class KlineChart : Grid
             var openY = PriceY(hoveredLine.OpenPrice);
             var midY = (openY + closeY) / 2;
             var closeX = XGlobal(hoveredLine.CloseIdx);
-            var spreadW = LabelW(spreadText) + 8;
-            const double spreadH = 15;
+            var spreadW = LabelW(spreadText);
             var spreadX = Math.Clamp(closeX + 4, plotLeft, Math.Max(plotLeft, plotRight - spreadW));
-            var spreadY = midY - spreadH / 2;
-            _plot.Children.Add(new Rectangle
-            {
-                Width = spreadW, Height = spreadH,
-                Fill = new SolidColorBrush(ChartPalette.Background(_dark)) { Opacity = 0.85 },
-                RenderTransform = new TranslateTransform { X = spreadX, Y = spreadY },
-            });
             _plot.Children.Add(new TextBlock
             {
                 Text = spreadText,
                 FontSize = 11,
                 Foreground = new SolidColorBrush(spread >= 0 ? ChartPalette.Up : ChartPalette.Down),
-                RenderTransform = new TranslateTransform { X = spreadX + 4, Y = spreadY + 1 },
+                RenderTransform = new TranslateTransform { X = spreadX, Y = midY - 7 },
             });
         }
 

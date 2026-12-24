@@ -1224,25 +1224,19 @@ struct MarketChartView: View {
                     )
                 }
                 // 竖边（直角点→平仓点）右侧显示方向调整后的盈亏价差：带符号一位小数，按盈亏着色；
-                // 带底色小标签避免与 K 线重叠，位于竖边中点右侧 4pt
+                // 无底色，位于竖边中点右侧 4pt
                 let spread = (line.isLong ? line.closePrice - line.openPrice : line.openPrice - line.closePrice)
                 let spreadText = String(format: "%+.1f", spread)
                 let midY = (yO + yC) / 2
                 let spreadColor = spread >= 0 ? ChartPalette.up : ChartPalette.down
-                let w = labelWidth(spreadText) + 8
-                let h: CGFloat = 15
+                let w = labelWidth(spreadText)
                 let labelX = min(max(xC + 4, plotLeft), max(plotLeft, plotRight - w))
-                let labelY = midY - h / 2
-                ctx.fill(
-                    Path(CGRect(x: labelX, y: labelY, width: w, height: h)),
-                    with: .color(ChartPalette.background(scheme).opacity(0.85))
-                )
                 ctx.draw(
                     Text(spreadText)
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundColor(spreadColor),
-                    at: CGPoint(x: labelX + w / 2, y: midY),
-                    anchor: .center
+                    at: CGPoint(x: labelX, y: midY),
+                    anchor: .leading
                 )
             }
 
