@@ -107,9 +107,9 @@ internal sealed class KlineChart : Grid
     private bool _crosshairKeyboardActive;
     // 上次悬停/键盘定位到的可见根下标：鼠标移出清坐标后，方向键从此处继续而非跳到最右
     private int? _crosshairAnchorIdx;
-    // 当前选中的历史三角形（成交 id）；本单持仓三角形没有真实平仓价，不参与选中
-    private string? _selectedLineId;
-    // 缓存当前视口的历史三角形几何（与 Redraw 同一口径），供单击命中检测
+    // 当前悬停命中的历史三角形（成交 id）；鼠标移开即失效。本单持仓三角形不参与
+    private string? _hoveredLineId;
+    // 缓存当前视口的历史三角形几何（与 Redraw 同一口径），供悬停命中检测
     private IReadOnlyList<(string Id, Point Open, Point Close, Point Right)> _hitTriangles = Array.Empty<(string, Point, Point, Point)>();
     // 悬停重绘节流：仅吸附根或价格档变化才重绘，避免 PointerMoved 每次重建千级 Shape
     private int _crossLastIdx = -1;
@@ -506,9 +506,9 @@ internal sealed class KlineChart : Grid
         {
             foreach (var line in lines)
             {
-                var selected = _selectedLineId == line.Id;
-                var edgeBrush = new SolidColorBrush(line.IsLong ? ChartPalette.Up : ChartPalette.Down) { Opacity = selected ? 0.9 : 0.4 };
-                var edgeThickness = selected ? 2.5 : 1;
+                var hovered = _hoveredLineId == line.Id;
+                var edgeBrush = new SolidColorBrush(line.IsLong ? ChartPalette.Up : ChartPalette.Down) { Opacity = hovered ? 0.9 : 0.4 };
+                var edgeThickness = hovered ? 2.5 : 1;
                 var xO = XGlobal(line.OpenIdx);
                 var xC = XGlobal(line.CloseIdx);
                 var yO = PriceY(line.OpenPrice);
@@ -764,36 +764,50 @@ internal sealed class KlineChart : Grid
             }
         }
 
-        // 选中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
+        // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
         // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前；
         // 右缘标注只放价格（避免中文前缀超出 58pt 右标注区），端点旁「开 / 平」小字标明归属。
-        if (_showTradeMarks && _selectedLineId is { } selId && lines.FirstOrDefault(l => l.Id == selId) is { } selectedLine)
+        // 门槛按三角形整体：三顶点包围盒与绘图区无交集才整套不画；有交集则两条线都画，
+        // 线与端点小字裁进绘图区，右缘标注落在右轴区不裁。
+        if (_showTradeMarks && _hoveredLineId is { } hoverId && lines.FirstOrDefault(l => l.Id == hoverId) is { } hoveredLine)
         {
-            var endpoints = new[]
+            var xO = XGlobal(hoveredLine.OpenIdx);
+            var xC = XGlobal(hoveredLine.CloseIdx);
+            var yO = PriceY(hoveredLine.OpenPrice);
+            var yC = PriceY(hoveredLine.ClosePrice);
+            var triLeft = Math.Min(xO, xC);
+            var triRight = Math.Max(xO, xC);
+            var triTop = Math.Min(yO, yC);
+            var triBottom = Math.Max(yO, yC);
+            if (triRight >= plotLeft && triLeft <= plotRight && triBottom >= PriceTopInset && triTop <= priceAreaBottom)
             {
-                (X: XGlobal(selectedLine.OpenIdx), Y: PriceY(selectedLine.OpenPrice),
-                 Price: ChartTool.FormatPrice(selectedLine.OpenPrice), Tag: "开"),
-                (X: XGlobal(selectedLine.CloseIdx), Y: PriceY(selectedLine.ClosePrice),
-                 Price: ChartTool.FormatPrice(selectedLine.ClosePrice), Tag: "平"),
-            };
-            foreach (var (x, y, price, tag) in endpoints)
-            {
-                if (x < plotLeft || x > plotRight || y <= PriceTopInset || y >= priceAreaBottom) continue;
-                _plot.Children.Add(new Line
+                // Clip 依赖对象不可共享给多个 Shape（0.7.115 曾因此让整个 Redraw 中断）
+                var endpoints = new[]
                 {
-                    X1 = x, Y1 = y,
-                    X2 = _plotWidth - LabelW(price) - 5, Y2 = y,
-                    Stroke = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 },
-                    StrokeThickness = 1,
-                });
-                AddRightLabel(price, y, ChartPalette.AxisText(_dark));
-                _plot.Children.Add(new TextBlock
+                    (X: xO, Y: yO, Price: ChartTool.FormatPrice(hoveredLine.OpenPrice), Tag: "开"),
+                    (X: xC, Y: yC, Price: ChartTool.FormatPrice(hoveredLine.ClosePrice), Tag: "平"),
+                };
+                foreach (var (x, y, price, tag) in endpoints)
                 {
-                    Text = tag,
-                    FontSize = 10,
-                    Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
-                    RenderTransform = new TranslateTransform { X = x - 5, Y = y - 18 },
-                });
+                    _plot.Children.Add(new Line
+                    {
+                        X1 = x, Y1 = y,
+                        X2 = _plotWidth - LabelW(price) - 5, Y2 = y,
+                        Stroke = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 },
+                        StrokeThickness = 1,
+                        Clip = new RectangleGeometry { Rect = PlotRect() },
+                    });
+                    _plot.Children.Add(new TextBlock
+                    {
+                        Text = tag,
+                        FontSize = 10,
+                        Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
+                        RenderTransform = new TranslateTransform { X = x - 5, Y = y - 18 },
+                        Clip = new RectangleGeometry { Rect = PlotRect() },
+                    });
+                }
+                AddRightLabel(endpoints[0].Price, yO, ChartPalette.AxisText(_dark));
+                AddRightLabel(endpoints[1].Price, yC, ChartPalette.AxisText(_dark));
             }
         }
 
@@ -1257,6 +1271,13 @@ internal sealed class KlineChart : Grid
         {
             // 鼠标重新移入即由鼠标接管光标，退出键盘保留模式
             _crosshairKeyboardActive = false;
+            // 悬停命中历史三角形：驱动高亮与开/平仓价线，仅命中 id 变化才重绘
+            var hoverId = HitTestTradeLine(position);
+            if (hoverId != _hoveredLineId)
+            {
+                _hoveredLineId = hoverId;
+                Redraw();
+            }
             // 悬停：更新十字光标位置（受吸附节流，仅目标变化才重绘）
             if (_crosshairOn) UpdateCrosshair(position);
             return;
@@ -1283,28 +1304,17 @@ internal sealed class KlineChart : Grid
     {
         if (!_panning)
         {
-            // 未越过 6px 平移阈值 → 纯单击：先试命中历史三角形
-            var hit = HitTestTradeLine(_pressPoint);
-            if (hit is { } hitId)
-            {
-                // 点中三角形：选中 / 再次点同一三角形取消，不切换十字光标
-                _selectedLineId = _selectedLineId == hitId ? null : hitId;
-            }
+            // 未越过 6px 平移阈值 → 纯单击：切换十字光标显隐（三角形已改 hover 驱动）
+            _crosshairOn = !_crosshairOn;
+            ShellPrefs.Set("kline.crosshair", _crosshairOn.ToString());
+            _crossLastIdx = -1;
+            _crossLastPrice = null;
+            // 开启时立即按按下位置显示光标，无需再动一下鼠标
+            if (_crosshairOn) UpdateCrosshair(_pressPoint);
             else
             {
-                // 点空白：清掉选中，维持原十字光标切换逻辑
-                _selectedLineId = null;
-                _crosshairOn = !_crosshairOn;
-                ShellPrefs.Set("kline.crosshair", _crosshairOn.ToString());
-                _crossLastIdx = -1;
-                _crossLastPrice = null;
-                // 开启时立即按按下位置显示光标，无需再动一下鼠标
-                if (_crosshairOn) UpdateCrosshair(_pressPoint);
-                else
-                {
-                    _crosshairPoint = null;
-                    _crosshairAnchorIdx = null;
-                }
+                _crosshairPoint = null;
+                _crosshairAnchorIdx = null;
             }
         }
         _pointerDown = false;
@@ -1332,7 +1342,10 @@ internal sealed class KlineChart : Grid
             return;
         }
         _crosshairPoint = null;
-        if (_crosshairOn) Redraw();
+        // 鼠标移出图区即取消 hover 高亮
+        var hadHover = _hoveredLineId is not null;
+        _hoveredLineId = null;
+        if (hadHover || _crosshairOn) Redraw();
     }
 
     /// <summary>

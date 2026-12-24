@@ -563,8 +563,8 @@ struct MarketChartView: View {
     // 拖拽平移基线：进入平移时记录的 endOffset 与指针位置
     @State private var panBase: (offset: Int, x: CGFloat)?
     @State private var chartSize: CGSize = .zero
-    /// 当前选中的历史三角形（成交 id）；点空白或再次点同一三角形取消。本单持仓三角形不参与选中。
-    @State private var selectedLineId: String?
+    /// 当前悬停命中的历史三角形（成交 id）；鼠标移开即失效。本单持仓三角形不参与。
+    @State private var hoveredLineId: String?
 
     // 布局常量：左右各留一档标注区（左画高低刻度、右画最新价/量），中间为蜡烛区
     private let axisWidth: CGFloat = 58       // 左右两侧标注区宽
@@ -756,6 +756,8 @@ struct MarketChartView: View {
                     onHover: { point in
                         // 鼠标重新移入即由鼠标接管光标，退出键盘保留模式
                         crosshairKeyboardActive = false
+                        // 悬停命中历史三角形：驱动高亮与开/平仓价线，与十字光标互不阻塞
+                        hoveredLineId = hitTestTradeLine(at: point)?.id
                         // 仅在开启光标时更新；拖动平移中仍实时跟随（看盘习惯）
                         if crosshairOn {
                             crosshairPoint = point
@@ -766,6 +768,8 @@ struct MarketChartView: View {
                         }
                     },
                     onHoverEnd: {
+                        // 鼠标移出图区即取消 hover 高亮
+                        hoveredLineId = nil
                         // 键盘操控期间鼠标可能不在图内，保留光标位置不随移出清空
                         if !crosshairKeyboardActive { crosshairPoint = nil }
                     },
@@ -1033,12 +1037,12 @@ struct MarketChartView: View {
                         path.addLine(to: CGPoint(x: xC, y: yC))   // 斜边
                         path.addLine(to: CGPoint(x: xC, y: yO))   // 竖边
                         path.closeSubpath()                       // 底边（回到开仓根）
-                        // 选中：描边加粗提亮，与未选中（0.4 透明度 1pt）区分
-                        let selected = selectedLineId == line.id
+                        // hover：描边加粗提亮，与常态（0.4 透明度 1pt）区分
+                        let hovered = hoveredLineId == line.id
                         layer.stroke(
                             path,
-                            with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(selected ? 0.9 : 0.4)),
-                            lineWidth: selected ? 2.5 : 1
+                            with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(hovered ? 0.9 : 0.4)),
+                            lineWidth: hovered ? 2.5 : 1
                         )
                     }
                 }
@@ -1183,38 +1187,50 @@ struct MarketChartView: View {
                 }
             }
 
-            // 选中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
+            // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
             // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前 1pt；
             // 右缘标注用轴文字色 11pt 等宽数字右对齐（只放价格，避免中文前缀超出 58pt 右标注区）。
-            // 端点在视口外（被裁剪）或高度超出价格区时不画，避免引导线指向视口外的数据。
-            if showTradeMarks, let selId = selectedLineId, let line = lines.first(where: { $0.id == selId }) {
+            // 门槛按三角形整体：三顶点包围盒与绘图区无交集才整套不画；有交集则两条线都画，
+            // 水平线与端点「开/平」小字裁进绘图区（视口外止于边界），右缘价格标注不裁。
+            if showTradeMarks, let hoverId = hoveredLineId, let line = lines.first(where: { $0.id == hoverId }) {
                 let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
                 let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
-                for (x, y, price, tag) in [
-                    (xO, yO, ChartTool.formatPrice(line.openPrice), "开"),
-                    (xC, yC, ChartTool.formatPrice(line.closePrice), "平"),
-                ] {
-                    guard x >= plotLeft, x <= plotRight, y > priceTop, y < priceAreaBottom else { continue }
-                    var guide = Path()
-                    guide.move(to: CGPoint(x: x, y: y))
-                    guide.addLine(to: CGPoint(x: guideEndX(price), y: y))
-                    ctx.stroke(guide, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
-                               style: StrokeStyle(lineWidth: 1))
-                    ctx.draw(
-                        Text(price)
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundColor(ChartPalette.axisText(scheme)),
-                        at: CGPoint(x: width - 4, y: y),
-                        anchor: .trailing
-                    )
-                    // 端点旁「开 / 平」小字标明该水平线归属，避免与最新价右缘标注混淆
-                    ctx.draw(
-                        Text(tag)
-                            .font(.system(size: 10))
-                            .foregroundColor(ChartPalette.infoText(scheme)),
-                        at: CGPoint(x: x, y: y - 8),
-                        anchor: .center
-                    )
+                let triLeft = min(xO, xC), triRight = max(xO, xC)
+                let triTop = min(yO, yC), triBottom = max(yO, yC)
+                if triRight >= plotLeft, triLeft <= plotRight, triBottom >= priceTop, triTop <= priceAreaBottom {
+                    ctx.drawLayer { layer in
+                        layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                        for (x, y, price, tag) in [
+                            (xO, yO, ChartTool.formatPrice(line.openPrice), "开"),
+                            (xC, yC, ChartTool.formatPrice(line.closePrice), "平"),
+                        ] {
+                            var guide = Path()
+                            guide.move(to: CGPoint(x: x, y: y))
+                            guide.addLine(to: CGPoint(x: guideEndX(price), y: y))
+                            layer.stroke(guide, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
+                                         style: StrokeStyle(lineWidth: 1))
+                            // 端点旁「开 / 平」小字标明该水平线归属，避免与最新价右缘标注混淆；
+                            // 端点在绘图区外时被上面的 clip 裁掉，不渗入轴区
+                            layer.draw(
+                                Text(tag)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(ChartPalette.infoText(scheme)),
+                                at: CGPoint(x: x, y: y - 8),
+                                anchor: .center
+                            )
+                        }
+                    }
+                    // 右缘价格标注落在右轴区，不能被绘图区 clip 裁掉
+                    for y in [yO, yC] {
+                        let price = y == yO ? ChartTool.formatPrice(line.openPrice) : ChartTool.formatPrice(line.closePrice)
+                        ctx.draw(
+                            Text(price)
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundColor(ChartPalette.axisText(scheme)),
+                            at: CGPoint(x: width - 4, y: y),
+                            anchor: .trailing
+                        )
+                    }
                 }
             }
 
@@ -1440,19 +1456,12 @@ struct MarketChartView: View {
                 .onEnded { value in
                     // 按下图表即让图表获得键盘焦点，方向键才能移动光标
                     chartFocusRequest &+= 1
-                    // 未越过 6px 平移阈值 → 纯单击：先试命中历史三角形
+                    // 未越过 6px 平移阈值 → 纯单击：切换十字光标显隐（三角形已改 hover 驱动）
                     if panBase == nil {
-                        if let hit = hitTestTradeLine(at: value.location) {
-                            // 点中三角形：选中 / 再次点同一三角形取消，不切换十字光标
-                            selectedLineId = (selectedLineId == hit.id) ? nil : hit.id
-                        } else {
-                            // 点空白：清掉选中，维持原十字光标切换逻辑
-                            selectedLineId = nil
-                            crosshairOn.toggle()
-                            // 开启时立即按点击位置显示光标，无需再动一下鼠标
-                            crosshairPoint = crosshairOn ? value.location : nil
-                            if !crosshairOn { crosshairAnchorIndex = nil }
-                        }
+                        crosshairOn.toggle()
+                        // 开启时立即按点击位置显示光标，无需再动一下鼠标
+                        crosshairPoint = crosshairOn ? value.location : nil
+                        if !crosshairOn { crosshairAnchorIndex = nil }
                     }
                     panBase = nil
                 }
