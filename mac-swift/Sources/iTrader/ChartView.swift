@@ -1190,14 +1190,19 @@ struct MarketChartView: View {
             // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
             // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前 1pt；
             // 右缘标注用轴文字色 11pt 等宽数字右对齐（只放价格，避免中文前缀超出 58pt 右标注区）。
-            // 门槛按三角形整体：三顶点包围盒与绘图区无交集才整套不画；有交集则两条线都画，
-            // 水平线与端点「开/平」小字裁进绘图区（视口外止于边界），右缘价格标注不裁。
+            // 门槛按几何顶点：开仓点 O、平仓点 C、直角点 R 三个顶点中至少 2 个落在绘图区内才画；
+            // 满足后两条线都画，水平线与端点「开/平」小字裁进绘图区，右缘价格标注不裁。
             if showTradeMarks, let hoverId = hoveredLineId, let line = lines.first(where: { $0.id == hoverId }) {
                 let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
                 let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
-                let triLeft = min(xO, xC), triRight = max(xO, xC)
-                let triTop = min(yO, yC), triBottom = max(yO, yC)
-                if triRight >= plotLeft, triLeft <= plotRight, triBottom >= priceTop, triTop <= priceAreaBottom {
+                func inPlot(_ p: CGPoint) -> Bool {
+                    p.x >= plotLeft && p.x <= plotRight && p.y >= priceTop && p.y <= priceAreaBottom
+                }
+                let o = CGPoint(x: xO, y: yO)    // 开仓点
+                let c = CGPoint(x: xC, y: yC)    // 平仓点
+                let r = CGPoint(x: xC, y: yO)    // 直角点
+                let visibleVertices = [o, c, r].filter(inPlot).count
+                if visibleVertices >= 2 {
                     ctx.drawLayer { layer in
                         layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
                         for (x, y, price, tag) in [
