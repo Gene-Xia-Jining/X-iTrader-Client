@@ -808,8 +808,9 @@ struct MarketChartView: View {
     }
 
     /// 点击坐标 → 命中的历史三角形（点在三角形内；多命中取面积最小者）。
+    /// 仅开仓点 O 与平仓点 C 两个端点都落在绘图区内才参与命中——hover 高亮与指示线共用此门槛，
+    /// 避免只剩一个端点可见时出现「高亮了但没指示线」或「指示线指向视口外数据」。
     /// 几何口径与 canvas 一致：重调 viewportGeometry 取值域与起始根，用同一套 yPrice / xGlobal 换算。
-    /// 本单（持仓中）三角形不参与命中——它没有真实平仓价，选中语义只针对已平仓的历史三角形。
     private func hitTestTradeLine(at point: CGPoint) -> ChartTradeLine? {
         guard showTradeMarks, !klineStore.bars.isEmpty else { return nil }
         guard let geo = viewportGeometry(size: chartSize, candleWidth: candleWidth) else { return nil }
@@ -842,6 +843,10 @@ struct MarketChartView: View {
             let o = CGPoint(x: xO, y: yO)    // 开仓点
             let c = CGPoint(x: xC, y: yC)    // 平仓点
             let r = CGPoint(x: xC, y: yO)    // 直角点（底边在开仓价高度）
+            func inPlot(_ p: CGPoint) -> Bool {
+                p.x >= geo.plotLeft && p.x <= geo.plotRight && p.y >= priceTop && p.y <= geo.priceAreaBottom
+            }
+            guard inPlot(o), inPlot(c) else { continue }
             if inside(point.x, point.y, o, c, r) {
                 let area = abs(xC - xO) * abs(yC - yO) / 2
                 if area < hitArea { hitArea = area; hit = line }
@@ -1190,52 +1195,36 @@ struct MarketChartView: View {
             // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
             // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前 1pt；
             // 右缘标注用轴文字色 11pt 等宽数字右对齐（只放价格，避免中文前缀超出 58pt 右标注区）。
-            // 门槛按几何顶点：开仓点 O、平仓点 C、直角点 R 三个顶点中至少 2 个落在绘图区内才画；
-            // 满足后两条线都画，水平线与端点「开/平」小字裁进绘图区，右缘价格标注不裁。
+            // 命中已要求开仓点 O 与平仓点 C 两个端点都落在绘图区内；满足后两条线都画，
+            // 水平线裁进绘图区，右缘价格标注不裁。
             if showTradeMarks, let hoverId = hoveredLineId, let line = lines.first(where: { $0.id == hoverId }) {
                 let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
                 let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
-                func inPlot(_ p: CGPoint) -> Bool {
-                    p.x >= plotLeft && p.x <= plotRight && p.y >= priceTop && p.y <= priceAreaBottom
+                ctx.drawLayer { layer in
+                    layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                    for (x, y, price) in [
+                        (xO, yO, ChartTool.formatPrice(line.openPrice)),
+                        (xC, yC, ChartTool.formatPrice(line.closePrice)),
+                    ] {
+                        var guide = Path()
+                        guide.move(to: CGPoint(x: x, y: y))
+                        guide.addLine(to: CGPoint(x: guideEndX(price), y: y))
+                        layer.stroke(guide, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
+                                     style: StrokeStyle(lineWidth: 1))
+                    }
                 }
-                let o = CGPoint(x: xO, y: yO)    // 开仓点
-                let c = CGPoint(x: xC, y: yC)    // 平仓点
-                let r = CGPoint(x: xC, y: yO)    // 直角点
-                let visibleVertices = [o, c, r].filter(inPlot).count
-                if visibleVertices >= 2 {
-                    ctx.drawLayer { layer in
-                        layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
-                        for (x, y, price, tag) in [
-                            (xO, yO, ChartTool.formatPrice(line.openPrice), "开"),
-                            (xC, yC, ChartTool.formatPrice(line.closePrice), "平"),
-                        ] {
-                            var guide = Path()
-                            guide.move(to: CGPoint(x: x, y: y))
-                            guide.addLine(to: CGPoint(x: guideEndX(price), y: y))
-                            layer.stroke(guide, with: .color(ChartPalette.axisText(scheme).opacity(0.5)),
-                                         style: StrokeStyle(lineWidth: 1))
-                            // 端点旁「开 / 平」小字标明该水平线归属，避免与最新价右缘标注混淆；
-                            // 端点在绘图区外时被上面的 clip 裁掉，不渗入轴区
-                            layer.draw(
-                                Text(tag)
-                                    .font(.system(size: 10))
-                                    .foregroundColor(ChartPalette.infoText(scheme)),
-                                at: CGPoint(x: x, y: y - 8),
-                                anchor: .center
-                            )
-                        }
-                    }
-                    // 右缘价格标注落在右轴区，不能被绘图区 clip 裁掉
-                    for y in [yO, yC] {
-                        let price = y == yO ? ChartTool.formatPrice(line.openPrice) : ChartTool.formatPrice(line.closePrice)
-                        ctx.draw(
-                            Text(price)
-                                .font(.system(size: 11).monospacedDigit())
-                                .foregroundColor(ChartPalette.axisText(scheme)),
-                            at: CGPoint(x: width - 4, y: y),
-                            anchor: .trailing
-                        )
-                    }
+                // 右缘价格标注落在右轴区，不能被绘图区 clip 裁掉
+                for (y, price) in [
+                    (yO, ChartTool.formatPrice(line.openPrice)),
+                    (yC, ChartTool.formatPrice(line.closePrice)),
+                ] {
+                    ctx.draw(
+                        Text(price)
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(ChartPalette.axisText(scheme)),
+                        at: CGPoint(x: width - 4, y: y),
+                        anchor: .trailing
+                    )
                 }
             }
 

@@ -766,50 +766,29 @@ internal sealed class KlineChart : Grid
 
         // hover 命中历史三角形的开仓价线 / 平仓价线：与右缘最新价指示线同款配色——
         // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前；
-        // 右缘标注只放价格（避免中文前缀超出 58pt 右标注区），端点旁「开 / 平」小字标明归属。
-        // 门槛按几何顶点：开仓点 O、平仓点 C、直角点 R 三个顶点中至少 2 个落在绘图区内才画；
-        // 满足后两条线都画，线与端点小字裁进绘图区，右缘标注落在右轴区不裁。
+        // 右缘标注只放价格（避免中文前缀超出 58pt 右标注区）。
+        // 命中已要求开仓点 O 与平仓点 C 两个端点都落在绘图区内；满足后两条线都画，
+        // 水平线裁进绘图区，右缘标注落在右轴区不裁。
         if (_showTradeMarks && _hoveredLineId is { } hoverId && lines.FirstOrDefault(l => l.Id == hoverId) is { } hoveredLine)
         {
-            var xO = XGlobal(hoveredLine.OpenIdx);
-            var xC = XGlobal(hoveredLine.CloseIdx);
-            var yO = PriceY(hoveredLine.OpenPrice);
-            var yC = PriceY(hoveredLine.ClosePrice);
-            bool InPlot(double x, double y)
-                => x >= plotLeft && x <= plotRight && y >= PriceTopInset && y <= priceAreaBottom;
-            var o = new Point(xO, yO);    // 开仓点
-            var c = new Point(xC, yC);    // 平仓点
-            var r = new Point(xC, yO);    // 直角点
-            var visibleVertices = new[] { o, c, r }.Count(p => InPlot(p.X, p.Y));
-            if (visibleVertices >= 2)
+            var endpoints = new[]
             {
-                // Clip 依赖对象不可共享给多个 Shape（0.7.115 曾因此让整个 Redraw 中断）
-                var endpoints = new[]
+                (X: XGlobal(hoveredLine.OpenIdx), Y: PriceY(hoveredLine.OpenPrice),
+                 Price: ChartTool.FormatPrice(hoveredLine.OpenPrice)),
+                (X: XGlobal(hoveredLine.CloseIdx), Y: PriceY(hoveredLine.ClosePrice),
+                 Price: ChartTool.FormatPrice(hoveredLine.ClosePrice)),
+            };
+            foreach (var (x, y, price) in endpoints)
+            {
+                _plot.Children.Add(new Line
                 {
-                    (X: xO, Y: yO, Price: ChartTool.FormatPrice(hoveredLine.OpenPrice), Tag: "开"),
-                    (X: xC, Y: yC, Price: ChartTool.FormatPrice(hoveredLine.ClosePrice), Tag: "平"),
-                };
-                foreach (var (x, y, price, tag) in endpoints)
-                {
-                    _plot.Children.Add(new Line
-                    {
-                        X1 = x, Y1 = y,
-                        X2 = _plotWidth - LabelW(price) - 5, Y2 = y,
-                        Stroke = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 },
-                        StrokeThickness = 1,
-                        Clip = new RectangleGeometry { Rect = PlotRect() },
-                    });
-                    _plot.Children.Add(new TextBlock
-                    {
-                        Text = tag,
-                        FontSize = 10,
-                        Foreground = new SolidColorBrush(ChartPalette.InfoText(_dark)),
-                        RenderTransform = new TranslateTransform { X = x - 5, Y = y - 18 },
-                        Clip = new RectangleGeometry { Rect = PlotRect() },
-                    });
-                }
-                AddRightLabel(endpoints[0].Price, yO, ChartPalette.AxisText(_dark));
-                AddRightLabel(endpoints[1].Price, yC, ChartPalette.AxisText(_dark));
+                    X1 = x, Y1 = y,
+                    X2 = _plotWidth - LabelW(price) - 5, Y2 = y,
+                    Stroke = new SolidColorBrush(ChartPalette.AxisText(_dark)) { Opacity = 0.5 },
+                    StrokeThickness = 1,
+                    Clip = new RectangleGeometry { Rect = PlotRect() },
+                });
+                AddRightLabel(price, y, ChartPalette.AxisText(_dark));
             }
         }
 
@@ -1351,7 +1330,8 @@ internal sealed class KlineChart : Grid
     }
 
     /// <summary>
-    /// 点击坐标 → 命中的历史三角形（点在三条边同侧；多命中取面积最小者）。
+    /// 命中坐标 → 历史三角形（点在三条边同侧；多命中取面积最小者）。
+    /// 仅开仓点 O 与平仓点 C 两个端点都落在绘图区内才参与命中——hover 高亮与指示线共用此门槛。
     /// 使用 Redraw 缓存的几何（与绘图同一口径），本单持仓三角形不在其中。
     /// </summary>
     private string? HitTestTradeLine(Point p)
@@ -1363,6 +1343,9 @@ internal sealed class KlineChart : Grid
         var hitArea = double.MaxValue;
         foreach (var (id, o, c, r) in _hitTriangles)
         {
+            bool InPlot(Point q)
+                => q.X >= PlotLeft && q.X <= PlotRight && q.Y >= PriceTopInset && q.Y <= _crossPriceAreaBottom;
+            if (!InPlot(o) || !InPlot(c)) continue;
             var d1 = Sign(o, c, p);
             var d2 = Sign(c, r, p);
             var d3 = Sign(r, o, p);
