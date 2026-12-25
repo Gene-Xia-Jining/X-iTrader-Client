@@ -637,20 +637,24 @@ class TradingEngine:
             await self._save_state(state)
 
     async def _record_roll(self, symbol: str, state: PositionState, change) -> None:
-        """旧合约迁移平仓的盈亏计入累计盈亏、不参与结算。
+        """旧合约迁移平仓的盈亏计入累计盈亏并同步抬高高水位、不参与结算。
 
-        换月迁移只是同一单换个合约，不是一单结束，所以不进待结算；但它是真实的
-        已实现盈亏，不记累计就少一笔。失败只记日志（不把已成功的迁移改判失败）。
+        换月迁移只是同一单换个合约，不是一单结束，所以不进待结算、也不推进 / 不复位
+        单位数；但它是真实的已实现盈亏，不记累计就少一笔。高水位（最高余额）取
+        max(旧值, 新累计)——移仓创新高照样抬高高水位（服务端结算按它判总体盈亏）。
+        失败只记日志（不把已成功的迁移改判失败）。
         """
         if change is None or not change.roll_volume:
             return
         profit = change.roll_profit if change.roll_profit is not None else 0.0
         state.total_profit += profit
+        state.high_water = max(state.high_water, state.total_profit)
         try:
             await self._save_state(state)
             self._log(
                 f"换月迁移记账: {symbol} 旧合约平仓盈亏 {profit:+.2f}"
-                f"（{change.roll_volume} 手）计入累计；仓位单位保持 {state.units}",
+                f"（{change.roll_volume} 手）计入累计，高水位 {state.high_water:+.2f}；"
+                f"仓位单位保持 {state.units}",
                 LogLevel.INFO,
             )
         except Exception as e:

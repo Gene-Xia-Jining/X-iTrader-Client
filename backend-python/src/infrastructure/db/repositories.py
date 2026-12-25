@@ -553,8 +553,8 @@ class SQLiteTradeHistoryRepository(TradeHistoryRepository):
 class SQLitePositionStateRepository(PositionStateRepository):
     """仓位管理状态 SQLite 仓储。
 
-    表结构详见应用内文档「系统设计 → 仓位管理」。读不到时返回初始状态（units=1, total_profit=0），
-    不强制调用方先做存在性校验。
+    表结构详见应用内文档「系统设计 → 仓位管理」。读不到时返回初始状态（units=1,
+    total_profit=0, high_water=0），不强制调用方先做存在性校验。
     """
 
     def __init__(self, db_path: str):
@@ -569,17 +569,23 @@ class SQLitePositionStateRepository(PositionStateRepository):
                     symbol      TEXT NOT NULL,
                     units       INTEGER NOT NULL DEFAULT 1,
                     total_profit REAL NOT NULL DEFAULT 0,
+                    high_water  REAL NOT NULL DEFAULT 0,
                     updated_at  INTEGER NOT NULL,
                     pending_profits TEXT NOT NULL DEFAULT '[]',
                     PRIMARY KEY (account_id, symbol)
                 )
             """)
-            # 旧库补「待结算盈亏」列（ALTER 不能带 IF NOT EXISTS）
+            # 旧库补列（ALTER 不能带 IF NOT EXISTS）
             cursor = await db.execute("PRAGMA table_info(position_state)")
             columns = {row[1] for row in await cursor.fetchall()}
             if "pending_profits" not in columns:
                 await db.execute(
                     "ALTER TABLE position_state ADD COLUMN pending_profits TEXT NOT NULL DEFAULT '[]'"
+                )
+            # 高水位（最高余额，初始 0）：旧库默认 0 → 判据退化为「累计 ≥ 0」
+            if "high_water" not in columns:
+                await db.execute(
+                    "ALTER TABLE position_state ADD COLUMN high_water REAL NOT NULL DEFAULT 0"
                 )
             await db.commit()
 
@@ -607,6 +613,7 @@ class SQLitePositionStateRepository(PositionStateRepository):
                 symbol=row["symbol"],
                 units=max(1, int(row["units"])),
                 total_profit=float(row["total_profit"]),
+                high_water=float(row["high_water"]) if "high_water" in keys else 0.0,
                 updated_at=int(row["updated_at"]),
                 pending_profits=pending,
             )
@@ -616,11 +623,12 @@ class SQLitePositionStateRepository(PositionStateRepository):
             await db.execute(
                 """
                 INSERT INTO position_state
-                    (account_id, symbol, units, total_profit, updated_at, pending_profits)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (account_id, symbol, units, total_profit, high_water, updated_at, pending_profits)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(account_id, symbol) DO UPDATE SET
                     units = excluded.units,
                     total_profit = excluded.total_profit,
+                    high_water = excluded.high_water,
                     updated_at = excluded.updated_at,
                     pending_profits = excluded.pending_profits
                 """,
@@ -629,6 +637,7 @@ class SQLitePositionStateRepository(PositionStateRepository):
                     state.symbol,
                     max(1, int(state.units)),
                     float(state.total_profit),
+                    float(state.high_water),
                     int(time.time()),
                     json.dumps([float(v) for v in state.pending_profits]),
                 ),

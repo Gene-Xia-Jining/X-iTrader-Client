@@ -126,11 +126,17 @@ class ConfigService:
                     symbol      TEXT NOT NULL,
                     units       INTEGER NOT NULL DEFAULT 1,
                     total_profit REAL NOT NULL DEFAULT 0,
+                    high_water  REAL NOT NULL DEFAULT 0,
                     updated_at  INTEGER NOT NULL,
                     pending_profits TEXT NOT NULL DEFAULT '[]',
                     PRIMARY KEY (account_id, symbol)
                 )
             """)
+            # 旧库补高水位列（与 SQLitePositionStateRepository.init 的迁移同口径）
+            try:
+                db.execute("ALTER TABLE position_state ADD COLUMN high_water REAL NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass  # 列已存在
             # 轻量缓存表：品种列表等低频数据的本地快照，按自然日刷新。
             # payload 为 JSON 字符串，updated_at 为 Unix 秒（与 api_token_history 同范式）。
             db.execute("""

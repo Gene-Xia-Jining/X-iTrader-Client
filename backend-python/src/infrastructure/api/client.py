@@ -615,6 +615,8 @@ class ServerSizingResolver(SizingResolver):
                 "symbol": symbol,
                 "units": max(1, int(state.units)),
                 "total_profit": float(state.total_profit),
+                # 高水位（最高余额，只增不减）：服务器据此判断「总体盈利」（累计 ≥ 高水位）
+                "high_water": float(state.high_water),
                 # 待结算盈亏逐笔补上；没有就不结算、只取手数
                 "closed_profits": list(state.pending_profits) or None,
                 "multiplier": max(1, int(multiplier)),
@@ -627,6 +629,8 @@ class ServerSizingResolver(SizingResolver):
             return SizingResult(
                 units=int(payload["units"]),
                 total_profit=float(payload["total_profit"]),
+                # 旧服务器不返回 high_water：按 0（判据退化为「累计 ≥ 0」）
+                high_water=float(payload.get("high_water") or 0.0),
                 lots=int(payload["lots"]),
                 action=str(payload.get("action") or ""),
                 sizing_id=str(sizing.get("id") or ""),

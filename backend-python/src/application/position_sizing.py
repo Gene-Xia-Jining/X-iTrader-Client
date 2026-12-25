@@ -24,11 +24,15 @@ def signed_volume(lots: int, direction: int) -> int:
 
 
 def apply_sizing_result(state: PositionState, result: SizingResult) -> None:
-    """把服务器的结算结果写回状态：单位数、累计盈亏，待结算清空（已随本次结算）。
+    """把服务器的结算结果写回状态：单位数、累计盈亏、高水位，待结算清空（已随本次结算）。
 
     调用方拿到结果后、下单之前先持久化：之后开仓失败重试时用的是已推进的状态，
-    不会二次结算。换月迁移的盈亏不在这里——它只计入累计、不参与结算，见引擎。
+    不会二次结算。换月迁移的盈亏不在这里——它只计入累计并抬高水位、不参与结算，
+    见引擎（trading_engine._record_roll）。
     """
     state.units = result.units
     state.total_profit = result.total_profit
+    # 高水位只增不减：服务器按我们传上去的水位结算并返回不低于它的新值；
+    # 旧服务器不返回该字段（0）时取 max 保住本地已有水位
+    state.high_water = max(state.high_water, float(result.high_water or 0.0))
     state.pending_profits = []

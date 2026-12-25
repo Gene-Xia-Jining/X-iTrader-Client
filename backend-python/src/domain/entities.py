@@ -93,17 +93,21 @@ class PositionState:
     """一个（账户, 品种）的仓位管理状态。
 
     units 是当前单位倍数（初值 1，永不小于 1），total_profit 是从启用本功能起
-    累计的已实现盈亏。两者都必须持久化：重启丢失会让规则失效，且无法从柜台
-    数据反推（close_profit 按日重置、成交无单笔盈亏字段）。
+    累计的已实现盈亏（只在平仓 / 反手结算时更新）。high_water 是高水位（最高余额，
+    初始 0、只增不减）：结算后累计 ≥ 高水位才算「总体盈利」——回本、恰好回到前高
+    也算；移仓盈亏计入累计并同步抬高它，但不推进 / 不复位单位数。都必须持久化：
+    重启丢失会让规则失效，且无法从柜台数据反推（close_profit 按日重置、成交无
+    单笔盈亏字段）。
 
-    规则本身在服务器：客户端每次把自己的情况（单位数 / 累计盈亏 / 本单盈亏 /
-    乘数）传上去，由服务器按交易策略绑定的仓位管理策略结算并返回手数。
+    规则本身在服务器：客户端每次把自己的情况（单位数 / 累计盈亏 / 高水位 / 本单
+    盈亏 / 乘数）传上去，由服务器按交易策略绑定的仓位管理策略结算并返回手数。
     """
 
     account_id: str
     symbol: str
     units: int = 1
     total_profit: float = 0.0
+    high_water: float = 0.0
     updated_at: int = 0
     # 已平仓但还没结算成的盈亏，逐笔保存：平仓后向服务器取手数失败时留在这里，
     # 下一次取手数时一并补结算。逐笔而不是相加——连亏两单在「亏损加仓」下要加
@@ -115,9 +119,9 @@ class PositionState:
 class SizingResult:
     """服务器按仓位管理策略算出的结果；客户端不含规则，只认这个。
 
-    units / total_profit 是结算后应写回的状态，lots 是下一单的手数（不带符号）。
-    target_position / signal_id 是该品种在该策略上的当前方向与信号 id（服务器没有
-    信号过为 None），供容错巡检核对自己有没有错过信号。
+    units / total_profit / high_water 是结算后应写回的状态，lots 是下一单的手数
+    （不带符号）。target_position / signal_id 是该品种在该策略上的当前方向与信号
+    id（服务器没有信号过为 None），供容错巡检核对自己有没有错过信号。
     """
 
     units: int
@@ -130,6 +134,8 @@ class SizingResult:
     fault_tolerance_name: str
     rollover_mode_id: str = ""
     rollover_mode_name: str = ""
+    # 结算后的高水位（最高余额，只增不减）；旧服务器不返回时按 0（判据退化为累计 ≥ 0）
+    high_water: float = 0.0
     target_position: Optional[int] = None
     signal_id: Optional[str] = None
     # 逐笔结算的说明文本，只用于日志与留痕

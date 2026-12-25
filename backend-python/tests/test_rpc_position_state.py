@@ -129,6 +129,49 @@ class ConfigMigrationTest(unittest.TestCase):
         self.assertAlmostEqual(state.total_profit, 420.0)
         self.assertEqual(state.pending_profits, [])
 
+    def test_legacy_position_state_gets_high_water_column(self):
+        """老库没有高水位列：init 补列默认 0，原行值保留（判据退化为累计 ≥ 0）。"""
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("""
+                CREATE TABLE position_state (
+                    account_id TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    units INTEGER NOT NULL DEFAULT 1,
+                    total_profit REAL NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL,
+                    pending_profits TEXT NOT NULL DEFAULT '[]',
+                    PRIMARY KEY (account_id, symbol)
+                )
+            """)
+            db.execute(
+                "INSERT INTO position_state VALUES ('acc', 'SA', 3, 420.0, 1, '[]')"
+            )
+            db.commit()
+
+        repo = SQLitePositionStateRepository(self.db_path)
+        asyncio.run(repo.init())
+        # 重复 init 幂等（列已存在不再 ALTER）
+        asyncio.run(repo.init())
+        state = asyncio.run(repo.get("acc", "SA"))
+        self.assertEqual((state.units, state.total_profit, state.high_water), (3, 420.0, 0.0))
+
+    def test_high_water_roundtrip(self):
+        repo = SQLitePositionStateRepository(self.db_path)
+        asyncio.run(repo.init())
+        asyncio.run(
+            repo.save(PositionState("acc", "SA", units=2, total_profit=5660.0,
+                                    high_water=5800.0))
+        )
+        state = asyncio.run(repo.get("acc", "SA"))
+        self.assertEqual((state.units, state.total_profit, state.high_water),
+                         (2, 5660.0, 5800.0))
+
+        # 覆盖写：新水位落库
+        state.high_water = 6440.0
+        asyncio.run(repo.save(state))
+        state = asyncio.run(repo.get("acc", "SA"))
+        self.assertEqual(state.high_water, 6440.0)
+
     def test_pending_profits_roundtrip(self):
         repo = SQLitePositionStateRepository(self.db_path)
         asyncio.run(repo.init())

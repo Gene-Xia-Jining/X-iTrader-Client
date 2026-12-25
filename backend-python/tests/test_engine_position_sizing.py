@@ -85,7 +85,7 @@ class _StubSizingResolver(SizingResolver):
     """
 
     def __init__(self, script=None, fault_id="skip_missed", fault_name="错过不追"):
-        # 每次 resolve 收到的 (strategy_id, symbol, units, total_profit, pending_profits, multiplier)
+        # 每次 resolve 收到的 (strategy_id, symbol, units, total_profit, pending_profits, multiplier, high_water)
         self.calls = []
         # 每项是 SizingResult 或 Exception，按调用顺序消费
         self.script = list(script) if script is not None else None
@@ -98,14 +98,15 @@ class _StubSizingResolver(SizingResolver):
     async def resolve(self, strategy_id, symbol, state, multiplier):
         self.calls.append(
             (strategy_id, symbol, state.units, state.total_profit,
-             list(state.pending_profits), multiplier)
+             list(state.pending_profits), multiplier, state.high_water)
         )
         if self.script is not None:
             outcome = self.script.pop(0)
             if isinstance(outcome, Exception):
                 raise outcome
             return outcome
-        return _result(state.units, state.total_profit, multiplier, fault=self._fault_name)
+        return _result(state.units, state.total_profit, multiplier, fault=self._fault_name,
+                       high_water=state.high_water)
 
     async def current_targets(self, strategy_id, symbols):
         self.target_calls.append((strategy_id, tuple(symbols)))
@@ -120,11 +121,13 @@ class _StubSizingResolver(SizingResolver):
         )
 
 
-def _result(units, total_profit, multiplier, action="none", settlements=(), fault="错过不追"):
+def _result(units, total_profit, multiplier, action="none", settlements=(), fault="错过不追",
+            high_water=0.0):
     return SizingResult(
         units=units, total_profit=total_profit, lots=units * multiplier, action=action,
         sizing_id="add_on_profit", sizing_name="盈利加仓",
         fault_tolerance_id="skip_missed", fault_tolerance_name=fault,
+        high_water=high_water,
         settlements=tuple(settlements),
     )
 
@@ -204,11 +207,11 @@ class _EngineTestCase(unittest.TestCase):
     def _state(self, symbol=SYMBOL):
         return asyncio.run(self.state_repo.get("acc", symbol))
 
-    def _seed(self, units=1, total_profit=0.0, pending=()):
+    def _seed(self, units=1, total_profit=0.0, pending=(), high_water=0.0):
         asyncio.run(
             self.state_repo.save(
                 PositionState("acc", SYMBOL, units=units, total_profit=total_profit,
-                              pending_profits=list(pending))
+                              high_water=high_water, pending_profits=list(pending))
             )
         )
 
@@ -225,7 +228,7 @@ class OpenAndCloseTest(_EngineTestCase):
 
         asyncio.run(engine._handle_signal(_signal(target=-1)))
 
-        self.assertEqual(resolver.calls, [("supertrend", SYMBOL, 1, 0.0, [], 2)])
+        self.assertEqual(resolver.calls, [("supertrend", SYMBOL, 1, 0.0, [], 2, 0.0)])
         self.assertEqual(executor.calls, [(SYMBOL, -6, "acc")])
         cmd = self._command()
         self.assertEqual((cmd.status, cmd.actual_target), (TradeCommandStatus.EXECUTED, -6))
@@ -455,7 +458,7 @@ class RolloverAccountingTest(_EngineTestCase):
     """换月迁移记账：旧合约平仓盈亏计入累计，但不参与结算（同一单换合约不是一单结束）。"""
 
     def test_signal_roll_profit_goes_to_total_without_changing_units(self):
-        self._seed(units=2, total_profit=-300.0)
+        self._seed(units=2, total_profit=-300.0, high_water=100.0)
         resolver = _StubSizingResolver()
         executor = _StubExecutor(
             change=PositionChange(final_position=4, roll_profit=560.0, roll_volume=1)
@@ -467,6 +470,59 @@ class RolloverAccountingTest(_EngineTestCase):
         state = self._state()
         self.assertEqual(state.units, 2)
         self.assertAlmostEqual(state.total_profit, 260.0)
+        # 移仓创新高：高水位同步抬高到新累计（260 > 100）
+        self.assertAlmostEqual(state.high_water, 260.0)
+
+    def test_roll_below_high_water_keeps_high_water(self):
+        """移仓没有创出新高：累计增加但高水位不动，单位数也不动。"""
+        self._seed(units=2, total_profit=100.0, high_water=500.0)
+        resolver = _StubSizingResolver()
+        executor = _StubExecutor(
+            change=PositionChange(final_position=4, roll_profit=50.0, roll_volume=1)
+        )
+        engine = self._engine(executor, resolver)
+
+        asyncio.run(engine._handle_signal(_signal(target=1)))
+
+        state = self._state()
+        self.assertEqual(state.units, 2)
+        self.assertAlmostEqual(state.total_profit, 150.0)
+        self.assertAlmostEqual(state.high_water, 500.0)
+
+    def test_roll_profit_is_passed_to_next_settlement(self):
+        """移仓后的下一单结算：取手数时带上更新后的累计与高水位。"""
+        self._seed(units=1, total_profit=700.0, high_water=700.0)
+        resolver = _StubSizingResolver(
+            script=[_result(2, 6440.0, 2, action="add", high_water=6440.0, fault="追单")]
+        )
+        executor = _StubExecutor(change=_closed(840.0, 2, roll_profit=320.0, roll_volume=1))
+        engine = self._engine(executor, resolver)
+
+        asyncio.run(engine._handle_signal(_signal(target=0)))
+
+        # 移仓先记入累计（700+320=1020）并抬高水位，本单 +840 再结算 → 6440 创新高
+        self.assertEqual(resolver.calls[0][3:5], (1020.0, [840.0]))
+        self.assertEqual(resolver.calls[0][6], 1020.0)
+        state = self._state()
+        self.assertEqual((state.units, state.total_profit, state.high_water), (2, 6440.0, 6440.0))
+
+    def test_settlement_below_high_water_keeps_high_water(self):
+        """结算后累计没到前高（总体亏损）：服务端返回的高水位保持，客户端原样落库。"""
+        self._seed(units=1, total_profit=5800.0, high_water=5800.0, pending=[-140.0])
+        resolver = _StubSizingResolver(
+            script=[_result(2, 5660.0, 2, action="add", high_water=5800.0)]
+        )
+        executor = _StubExecutor()
+        engine = self._engine(executor, resolver)
+
+        asyncio.run(engine._handle_signal(_signal(target=1)))
+
+        self.assertEqual(resolver.calls[0][3:5], (5800.0, [-140.0]))
+        self.assertEqual(resolver.calls[0][6], 5800.0)
+        state = self._state()
+        self.assertEqual((state.units, state.total_profit, state.high_water), (2, 5660.0, 5800.0))
+        self.assertEqual(state.pending_profits, [])
+        self.assertEqual(executor.calls, [(SYMBOL, 4, "acc")])
 
     def test_exit_records_roll_before_settlement(self):
         """离场同时发生迁移盈亏与本单盈亏：先记迁移（进累计），再把本单盈亏拿去结算。"""

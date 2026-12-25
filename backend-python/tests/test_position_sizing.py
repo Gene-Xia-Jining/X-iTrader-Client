@@ -49,6 +49,30 @@ class ApplySizingResultTest(unittest.TestCase):
         ))
         self.assertEqual((state.units, state.total_profit), (1, 200.0))
 
+    def test_high_water_comes_from_server_and_never_drops(self):
+        """高水位只增不减：服务器返回的新高水位写回；旧服务器不返回（0）时保住本地水位。"""
+        state = PositionState("acc", "KQ.m@CZCE.SA", units=2, total_profit=5660.0, high_water=5800.0)
+        apply_sizing_result(state, SizingResult(
+            units=2, total_profit=5660.0, high_water=5800.0, lots=4, action="add",
+            sizing_id="add_on_loss", sizing_name="亏损加仓",
+            fault_tolerance_id="skip_missed", fault_tolerance_name="错过不追",
+        ))
+        self.assertEqual(state.high_water, 5800.0)
+        # 旧服务器不返回 high_water：按 0 处理，不能把已有水位抹掉
+        apply_sizing_result(state, SizingResult(
+            units=2, total_profit=5660.0, lots=4, action="none",
+            sizing_id="add_on_loss", sizing_name="亏损加仓",
+            fault_tolerance_id="skip_missed", fault_tolerance_name="错过不追",
+        ))
+        self.assertEqual(state.high_water, 5800.0)
+        # 创新高：高水位跟上
+        apply_sizing_result(state, SizingResult(
+            units=1, total_profit=6440.0, high_water=6440.0, lots=2, action="reset",
+            sizing_id="add_on_loss", sizing_name="亏损加仓",
+            fault_tolerance_id="skip_missed", fault_tolerance_name="错过不追",
+        ))
+        self.assertEqual(state.high_water, 6440.0)
+
 
 if __name__ == "__main__":
     unittest.main()
