@@ -210,10 +210,12 @@
                                 <!-- 失败信息置顶：Token 查询 / 申请失败等异常回执插在最上方整行显示，
                                      不再跟在第 3 步「点这里」后面（长报错会把那一行挤成窄条） -->
                                 <TextBlock x:Name="TokenHint" FontSize="14" TextWrapping="Wrap"
+                                           LineHeight="24" LineStackingStrategy="MaxHeight"
                                            IsTextSelectionEnabled="True" Visibility="Collapsed" />
 
                                 <!-- 开头这段长文案限宽折行：不限宽会把「内容自然宽」撑到上限，卡片就永远最大宽 -->
-                                <TextBlock x:Name="Intro" TextWrapping="Wrap" MaxWidth="340" IsTextSelectionEnabled="True" />
+                                <TextBlock x:Name="Intro" TextWrapping="Wrap" MaxWidth="340"
+                                           LineHeight="24" LineStackingStrategy="MaxHeight" IsTextSelectionEnabled="True" />
 
                                 <!-- 步骤 1：标题 + 「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">

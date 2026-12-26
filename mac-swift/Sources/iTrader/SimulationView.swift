@@ -1721,6 +1721,7 @@ struct SimulationView: View {
                 Text(tokenHint)
                     .font(.system(size: Self.guideFontSize))
                     .kerning(-0.1)
+                    .lineSpacing(Self.guideLineSpacing)
                     .foregroundColor(tokenHintColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -1826,6 +1827,8 @@ struct SimulationView: View {
 
     /// 快速开始引导正文字号：比正文令牌（12）大一档，引导卡片要能舒服地读
     private static let guideFontSize: CGFloat = 14
+    /// 快速开始弹窗文本行距：多行报错 / 引导段落默认行高太挤，行间加 5pt 更舒展
+    private static let guideLineSpacing: CGFloat = 5
     /// 引导开头那段长文案的折行宽度：它是唯一的长段落，不限宽会把弹窗撑到最大宽
     /// （幽灵副本按单行理想宽量自然宽，段落一长就顶到上限，右侧留一大片空白）
     private static let guideIntroWrapWidth: CGFloat = 340
@@ -1834,6 +1837,7 @@ struct SimulationView: View {
         Text("在开始实盘交易之前，您应该通过 1-3 个月的模拟交易建立信心。\n\n我们支持快期的模拟交易，您需要：")
             .font(.system(size: Self.guideFontSize))
             .kerning(-0.1)
+            .lineSpacing(Self.guideLineSpacing)
             .foregroundColor(AppTheme.ink(scheme))
             .fixedSize(horizontal: false, vertical: true)
             .frame(width: Self.guideIntroWrapWidth, alignment: .leading)
@@ -1843,6 +1847,7 @@ struct SimulationView: View {
     private func guideLabel(_ text: String) -> some View {
         Text(text)
             .font(.system(size: Self.guideFontSize))
+            .lineSpacing(Self.guideLineSpacing)
             .kerning(-0.1)
             .foregroundColor(AppTheme.ink(scheme))
             .fixedSize(horizontal: false, vertical: true)
