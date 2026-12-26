@@ -1714,6 +1714,18 @@ struct SimulationView: View {
     private var startGuide: some View {
         // 直接铺内容、不套 AppCard：弹窗卡片已经给了底色，再套一层就多出一圈描边
         VStack(alignment: .leading, spacing: 12) {
+            // 失败信息置顶：Token 查询 / 申请失败等异常回执插在弹窗最上方整行显示。
+            // 原先跟在第 3 步「点这里」后面，长报错（如 502 的完整 URL）把那一行挤成窄条、
+            // 折成十几行，还把第 3 步的标题顶到半空
+            if !tokenHint.isEmpty {
+                Text(tokenHint)
+                    .font(.system(size: Self.guideFontSize))
+                    .kerning(-0.1)
+                    .foregroundColor(tokenHintColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+
             guideIntro
 
             // 第 1 步：标题后跟「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址）
@@ -1733,12 +1745,6 @@ struct SimulationView: View {
             HStack(spacing: 8) {
                 guideLabel("3，申请 Token：")
                 tokenEntryLink
-                if !tokenHint.isEmpty {
-                    Text(tokenHint)
-                        .font(.system(size: Self.guideFontSize))
-                        .foregroundColor(tokenHintColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
 
             // 第 4 步：标题后跟「点这里」链接，点击等同页顶行情品种按钮——
@@ -2067,8 +2073,9 @@ struct SimulationView: View {
         .pointerCursor()
     }
 
-    /// 第 3 步行后的结果提示：只显示失败回执与「已拒绝」这类异常状态。
+    /// Token 的结果 / 失败提示：只显示失败回执与「已拒绝」这类异常状态。
     /// 待审核 / 已通过已由弹窗状态行表达，不再占一行重复说明。
+    /// 显示在快速开始弹窗最上方（置顶整行显示，不再跟在第 3 步后面）。
     private var tokenHint: String {
         if tokenMessage.contains("失败") { return tokenMessage }
         let status = appState.tokenStatus

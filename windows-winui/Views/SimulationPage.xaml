@@ -207,6 +207,11 @@
                         <ScrollViewer MaxHeight="540" HorizontalScrollMode="Disabled"
                                       HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Spacing="12">
+                                <!-- 失败信息置顶：Token 查询 / 申请失败等异常回执插在最上方整行显示，
+                                     不再跟在第 3 步「点这里」后面（长报错会把那一行挤成窄条） -->
+                                <TextBlock x:Name="TokenHint" FontSize="14" TextWrapping="Wrap"
+                                           IsTextSelectionEnabled="True" Visibility="Collapsed" />
+
                                 <!-- 开头这段长文案限宽折行：不限宽会把「内容自然宽」撑到上限，卡片就永远最大宽 -->
                                 <TextBlock x:Name="Intro" TextWrapping="Wrap" MaxWidth="340" IsTextSelectionEnabled="True" />
 
@@ -224,13 +229,11 @@
                                 </StackPanel>
 
                                 <!-- 步骤 3：标题 + 「点这里」链接，点击打开 Token 申请记录弹窗
-                                    （原问号说明与未申请时的「申请 Token」按钮都在弹窗里） -->
+                                    （原问号说明与未申请时的「申请 Token」按钮都在弹窗里；
+                                    失败 / 异常提示已置顶显示在弹窗最上方，不再跟在链接后面） -->
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock x:Name="Step3" Text="3，申请 Token：" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <TextBlock x:Name="Step3Link" FontSize="14" IsTextSelectionEnabled="True" />
-                                    <!-- 限宽换行：长提示文案不至于把整行撑得过宽 -->
-                                    <TextBlock x:Name="TokenHint" FontSize="14" TextWrapping="Wrap" MaxWidth="360"
-                                               VerticalAlignment="Center" Visibility="Collapsed" />
                                 </StackPanel>
 
                                 <!-- 步骤 4：标题 + 「点这里」链接，点击等同页顶行情品种按钮

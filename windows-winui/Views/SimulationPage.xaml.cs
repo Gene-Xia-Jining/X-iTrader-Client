@@ -2620,8 +2620,9 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 胶囊后的提示：只显示失败回执与「已拒绝」这类异常状态。
+    /// Token 的结果 / 失败提示：只显示失败回执与「已拒绝」这类异常状态。
     /// 待审核 / 已通过已由胶囊文字与颜色表达，不再占一行重复说明。
+    /// 显示在快速开始弹窗最上方（置顶整行显示，不再跟在第 3 步后面）。
     /// </summary>
     private string TokenHintText()
     {
@@ -2644,12 +2645,19 @@ public sealed partial class SimulationPage : Page
     private void UpdateTokenHint()
     {
         var text = TokenHintText();
+        var textChanged = TokenHint.Text != text;
         TokenHint.Text = text;
         TokenHint.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TokenHint.Foreground = Brush(
             text.Contains("失败") || text.Contains("拒绝") || text.Contains("错误")
                 ? Hex(0xE3342F)
                 : text.Contains("已通过") ? Hex(0x34C759) : Palette.Dim);
+        // 置顶提示出现 / 消失会改变内容高度：快速开始弹窗开着时按内容重新量宽高
+        if (textChanged && _activeDialog == DialogKind.Start && !IsLive
+            && DialogOverlay.Visibility == Visibility.Visible && DialogOverlay.XamlRoot is not null)
+        {
+            FitStartDialog();
+        }
         // 只有弹窗开着时才需要重建记录列表（审批状态变化时同步刷新）
         if (_tokenRecordsDialogOpen)
         {
