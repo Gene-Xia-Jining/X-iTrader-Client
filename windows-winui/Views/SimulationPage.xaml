@@ -230,7 +230,7 @@
                                     </Grid.RowDefinitions>
 
                                     <!-- 步骤 1：点击「点这里」打开弹窗（官网注册地址 + 下载地址） -->
-                                    <TextBlock Grid.Row="0" Grid.Column="0" x:Name="Step1" Text="1，在天勤官网注册或下载客户端注册：" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="0" Grid.Column="0" x:Name="Step1" Text="1，在天勤官网或下载客户端注册：" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <TextBlock Grid.Row="0" Grid.Column="1" x:Name="Step1Link" FontSize="14" IsTextSelectionEnabled="True" />
 
                                     <!-- 步骤 2：点击「点这里」打开账户信息弹窗（用户信息输入与说明都在弹窗里） -->

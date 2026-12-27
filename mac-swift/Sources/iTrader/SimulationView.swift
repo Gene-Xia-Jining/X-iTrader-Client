@@ -1722,7 +1722,7 @@ struct SimulationView: View {
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 12) {
                 // 第 1 步：点击「点这里」打开弹窗（官网注册地址 + 下载地址）
                 GridRow {
-                    guideLabel("1，在天勤官网注册或下载客户端注册：")
+                    guideLabel("1，在天勤官网或下载客户端注册：")
                     registerDownloadLink
                 }
 
