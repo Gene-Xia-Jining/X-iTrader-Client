@@ -61,8 +61,6 @@ public sealed partial class SimulationPage : Page
     private bool _accountHintError;
     /// <summary>第 3 步 Token 申请进行中（按钮置灰防重复点击）</summary>
     private bool _tokenRequesting;
-    /// <summary>本次申请的回执；为空时提示行改为跟随后端实时状态</summary>
-    private string _tokenMessage = "";
     private bool _filling;
     /// <summary>乘数保存请求在途数：此时不从账户回填，避免点加减号后刚设的值被旧值盖掉</summary>
     private int _multiplierSaving;
@@ -927,8 +925,8 @@ public sealed partial class SimulationPage : Page
         else
         {
             FillFromAccount();
-            // 第 3 步弹窗展示当前审批状态，进页面时拉一次
-            State.RefreshTokenStatus();
+            // 快速开始弹窗不再检查 Token：进页面不拉审批状态，
+            // 打开 Token 申请记录弹窗时由其自带的轮询按需刷新
         }
         // 行情区：进入页面即切换当前品类并订阅 K 线 / 历史成交（事件到达时控件自行重绘）
         EnsureMarketArea();
@@ -2287,7 +2285,7 @@ public sealed partial class SimulationPage : Page
         BuildDownloadLinks();
         UpdateEyeButton();
         UpdatePasswordMask();
-        UpdateTokenHint();
+        RefreshTokenRecordsIfOpen();
 
         if (_recordsView is not null && State is not null)
         {
@@ -2361,7 +2359,7 @@ public sealed partial class SimulationPage : Page
     private void RefreshTransientState()
     {
         RefreshStrategyEntryLabel();
-        UpdateTokenHint();
+        RefreshTokenRecordsIfOpen();
         AccountTestButton.Content = _testing ? "测试中..." : "测试连接";
         AccountTestButton.IsEnabled = !_testing;
     }
@@ -2605,12 +2603,11 @@ public sealed partial class SimulationPage : Page
             return;
         }
         _tokenRequesting = true;
-        _tokenMessage = "";
         RefreshTransientState();
         try
         {
-            // 走与后端 Token 申请相同的入口：说明留默认值
-            _tokenMessage = await State.RequestTokenResultAsync("iTrader 智能交易系统");
+            // 走与后端 Token 申请相同的入口：说明留默认值（结果由状态事件刷新到记录弹窗）
+            await State.RequestTokenResultAsync("iTrader 智能交易系统");
         }
         finally
         {
@@ -2620,45 +2617,11 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// Token 的结果 / 失败提示：只显示失败回执与「已拒绝」这类异常状态。
-    /// 待审核 / 已通过已由胶囊文字与颜色表达，不再占一行重复说明。
-    /// 显示在快速开始弹窗最上方（置顶整行显示，不再跟在第 3 步后面）。
+    /// Token 申请记录弹窗开着时同步重建（审批状态变化 / 换主题）。
+    /// 快速开始弹窗只做引导，不再检查、也不展示 Token 状态。
     /// </summary>
-    private string TokenHintText()
+    private void RefreshTokenRecordsIfOpen()
     {
-        if (_tokenMessage.Contains("失败"))
-        {
-            return _tokenMessage;
-        }
-        var status = State.TokenStatus;
-        if (status.Contains("审核") || status.Contains("已通过"))
-        {
-            return "";
-        }
-        if (status.Length == 0 || status == "未申请")
-        {
-            return "";
-        }
-        return _tokenMessage.Length > 0 ? _tokenMessage : status;
-    }
-
-    private void UpdateTokenHint()
-    {
-        var text = TokenHintText();
-        var textChanged = TokenHint.Text != text;
-        TokenHint.Text = text;
-        TokenHint.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TokenHint.Foreground = Brush(
-            text.Contains("失败") || text.Contains("拒绝") || text.Contains("错误")
-                ? Hex(0xE3342F)
-                : text.Contains("已通过") ? Hex(0x34C759) : Palette.Dim);
-        // 置顶提示出现 / 消失会改变内容高度：快速开始弹窗开着时按内容重新量宽高
-        if (textChanged && _activeDialog == DialogKind.Start && !IsLive
-            && DialogOverlay.Visibility == Visibility.Visible && DialogOverlay.XamlRoot is not null)
-        {
-            FitStartDialog();
-        }
-        // 只有弹窗开着时才需要重建记录列表（审批状态变化时同步刷新）
         if (_tokenRecordsDialogOpen)
         {
             RenderTokenRecords();

@@ -650,11 +650,9 @@ struct SimulationView: View {
     @State private var multiplierSaving = false
     // 测试连接进行中（按钮置灰）
     @State private var testing = false
-    // 第 3 步 Token 申请记录弹窗 + 申请中的回执
+    // 第 3 步 Token 申请记录弹窗 + 申请中的回执（快速开始弹窗不展示 Token 状态）
     @State private var tokenRequesting = false
-    /// 本次申请的返回值；空串时提示行改为跟随后端实时状态
-    @State private var tokenMessage = ""
-    /// 已申请过（待审核 / 有有效 token）时点击胶囊改为弹出申请记录
+    /// Token 申请记录弹窗开关（第 3 步「点这里」打开；审批状态只在这个弹窗里看）
     @State private var showTokenRecords = false
     // 第 1 步注册 / 下载浮层（官网注册地址 + 手机端 / App Store / Windows 三个链接）：
     // 锚定在「点这里」链接下方弹出，无遮罩变暗、无标题行（对齐快速开始弹窗）
@@ -788,8 +786,8 @@ struct SimulationView: View {
             appState.activateKline(kind: kind.rawValue)
             if kind == .sim {
                 fillFromAccount()
-                // 第 3 步弹窗展示当前审批状态，进页面时拉一次
-                appState.refreshTokenStatus()
+                // 快速开始弹窗不再检查 Token：进页面不拉审批状态，
+                // 打开 Token 申请记录弹窗时由其自带的轮询按需刷新
             }
             // 切页回来时浮层可能还开着（状态存在 App 级 popupState 里）：重新装上窗口级点外收起监视器
             if showTradeDetail { installTradeDetailClickMonitor() }
@@ -1714,19 +1712,8 @@ struct SimulationView: View {
     private var startGuide: some View {
         // 直接铺内容、不套 AppCard：弹窗卡片已经给了底色，再套一层就多出一圈描边
         VStack(alignment: .leading, spacing: 12) {
-            // 失败信息置顶：Token 查询 / 申请失败等异常回执插在弹窗最上方整行显示。
-            // 原先跟在第 3 步「点这里」后面，长报错（如 502 的完整 URL）把那一行挤成窄条、
-            // 折成十几行，还把第 3 步的标题顶到半空
-            if !tokenHint.isEmpty {
-                Text(tokenHint)
-                    .font(.system(size: Self.guideFontSize))
-                    .kerning(-0.1)
-                    .lineSpacing(Self.guideLineSpacing)
-                    .foregroundColor(tokenHintColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-
+            // 快速开始弹窗只做引导：不检查、也不展示 Token 状态（审批状态与失败信息
+            // 在点第 3 步「点这里」打开的 Token 申请记录弹窗里看）
             guideIntro
 
             // 第 1 步：标题后跟「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址）
@@ -2078,33 +2065,15 @@ struct SimulationView: View {
         .pointerCursor()
     }
 
-    /// Token 的结果 / 失败提示：只显示失败回执与「已拒绝」这类异常状态。
-    /// 待审核 / 已通过已由弹窗状态行表达，不再占一行重复说明。
-    /// 显示在快速开始弹窗最上方（置顶整行显示，不再跟在第 3 步后面）。
-    private var tokenHint: String {
-        if tokenMessage.contains("失败") { return tokenMessage }
-        let status = appState.tokenStatus
-        if status.contains("审核") || status.contains("已通过") { return "" }
-        if status.isEmpty || status == "未申请" { return "" }
-        return tokenMessage.isEmpty ? status : tokenMessage
-    }
-
-    private var tokenHintColor: Color {
-        let text = tokenHint
-        if text.contains("失败") || text.contains("拒绝") || text.contains("错误") {
-            return AppTheme.statusRed
-        }
-        if text.contains("已通过") { return AppTheme.statusGreen }
-        return AppTheme.dim(scheme)
-    }
+    // 快速开始弹窗不再检查 / 展示 Token 状态：原先的 tokenHint / tokenHintColor
+    // 已随「弹窗只做引导」删掉，Token 审批状态只在 Token 申请记录弹窗里展示。
 
     /// 走与后端 Token 申请相同的入口：说明留默认值，提交后由后端事件刷新状态
     private func applyToken() {
         guard !tokenRequesting else { return }
         tokenRequesting = true
-        tokenMessage = ""
         Task {
-            tokenMessage = await appState.requestTokenResult(description: "iTrader 智能交易系统")
+            _ = await appState.requestTokenResult(description: "iTrader 智能交易系统")
             tokenRequesting = false
         }
     }
