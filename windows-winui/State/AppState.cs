@@ -1863,6 +1863,16 @@ public sealed class AppState : INotifyPropertyChanged
         SubscribeKlines();
     }
 
+    /// <summary>「获取失败: &lt;详情&gt;」消息的详情部分（去掉前缀）；不是获取失败消息时返回空串。
+    /// 界面统一「××失败：」一行 + 详情另起一行红字显示，错误详情不再跟在提示语后面。</summary>
+    internal static string FetchFailureDetail(string? message)
+    {
+        const string prefix = "获取失败: ";
+        return message is not null && message.StartsWith(prefix, StringComparison.Ordinal)
+            ? message[prefix.Length..]
+            : "";
+    }
+
     /// <summary>实际合约（带交易所前缀、非主连/指数）：CZCE.SA701 是，KQ.m@CZCE.SA / SA 不是</summary>
     internal static bool IsConcreteContract(string symbol) =>
         symbol.Contains('.') && !symbol.StartsWith("KQ.");

@@ -197,10 +197,14 @@ private struct AccountCardForm: View {
                     )
                 }
             }
-            Text(pickerHint)
-                .font(AppTheme.dimFont)
-                .foregroundColor(AppTheme.dim(scheme))
-                .fixedSize(horizontal: false, vertical: true)
+            if !symbolError.isEmpty {
+                ErrorHintText(title: "获取品种失败：", detail: symbolError)
+            } else {
+                Text(pickerHint)
+                    .font(AppTheme.dimFont)
+                    .foregroundColor(AppTheme.dim(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -228,10 +232,14 @@ private struct AccountCardForm: View {
                     )
                 }
             }
-            Text(strategyHint)
-                .font(AppTheme.dimFont)
-                .foregroundColor(AppTheme.dim(scheme))
-                .fixedSize(horizontal: false, vertical: true)
+            if !strategyError.isEmpty {
+                ErrorHintText(title: "获取策略失败：", detail: strategyError)
+            } else {
+                Text(strategyHint)
+                    .font(AppTheme.dimFont)
+                    .foregroundColor(AppTheme.dim(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -244,21 +252,27 @@ private struct AccountCardForm: View {
         return appState.serverStrategies + [StrategyInfo(id: selectedStrategy, name: selectedStrategy, description: "")]
     }
 
+    /// 策略获取失败的错误详情（空串 = 没失败）：另起一行红字显示在「获取策略失败：」下方
+    private var strategyError: String {
+        AppState.fetchFailureDetail(appState.strategiesMessage)
+    }
+
     private var strategyHint: String {
         if appState.strategiesFetching { return "正在获取策略..." }
-        if appState.strategiesMessage.hasPrefix("获取失败") {
-            return "获取策略失败: \(appState.strategiesMessage)"
-        }
+        if !strategyError.isEmpty { return "" }
         if strategyOptions.isEmpty { return "服务器暂无可选策略" }
         return "共 \(strategyOptions.count) 个策略，选择一个订阅，保存后生效"
+    }
+
+    /// 品种获取失败的错误详情（空串 = 没失败）：另起一行红字显示在「获取品种失败：」下方
+    private var symbolError: String {
+        AppState.fetchFailureDetail(appState.symbolsMessage)
     }
 
     /// 对应 Qt SymbolPicker 的 hint 文案规则
     private var pickerHint: String {
         if appState.symbolsFetching { return "正在获取品种..." }
-        if appState.symbolsMessage.hasPrefix("获取失败") {
-            return "获取品种失败: \(appState.symbolsMessage)"
-        }
+        if !symbolError.isEmpty { return "" }
         let merged = allSymbols
         if !merged.isEmpty {
             return "共 \(merged.count) 个品种，选择一个订阅，保存后生效"

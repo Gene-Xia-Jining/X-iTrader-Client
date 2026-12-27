@@ -256,7 +256,7 @@ public sealed partial class AccountInfoView : UserControl
             {
                 _records = [];
             }
-            _errorText = $"读取失败: {ex.Message}";
+            _errorText = $"读取失败：\n{ex.Message}";
         }
         finally
         {
@@ -398,7 +398,7 @@ public sealed partial class AccountInfoView : UserControl
             {
                 ordersBody.Children.Add(new TextBlock
                 {
-                    Text = $"读取失败: {record.Error}",
+                    Text = $"读取失败：\n{record.Error}",
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = Brush(Palette.Danger),
@@ -431,7 +431,7 @@ public sealed partial class AccountInfoView : UserControl
             }
             body.Children.Add(new TextBlock
             {
-                Text = $"读取失败: {record.Error}",
+                Text = $"读取失败：\n{record.Error}",
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = Brush(Palette.Danger),

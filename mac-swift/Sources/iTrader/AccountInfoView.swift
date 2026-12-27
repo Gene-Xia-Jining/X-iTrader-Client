@@ -566,7 +566,8 @@ struct AccountInfoView: View {
                 if records.isEmpty {
                     records = []
                 }
-                errorText = "读取失败: \(error.localizedDescription)"
+                // 错误提示：提示语一行，「读取失败」的错误详情另起一行显示（红字，不再跟在提示语后面）
+                errorText = "读取失败：\n\(error.localizedDescription)"
             }
         }
     }
@@ -593,7 +594,8 @@ struct AccountInfoView: View {
                     accountHeader(record)
                 }
                 if !record.error.isEmpty {
-                    errorCard("读取失败: \(record.error)")
+                    // 错误提示：「读取失败：」一行，错误详情另起一行显示（红字）
+                    errorCard("读取失败：\n\(record.error)")
                 } else {
                     orderTable(record.orders, maxHeight: 460)
                 }
@@ -604,7 +606,8 @@ struct AccountInfoView: View {
                     if records.count > 1 {
                         accountHeader(record)
                     }
-                    Text("读取失败: \(record.error)")
+                    // 错误提示：「读取失败：」一行，错误详情另起一行显示（红字）
+                    Text("读取失败：\n\(record.error)")
                         .font(AppTheme.dimFont)
                         .foregroundColor(AppTheme.danger(scheme))
                         .fixedSize(horizontal: false, vertical: true)

@@ -170,6 +170,29 @@ struct AppCard<Content: View>: View {
     }
 }
 
+/// 错误提示（两行）：提示语一行，错误详情另起一行用红字显示。
+/// 统一「××失败：\n<错误详情>」的展示，错误详情不再跟在提示语后面。
+struct ErrorHintText: View {
+    let title: String
+    let detail: String
+    var fontSize: CGFloat = 12
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: fontSize))
+                .foregroundColor(AppTheme.danger(scheme))
+            Text(detail)
+                .font(.system(size: fontSize))
+                .foregroundColor(AppTheme.danger(scheme))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+    }
+}
+
 /// 页面标题 + 副标题（PageHeader）
 struct PageHeader: View {
     let title: String

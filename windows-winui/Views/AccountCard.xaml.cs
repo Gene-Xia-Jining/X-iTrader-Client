@@ -96,19 +96,29 @@ public sealed partial class AccountCard : UserControl
         }
 
         RenderSymbols();
-        SymbolHint.Text = PickerHint;
         RenderStrategies();
-        StrategyHint.Text = StrategyPickerHint;
+        UpdateHints();
     }
 
     /// <summary>品种/策略数据变化后由页面调用（服务器目录、获取状态）。</summary>
     internal void RefreshSymbols()
     {
         RenderSymbols();
-        SymbolHint.Text = PickerHint;
         PreselectDefaultStrategyIfNeeded();
         RenderStrategies();
-        StrategyHint.Text = StrategyPickerHint;
+        UpdateHints();
+    }
+
+    /// <summary>品种 / 策略提示文字与颜色：获取失败时「××失败：」一行 + 错误详情另起一行红字显示</summary>
+    private void UpdateHints()
+    {
+        var palette = ThemeTokens.For(_dark);
+        var symbolError = AppState.FetchFailureDetail(State?.SymbolsMessage);
+        SymbolHint.Text = symbolError.Length > 0 ? "获取品种失败：\n" + symbolError : PickerHint;
+        SymbolHint.Foreground = new SolidColorBrush(symbolError.Length > 0 ? palette.Danger : palette.Dim);
+        var strategyError = AppState.FetchFailureDetail(State?.StrategiesMessage);
+        StrategyHint.Text = strategyError.Length > 0 ? "获取策略失败：\n" + strategyError : StrategyPickerHint;
+        StrategyHint.Foreground = new SolidColorBrush(strategyError.Length > 0 ? palette.Danger : palette.Dim);
     }
 
     // -------- 期货公司 --------
@@ -212,7 +222,6 @@ public sealed partial class AccountCard : UserControl
         {
             if (State is null) return "";
             if (State.SymbolsFetching) return "正在获取品种...";
-            if (State.SymbolsMessage.StartsWith("获取失败")) return State.SymbolsMessage;
             var merged = AllSymbols;
             if (merged.Count > 0) return $"共 {merged.Count} 个品种，选择一个订阅，保存后生效";
             return "服务器暂无可订阅品种";
@@ -277,7 +286,6 @@ public sealed partial class AccountCard : UserControl
         {
             if (State is null) return "";
             if (State.StrategiesFetching) return "正在获取策略...";
-            if (State.StrategiesMessage.StartsWith("获取失败")) return State.StrategiesMessage;
             var merged = AllStrategies;
             if (merged.Count > 0) return $"共 {merged.Count} 个策略，选择一个订阅，保存后生效";
             return "服务器暂无可选策略";

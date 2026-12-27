@@ -886,6 +886,14 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 「获取失败: <详情>」消息的详情部分（去掉前缀）；不是获取失败消息时返回空串。
+    /// 界面统一「××失败：」一行 + 详情另起一行红字显示，错误详情不再跟在提示语后面。
+    static func fetchFailureDetail(_ message: String) -> String {
+        let prefix = "获取失败: "
+        guard message.hasPrefix(prefix) else { return "" }
+        return String(message.dropFirst(prefix.count))
+    }
+
     /// 品种列表本地缓存键（北京时间自然日；与后端 SQLite 缓存口径一致）
     private static let symbolsCacheDateKey = "symbols.cacheDate"
     private static let symbolsCachePayloadKey = "symbols.cachePayload"

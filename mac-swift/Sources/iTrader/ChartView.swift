@@ -2787,6 +2787,8 @@ struct StrategyPickerOverlay: View {
     let strategies: [StrategyInfo]
     let selectedStrategy: String
     let strategyHint: String
+    /// 策略获取失败的错误详情（空串 = 没失败）：另起一行红字显示在「获取策略失败：」下方
+    let strategyError: String
     let multiplier: Int
     let multiplierHint: String
     let multiplierError: Bool
@@ -2902,9 +2904,13 @@ struct StrategyPickerOverlay: View {
     private var strategyList: some View {
         VStack(alignment: .leading, spacing: 6) {
             if strategies.isEmpty {
-                Text(strategyHint.isEmpty ? "尚未获取策略" : strategyHint)
-                    .font(.system(size: 12))
-                    .foregroundColor(AppTheme.dim(scheme))
+                if !strategyError.isEmpty {
+                    ErrorHintText(title: "获取策略失败：", detail: strategyError)
+                } else {
+                    Text(strategyHint.isEmpty ? "尚未获取策略" : strategyHint)
+                        .font(.system(size: 12))
+                        .foregroundColor(AppTheme.dim(scheme))
+                }
             } else {
                 FlowLayout(spacing: 10) {
                     ForEach(strategies) { strategy in
@@ -2927,24 +2933,30 @@ struct StrategyPickerOverlay: View {
                         .foregroundColor(AppTheme.dim(scheme))
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if !strategyError.isEmpty {
+                    ErrorHintText(title: "获取策略失败：", detail: strategyError)
+                }
             }
         }
     }
 
-    /// 仓位乘数：标签 + 左减右加步进框，改值即保存（与第 8 步同口径，最小 1）
+    /// 仓位乘数：标签 + 左减右加步进框，改值即保存（与第 8 步同口径，最小 1）。
+    /// 保存结果（已保存 / 失败原因）另起一行显示在步进框下方，不再跟在步进框后面。
     private var multiplierRow: some View {
-        HStack(spacing: 8) {
-            Text("仓位乘数")
-                .font(.system(size: 12))
-                .foregroundColor(AppTheme.dim(scheme))
-            multiplierStepper
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("仓位乘数")
+                    .font(.system(size: 12))
+                    .foregroundColor(AppTheme.dim(scheme))
+                multiplierStepper
+                Spacer(minLength: 0)
+            }
             if !multiplierHint.isEmpty {
                 Text(multiplierHint)
                     .font(.system(size: 12))
                     .foregroundColor(multiplierError ? AppTheme.danger(scheme) : AppTheme.success(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
         }
     }
 

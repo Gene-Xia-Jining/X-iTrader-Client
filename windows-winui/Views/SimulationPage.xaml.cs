@@ -625,8 +625,9 @@ public sealed partial class SimulationPage : Page
         var strategies = State.ServerStrategies;
         var selected = CurrentStrategyId;
         var hint = StrategyHintText();
+        var error = StrategyErrorText();
         var key = string.Join(",", strategies.Select(s => $"{s.Id}:{s.Name}"))
-            + $";{selected};{hint};{Host.IsDark}";
+            + $";{selected};{hint};{error};{Host.IsDark}";
         if (key == _strategyDialogKey)
         {
             return;
@@ -674,7 +675,18 @@ public sealed partial class SimulationPage : Page
         {
             StrategyDialogBody.Children.Add(panel);
         }
-        if (hint.Length > 0 || strategies.Count == 0)
+        if (error.Length > 0)
+        {
+            // 错误提示：「获取策略失败：」一行，错误详情另起一行红字显示（不再跟在提示语后面）
+            StrategyDialogBody.Children.Add(new TextBlock
+            {
+                Text = "获取策略失败：\n" + error,
+                FontSize = 12,
+                Foreground = Brush(Palette.Danger),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        else if (hint.Length > 0 || strategies.Count == 0)
         {
             StrategyDialogBody.Children.Add(new TextBlock
             {
@@ -3174,10 +3186,13 @@ public sealed partial class SimulationPage : Page
     private string StrategyHintText()
     {
         if (State.StrategiesFetching) return "正在获取策略...";
-        if (State.StrategiesMessage.StartsWith("获取失败")) return State.StrategiesMessage;
+        if (StrategyErrorText().Length > 0) return "";
         if (State.ServerStrategies.Count > 0) return "";
         return "尚未获取策略";
     }
+
+    /// <summary>策略获取失败的错误详情（空串 = 没失败）：弹层里另起一行红字显示在「获取策略失败：」下方</summary>
+    private string StrategyErrorText() => AppState.FetchFailureDetail(State.StrategiesMessage);
 
     /// <summary>品种说明文案（原快速开始第 5 步问号内容）：显示在行情品种弹窗下部</summary>
     private string SymbolHelpText()

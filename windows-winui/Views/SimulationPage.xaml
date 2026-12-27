@@ -378,6 +378,11 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <TextBlock x:Name="StrategyMultiplierLabel" Text="仓位乘数" FontSize="12"
                                    VerticalAlignment="Center" />
                         <Border x:Name="StrategyMultiplierFrame" Grid.Column="1" BorderThickness="1"
@@ -391,9 +396,10 @@
                                         Style="{StaticResource StepperButtonStyle}" Width="28" Height="28" MinWidth="28" />
                             </StackPanel>
                         </Border>
-                        <TextBlock x:Name="StrategyMultiplierHint" Grid.Column="2" FontSize="12"
-                                   TextWrapping="Wrap" VerticalAlignment="Center" Visibility="Collapsed" />
-                        <TextBlock x:Name="StrategyMultiplierNote" Grid.Row="1" Grid.ColumnSpan="3"
+                        <!-- 乘数保存结果另起一行显示在步进框下方（不再跟在步进框后面，失败为红字） -->
+                        <TextBlock x:Name="StrategyMultiplierHint" Grid.Row="1" Grid.ColumnSpan="3" FontSize="12"
+                                   TextWrapping="Wrap" Visibility="Collapsed" />
+                        <TextBlock x:Name="StrategyMultiplierNote" Grid.Row="2" Grid.ColumnSpan="3"
                                    FontSize="12" TextWrapping="Wrap" VerticalAlignment="Top" />
                     </Grid>
                 </Grid>

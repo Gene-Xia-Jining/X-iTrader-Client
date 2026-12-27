@@ -871,6 +871,7 @@ struct SimulationView: View {
                     strategies: appState.serverStrategies,
                     selectedStrategy: currentStrategyId,
                     strategyHint: strategyHint,
+                    strategyError: strategyError,
                     multiplier: currentMultiplier,
                     multiplierHint: multiplierHint,
                     multiplierError: multiplierHintError,
@@ -2472,14 +2473,17 @@ struct SimulationView: View {
 
     // MARK: - 策略区（策略选择走页顶策略按钮弹层，快速开始第 5 步只留「点这里」入口）
 
-    /// 策略区状态行：只保留获取中 / 失败 / 尚未获取等瞬时状态，策略弹层展示用
+    /// 策略区状态行：只保留获取中 / 尚未获取等瞬时状态，策略弹层展示用
     private var strategyHint: String {
         if appState.strategiesFetching { return "正在获取策略..." }
-        if appState.strategiesMessage.hasPrefix("获取失败") {
-            return "获取策略失败: \(appState.strategiesMessage)"
-        }
+        if !strategyError.isEmpty { return "" }
         if !appState.serverStrategies.isEmpty { return "" }
         return "尚未获取策略"
+    }
+
+    /// 策略获取失败的错误详情（空串 = 没失败）：策略弹层里另起一行红字显示在「获取策略失败：」下方
+    private var strategyError: String {
+        AppState.fetchFailureDetail(appState.strategiesMessage)
     }
 
     /// 策略选中/取消即生效：只提交 strategy（取消时传空串清除），symbols 等字段沿用已有值
