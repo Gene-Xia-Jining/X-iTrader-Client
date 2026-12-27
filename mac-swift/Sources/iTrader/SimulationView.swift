@@ -1716,37 +1716,41 @@ struct SimulationView: View {
             // 在点第 3 步「点这里」打开的 Token 申请记录弹窗里看）
             guideIntro
 
-            // 第 1 步：标题后跟「点这里」链接，点击打开弹窗（官网注册地址 + 下载地址）
-            HStack(spacing: 8) {
-                guideLabel("1，在天勤官网注册或下载客户端注册：")
-                registerDownloadLink
-            }
+            // 5 步排成两列 Grid：左列是步骤文字（按最宽的第 1 步定列宽），右列是「点这里」链接，
+            // 5 个链接左缘对齐在同一列——之前每行各自跟在冒号后，链接跟着文字长短参差（第 1 步最右、
+            // 第 3 步的「Token」短一截就偏左）
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 12) {
+                // 第 1 步：点击「点这里」打开弹窗（官网注册地址 + 下载地址）
+                GridRow {
+                    guideLabel("1，在天勤官网注册或下载客户端注册：")
+                    registerDownloadLink
+                }
 
-            // 第 2 步：标题后跟「点这里」链接，点击打开账户信息弹窗（用户信息输入与说明都在弹窗里）
-            HStack(spacing: 8) {
-                guideLabel("2，输入用户信息：")
-                accountEntryLink
-            }
+                // 第 2 步：点击「点这里」打开账户信息弹窗（用户信息输入与说明都在弹窗里）
+                GridRow {
+                    guideLabel("2，输入用户信息：")
+                    accountEntryLink
+                }
 
-            // 第 3 步：标题后跟「点这里」链接，点击打开 Token 申请记录弹窗
-            //（问号说明与「申请 Token」按钮都在弹窗里）
-            HStack(spacing: 8) {
-                guideLabel("3，申请 Token：")
-                tokenEntryLink
-            }
+                // 第 3 步：点击「点这里」打开 Token 申请记录弹窗（问号说明与「申请 Token」按钮都在弹窗里）
+                GridRow {
+                    guideLabel("3，申请 Token：")
+                    tokenEntryLink
+                }
 
-            // 第 4 步：标题后跟「点这里」链接，点击等同页顶行情品种按钮——
-            // 先关掉快速开始弹窗，再打开行情品种弹层（弹层关闭后快速开始不恢复）
-            HStack(spacing: 8) {
-                guideLabel("4，选择交易品种：")
-                symbolEntryLink
-            }
+                // 第 4 步：点击「点这里」等同页顶行情品种按钮——先关掉快速开始弹窗，再打开行情品种弹层
+                //（弹层关闭后快速开始不恢复）
+                GridRow {
+                    guideLabel("4，选择交易品种：")
+                    symbolEntryLink
+                }
 
-            // 第 5 步：标题后跟「点这里」链接，点击等同页顶交易策略按钮——
-            // 先关掉快速开始弹窗，再打开策略弹层（弹层关闭后快速开始不恢复）
-            HStack(spacing: 8) {
-                guideLabel("5，选择交易策略：")
-                strategyEntryLink
+                // 第 5 步：点击「点这里」等同页顶交易策略按钮——先关掉快速开始弹窗，再打开策略弹层
+                //（弹层关闭后快速开始不恢复）
+                GridRow {
+                    guideLabel("5，选择交易策略：")
+                    strategyEntryLink
+                }
             }
         }
         .padding(12)
