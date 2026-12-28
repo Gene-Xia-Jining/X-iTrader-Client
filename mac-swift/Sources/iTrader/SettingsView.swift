@@ -731,7 +731,7 @@ private struct AppearanceSettingsPane: View {
                 Text("毛玻璃效果")
                     .font(AppTheme.bodyFont)
                     .foregroundColor(AppTheme.ink(scheme))
-                Text("开启后窗口合成桌面壁纸；默认关闭，保证文字与表格清晰。")
+                Text("开启后窗口合成桌面壁纸（默认开启）；关闭后使用不透明实色背景，文字与表格更清晰。")
                     .font(AppTheme.smallFont)
                     .foregroundColor(AppTheme.dim(scheme))
                     .fixedSize(horizontal: false, vertical: true)

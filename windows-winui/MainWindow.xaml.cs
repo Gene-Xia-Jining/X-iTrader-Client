@@ -580,8 +580,8 @@ public sealed partial class MainWindow : Window
     /// <summary>主题变化通知（页面订阅）</summary>
     public event Action? ThemeChanged;
 
-    /// <summary>从偏好读取毛玻璃开关：无存档即关闭（与 mac 壳同一默认）</summary>
-    internal static bool ReadGlassPreference() => ShellPrefs.Get(GlassPrefKey) is "1" or "true";
+    /// <summary>从偏好读取毛玻璃开关：无存档默认开启；仅显式存了关闭才关（与 mac 壳同一默认）</summary>
+    internal static bool ReadGlassPreference() => ShellPrefs.Get(GlassPrefKey) is not ("0" or "false");
 
     public MainWindow(AppState state)
     {
@@ -634,7 +634,7 @@ public sealed partial class MainWindow : Window
         IsDark = savedTheme is not null
             ? savedTheme is "1" or "true"
             : true;
-        // 毛玻璃效果默认关闭：只有偏好里显式存了开启才开（与 mac 壳一致）
+        // 毛玻璃效果默认开启：未设置过或显式开启即为开，显式关过才关（与 mac 壳一致）
         IsGlass = ReadGlassPreference();
         BuildNav();
         SetupTopBarOrder();

@@ -85,8 +85,7 @@ enum HUDTheme {
 
 /// 壳自身的界面偏好（仅壳内使用，落 UserDefaults，与后端配置无关）。
 /// 目前只有「毛玻璃效果」一项（照搬 X-iTrader-Server 的 Preferences）：控制整窗
-/// 是否合成桌面壁纸。默认关闭，避免透明窗口叠壁纸导致文字/表格可读性下降；
-/// 老用户无存档时一律关闭。
+/// 是否合成桌面壁纸。默认开启（恢复毛玻璃观感）；用户手动关过后按存档关闭。
 ///
 /// 与 server 的差别：server 关闭时只有整窗底换成实色、骨架层仍半透明；
 /// 这里骨架层一并跟着开关走（关闭时顶栏 / 状态栏 / 窗口底全为实色）。
@@ -102,8 +101,8 @@ final class Preferences: ObservableObject {
     }
 
     init(defaults: UserDefaults = .standard) {
-        // object(forKey:) 区分「从未存过」与显式 false，默认值必须是 false。
-        isGlassEnabled = defaults.object(forKey: Self.glassKey) as? Bool ?? false
+        // object(forKey:) 区分「从未存过」与显式 false，默认值为 true（默认开启）。
+        isGlassEnabled = defaults.object(forKey: Self.glassKey) as? Bool ?? true
     }
 }
 
