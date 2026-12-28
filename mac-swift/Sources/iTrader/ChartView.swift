@@ -108,9 +108,11 @@ struct ChartPill: View {
 // MARK: - 工具函数
 
 enum ChartTool {
-    /// 品种码：KQ.m@CZCE.SA / CZCE.SA505 / SA → SA（取最后一段的字母前缀，
+    /// 品种码：KQ.m@CZCE.SA / CZCE.SA505 / SA → sa（取最后一段的字母前缀并统一小写，
     /// 与后端 _extract_variety 同规则：裸码、主连、实际合约归一到同一品种码）。
-    /// K 线是主连、成交是实际合约，二者按品种码对齐
+    /// K 线是主连、成交是实际合约，二者按品种码对齐。
+    /// 必须小写：服务器下发的裸码是大写（AU），天勤主连符号是 KQ.m@SHFE.au，
+    /// 不统一大小写会让两者判为不同品种，把后端返回的 K 线全部过滤掉。
     static func variety(_ symbol: String) -> String {
         let code = symbol.split(separator: ".").last.map(String.init) ?? symbol
         var letters = ""
@@ -121,7 +123,7 @@ enum ChartTool {
                 break
             }
         }
-        return letters
+        return letters.lowercased()
     }
 
     /// 成交/持仓的 symbol 是否属于当前 K 线显示目标：
@@ -2258,7 +2260,7 @@ struct TradeDetailTable: View {
 
     /// 成交详情弹窗：字段与账户信息页「成交明细」一致，自包含不依赖外部 helper
     private func tradeDetailSheet(_ trade: TradeRecord) -> some View {
-        let variety = ChartTool.variety(trade.symbol)
+        let variety = ChartTool.variety(trade.symbol).uppercased()
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("成交明细")

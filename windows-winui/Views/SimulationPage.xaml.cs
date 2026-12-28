@@ -832,7 +832,7 @@ public sealed partial class SimulationPage : Page
             => panel.Children.Add(TradeDetailDialogRow(label, value, color, bold));
 
         Row("合约代码", trade.Symbol, Palette.Primary, bold: true);
-        Row("交易品种", ChartTool.Variety(trade.Symbol));
+        Row("交易品种", ChartTool.Variety(trade.Symbol).ToUpperInvariant());
         Row("买卖方向", trade.DirectionText,
             trade.DirectionText == "买" ? Palette.Danger : trade.DirectionText == "卖" ? Palette.Success : null);
         Row("开平性质", trade.OffsetText);
@@ -1123,12 +1123,12 @@ public sealed partial class SimulationPage : Page
         var variety = ChartTool.Variety(effective);
         var code = AppState.IsConcreteContract(effective)
             ? effective.Split('.').Last()
-            : variety;
+            : variety.ToUpperInvariant();
         if (State.ServerSymbolNames.TryGetValue(effective, out var name) && name.Length > 0)
         {
             KlineSymbolEntryLabel.Text = $"{code} | {name}";
         }
-        else if (State.ServerSymbolNames.TryGetValue(variety, out var varietyName) && varietyName.Length > 0)
+        else if (State.ServerSymbolNames.TryGetValue(variety.ToUpperInvariant(), out var varietyName) && varietyName.Length > 0)
         {
             KlineSymbolEntryLabel.Text = $"{code} | {varietyName}";
         }

@@ -527,9 +527,11 @@ public sealed class ChartTradeLine
 public static class ChartTool
 {
     /// <summary>
-    /// 品种码：KQ.m@CZCE.SA / CZCE.SA505 / SA → SA（取最后一段的字母前缀，
+    /// 品种码：KQ.m@CZCE.SA / CZCE.SA505 / SA → sa（取最后一段的字母前缀并统一小写，
     /// 与后端 _extract_variety 同规则：裸码、主连、实际合约归一到同一品种码）。
     /// K 线是主连、成交是实际合约，二者按品种码对齐。
+    /// 必须小写：服务器下发的裸码是大写（AU），天勤主连符号是 KQ.m@SHFE.au，
+    /// 不统一大小写会让两者判为不同品种，把后端返回的 K 线全部过滤掉。
     /// </summary>
     public static string Variety(string symbol)
     {
@@ -547,7 +549,7 @@ public static class ChartTool
                 break;
             }
         }
-        return letters.ToString();
+        return letters.ToString().ToLowerInvariant();
     }
 
     /// <summary>成交/持仓的 symbol 是否属于当前 K 线显示目标：

@@ -1291,12 +1291,13 @@ struct SimulationView: View {
         if KlineStore.isConcreteContract(effective) {
             code = effective.split(separator: ".").last.map(String.init) ?? effective
         } else {
-            code = klineVarietyCode
+            code = klineVarietyCode.uppercased()
         }
         if let name = appState.serverSymbolNames[effective], !name.isEmpty {
             return "\(code) | \(name)"
         }
-        if let name = appState.serverSymbolNames[klineVarietyCode], !name.isEmpty {
+        // varietyCode 统一小写（与后端对齐），展示与中文名查表都按服务器裸码的大写口径
+        if let name = appState.serverSymbolNames[klineVarietyCode.uppercased()], !name.isEmpty {
             return "\(code) | \(name)"
         }
         return code
