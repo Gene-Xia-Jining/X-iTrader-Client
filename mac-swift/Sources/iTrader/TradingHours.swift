@@ -55,6 +55,32 @@ struct TradingTimeTable: Equatable {
         return out
     }
 
+    /// 不可交易时段：00:00–24:00 去掉可交易时段（合并重叠后）的补集，按起点升序。
+    /// 时段表为空 / 全部解析失败时返回整段 [0, 1440]（整条显示不可交易）。
+    /// 红绿分区各自独立铺色，不再把绿半透明叠在红底上（叠加会混成灰绿，颜色发闷）。
+    func nonTradingRanges() -> [(start: Double, end: Double)] {
+        let clipped = minuteRanges()
+            .map { (start: max(0, min(1440, $0.start)), end: max(0, min(1440, $0.end))) }
+            .filter { $0.end > $0.start }
+            .sorted { $0.start < $1.start }
+        var merged: [(start: Double, end: Double)] = []
+        for seg in clipped {
+            if let last = merged.last, seg.start <= last.end {
+                merged[merged.count - 1].end = max(last.end, seg.end)
+            } else {
+                merged.append(seg)
+            }
+        }
+        var out: [(start: Double, end: Double)] = []
+        var cursor = 0.0
+        for seg in merged {
+            if seg.start > cursor { out.append((cursor, seg.start)) }
+            cursor = max(cursor, seg.end)
+        }
+        if cursor < 1440 { out.append((cursor, 1440)) }
+        return out
+    }
+
     /// "HH:MM:SS" / "HH:MM" → 自 00:00 起的分钟数；小时可 ≥ 24（tqsdk 跨零点写法）。
     /// 非法返回 nil。
     static func minutes(_ text: String) -> Double? {
@@ -104,9 +130,9 @@ struct BoundaryLabelPlacement: Equatable {
 }
 
 /// 底部状态栏中间的「当前品种交易时间条」：横轴为 00:00–23:59 的一天，
-/// 整条半透明红底（不可交易），可交易时段叠半透明绿底，红绿交界处标出时分，
+/// 不可交易时段铺鲜红、可交易时段铺鲜绿（各自独立铺色，一眼可辨），红绿交界处标出时分，
 /// 当前时间（北京时间）的指针每秒滑动。吃满状态栏高度（高度由父级决定）。
-/// 时段表为空时只显示红底（保持布局稳定，也表达当前不可交易）。
+/// 时段表为空时整条为红底（保持布局稳定，也表达当前不可交易）。
 struct TradingHoursBar: View {
     let table: TradingTimeTable
 
@@ -115,6 +141,13 @@ struct TradingHoursBar: View {
     private let pointerWidth: CGFloat = 2
     /// 交界时分标签宽（9pt 等宽「09:00」约 27pt，留 3pt 余量且不折行）
     private let labelWidth: CGFloat = 32
+
+    /// 红 / 绿色块浓度：原来的 0.10 在深色状态栏上几乎看不出颜色，
+    /// 提亮后深 / 浅各取一档，既鲜艳可辨，又保证深色时分标签仍有足够对比度。
+    private var redAlpha: Double { scheme == .dark ? 0.34 : 0.26 }
+    private var greenAlpha: Double { scheme == .dark ? 0.44 : 0.34 }
+    /// 指针浓度：同样比原来的 0.35 提亮，在红绿块上都清晰可见
+    private var pointerAlpha: Double { scheme == .dark ? 0.92 : 0.85 }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -126,13 +159,20 @@ struct TradingHoursBar: View {
                 )
 
                 ZStack(alignment: .topLeading) {
-                    // 底层：高度透明的红底 + 可交易时段的半透明绿底，吃满整条状态栏高度
-                    Rectangle().fill(AppTheme.statusRed.opacity(0.10))
+                    // 底色分区铺满：不可交易红、可交易绿（补集与时段表互不重叠，不会混色）
+                    ForEach(Array(table.nonTradingRanges().enumerated()), id: \.offset) { _, seg in
+                        let x = CGFloat(seg.start / 1440.0) * width
+                        let segWidth = max(0, CGFloat((seg.end - seg.start) / 1440.0) * width)
+                        Rectangle()
+                            .fill(AppTheme.statusRed.opacity(redAlpha))
+                            .frame(width: segWidth, height: height)
+                            .offset(x: x)
+                    }
                     ForEach(Array(table.minuteRanges().enumerated()), id: \.offset) { _, seg in
                         let x = CGFloat(seg.start / 1440.0) * width
                         let segWidth = max(0, CGFloat((seg.end - seg.start) / 1440.0) * width)
                         Rectangle()
-                            .fill(AppTheme.statusGreen.opacity(0.10))
+                            .fill(AppTheme.statusGreen.opacity(greenAlpha))
                             .frame(width: segWidth, height: height)
                             .offset(x: x)
                     }
@@ -140,7 +180,7 @@ struct TradingHoursBar: View {
                     // 红绿交界处的时分：单行垂直居中，相邻过近时向左右避让
                     ForEach(Array(labels.enumerated()), id: \.offset) { _, item in
                         Text(item.text)
-                            .font(.system(size: 9).monospacedDigit())
+                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
                             .lineLimit(1)
                             .fixedSize()
                             .foregroundColor(AppTheme.ink(scheme))
@@ -151,9 +191,9 @@ struct TradingHoursBar: View {
                             )
                     }
 
-                    // 指针：满高、半透明（同底色档），深浅色都可见
+                    // 指针：满高、近实色，深浅色都醒目
                     Rectangle()
-                        .fill(AppTheme.ink(scheme).opacity(0.35))
+                        .fill(AppTheme.ink(scheme).opacity(pointerAlpha))
                         .frame(width: pointerWidth, height: height)
                         .offset(x: max(0, min(width - pointerWidth, CGFloat(currentMinutes(context.date) / 1440.0) * width - pointerWidth / 2)))
                 }

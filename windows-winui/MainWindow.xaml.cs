@@ -2755,19 +2755,25 @@ public sealed partial class MainWindow : Window
     private DispatcherQueueTimer? _tradingHoursTimer;
     /// <summary>交界时分标签的宽度（与 mac 壳 labelWidth 一致）</summary>
     private const double TradingHoursLabelWidth = 32;
-    /// <summary>时间条底色透明度（高度透明，与 mac 壳 opacity 0.10 一致：255*0.10≈26）</summary>
-    private const byte TradingHoursAlpha = 26;
 
-    /// <summary>刷新底部状态栏中区的交易时间条：高度透明红底（不可交易）+ 可交易时段半透明绿底 +
+    /// <summary>时间条红 / 绿色块浓度（0..255）：提亮后深 / 浅主题各取一档，
+    /// 既鲜艳可辨，又保证时分标签在色块上仍有足够对比度（对齐 mac TradingHoursBar）。</summary>
+    private const byte TradingHoursRedAlphaDark = 87;    // 0.34 × 255
+    private const byte TradingHoursRedAlphaLight = 66;   // 0.26 × 255
+    private const byte TradingHoursGreenAlphaDark = 112; // 0.44 × 255
+    private const byte TradingHoursGreenAlphaLight = 87; // 0.34 × 255
+    /// <summary>刷新底部状态栏中区的交易时间条：不可交易时段鲜红、可交易时段鲜绿（各自独立铺色，不叠加混色）+
     /// 红绿交界处单行时分标签（左右避让）+ 当前北京时间指针，吃满状态栏高度。
     /// 时段表来自 AppState.KlineTradingTime（与 K 线订阅同源）。</summary>
     private void RefreshTradingHoursBar()
     {
         var palette = ThemeTokens.For(IsDark);
         var table = _state.KlineTradingTime;
+        var redAlpha = IsDark ? TradingHoursRedAlphaDark : TradingHoursRedAlphaLight;
+        var greenAlpha = IsDark ? TradingHoursGreenAlphaDark : TradingHoursGreenAlphaLight;
 
-        StatusBarTradingHoursBase.Background = new SolidColorBrush(WithAlpha(ThemeTokens.StatusRed, TradingHoursAlpha));
-        StatusBarTradingHoursPointer.Fill = new SolidColorBrush(WithAlpha(palette.Ink, 90));
+        StatusBarTradingHoursBase.Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
+        StatusBarTradingHoursPointer.Fill = new SolidColorBrush(WithAlpha(palette.Ink, (byte)(IsDark ? 235 : 217)));
 
         var (width, height) = TradingHoursSize;
         var tableChanged = _tradingHoursRenderedTable is null || !_tradingHoursRenderedTable.Equals(table);
@@ -2784,18 +2790,13 @@ public sealed partial class MainWindow : Window
             {
                 Rect = new Windows.Foundation.Rect(0, 0, width, height),
             };
+            foreach (var seg in table.NonTradingRanges())
+            {
+                AddTradingHoursSegment(seg.Start, seg.End, width, height, ThemeTokens.StatusRed, redAlpha);
+            }
             foreach (var seg in table.MinuteRanges())
             {
-                var x = seg.Start / 1440.0 * width;
-                var segWidth = Math.Max(0, (seg.End - seg.Start) / 1440.0 * width);
-                var rect = new Rectangle
-                {
-                    Width = segWidth,
-                    Height = height,
-                    Fill = new SolidColorBrush(WithAlpha(ThemeTokens.StatusGreen, TradingHoursAlpha)),
-                };
-                Canvas.SetLeft(rect, x);
-                StatusBarTradingHoursSegments.Children.Add(rect);
+                AddTradingHoursSegment(seg.Start, seg.End, width, height, ThemeTokens.StatusGreen, greenAlpha);
             }
             // 红绿交界处时分：单行避让放置（先按交界点居中，再对相邻重叠的标签
             // 前后各让一半——缺口一半把左边的往左推、一半把右边的往右推，迭代松弛到不重叠）；
@@ -2861,6 +2862,7 @@ public sealed partial class MainWindow : Window
                         Width = TradingHoursLabelWidth,
                         TextAlignment = TextAlignment.Center,
                         TextWrapping = TextWrapping.NoWrap,
+                        FontWeight = Windows.UI.Text.FontWeights.SemiBold,
                         Foreground = new SolidColorBrush(palette.Ink),
                         FontFamily = new FontFamily("Consolas"),
                     };
@@ -2872,6 +2874,20 @@ public sealed partial class MainWindow : Window
         }
 
         UpdateTradingHoursPointer();
+    }
+
+    /// <summary>时间条背景色块：按分钟区间换算像素并铺到段画布上。</summary>
+    private void AddTradingHoursSegment(double startMinute, double endMinute, double width, double height,
+        Windows.UI.Color color, byte alpha)
+    {
+        var rect = new Rectangle
+        {
+            Width = Math.Max(0, (endMinute - startMinute) / 1440.0 * width),
+            Height = height,
+            Fill = new SolidColorBrush(WithAlpha(color, alpha)),
+        };
+        Canvas.SetLeft(rect, startMinute / 1440.0 * width);
+        StatusBarTradingHoursSegments.Children.Add(rect);
     }
 
     /// <summary>把时间条指针移到当前北京时间（UTC+8，不随本机时区）。</summary>

@@ -352,6 +352,51 @@ public sealed class TradingTimeTable : IEquatable<TradingTimeTable>
         return result;
     }
 
+    /// <summary>不可交易时段：00:00–24:00 去掉可交易时段（合并重叠后）的补集，按起点升序。
+    /// 时段表为空 / 全部解析失败时返回整段 [0,1440]（整条显示不可交易）。
+    /// 红绿分区各自独立铺色，不再把绿半透明叠在红底上（叠加会混成灰绿，颜色发闷）。</summary>
+    public IReadOnlyList<(double Start, double End)> NonTradingRanges()
+    {
+        var clipped = new List<(double Start, double End)>();
+        foreach (var seg in MinuteRanges())
+        {
+            var start = Math.Max(0, Math.Min(1440, seg.Start));
+            var end = Math.Max(0, Math.Min(1440, seg.End));
+            if (end > start)
+            {
+                clipped.Add((start, end));
+            }
+        }
+        clipped.Sort((a, b) => a.Start.CompareTo(b.Start));
+        var merged = new List<(double Start, double End)>();
+        foreach (var seg in clipped)
+        {
+            if (merged.Count > 0 && seg.Start <= merged[^1].End)
+            {
+                merged[^1] = (merged[^1].Start, Math.Max(merged[^1].End, seg.End));
+            }
+            else
+            {
+                merged.Add(seg);
+            }
+        }
+        var result = new List<(double Start, double End)>();
+        var cursor = 0.0;
+        foreach (var seg in merged)
+        {
+            if (seg.Start > cursor)
+            {
+                result.Add((cursor, seg.Start));
+            }
+            cursor = Math.Max(cursor, seg.End);
+        }
+        if (cursor < 1440)
+        {
+            result.Add((cursor, 1440));
+        }
+        return result;
+    }
+
     /// <summary>"HH:MM:SS" / "HH:MM" → 自 00:00 起的分钟数；小时可 ≥ 24（tqsdk 跨零点写法）。</summary>
     public static double? Minutes(string text)
     {
