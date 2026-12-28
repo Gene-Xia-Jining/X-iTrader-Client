@@ -128,18 +128,25 @@ private struct BehindWindowBlur: NSViewRepresentable {
     }
 }
 
-/// 整窗背景：开毛玻璃时铺 behindWindow 模糊；关掉时必须铺不透明实底——
-/// 窗口自身是透明的（applyWindowChrome），不铺底会直接露出清晰壁纸，文字不可读。
+/// 整窗背景：开毛玻璃时铺 behindWindow 模糊，并在模糊层**之上**叠半透明暖棕底
+/// （之前把暖棕底垫在模糊层下面，被不透明的模糊材质盖住，整窗只剩烟黑）；
+/// 关掉时铺不透明实底——窗口自身是透明的（applyWindowChrome），不铺底会直接露出清晰壁纸。
 private struct WindowBackdrop<Content: View>: View {
     @ObservedObject private var preferences = Preferences.shared
     @Environment(\.colorScheme) private var scheme
     let content: Content
 
     var body: some View {
+        let dark = scheme == .dark
         if preferences.isGlassEnabled {
-            content.background(BehindWindowBlur())
+            content.background(
+                ZStack {
+                    BehindWindowBlur()
+                    HUDTheme.hudBackground(dark, glass: true)
+                }
+            )
         } else {
-            content.background(HUDTheme.background(scheme == .dark))
+            content.background(HUDTheme.background(dark))
         }
     }
 }
@@ -148,6 +155,68 @@ extension View {
     /// 整窗 HUD 底：是否铺毛玻璃由「毛玻璃效果」偏好决定；调用方再叠骨架色。
     func hudWindowBase() -> some View {
         WindowBackdrop(content: self)
+    }
+}
+
+// MARK: - 窗内浮层卡片毛玻璃底
+
+/// 窗内模糊（blendingMode = .withinWindow）：模糊的是同一窗口里位于卡片后方的内容
+/// （如 K 线图），而不是 behindWindow 的桌面壁纸。用于主窗口内自绘浮层卡片。
+private struct WindowLocalBlur: NSViewRepresentable {
+    let dark: Bool
+    let cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        configure(view)
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        configure(view)
+    }
+
+    private func configure(_ view: NSVisualEffectView) {
+        view.material = .popover
+        view.blendingMode = .withinWindow
+        view.state = .active
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        view.wantsLayer = true
+        view.layer?.cornerRadius = cornerRadius
+        view.layer?.masksToBounds = true
+    }
+}
+
+/// 窗内浮层卡片底：开毛玻璃时用 withinWindow 模糊 + 半透明卡色（HUDTheme.hudCard），
+/// 关毛玻璃时铺不透明 AppTheme.card。只用于主窗口内的自绘浮层（.overlay），
+/// 不用于 .sheet 独立窗口（独立窗口为不透明实色）。
+private struct HudPopupCardBackground: ViewModifier {
+    let cornerRadius: CGFloat
+    @ObservedObject private var preferences = Preferences.shared
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        content.background(
+            Group {
+                if preferences.isGlassEnabled {
+                    ZStack {
+                        WindowLocalBlur(dark: dark, cornerRadius: cornerRadius)
+                        HUDTheme.hudCard(dark)
+                    }
+                } else {
+                    AppTheme.card(scheme)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+        )
+    }
+}
+
+extension View {
+    /// 窗内浮层卡片底（随「毛玻璃效果」开关切换），替代原先固定的 .background(AppTheme.card) + .cornerRadius。
+    func hudPopupCardBackground(cornerRadius: CGFloat = 14) -> some View {
+        modifier(HudPopupCardBackground(cornerRadius: cornerRadius))
     }
 }
 

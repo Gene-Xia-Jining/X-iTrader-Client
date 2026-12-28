@@ -262,8 +262,7 @@ struct FaqPopup: View {
         .frame(width: Self.cardWidth)
         .frame(maxHeight: maxListHeight)
         .fixedSize(horizontal: false, vertical: true)
-        .background(AppTheme.card(scheme))
-        .cornerRadius(14)
+        .hudPopupCardBackground(cornerRadius: 14)
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(AppTheme.hairline(scheme), lineWidth: 1)

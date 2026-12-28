@@ -8,7 +8,6 @@ struct StartupView: View {
     @ObservedObject var appState: AppState
 
     @Environment(\.colorScheme) private var scheme
-    @ObservedObject private var preferences = Preferences.shared
 
     private var environment: EnvironmentInstaller {
         appState.environment
@@ -40,7 +39,6 @@ struct StartupView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .hudWindowBase()
-        .background(HUDTheme.hudBackground(scheme == .dark, glass: preferences.isGlassEnabled))
     }
 }
 

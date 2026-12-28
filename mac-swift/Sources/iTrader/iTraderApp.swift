@@ -417,7 +417,6 @@ struct RootView: View {
     // 用户手动切换后按存档走，不再跟随系统外观。
     @AppStorage(Self.themePrefKey) private var dark: Bool = true
     /// 「毛玻璃效果」偏好：整窗底与骨架层随它切换（设置 → 外观）
-    @ObservedObject private var preferences = Preferences.shared
     /// 服务器信息弹窗（点击顶栏服务器状态胶囊）
     @State private var showServerInfo = false
     /// 常见问题浮层（点击顶栏「常见问题」胶囊；锚定到按钮下方，无标题栏/关闭按钮）
@@ -454,7 +453,6 @@ struct RootView: View {
             }
         }
         .hudWindowBase()
-        .background(HUDTheme.hudBackground(scheme == .dark, glass: preferences.isGlassEnabled))
         .preferredColorScheme(dark ? .dark : .light)
         .environmentObject(TopBarOrderStore.shared)
         .sheet(isPresented: startBlockedBinding) {

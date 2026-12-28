@@ -171,8 +171,7 @@ struct EntryMoreOverlay: View {
         }
         .padding(10)
         .frame(width: Self.cardWidth, alignment: .leading)
-        .background(AppTheme.card(scheme))
-        .cornerRadius(14)
+        .hudPopupCardBackground(cornerRadius: 14)
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(AppTheme.hairline(scheme), lineWidth: 1)
@@ -987,8 +986,7 @@ struct SimulationView: View {
         return tradeDetailDialogContent
             .frame(width: innerWidth, height: innerHeight)
             .padding(12)
-            .background(AppTheme.card(scheme))
-            .cornerRadius(14)
+            .hudPopupCardBackground(cornerRadius: 14)
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
                     .stroke(AppTheme.hairline(scheme), lineWidth: 1)
@@ -1632,8 +1630,7 @@ struct SimulationView: View {
             }
         }
         .frame(width: cardWidth ?? dialogWidth(dialog))
-        .background(AppTheme.card(scheme))
-        .cornerRadius(14)
+        .hudPopupCardBackground(cornerRadius: 14)
         .overlay(
             // 快速开始弹窗不要边框（引导卡片本身也不再套内层描边）
             RoundedRectangle(cornerRadius: 14)
@@ -2286,8 +2283,7 @@ struct SimulationView: View {
         .background(GeometryReader { geo in
             Color.clear.preference(key: DownloadLinksContentHeightKey.self, value: geo.size.height)
         })
-        .background(AppTheme.card(scheme))
-        .cornerRadius(14)
+        .hudPopupCardBackground(cornerRadius: 14)
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(AppTheme.hairline(scheme), lineWidth: 1)

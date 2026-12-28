@@ -2734,8 +2734,7 @@ struct KlineSymbolPickerOverlay: View {
             }
         }
         .padding(20)
-        .background(AppTheme.card(scheme))
-        .cornerRadius(14)
+        .hudPopupCardBackground(cornerRadius: 14)
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(AppTheme.hairline(scheme), lineWidth: 1)
@@ -2882,8 +2881,7 @@ struct StrategyPickerOverlay: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
-        .background(AppTheme.card(scheme))
-        .cornerRadius(14)
+        .hudPopupCardBackground(cornerRadius: 14)
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(AppTheme.hairline(scheme), lineWidth: 1)
