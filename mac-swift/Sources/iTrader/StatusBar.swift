@@ -88,6 +88,15 @@ struct StatusBar: View {
         return ChartTool.formatSigned(profit)
     }
 
+    /// 当前策略：取模拟账户配置的策略并转别名（如 supertrend → 1004），账户级配置不随行情品种变化。
+    /// 未配置时显示占位 —，避免出现空的「策略｜」。
+    private var strategyText: String {
+        guard let sim = appState.accounts.first(where: { $0.kind == "sim" }),
+              !sim.strategy.isEmpty else { return "—" }
+        let alias = appState.strategyAlias(sim.strategy)
+        return alias.isEmpty ? sim.strategy : alias
+    }
+
     /// 当前品种持仓的浮动盈亏合计（只算当前行情品种的持仓，口径同账户信息页 float_profit）。
     /// 当前品种没有持仓时为 nil（显示占位 —），不再把别的品种的盈亏显示在当前品种下。
     private var symbolFloatProfit: Double? {
@@ -98,22 +107,6 @@ struct StatusBar: View {
             .compactMap(\.floatProfit)
         guard !profits.isEmpty else { return nil }
         return profits.reduce(0, +)
-    }
-
-    /// 当前品种对应的策略：取模拟账户该品种最近一笔成交的来源策略并转别名（如 supertrend → 1004）。
-    /// 当前品种没有成交记录（或来源不是策略）时显示占位 —，避免把别的品种的策略显示在当前品种下。
-    private var strategyText: String {
-        let variety = ChartTool.variety(appState.effectiveKlineSymbol)
-        let contract = klineContractSymbol
-        guard let latest = appState.simTradeHistory.last(where: {
-            ChartTool.matchesKlineTarget($0.symbol, varietyCode: variety, contractSymbol: contract)
-        }) else { return "—" }
-        let source = latest.source.trimmingCharacters(in: .whitespacesAndNewlines)
-        if source.isEmpty || source == "手动/外部" || source == "手动" || source == "智能信号" {
-            return "—"
-        }
-        let alias = appState.strategyAlias(source)
-        return alias.isEmpty ? source : alias
     }
 
     /// K 线看的是实际合约时按合约精确匹配持仓/成交，看主连时按品种码匹配（与图表叠加层同口径）

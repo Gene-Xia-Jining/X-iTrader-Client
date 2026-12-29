@@ -1236,6 +1236,34 @@ public sealed partial class SimulationPage : Page
         OnStrategyToggled(strategyId, strategyId.Length > 0);
     }
 
+    /// <summary>模拟页选中/取消策略：记本地 _selectedStrategy 并即时保存到模拟账户
+    /// （账户尚未建立时只记本地，随步骤 2 首次保存一并提交）</summary>
+    private void OnStrategyToggled(string strategyId, bool isOn)
+    {
+        _selectedStrategy = isOn ? strategyId : "";
+        var sim = State.Accounts.FirstOrDefault(a => a.Kind == "sim");
+        if (sim is null)
+        {
+            return;
+        }
+        _ = SaveFieldsAsync(new JsonObject
+        {
+            ["kind"] = "sim",
+            ["account_id"] = sim.Id,
+            ["strategy"] = _selectedStrategy,
+        });
+    }
+
+    /// <summary>保存账户字段（错误弹输入错误对话框）</summary>
+    private async Task SaveFieldsAsync(JsonObject parameters)
+    {
+        var error = await State.SaveAccountAsync(parameters);
+        if (error is not null)
+        {
+            await ShowInfoAsync("输入错误", error);
+        }
+    }
+
     // -------- 入口弹窗（快速开始 / 账户信息 / 统计分析）--------
 
     /// <summary>「显示交易」文字开关：点一下切换，写偏好并通知图表按新显隐重绘</summary>
