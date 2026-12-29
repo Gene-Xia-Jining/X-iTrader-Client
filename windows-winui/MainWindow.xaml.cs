@@ -2718,15 +2718,34 @@ public sealed partial class MainWindow : Window
         StatusBarSymbolValue.Text = klineSymbol.Length > 0
             ? _state.DisplaySymbol(klineSymbol)
             : "—";
-        // 当前策略：模拟账户配置的策略转别名，未配置时占位
-        var simStrategy = _state.Accounts.FirstOrDefault(a => a.Kind == "sim")?.Strategy ?? "";
-        var strategyAlias = _state.StrategyAlias(simStrategy);
-        StatusBarStrategyValue.Foreground = muted;
-        StatusBarStrategyValue.Text = simStrategy.Length > 0
-            ? "策略｜" + (strategyAlias.Length > 0 ? strategyAlias : simStrategy)
-            : "—";
-        if (_state.SimFloatProfit is { } profit)
+        // 当前策略：当前行情品种最近一笔成交的来源策略（模拟账户成交，转别名）；
+        // 当前品种没有成交记录时占位，避免把别的品种的策略显示在当前品种下
+        var variety = ChartTool.Variety(_state.EffectiveKlineSymbol);
+        string? contract = AppState.IsConcreteContract(_state.EffectiveKlineSymbol)
+            ? _state.EffectiveKlineSymbol
+            : null;
+        var latestTrade = _state.SimTradeHistory.LastOrDefault(t =>
+            ChartTool.MatchesKlineTarget(t.Symbol, variety, contract));
+        var strategyKey = latestTrade?.Source.Trim() ?? "";
+        if (strategyKey is "" or "手动/外部" or "手动" or "智能信号")
         {
+            strategyKey = "";
+        }
+        var strategyAlias = _state.StrategyAlias(strategyKey);
+        StatusBarStrategyValue.Foreground = muted;
+        StatusBarStrategyValue.Text = strategyKey.Length > 0
+            ? "策略｜" + (strategyAlias.Length > 0 ? strategyAlias : strategyKey)
+            : "—";
+        // 当前品种持仓的浮动盈亏合计（只算当前品种的持仓，口径同账户信息页 float_profit）；
+        // 当前品种没有持仓时占位，不再把别的品种的盈亏显示在当前品种下
+        var profits = _state.SimPositions
+            .Where(p => ChartTool.MatchesKlineTarget(p.Symbol, variety, contract))
+            .Where(p => p.FloatProfit is not null)
+            .Select(p => p.FloatProfit!.Value)
+            .ToList();
+        if (profits.Count > 0)
+        {
+            var profit = profits.Sum();
             StatusBarProfitValue.Text = ChartTool.DetailSigned(profit);
             StatusBarProfitValue.Foreground = new SolidColorBrush(
                 profit >= 0 ? ChartPalette.Up : ChartPalette.Down);
