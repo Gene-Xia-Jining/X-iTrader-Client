@@ -838,16 +838,6 @@ internal sealed class KlineChart : Grid
                         Clip = new RectangleGeometry { Rect = PlotRect() },
                     });
                 }
-                if (!_crosshairOn)
-                {
-                    _plot.Children.Add(new TextBlock
-                    {
-                        Text = ChartTool.FormatPrice(pos.OpenPrice),
-                        FontSize = 10,
-                        Foreground = new SolidColorBrush(pos.IsLong ? ChartPalette.Up : ChartPalette.Down),
-                        RenderTransform = new TranslateTransform { X = plotRight - 56, Y = y - 18 },
-                    });
-                }
             }
         }
 

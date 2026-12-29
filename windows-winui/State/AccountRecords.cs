@@ -645,7 +645,10 @@ public static class ChartTool
     public static long? ParseTradeTime(string text)
     {
         // 中国无夏令时，固定 +8 偏移（同后端 _time_text 口径），不依赖系统时区。
-        // 天勤成交时间带毫秒段（22:00:00.807），精确解析失败再退无毫秒格式
+        // 天勤成交时间带毫秒段（22:00:00.807），精确解析失败再退无毫秒格式。
+        // 输入串是北京时间：AssumeUniversal 会把它当 UTC（少 8 小时），导致成交/开仓
+        // 根比真实时间晚 8 根小时、历史三角形端点越出数据范围画不出来——
+        // 对齐 mac 端 parseTradeTime 的「解析后减 8 小时」口径
         if (!DateTimeOffset.TryParseExact(
                 text,
                 new[] { "yyyy-MM-dd HH:mm:ss.FFF", "yyyy-MM-dd HH:mm:ss" },
@@ -655,7 +658,7 @@ public static class ChartTool
         {
             return null;
         }
-        return parsed.ToUnixTimeMilliseconds();
+        return parsed.AddHours(-8).ToUnixTimeMilliseconds();
     }
 
     /// <summary>成交记录 → K 线标记（按 K 线显示目标过滤：实际合约精确、主连按品种码）。
