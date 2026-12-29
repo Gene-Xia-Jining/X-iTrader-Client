@@ -14,7 +14,7 @@ namespace XTrader.Shell.Views;
 /// 0.8.6 起入口从模拟页页顶入口行移到顶栏（放在服务器胶囊之前），
 /// 与 mac 壳 FaqSheet.swift 逐字一致（条目、答案、浮层形态）。
 /// 浮层锚定在「常见问题」胶囊下方、无标题栏/关闭按钮（点浮层外空白收起），
-/// 宽按最长问题行贴合内容、高按条目数自适应（超出封顶在 ScrollViewer 内滚动）。
+/// 宽按最长问题行贴合内容、高按条目数自适应（超出封顶在 ScrollViewer 内滚动，隐藏滚动条对齐 mac）。
 /// </summary>
 internal static class FaqDialog
 {

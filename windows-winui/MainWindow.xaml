@@ -398,7 +398,7 @@
                     Padding="20" IsHitTestVisible="True">
                 <ScrollViewer x:Name="FaqScroll" HorizontalScrollMode="Disabled"
                               HorizontalScrollBarVisibility="Disabled"
-                              VerticalScrollBarVisibility="Auto">
+                              VerticalScrollBarVisibility="Hidden">
                     <StackPanel x:Name="FaqBody" Spacing="0" />
                 </ScrollViewer>
             </Border>
