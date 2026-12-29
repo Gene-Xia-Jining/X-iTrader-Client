@@ -184,19 +184,14 @@ struct FaqPopupOverlay: View {
             height: anchor.height
         )
         let width = FaqPopup.cardWidth
-        let maxLeft = max(Self.edge, proxy.size.width - Self.edge - width)
-        let left: CGFloat
+        let left = PopupAnchorLayout.left(
+            anchor: local, cardWidth: width, viewportWidth: proxy.size.width, edge: Self.edge
+        )
         let top: CGFloat
         if local.isEmpty {
-            // 首帧锚点还没上报：贴右上角（与成交明细浮层同款兜底）
-            left = maxLeft
+            // 首帧锚点还没上报：水平居中兜底
             top = Self.edge + 44
         } else {
-            var l = local.minX
-            if l + width > proxy.size.width - Self.edge {
-                l = local.maxX - width
-            }
-            left = min(max(l, Self.edge), maxLeft)
             top = local.maxY + Self.gap
         }
         let available = max(200, proxy.size.height - top - Self.edge)

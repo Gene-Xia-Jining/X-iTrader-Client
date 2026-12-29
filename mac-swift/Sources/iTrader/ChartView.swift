@@ -2591,22 +2591,16 @@ struct KlineSymbolPickerOverlay: View {
     }
 
     /// 弹层几何量：卡片顶边、列表上限、卡片左边、是否向上翻转（翻转时底边对齐）。
-    /// 与 server SymbolPickerOverlay.overlayLayout 同口径。
+    /// 竖直与 server SymbolPickerOverlay.overlayLayout 同口径；横向走中点折中。
     private static func overlayLayout(
         size: CGSize, anchor: CGRect, measuredMaxListHeight: CGFloat, chromeHeight: CGFloat
     ) -> (topInset: CGFloat, maxList: CGFloat, cardLeft: CGFloat, flipsUp: Bool) {
         let edge = Self.edgeInset
-        let maxLeft = max(size.width - Self.cardWidth - edge, edge)
+        let cardLeft = PopupAnchorLayout.left(
+            anchor: anchor, cardWidth: Self.cardWidth, viewportWidth: size.width, edge: edge
+        )
 
         if !anchor.isEmpty {
-            // 横向像下拉一样挂在锚点上：左边先与锚点左边对齐；右边放不下时
-            // 改以右边与锚点右边对齐，最后钳回视口内
-            var cardLeft = anchor.minX
-            if cardLeft + Self.cardWidth > size.width - edge {
-                cardLeft = anchor.maxX - Self.cardWidth
-            }
-            cardLeft = min(max(cardLeft, edge), maxLeft)
-
             // 竖直：优先挂锚点下方；下方装不下整张卡片且上方空间更大、
             // 也放得下至少一行列表时，翻到锚点上方（像系统右键菜单）
             let minCard = 31 + chromeHeight
@@ -2630,7 +2624,6 @@ struct KlineSymbolPickerOverlay: View {
         let maxList = max(size.height - 48 - chromeHeight, 120)
         let tallest = min(max(measuredMaxListHeight, 31), maxList)
         let topInset = max((size.height - (tallest + chromeHeight)) / 2, 24)
-        let cardLeft = min(max((size.width - Self.cardWidth) / 2, edge), maxLeft)
         return (topInset, maxList, cardLeft, false)
     }
 
@@ -2836,25 +2829,20 @@ struct StrategyPickerOverlay: View {
         .transition(.opacity)
     }
 
-    /// 锚定几何量：横向与锚点左边对齐、右侧放不下改右对齐并钳回视口；
+    /// 锚定几何量：横向取按钮中心与窗口中心的中点并钳回视口；
     /// 竖直优先挂锚点下方，下方放不下且上方空间更大时翻到锚点上方。
     private static func overlayLayout(
         size: CGSize, anchor: CGRect, cardHeight: CGFloat
     ) -> (top: CGFloat, cardLeft: CGFloat) {
         let edge = Self.edgeInset
-        let maxLeft = max(size.width - Self.cardWidth - edge, edge)
         let height = max(cardHeight, 0)
+        let cardLeft = PopupAnchorLayout.left(
+            anchor: anchor, cardWidth: Self.cardWidth, viewportWidth: size.width, edge: edge
+        )
 
         guard !anchor.isEmpty else {
-            let left = min(max((size.width - Self.cardWidth) / 2, edge), maxLeft)
-            return (max((size.height - height) / 2, edge), left)
+            return (max((size.height - height) / 2, edge), cardLeft)
         }
-
-        var cardLeft = anchor.minX
-        if cardLeft + Self.cardWidth > size.width - edge {
-            cardLeft = anchor.maxX - Self.cardWidth
-        }
-        cardLeft = min(max(cardLeft, edge), maxLeft)
 
         let belowTop = anchor.maxY + Self.anchorGap
         let belowSpace = size.height - edge - belowTop

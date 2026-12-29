@@ -95,16 +95,14 @@ struct MoreMenuOverlay: View {
             width: anchor.width,
             height: anchor.height
         )
-        let maxLeft = max(Self.edge, proxy.size.width - Self.edge - moreCardWidth)
+        let left = PopupAnchorLayout.left(
+            anchor: local, cardWidth: moreCardWidth, viewportWidth: proxy.size.width, edge: Self.edge
+        )
         guard !local.isEmpty else {
-            // 首帧锚点还没上报：贴右上角（与常见问题浮层同款兜底）
-            return (maxLeft, Self.edge + 44)
+            // 首帧锚点还没上报：水平居中兜底
+            return (left, Self.edge + 44)
         }
-        var left = local.minX
-        if left + moreCardWidth > proxy.size.width - Self.edge {
-            left = local.maxX - moreCardWidth
-        }
-        return (min(max(left, Self.edge), maxLeft), local.maxY + Self.gap)
+        return (left, local.maxY + Self.gap)
     }
 
     // ---- 卡片 ----

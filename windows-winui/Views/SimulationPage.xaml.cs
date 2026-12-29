@@ -422,8 +422,8 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 把行情品种弹层锚定到入口行品种按钮下方（对齐 server SymbolPickerOverlay.overlayLayout）：
-    /// 横向左边先与按钮左边对齐、右侧放不下时改为右边对齐并钳回视口内；
+    /// 把行情品种弹层锚定到入口行品种按钮下方（竖直对齐 server SymbolPickerOverlay.overlayLayout）：
+    /// 横向取按钮中心与窗口中心的中点并钳回视口内；
     /// 竖直优先挂按钮下方，下方装不下整张卡片且上方空间更大时翻到按钮上方。
     /// 卡片高度随胶囊内容收缩（不再固定 480），只有超出可用空间才由列表内滚动。
     /// </summary>
@@ -446,13 +446,8 @@ public sealed partial class SimulationPage : Page
         var hostSize = KlineSymbolOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
             KlineSymbolOverlay.ActualWidth, KlineSymbolOverlay.ActualHeight);
 
-        // 横向：先按左对齐，右侧放不下再改右对齐，最后钳回视口内
-        var left = button.Left;
-        if (left + cardWidth > hostSize.Width - margin)
-        {
-            left = button.Right - cardWidth;
-        }
-        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+        // 横向：按钮中心与窗口中心取中点后钳回视口内
+        var left = PopupAnchorLayout.Left(button, cardWidth, hostSize.Width, margin);
 
         // 内容高度：先放开 MaxHeight 量一次胶囊列表的自然高度
         KlineSymbolDialogCard.Width = cardWidth;
@@ -573,12 +568,7 @@ public sealed partial class SimulationPage : Page
         var hostSize = StrategyOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
             StrategyOverlay.ActualWidth, StrategyOverlay.ActualHeight);
 
-        var left = button.Left;
-        if (left + cardWidth > hostSize.Width - margin)
-        {
-            left = button.Right - cardWidth;
-        }
-        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+        var left = PopupAnchorLayout.Left(button, cardWidth, hostSize.Width, margin);
 
         StrategyDialogCard.Width = cardWidth;
         StrategyDialogCard.MaxHeight = double.PositiveInfinity;
@@ -1322,8 +1312,8 @@ public sealed partial class SimulationPage : Page
         EntryMoreBody.Children.Clear();
     }
 
-    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平左缘对齐按钮、右侧放不下改右对齐，
-    /// 最后钳回视口（与 mac EntryMoreOverlay.popupLayout 同口径）。</summary>
+    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平取按钮中心与窗口中心的中点并钳回视口
+    /// （与 mac EntryMoreOverlay.popupLayout 同口径）。</summary>
     private void PositionEntryMorePopup()
     {
         const double cardWidth = 200;
@@ -1335,12 +1325,7 @@ public sealed partial class SimulationPage : Page
         var hostSize = EntryMoreOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
             EntryMoreOverlay.ActualWidth, EntryMoreOverlay.ActualHeight);
 
-        var left = button.Left;
-        if (left + cardWidth > hostSize.Width - margin)
-        {
-            left = button.Right - cardWidth;
-        }
-        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+        var left = PopupAnchorLayout.Left(button, cardWidth, hostSize.Width, margin);
         var top = button.Bottom + gap;
         EntryMoreCard.Margin = new Thickness(left, top, 0, 0);
     }
@@ -2053,8 +2038,8 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 入口弹窗卡片定位：账户信息 / 快速开始锚定到入口按钮下方（窗口矮时收缩卡片高度，
-    /// 不把顶边上推到按钮上方），统计分析内容高且宽，维持水平居中靠上。
+    /// 入口弹窗卡片定位：账户信息 / 快速开始 / 当日委托锚定到入口按钮下方（横向取按钮中心与窗口中心的中点，
+    /// 窗口矮时收缩卡片高度，不把顶边上推到按钮上方），统计分析内容高且宽，维持水平居中靠上。
     /// 与 mac 壳 anchoredDialogLayout 同口径。
     /// </summary>
     private void PositionDialogCard(DialogKind kind)
@@ -2098,13 +2083,8 @@ public sealed partial class SimulationPage : Page
         var button = transform.TransformBounds(
             new Windows.Foundation.Rect(0, 0, anchorButton.ActualWidth, anchorButton.ActualHeight));
 
-        // 左缘先与按钮左缘对齐，右侧放不下再改右对齐，最后钳回视口内
-        var left = button.Left;
-        if (left + cardWidth > hostSize.Width - margin)
-        {
-            left = button.Right - cardWidth;
-        }
-        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+        // 按钮中心与窗口中心取中点后钳回视口内
+        var left = PopupAnchorLayout.Left(button, cardWidth, hostSize.Width, margin);
 
         // 顶边贴按钮下方；窗口矮到连最小高度都放不下时上收，保证卡片整块留在视口内
         var top = Math.Min(button.Bottom + gap,
@@ -3036,9 +3016,8 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 浮层定位：锚定第 1 步「点这里」链接下方 8pt，水平左缘对齐链接、右侧放不下改右对齐，
-    /// 最后钳回视口；下方空间不足时上收，保证整张卡片留在视口内
-    /// （与 mac downloadLinksLayout 同口径）。
+    /// 浮层定位：锚定第 1 步「点这里」链接下方 8pt，水平取链接中心与窗口中心的中点并钳回视口；
+    /// 下方空间不足时上收，保证整张卡片留在视口内（与 mac downloadLinksLayout 同口径）。
     /// </summary>
     private void PositionDownloadLinksOverlay()
     {
@@ -3051,13 +3030,7 @@ public sealed partial class SimulationPage : Page
         var link = transform.TransformBounds(
             new Windows.Foundation.Rect(0, 0, Step1Link.ActualWidth, Step1Link.ActualHeight));
 
-        var left = link.Left;
-        if (left + width > hostSize.Width - DownloadLinksEdge)
-        {
-            left = link.Right - width;
-        }
-        left = Math.Clamp(left, DownloadLinksEdge,
-            Math.Max(DownloadLinksEdge, hostSize.Width - width - DownloadLinksEdge));
+        var left = PopupAnchorLayout.Left(link, width, hostSize.Width, DownloadLinksEdge);
 
         // 卡片高度按内容量（链接折行时随之加高），据此决定是否需要上收
         DownloadLinksCard.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));

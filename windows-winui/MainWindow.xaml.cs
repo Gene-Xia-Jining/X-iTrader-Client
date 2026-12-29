@@ -1190,8 +1190,8 @@ public sealed partial class MainWindow : Window
     private void HideFaqPopup() => FaqOverlay.Visibility = Visibility.Collapsed;
 
     /// <summary>
-    /// 浮层定位：锚定「常见问题」胶囊下方 8pt，水平左缘对齐按钮、右侧放不下改右对齐，
-    /// 最后钳回视口；列表高度上限 = 卡片下方剩余空间与 MaxListHeight 的较小值。
+    /// 浮层定位：锚定「常见问题」胶囊下方 8pt，水平取按钮中心与窗口中心的中点并钳回视口；
+    /// 列表高度上限 = 卡片下方剩余空间与 MaxListHeight 的较小值。
     /// </summary>
     private void PositionFaqPopup()
     {
@@ -1203,13 +1203,7 @@ public sealed partial class MainWindow : Window
         var hostSize = FaqOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
             FaqOverlay.ActualWidth, FaqOverlay.ActualHeight);
         var cardWidth = FaqCard.Width;
-
-        var left = button.Left;
-        if (left + cardWidth > hostSize.Width - margin)
-        {
-            left = button.Right - cardWidth;
-        }
-        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+        var left = PopupAnchorLayout.Left(button, cardWidth, hostSize.Width, margin);
 
         var top = button.Bottom + gap;
         var available = Math.Max(200, hostSize.Height - top - margin - FaqDialog.CardPadding * 2);
@@ -1779,8 +1773,8 @@ public sealed partial class MainWindow : Window
         ApplyTopBarButtonState(MoreButton);
     }
 
-    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平左缘对齐按钮、右侧放不下改右对齐，
-    /// 最后钳回视口（与 mac MoreMenuOverlay.popupLayout 同口径）。</summary>
+    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平取按钮中心与窗口中心的中点并钳回视口
+    /// （与 mac MoreMenuOverlay.popupLayout 同口径）。</summary>
     private void PositionMorePopup()
     {
         const double gap = 6;
@@ -1792,12 +1786,7 @@ public sealed partial class MainWindow : Window
             MoreOverlay.ActualWidth, MoreOverlay.ActualHeight);
         var cardWidth = MoreCard.ActualWidth > 0 ? MoreCard.ActualWidth : 240;
 
-        var left = button.Left;
-        if (left + cardWidth > hostSize.Width - margin)
-        {
-            left = button.Right - cardWidth;
-        }
-        left = Math.Clamp(left, margin, Math.Max(margin, hostSize.Width - cardWidth - margin));
+        var left = PopupAnchorLayout.Left(button, cardWidth, hostSize.Width, margin);
         var top = button.Bottom + gap;
         MoreCard.Margin = new Thickness(left, top, 0, 0);
         MoreScrim.Margin = new Thickness(0, top, 0, 0);

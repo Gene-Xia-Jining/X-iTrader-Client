@@ -150,16 +150,14 @@ struct EntryMoreOverlay: View {
         let g = proxy.frame(in: .global)
         let local = CGRect(x: anchor.minX - g.minX, y: anchor.minY - g.minY,
                            width: anchor.width, height: anchor.height)
-        let maxLeft = max(Self.edge, proxy.size.width - Self.edge - Self.cardWidth)
+        let left = PopupAnchorLayout.left(
+            anchor: local, cardWidth: Self.cardWidth, viewportWidth: proxy.size.width, edge: Self.edge
+        )
         guard !local.isEmpty else {
-            // 首帧锚点还没上报：贴右上角（与常见问题浮层同款兜底）
-            return (maxLeft, Self.edge + 44)
+            // 首帧锚点还没上报：水平居中兜底
+            return (left, Self.edge + 44)
         }
-        var left = local.minX
-        if left + Self.cardWidth > proxy.size.width - Self.edge {
-            left = local.maxX - Self.cardWidth
-        }
-        return (min(max(left, Self.edge), maxLeft), local.maxY + Self.gap)
+        return (left, local.maxY + Self.gap)
     }
 
     private var card: some View {
@@ -1488,7 +1486,7 @@ struct SimulationView: View {
     /// 账户信息说明文案的折行宽度：弹窗宽度达不到它时才折行，避免长文案把卡片撑宽
     private static let accountHelpWrapWidth: CGFloat = 420
 
-    /// 锚定弹窗的几何量：贴按钮下方，水平与按钮左缘对齐（右侧放不下改右对齐）后钳进视口；
+    /// 锚定弹窗的几何量：贴按钮下方，水平取按钮中心与窗口中心的中点并钳进视口；
     /// 窗口矮时收缩卡片高度，至少保留最小可见高度
     private func anchoredDialogLayout(
         in proxy: GeometryProxy, dialog: SimDialog, anchor: CGRect
@@ -1497,10 +1495,9 @@ struct SimulationView: View {
         let local = CGRect(x: anchor.minX - g.minX, y: anchor.minY - g.minY,
                            width: anchor.width, height: anchor.height)
         let width = dialogWidth(dialog, availableWidth: proxy.size.width)
-        let rightLimit = proxy.size.width - 16
-        var left = local.minX
-        if left + width > rightLimit { left = local.maxX - width }
-        left = min(max(left, 16), max(16, rightLimit - width))
+        let left = PopupAnchorLayout.left(
+            anchor: local, cardWidth: width, viewportWidth: proxy.size.width
+        )
 
         let maxHeight = Self.accountCardMaxHeight
         // 窗口矮到按钮下方连最小高度都放不下时，顶边上收让整张卡片留在视口内
@@ -2246,21 +2243,18 @@ struct SimulationView: View {
         }
     }
 
-    /// 浮层几何量：贴链接下方 8pt，水平左缘对齐链接、右侧放不下改右对齐后钳进视口；
+    /// 浮层几何量：贴链接下方 8pt，水平取链接中心与窗口中心的中点并钳进视口；
     /// 下方空间不足时上收，保证整张卡片留在视口内。
     private static func downloadLinksLayout(
         size: CGSize, anchor: CGRect, contentHeight: CGFloat
     ) -> (left: CGFloat, top: CGFloat, width: CGFloat) {
         let edge = Self.downloadLinksEdge
         let width = min(Self.downloadLinksWidth, max(size.width - edge * 2, 320))
-        // 首帧锚点还没上报：贴左上角兜底（与页顶入口浮层同款）
-        guard !anchor.isEmpty else { return (edge, edge + 44, width) }
-
-        var left = anchor.minX
-        if left + width > size.width - edge {
-            left = anchor.maxX - width
-        }
-        left = min(max(left, edge), max(edge, size.width - width - edge))
+        // 首帧锚点还没上报：水平居中兜底
+        let left = PopupAnchorLayout.left(
+            anchor: anchor, cardWidth: width, viewportWidth: size.width, edge: edge
+        )
+        guard !anchor.isEmpty else { return (left, edge + 44, width) }
 
         let cardHeight = max(contentHeight, 40)
         let maxTop = max(edge, size.height - cardHeight - edge)
