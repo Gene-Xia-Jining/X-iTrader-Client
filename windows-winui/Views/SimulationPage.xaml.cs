@@ -3014,6 +3014,18 @@ public sealed partial class SimulationPage : Page
         _downloadLinksShown = true;
         DownloadLinksOverlay.Visibility = Visibility.Visible;
         PositionDownloadLinksOverlay();
+        // 焦点移到浮层根，Esc 才能收到（同策略浮层；留在第 1 步链接上时 Esc 冒泡不到这里）
+        DownloadLinksOverlay.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>Esc 关闭注册 / 下载浮层（对齐 mac 的 .onExitCommand）</summary>
+    private void OnDownloadLinksKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            HideDownloadLinks();
+            e.Handled = true;
+        }
     }
 
     private void HideDownloadLinks()

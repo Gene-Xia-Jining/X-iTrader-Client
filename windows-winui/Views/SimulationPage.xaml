@@ -414,7 +414,8 @@
           声明在最后，盖住快速开始弹窗本身。根 Grid 没有 Background、不参与命中，
           命中只交给 scrim 与卡片（不能设 IsHitTestVisible=False，会沿子树向下传递）。
         -->
-        <Grid x:Name="DownloadLinksOverlay" Visibility="Collapsed">
+        <Grid x:Name="DownloadLinksOverlay" Visibility="Collapsed"
+              IsTabStop="True" KeyDown="OnDownloadLinksKeyDown">
             <Grid x:Name="DownloadLinksScrim" Background="Transparent" IsHitTestVisible="True"
                   Tapped="OnDownloadLinksScrimTapped" />
             <Border x:Name="DownloadLinksCard" BorderThickness="1" CornerRadius="14"
