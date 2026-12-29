@@ -1055,9 +1055,9 @@ struct SimulationView: View {
                 get: { popupState.detailCustomEndDate },
                 set: { popupState.detailCustomEndDate = $0 }
             ),
-            onRowClick: { timeMs, price in
+            onRowClick: { timeMs, price, lineId in
                 chartJumpSeq += 1
-                chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq)
+                chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq, lineId: lineId)
             },
             onClearSelection: {
                 chartJumpRequest = nil

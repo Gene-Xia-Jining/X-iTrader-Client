@@ -109,6 +109,11 @@ internal sealed class KlineChart : Grid
     private int? _crosshairAnchorIdx;
     // 当前悬停命中的历史三角形（成交 id）；鼠标移开即失效。本单持仓三角形不参与
     private string? _hoveredLineId;
+    // 明细表单击选中的历史三角形（平仓成交 id）：与 hover 共用同一套高亮/指示线渲染，
+    // 鼠标悬停命中其它三角形时由 hover 临时接管，移开后恢复
+    private string? _selectedLineId;
+    // 实际显示 hover 态的三角形：鼠标命中优先，否则回退到表格选中
+    private string? HighlightedLineId => _hoveredLineId ?? _selectedLineId;
     // 缓存当前视口的历史三角形几何（与 Redraw 同一口径），供悬停命中检测
     private IReadOnlyList<(string Id, Point Open, Point Close, Point Right)> _hitTriangles = Array.Empty<(string, Point, Point, Point)>();
     // 当前悬停命中的失败标记（signal_id）：加粗 + 近似标注；鼠标移开即失效
@@ -525,7 +530,7 @@ internal sealed class KlineChart : Grid
         {
             foreach (var line in lines)
             {
-                var hovered = _hoveredLineId == line.Id;
+                var hovered = HighlightedLineId == line.Id;
                 var edgeBrush = new SolidColorBrush(line.IsLong ? ChartPalette.Up : ChartPalette.Down) { Opacity = hovered ? 0.9 : 0.4 };
                 var edgeThickness = hovered ? 2.5 : 1;
                 var xO = XGlobal(line.OpenIdx);
@@ -846,7 +851,7 @@ internal sealed class KlineChart : Grid
         // （不裁进绘图区，与最新价指示线一样一直连到文字前）；
         // 右缘标注只放价格（避免中文前缀超出 58pt 右标注区）。
         // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；开仓点 xO 可在视口左外，起点钳到绘图区左缘。
-        if (_showTradeMarks && _hoveredLineId is { } hoverId && lines.FirstOrDefault(l => l.Id == hoverId) is { } hoveredLine)
+        if (_showTradeMarks && HighlightedLineId is { } hoverId && lines.FirstOrDefault(l => l.Id == hoverId) is { } hoveredLine)
         {
             var endpoints = new[]
             {
@@ -1648,8 +1653,9 @@ internal sealed class KlineChart : Grid
     /// <summary>视口右端能左移的最大根数</summary>
     private int MaxEndOffset => Math.Max(0, _state.KlineBars.Count - VisibleCount);
 
-    /// <summary>明细表单击跳转：目标根移到视口中央并画焦点高亮（含成交价标签）</summary>
-    public void JumpTo(long timeMs, double? price)
+    /// <summary>明细表单击跳转：目标根移到视口中央并画焦点高亮（含成交价标签），
+    /// 同时让 lineId 对应的历史三角形显示 hover 态</summary>
+    public void JumpTo(long timeMs, double? price, string? lineId = null)
     {
         var bars = _state.KlineBars;
         if (bars.Count == 0)
@@ -1662,6 +1668,7 @@ internal sealed class KlineChart : Grid
         _endOffset = Math.Max(0, bars.Count - start - visibleCount);
         _focusTimeMs = timeMs;
         _focusPrice = price;
+        _selectedLineId = lineId;
         Redraw();
     }
 
@@ -1671,6 +1678,7 @@ internal sealed class KlineChart : Grid
         _endOffset = 0;
         _focusTimeMs = null;
         _focusPrice = null;
+        _selectedLineId = null;
         _pointerDown = false;
         _panning = false;
         _pointerCaptured = false;

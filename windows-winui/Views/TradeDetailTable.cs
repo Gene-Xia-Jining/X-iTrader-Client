@@ -47,8 +47,9 @@ internal sealed class TradeDetailTable : Grid
         FontWeight = FontWeights.SemiBold,
     };
 
-    /// <summary>行单击：传该行成交的毫秒时间与成交价（时间解析失败不触发），页面接住后让 K 线图跳转并显示标签</summary>
-    public event Action<long, double?>? RowClicked;
+    /// <summary>行单击：传该行成交的毫秒时间、成交价与关联三角形的平仓成交 id（时间解析失败不触发），
+    /// 页面接住后让 K 线图跳转、显示标签，并让对应三角形显示 hover 态</summary>
+    public event Action<long, double?, string?>? RowClicked;
 
     /// <summary>行双击：传整条成交记录，页面弹出成交详情</summary>
     public event Action<TradeRecord>? RowDoubleClicked;
@@ -78,6 +79,7 @@ internal sealed class TradeDetailTable : Grid
     }
 
     private string? _selectedId;
+    private string? _relatedSelectedId;
     private bool _dark;
     private IReadOnlyList<TradeRecord> _lastTrades = Array.Empty<TradeRecord>();
     private string? _lastVariety;
@@ -494,8 +496,9 @@ internal sealed class TradeDetailTable : Grid
                 Height = RowHeight,
                 Padding = new Thickness(12, 0, 12, 0),
                 Tag = RowTag,   // 行内点击不触发「点空白取消选中」
-                // 单击选中的行提亮一档，作为跳图的视觉反馈
-                Background = new SolidColorBrush(ChartPalette.RowFill(_dark, row.Trade.Id == _selectedId)),
+                // 单击选中的行及其开平关联行提亮一档，作为跳图的视觉反馈
+                Background = new SolidColorBrush(ChartPalette.RowFill(_dark,
+                    row.Trade.Id == _selectedId || row.Trade.Id == _relatedSelectedId)),
             };
             grid.Tapped += (_, _) => SelectRow(row.Trade);
             for (var i = 0; i < Columns.Length; i++)
@@ -601,6 +604,7 @@ internal sealed class TradeDetailTable : Grid
             _singleTapTimer.Stop();
             _pendingSingleTap = null;
             _selectedId = trade.Id;
+            _relatedSelectedId = null;
             Render(_lastTrades, _lastVariety);
             RowDoubleClicked?.Invoke(trade);
             return;
@@ -612,16 +616,39 @@ internal sealed class TradeDetailTable : Grid
         _singleTapTimer.Start();
     }
 
+    /// <summary>按后端 FIFO 配对字段找关联行：平仓行 open_time ↔ 开仓行 trade_time，同合约、开平相反。
+    /// 后端不存开平两侧关联 id；多笔开仓合并成一笔平仓时 open_time 指向队首开仓，
+    /// 一笔开仓被分次平仓则可能关联多条平仓行，故返回全部匹配行。</summary>
+    private List<TradeRecord> RelatedTrades(TradeRecord trade)
+    {
+        var trades = _lastTrades;
+        if (trade.OffsetText.Contains("开"))
+        {
+            return trades.Where(t => !t.OffsetText.Contains("开")
+                && t.Symbol == trade.Symbol && t.OpenTime == trade.TradeTime).ToList();
+        }
+        if (string.IsNullOrEmpty(trade.OpenTime)) return new List<TradeRecord>();
+        return trades.Where(t => t.OffsetText.Contains("开")
+            && t.Symbol == trade.Symbol && t.TradeTime == trade.OpenTime).ToList();
+    }
+
     private void OnSingleTapTimerTick(object? sender, object e)
     {
         _singleTapTimer.Stop();
         if (_pendingSingleTap is not { } trade) return;
         _pendingSingleTap = null;
+        var related = RelatedTrades(trade);
         _selectedId = trade.Id;
+        _relatedSelectedId = related.FirstOrDefault()?.Id;
         Render(_lastTrades, _lastVariety);
-        if (ChartTool.ParseTradeTime(trade.TradeTime) is { } timeMs)
+        // 历史三角形以平仓行 trade_id 为标识：点开仓行时跳到其关联平仓根，保证三角形两端在视口内
+        var isOpen = trade.OffsetText.Contains("开");
+        var target = isOpen ? related.FirstOrDefault() ?? trade : trade;
+        var lineId = isOpen ? related.FirstOrDefault()?.Id
+            : string.IsNullOrEmpty(trade.OpenTime) ? null : trade.Id;
+        if (ChartTool.ParseTradeTime(target.TradeTime) is { } timeMs)
         {
-            RowClicked?.Invoke(timeMs, trade.Price);
+            RowClicked?.Invoke(timeMs, target.Price, lineId);
         }
     }
 
@@ -634,8 +661,9 @@ internal sealed class TradeDetailTable : Grid
         bool hadPending = _pendingSingleTap is not null;
         _singleTapTimer.Stop();
         _pendingSingleTap = null;
-        if (!hadPending && _selectedId is null) return;
+        if (!hadPending && _selectedId is null && _relatedSelectedId is null) return;
         _selectedId = null;
+        _relatedSelectedId = null;
         Render(_lastTrades, _lastVariety);
         SelectionCleared?.Invoke();
     }

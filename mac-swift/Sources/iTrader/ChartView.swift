@@ -559,6 +559,8 @@ struct ChartJumpRequest: Equatable {
     let timeMs: Int64
     let price: Double?
     let seq: Int
+    /// 表格单击关联的平仓成交 id（ChartTradeLine.id）；命中该三角形时直接显示 hover 态
+    let lineId: String?
 }
 
 
@@ -616,6 +618,11 @@ struct MarketChartView: View {
     @State private var chartSize: CGSize = .zero
     /// 当前悬停命中的历史三角形（成交 id）；鼠标移开即失效。本单持仓三角形不参与。
     @State private var hoveredLineId: String?
+    /// 明细表单击选中的历史三角形（平仓成交 id）：与 hover 共用同一套高亮/指示线渲染，
+    /// 指针悬停命中其它三角形时由 hover 临时接管，移开后恢复
+    @State private var selectedLineId: String?
+    /// 实际显示 hover 态的三角形：鼠标命中优先，否则回退到表格选中
+    private var highlightedLineId: String? { hoveredLineId ?? selectedLineId }
     /// 当前悬停命中的失败标记（signal_id）：加粗 + 近似标注；鼠标移开即失效。
     @State private var hoveredFailedId: String?
     /// 点击失败标记后待确认的信号（弹确认框再补单，避免误点直接下单）
@@ -662,9 +669,11 @@ struct MarketChartView: View {
             .onChange(of: jumpRequest) { _, newRequest in
                 guard let request = newRequest else {
                     // 明细表取消选中：视口回到跟随最新并清掉跳转焦点
+                    selectedLineId = nil
                     resetView()
                     return
                 }
+                selectedLineId = request.lineId
                 jump(to: request.timeMs, price: request.price)
             }
             // 入口行的全景 / 重置请求（值传递，读 newValue 拿本次请求）
@@ -846,7 +855,7 @@ struct MarketChartView: View {
                         }
                     },
                     onHoverEnd: {
-                        // 鼠标移出图区即取消 hover 高亮
+                        // 鼠标移出图区即取消 hover 高亮（若表格有选中，highlightedLineId 会继续显示 hover 态）
                         hoveredLineId = nil
                         hoveredFailedId = nil
                         // 键盘操控期间鼠标可能不在图内，保留光标位置不随移出清空
@@ -1153,8 +1162,8 @@ struct MarketChartView: View {
                         path.addLine(to: CGPoint(x: xC, y: yC))   // 斜边
                         path.addLine(to: CGPoint(x: xC, y: yO))   // 竖边
                         path.closeSubpath()                       // 底边（回到开仓根）
-                        // hover：描边加粗提亮，与常态（0.4 透明度 1pt）区分
-                        let hovered = hoveredLineId == line.id
+                        // hover 态（鼠标命中或表格选中）：描边加粗提亮，与常态（0.4 透明度 1pt）区分
+                        let hovered = highlightedLineId == line.id
                         layer.stroke(
                             path,
                             with: .color((line.isLong ? ChartPalette.up : ChartPalette.down).opacity(hovered ? 0.9 : 0.4)),
@@ -1350,7 +1359,7 @@ struct MarketChartView: View {
             // （不裁进绘图区，与最新价指示线一样一直连到文字前）；
             // 右缘标注用轴文字色 11pt 等宽数字右对齐（只放价格，避免中文前缀超出 58pt 右标注区）。
             // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；开仓点 xO 可在视口左外，起点钳到绘图区左缘。
-            if showTradeMarks, let hoverId = hoveredLineId, let line = lines.first(where: { $0.id == hoverId }) {
+            if showTradeMarks, let hoverId = highlightedLineId, let line = lines.first(where: { $0.id == hoverId }) {
                 let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
                 let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
                 for (x, y, price) in [
@@ -1986,8 +1995,9 @@ struct TradeDetailTable: View {
     /// 自定义区间的起止日期（北京时间日粒度，含起止当天）：由页面持有，切换浮层后仍保留
     @Binding var customStartDate: Date
     @Binding var customEndDate: Date
-    /// 行单击回调：传该行成交的毫秒时间与成交价（时间解析失败不回调），行情图跳转定位 + 标签显示用
-    var onRowClick: ((Int64, Double?) -> Void)? = nil
+    /// 行单击回调：传该行成交的毫秒时间、成交价与关联三角形的平仓成交 id（时间解析失败不回调），
+    /// 行情图跳转定位 + 标签显示 + 三角形 hover 态用
+    var onRowClick: ((Int64, Double?, String?) -> Void)? = nil
     /// 点击表格空白取消选中：同步让图表回到跟随最新并清掉跳转焦点
     var onClearSelection: (() -> Void)? = nil
     /// 页面级点击表格外空白时递增，由外层驱动本表清除选中（对齐 server 的页面级 clearSelection）
@@ -1995,8 +2005,9 @@ struct TradeDetailTable: View {
     /// 来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径
     var sourceFormatter: ((String) -> String)? = nil
 
-    // 单击选中的行（跳图反馈；跳转状态由图表侧持有）
+    // 单击选中的行及其开平关联行（跳图反馈；跳转状态由图表侧持有）
     @State private var selectedId: String?
+    @State private var relatedSelectedId: String?
     // 双击行 → 成交详情弹窗
     @State private var detailTrade: TradeRecord?
     // 行点击判定：单击延迟到双击窗口之后派发，双击命中则取消，避免跳图与弹窗同时触发
@@ -2223,6 +2234,29 @@ struct TradeDetailTable: View {
 
     // ---- 行点击：单击跳图（延迟到双击判定后），双击看详情 ----
 
+    /// 按后端 FIFO 配对字段找关联行：平仓行 open_time ↔ 开仓行 trade_time，同合约、开平相反。
+    /// 后端不存开平两侧关联 id；多笔开仓合并成一笔平仓时 open_time 指向队首开仓，
+    /// 一笔开仓被分次平仓则可能关联多条平仓行，故返回全部匹配行。
+    private func relatedTradeIds(for trade: TradeRecord, in trades: [TradeRecord]) -> [String] {
+        let isOpen = trade.offsetText.contains("开")
+        if isOpen {
+            return trades.filter {
+                $0.offsetText != "开仓" && $0.symbol == trade.symbol && $0.openTime == trade.tradeTime
+            }.map(\.id)
+        }
+        guard !trade.openTime.isEmpty else { return [] }
+        return trades.filter {
+            $0.offsetText.contains("开") && $0.symbol == trade.symbol && $0.tradeTime == trade.openTime
+        }.map(\.id)
+    }
+
+    /// 单击行的三角形 id：历史三角形以平仓行 trade_id 为标识，
+    /// 所以点开仓行时取它关联的第一条平仓行，点平仓行时取自身。
+    private func lineId(for trade: TradeRecord, relatedIds: [String]) -> String? {
+        if trade.offsetText.contains("开") { return relatedIds.first }
+        return trade.openTime.isEmpty ? nil : trade.id
+    }
+
     /// 单一手势里自行判定：300ms 内同一行第二次点击为双击，否则延迟派发单击跳图。
     /// 不用两个 onTapGesture(count:) 叠加，避免二者回调顺序不确定导致跳图与弹窗同发。
     private func handleTap(_ trade: TradeRecord) {
@@ -2235,14 +2269,21 @@ struct TradeDetailTable: View {
         if isDouble {
             pendingSingleTap = nil
             selectedId = trade.id
+            relatedSelectedId = nil
             detailTrade = trade
             return
         }
 
         let work = DispatchWorkItem {
+            let related = relatedTradeIds(for: trade, in: trades)
             selectedId = trade.id
-            if let timeMs = ChartTool.parseTradeTime(trade.tradeTime) {
-                onRowClick?(timeMs, trade.price)
+            relatedSelectedId = related.first
+            // 历史三角形锚在平仓行：点开仓行时跳到其关联平仓根，保证三角形两端落在视口内并显示 hover 态
+            let target = trade.offsetText.contains("开")
+                ? trades.first(where: { $0.id == related.first }) ?? trade
+                : trade
+            if let timeMs = ChartTool.parseTradeTime(target.tradeTime) {
+                onRowClick?(timeMs, target.price, lineId(for: trade, relatedIds: related))
             }
         }
         pendingSingleTap = work
@@ -2251,10 +2292,11 @@ struct TradeDetailTable: View {
 
     /// 点击表格空白：取消待派发的单击、清掉选中高亮，并同步让图表回到跟随最新
     private func clearSelection() {
-        guard pendingSingleTap != nil || selectedId != nil else { return }
+        guard pendingSingleTap != nil || selectedId != nil || relatedSelectedId != nil else { return }
         pendingSingleTap?.cancel()
         pendingSingleTap = nil
         selectedId = nil
+        relatedSelectedId = nil
         onClearSelection?()
     }
 
@@ -2401,7 +2443,7 @@ struct TradeDetailTable: View {
         .frame(height: rowHeight)
         // 铺满视口宽：末列占位区与数据列共享同一行底色（配 body 内 GeometryReader 的 minWidth）
         .frame(maxWidth: .infinity)
-        .background(ChartPalette.rowFill(scheme, selected: row.trade.id == selectedId))
+        .background(ChartPalette.rowFill(scheme, selected: row.trade.id == selectedId || row.trade.id == relatedSelectedId))
         .contentShape(Rectangle())
         .onTapGesture { handleTap(row.trade) }
     }
