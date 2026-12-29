@@ -1010,9 +1010,9 @@ public sealed partial class SimulationPage : Page
         // 过滤条（日期/最新在前）挂到表格上方的独立 Host，不属于表格本体
         TradeDetailFilterHost.Child = _tradeDetail.FilterBar;
         // 明细表单击 → K 线图跳到该成交对应的根并高亮；双击 → 成交详情弹窗
-        _tradeDetail.RowClicked += (ms, price, lineId) => _klineChart?.JumpTo(ms, price, lineId);
+        _tradeDetail.RowClicked += (ms, lineId) => _klineChart?.JumpTo(ms, lineId);
         _tradeDetail.RowDoubleClicked += ShowTradeDetailDialog;
-        // 明细表点空白取消选中 → 图表视口回到跟随最新并清掉跳转焦点
+        // 明细表点空白取消选中 → 图表视口回到跟随最新并清掉三角形 hover 态
         _tradeDetail.SelectionCleared += () => _klineChart?.ResetView();
         // K 线右键菜单「回到最新」→ 清掉明细表选中（图表视口由 KlineChart 自己重置）
         _klineChart.BackToLatestRequested += () => _tradeDetail?.ClearSelection();
@@ -1061,7 +1061,7 @@ public sealed partial class SimulationPage : Page
             {
                 _klineChart?.Redraw();
             }
-            // 品种/周期切换即数据换血：视口回跟随最新并清掉旧跳转焦点。
+            // 品种/周期切换即数据换血：视口回跟随最新并清掉旧选中态。
             // 监听有效合约（跟随持仓合约）：用户选的品种不变但持仓合约变了也要重置
             else if (args.PropertyName is nameof(AppState.EffectiveKlineSymbol) or nameof(AppState.KlineDuration))
             {

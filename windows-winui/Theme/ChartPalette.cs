@@ -69,7 +69,6 @@ internal static class ChartPalette
         : ThemeTokens.For(dark).Divider;
 
     /// <summary>跳转标签虚线描边（信息色半透明）</summary>
-    internal static Color FocusBorder(bool dark) => WithAlpha(InfoText(dark), 0xB3);
 
     /// <summary>药丸选中/悬停淡底：深色用浅灰，浅色用主色</summary>
     internal static Color ChipFill(bool dark) => dark

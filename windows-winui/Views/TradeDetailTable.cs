@@ -47,14 +47,14 @@ internal sealed class TradeDetailTable : Grid
         FontWeight = FontWeights.SemiBold,
     };
 
-    /// <summary>行单击：传该行成交的毫秒时间、成交价与关联三角形的平仓成交 id（时间解析失败不触发），
-    /// 页面接住后让 K 线图跳转、显示标签，并让对应三角形显示 hover 态</summary>
-    public event Action<long, double?, string?>? RowClicked;
+    /// <summary>行单击：传跳转目标成交的毫秒时间与关联三角形的平仓成交 id（时间解析失败不触发），
+    /// 页面接住后让 K 线图跳转并让对应三角形显示 hover 态</summary>
+    public event Action<long, string?>? RowClicked;
 
     /// <summary>行双击：传整条成交记录，页面弹出成交详情</summary>
     public event Action<TradeRecord>? RowDoubleClicked;
 
-    /// <summary>点击表格空白：页面把 K 线图视口恢复到跟随最新并清掉跳转焦点</summary>
+    /// <summary>点击表格空白：页面把 K 线图视口恢复到跟随最新并清掉三角形 hover 态</summary>
     public event Action? SelectionCleared;
 
     /// <summary>来源显示格式化（详情弹窗用）：由页面注入，复用历史成交表的「策略｜1003」口径</summary>
@@ -648,7 +648,7 @@ internal sealed class TradeDetailTable : Grid
             : string.IsNullOrEmpty(trade.OpenTime) ? null : trade.Id;
         if (ChartTool.ParseTradeTime(target.TradeTime) is { } timeMs)
         {
-            RowClicked?.Invoke(timeMs, target.Price, lineId);
+            RowClicked?.Invoke(timeMs, lineId);
         }
     }
 

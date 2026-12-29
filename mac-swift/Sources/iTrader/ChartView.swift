@@ -557,7 +557,6 @@ private struct ScrollWheelHost<Content: View>: NSViewRepresentable {
 /// 两者打包成一个值传入 onChange（用 newValue 参数读取），避免闭包捕获到上一帧的旧 target。
 struct ChartJumpRequest: Equatable {
     let timeMs: Int64
-    let price: Double?
     let seq: Int
     /// 表格单击关联的平仓成交 id（ChartTradeLine.id）；命中该三角形时直接显示 hover 态
     let lineId: String?
@@ -602,9 +601,6 @@ struct MarketChartView: View {
     @AppStorage("kline.crosshair") private var crosshairOn: Bool = false
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     @State private var endOffset: Int = 0
-    // 跳转焦点时刻与成交价（画底部时间/价格标签 + 定位虚线）
-    @State private var focusTimeMs: Int64?
-    @State private var focusPrice: Double?
     // 十字光标悬停位置（Canvas 坐标；nil = 指针离开），垂直吸附最近根、水平吸附该根 OHLC
     @State private var crosshairPoint: CGPoint?
     // 键盘移动光标后鼠标可能不在图内：此时悬停结束不清坐标，避免光标随指针移出丢失
@@ -668,13 +664,13 @@ struct MarketChartView: View {
             // 直接观察整个请求用 newValue 才能拿到刚点的那一行（seq 递增保证同一行重复点击也触发）。
             .onChange(of: jumpRequest) { _, newRequest in
                 guard let request = newRequest else {
-                    // 明细表取消选中：视口回到跟随最新并清掉跳转焦点
+                    // 明细表取消选中：视口回到跟随最新并清掉三角形 hover 态
                     selectedLineId = nil
                     resetView()
                     return
                 }
                 selectedLineId = request.lineId
-                jump(to: request.timeMs, price: request.price)
+                jump(to: request.timeMs)
             }
             // 入口行的全景 / 重置请求（值传递，读 newValue 拿本次请求）
             .onChange(of: controlRequest) { _, request in
@@ -1088,7 +1084,7 @@ struct MarketChartView: View {
                 plotLeft + CGFloat(i) * candleWidth + candleWidth / 2
             }
 
-            /// 全局根下标 → 画布 x（连线与跳转焦点用全局下标定位）
+            /// 全局根下标 → 画布 x（连线与跳转定位用全局下标）
             func xGlobal(_ idx: Int) -> CGFloat { xIndex(idx - start) }
 
             /// 标注文字宽度估算（等宽字体，ASCII 6.6 / 中文 11，与 Windows 端一致）
@@ -1112,40 +1108,6 @@ struct MarketChartView: View {
                 )
             }
             ctx.stroke(gridPath, with: .color(ChartPalette.grid(scheme)), lineWidth: 1)
-
-            // 明细表跳转焦点（画在蜡烛之前＝底层，让 K 线盖在上面不被遮挡）：
-            // 标签显示「yyyy-MMdd HH:mm @价格」，落在 K 线区底部偏上；虚线从标签直抵成交价。
-            if let focusTime = focusTimeMs,
-               let focusIdx = Self.barIndex(ofTimeMs: focusTime, in: bars),
-               focusIdx >= start, focusIdx < end {
-                let fx = xGlobal(focusIdx)
-                let focusDate = Date(timeIntervalSince1970: Double(focusTime) / 1000)
-                Self.labelFormatter.dateFormat = "yyyy-MMdd HH:mm"
-                let timeLabel = Self.labelFormatter.string(from: focusDate)
-                let label = focusPrice.map { ChartTool.formatPrice($0) + " @" + timeLabel } ?? timeLabel
-                let tagWidth = labelWidth(label)
-                let tagRect = CGRect(x: min(max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth),
-                                     y: priceAreaBottom - 34, width: tagWidth, height: 16)
-                ctx.fill(Path(roundedRect: tagRect, cornerRadius: 3),
-                         with: .color(ChartPalette.infoText(scheme).opacity(0.85)))
-                ctx.draw(
-                    Text(label)
-                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundColor(ChartPalette.background(scheme)),
-                    at: CGPoint(x: tagRect.midX, y: tagRect.midY)
-                )
-                // 虚线从标签上缘直抵成交价；无成交价则回落到该根最低点
-                let guideBottom = tagRect.minY - 2
-                let targetPrice = focusPrice ?? Double(visible[focusIdx - start].low ?? 0)
-                let guideTop = yPrice(targetPrice)
-                if guideTop < guideBottom {
-                    var guide = Path()
-                    guide.move(to: CGPoint(x: fx, y: guideTop))
-                    guide.addLine(to: CGPoint(x: fx, y: guideBottom))
-                    ctx.stroke(guide, with: .color(ChartPalette.infoText(scheme).opacity(0.7)),
-                               style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
-                }
-            }
 
             // 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一由一条闭合路径描边，
             // 保证三边颜色/深浅完全一致。画在蜡烛之前让 K 线盖在上层保证可读。
@@ -1798,7 +1760,7 @@ struct MarketChartView: View {
 
     /// K 线右键菜单（照 server）：品种 / 策略 / 回到最新。
     /// 「品种」「策略」点击后复用页顶的对应弹层（锚在页顶按钮附近）；
-    /// 「回到最新」视口回跟随最新，并清掉明细表选中与跳转焦点。
+    /// 「回到最新」视口回跟随最新，并清掉明细表选中与三角形 hover 态。
     private func makeChartContextMenu(_ point: CGPoint) -> NSMenu? {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -1832,11 +1794,9 @@ struct MarketChartView: View {
         return menu
     }
 
-    /// 品种/周期切换后回跟随最新并清掉旧焦点
+    /// 品种/周期切换后回跟随最新并清掉光标
     private func resetView() {
         endOffset = 0
-        focusTimeMs = nil
-        focusPrice = nil
         panBase = nil
         // 品种/周期切换后视口已换，清掉光标避免错位（鼠标重新移入再接管）
         crosshairKeyboardActive = false
@@ -1844,14 +1804,12 @@ struct MarketChartView: View {
         crosshairAnchorIndex = nil
     }
 
-    /// 明细表单击跳转：目标根移到视口中央并记录焦点时刻与成交价（画底部标签 + 定位虚线）
-    private func jump(to timeMs: Int64, price: Double?) {
+    /// 明细表单击跳转：目标根移到视口中央
+    private func jump(to timeMs: Int64) {
         let bars = klineStore.bars
         guard let idx = Self.barIndex(ofTimeMs: timeMs, in: bars) else { return }
         let start = max(0, idx - visibleCount / 2)
         endOffset = max(0, bars.count - start - visibleCount)
-        focusTimeMs = timeMs
-        focusPrice = price
     }
 
     /// timeMs 所在根的全局下标：最后一个 datetime <= timeMs 的位置，越界钳制到两端（跳转就近落位用）
@@ -1995,10 +1953,10 @@ struct TradeDetailTable: View {
     /// 自定义区间的起止日期（北京时间日粒度，含起止当天）：由页面持有，切换浮层后仍保留
     @Binding var customStartDate: Date
     @Binding var customEndDate: Date
-    /// 行单击回调：传该行成交的毫秒时间、成交价与关联三角形的平仓成交 id（时间解析失败不回调），
-    /// 行情图跳转定位 + 标签显示 + 三角形 hover 态用
-    var onRowClick: ((Int64, Double?, String?) -> Void)? = nil
-    /// 点击表格空白取消选中：同步让图表回到跟随最新并清掉跳转焦点
+    /// 行单击回调：传跳转目标成交的毫秒时间与关联三角形的平仓成交 id（时间解析失败不回调），
+    /// 行情图跳转定位 + 三角形 hover 态用
+    var onRowClick: ((Int64, String?) -> Void)? = nil
+    /// 点击表格空白取消选中：同步让图表回到跟随最新并清掉三角形 hover 态
     var onClearSelection: (() -> Void)? = nil
     /// 页面级点击表格外空白时递增，由外层驱动本表清除选中（对齐 server 的页面级 clearSelection）
     @Binding var clearSelectionToken: Int
@@ -2283,7 +2241,7 @@ struct TradeDetailTable: View {
                 ? trades.first(where: { $0.id == related.first }) ?? trade
                 : trade
             if let timeMs = ChartTool.parseTradeTime(target.tradeTime) {
-                onRowClick?(timeMs, target.price, lineId(for: trade, relatedIds: related))
+                onRowClick?(timeMs, lineId(for: trade, relatedIds: related))
             }
         }
         pendingSingleTap = work

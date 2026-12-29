@@ -663,7 +663,7 @@ struct SimulationView: View {
     @State private var testHintError = false
     // 弹窗（对应 Qt QMessageBox）
     @State private var alert: ActiveAlert?
-    // 明细表单击 → K 线图跳转焦点（seq 让同一行重复点击也能再次居中）
+    // 明细表单击 → K 线图跳转并让对应三角形显示 hover 态（seq 让同一行重复点击也能再次触发）
     @State private var chartJumpRequest: ChartJumpRequest?
     @State private var chartJumpSeq = 0
     /// 页面级点击表格外空白 → 递增该 token 让明细表清除选中（照 server 的页面级 clearSelection）
@@ -748,7 +748,7 @@ struct SimulationView: View {
             MarketChartView(appState: appState, klineStore: appState.klineStore,
                             jumpRequest: chartJumpRequest, controlRequest: chartControlRequest,
                             onBackToLatest: {
-                                // 清掉明细表选中与跳转焦点（照 server 的 backToLatest）
+                                // 清掉明细表选中与三角形 hover 态（照 server 的 backToLatest）
                                 chartJumpRequest = nil
                                 clearSelectionToken += 1
                             },
@@ -1055,9 +1055,9 @@ struct SimulationView: View {
                 get: { popupState.detailCustomEndDate },
                 set: { popupState.detailCustomEndDate = $0 }
             ),
-            onRowClick: { timeMs, price, lineId in
+            onRowClick: { timeMs, lineId in
                 chartJumpSeq += 1
-                chartJumpRequest = ChartJumpRequest(timeMs: timeMs, price: price, seq: chartJumpSeq, lineId: lineId)
+                chartJumpRequest = ChartJumpRequest(timeMs: timeMs, seq: chartJumpSeq, lineId: lineId)
             },
             onClearSelection: {
                 chartJumpRequest = nil

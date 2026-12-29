@@ -90,9 +90,6 @@ internal sealed class KlineChart : Grid
     private double _plotHeight;
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
     private int _endOffset;
-    // 明细表单击跳转的焦点时刻与成交价（画底部时间/价格标签 + 定位虚线）
-    private long? _focusTimeMs;
-    private double? _focusPrice;
     // 指针拖拽平移状态（小幅按住仍按悬停处理）
     private bool _pointerDown;
     private bool _panning;
@@ -469,54 +466,6 @@ internal sealed class KlineChart : Grid
                 Foreground = new SolidColorBrush(ChartPalette.AxisText(_dark)),
                 RenderTransform = new TranslateTransform { X = 4, Y = y - 7 },
             });
-        }
-
-        // ---- 明细表跳转焦点（加入画布底层，让蜡烛盖在上面不被遮挡）：
-        //      标签「yyyy-MMdd HH:mm @价格」落在 K 线区底部偏上，虚线从标签直抵成交价 ----
-        if (_focusTimeMs is { } focusMs && bars.Count > 0)
-        {
-            var idx = ChartTool.GlobalBarIndex(bars, focusMs);
-            if (idx >= start && idx < end)
-            {
-                var fx = X(idx - start);
-                var focusDate = DateTimeOffset.FromUnixTimeMilliseconds(focusMs).AddHours(8);
-                var timeLabel = focusDate.ToString("yyyy-MMdd HH:mm", CultureInfo.InvariantCulture);
-                var label = _focusPrice is { } fp ? ChartTool.FormatPrice(fp) + " @" + timeLabel : timeLabel;
-                var tagWidth = LabelW(label);
-                var tagX = Math.Min(Math.Max(plotLeft, fx - tagWidth / 2), plotRight - tagWidth);
-                const double tagHeight = 16;
-                var tagY = priceAreaBottom - 34;
-                _plot.Children.Add(new Rectangle
-                {
-                    Width = tagWidth,
-                    Height = tagHeight,
-                    RadiusX = 3,
-                    RadiusY = 3,
-                    Fill = new SolidColorBrush(ChartPalette.InfoText(_dark)),
-                    RenderTransform = new TranslateTransform { X = tagX, Y = tagY },
-                });
-                _plot.Children.Add(new TextBlock
-                {
-                    Text = label,
-                    FontSize = 9,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(ChartPalette.Background(_dark)),
-                    RenderTransform = new TranslateTransform { X = tagX + 2, Y = tagY + 2 },
-                });
-                var guideBottom = tagY - 2;
-                var targetPrice = _focusPrice ?? visible[idx - start].Low ?? 0;
-                var guideTop = PriceY(targetPrice);
-                if (guideTop < guideBottom)
-                {
-                    _plot.Children.Add(new Line
-                    {
-                        X1 = fx, Y1 = guideTop, X2 = fx, Y2 = guideBottom,
-                        Stroke = new SolidColorBrush(ChartPalette.FocusBorder(_dark)),
-                        StrokeThickness = 1.2,
-                        StrokeDashArray = new DoubleCollection { 3, 3 },
-                    });
-                }
-            }
         }
 
         // 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一用同一画笔描边，
@@ -1165,7 +1114,7 @@ internal sealed class KlineChart : Grid
 
     /// <summary>K 线右键菜单（照 server）：品种 / 策略 / 回到最新。
     /// 「品种」「策略」点击后复用页顶的对应弹层（锚在页顶按钮附近）；
-    /// 「回到最新」视口回跟随最新，并通知页面清掉明细表选中与跳转焦点。</summary>
+    /// 「回到最新」视口回跟随最新，并通知页面清掉明细表选中与三角形 hover 态。</summary>
     private void OnPlotRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         var flyout = new MenuFlyout();
@@ -1653,9 +1602,9 @@ internal sealed class KlineChart : Grid
     /// <summary>视口右端能左移的最大根数</summary>
     private int MaxEndOffset => Math.Max(0, _state.KlineBars.Count - VisibleCount);
 
-    /// <summary>明细表单击跳转：目标根移到视口中央并画焦点高亮（含成交价标签），
+    /// <summary>明细表单击跳转：目标根移到视口中央，
     /// 同时让 lineId 对应的历史三角形显示 hover 态</summary>
-    public void JumpTo(long timeMs, double? price, string? lineId = null)
+    public void JumpTo(long timeMs, string? lineId = null)
     {
         var bars = _state.KlineBars;
         if (bars.Count == 0)
@@ -1666,18 +1615,14 @@ internal sealed class KlineChart : Grid
         var visibleCount = VisibleCount;
         var start = Math.Max(0, idx - visibleCount / 2);
         _endOffset = Math.Max(0, bars.Count - start - visibleCount);
-        _focusTimeMs = timeMs;
-        _focusPrice = price;
         _selectedLineId = lineId;
         Redraw();
     }
 
-    /// <summary>品种/周期切换：视口回跟随最新并清掉旧焦点</summary>
+    /// <summary>品种/周期切换：视口回跟随最新</summary>
     public void ResetView()
     {
         _endOffset = 0;
-        _focusTimeMs = null;
-        _focusPrice = null;
         _selectedLineId = null;
         _pointerDown = false;
         _panning = false;
