@@ -2766,7 +2766,7 @@ public sealed partial class MainWindow : Window
     /// <summary>每秒推进时间条指针的定时器（持引用避免被 GC）</summary>
     private DispatcherQueueTimer? _tradingHoursTimer;
     /// <summary>交界时分标签的宽度（与 mac 壳 labelWidth 一致）</summary>
-    private const double TradingHoursLabelWidth = 32;
+    private const double TradingHoursLabelWidth = 35;
 
     /// <summary>时间条红 / 绿色块浓度（0..255）：提亮后深 / 浅主题各取一档，
     /// 既鲜艳可辨，又保证时分标签在色块上仍有足够对比度（对齐 mac TradingHoursBar）。</summary>
@@ -2870,7 +2870,7 @@ public sealed partial class MainWindow : Window
                     var label = new TextBlock
                     {
                         Text = boundaries[i].Text,
-                        FontSize = 9,
+                        FontSize = 10,
                         Width = TradingHoursLabelWidth,
                         TextAlignment = TextAlignment.Center,
                         TextWrapping = TextWrapping.NoWrap,
@@ -2879,7 +2879,7 @@ public sealed partial class MainWindow : Window
                         FontFamily = new FontFamily("Consolas"),
                     };
                     Canvas.SetLeft(label, left);
-                    Canvas.SetTop(label, Math.Max(0, (height - 12) / 2));
+                    Canvas.SetTop(label, Math.Max(0, (height - 14) / 2));
                     StatusBarTradingHoursLabels.Children.Add(label);
                 }
             }

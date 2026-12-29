@@ -139,8 +139,8 @@ struct TradingHoursBar: View {
     @Environment(\.colorScheme) private var scheme
 
     private let pointerWidth: CGFloat = 2
-    /// 交界时分标签宽（9pt 等宽「09:00」约 27pt，留 3pt 余量且不折行）
-    private let labelWidth: CGFloat = 32
+    /// 交界时分标签宽（10pt 等宽「09:00」约 30pt，留 5pt 余量且不折行）
+    private let labelWidth: CGFloat = 35
 
     /// 红 / 绿色块浓度：原来的 0.10 在深色状态栏上几乎看不出颜色，
     /// 提亮后深 / 浅各取一档，既鲜艳可辨，又保证深色时分标签仍有足够对比度。
@@ -180,14 +180,14 @@ struct TradingHoursBar: View {
                     // 红绿交界处的时分：单行垂直居中，相邻过近时向左右避让
                     ForEach(Array(labels.enumerated()), id: \.offset) { _, item in
                         Text(item.text)
-                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
                             .lineLimit(1)
                             .fixedSize()
                             .foregroundColor(AppTheme.ink(scheme))
                             .frame(width: labelWidth)
                             .offset(
                                 x: item.x,
-                                y: max(0, (height - 12) / 2)
+                                y: max(0, (height - 14) / 2)
                             )
                     }
 
