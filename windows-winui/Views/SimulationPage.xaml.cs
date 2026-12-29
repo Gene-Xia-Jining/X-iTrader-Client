@@ -1649,7 +1649,7 @@ public sealed partial class SimulationPage : Page
 
     private void OnDialogCloseClick(object sender, RoutedEventArgs e) => HideDialog();
 
-    /// <summary>点「成交明细」按钮：贴按钮下方弹出明细浮层（照 server，无遮罩、无标题行）</summary>
+    /// <summary>点「成交明细」按钮：贴按钮下方弹出明细浮层（带遮罩变暗、无标题行）</summary>
     private void OnTradeDetailDialogClick(object sender, RoutedEventArgs e) => ToggleTradeDetailPanel();
 
     /// <summary>入口弹窗宽度：与 mac 壳 SimulationView.dialogWidth 逐项一致。</summary>
@@ -2005,7 +2005,7 @@ public sealed partial class SimulationPage : Page
         var left = Math.Clamp(button.Left + button.Width / 2 - panelWidth / 2,
             16, Math.Max(16, hostSize.Width - 24 - panelWidth));
         _detailCardTop = button.Bottom + DetailPanelGap;
-        // 捕获层顶边让出入口行，避免挡住「成交明细」按钮本身
+        // 遮罩顶边让出入口行，避免挡住「成交明细」按钮本身
         DetailScrim.Margin = new Thickness(0, _detailCardTop, 0, 0);
         DetailCard.Margin = new Thickness(left, _detailCardTop, 0, 0);
     }

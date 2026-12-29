@@ -806,7 +806,7 @@ struct SimulationView: View {
         .sheet(isPresented: $showTokenRecords) {
             tokenRecordsDialog
         }
-        // 成交明细浮层：贴「成交明细」按钮下方弹出（照 server），无遮罩变暗、无标题行
+        // 成交明细浮层：贴「成交明细」按钮下方弹出（带遮罩变暗、无标题行）
         .overlay {
             if showTradeDetail {
                 tradeDetailOverlay()
@@ -941,7 +941,7 @@ struct SimulationView: View {
         tradeDetailClickMonitor.install(in: window)
     }
 
-    // ---- 成交明细浮层：照 server signalTablePanel，贴按钮下方弹出、无遮罩变暗 ----
+    // ---- 成交明细浮层：贴按钮下方弹出、带遮罩变暗（对齐入口弹窗 dialogMask） ----
 
     /// 浮层最小宽度（server signalPanelWidth）：表格内容更窄时按这个兜底
     private static let tradeDetailPanelWidth: CGFloat = 660
@@ -1002,13 +1002,17 @@ struct SimulationView: View {
             )
     }
 
-    /// 成交明细浮层：贴「成交明细」按钮下方弹出（照 server），无遮罩变暗、无标题行。
-    /// 点窗外收起由窗口级 TradeDetailClickMonitor 负责（覆盖顶栏 / 入口行 / 状态栏），
-    /// 这里只负责卡片定位与显隐。
+    /// 成交明细浮层：贴「成交明细」按钮下方弹出，带遮罩变暗（同入口弹窗 dialogMask）、无标题行。
+    /// 遮罩覆盖整页并点空白收起；窗口级 TradeDetailClickMonitor 负责顶栏 / 入口行 / 状态栏的点外收起。
     private func tradeDetailOverlay() -> some View {
         GeometryReader { proxy in
             let layout = tradeDetailPanelLayout(in: proxy.size, anchor: tradeDetailLocalAnchor(in: proxy))
             ZStack(alignment: .topLeading) {
+                Button { closeTradeDetail() } label: {
+                    Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 tradeDetailPanel(maxHeight: layout.maxHeight)
                     .padding(.leading, layout.leading)
                     .padding(.top, layout.top)
