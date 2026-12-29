@@ -57,6 +57,11 @@ internal sealed class SettingsDialog : IDisposable
     private readonly Palette _palette;
     private Tab _tab;
 
+    /// <summary>ContentDialog 的遮罩层（popup 里的 SmokeLayerBackground Rectangle）：挂着点外关闭</summary>
+    private Microsoft.UI.Xaml.Shapes.Rectangle? _smokeLayer;
+    /// <summary>遮罩层的点击处理器：用 AddHandler(handledEventsToo) 挂，避免被子控件标记已处理后收不到</summary>
+    private Microsoft.UI.Xaml.Input.PointerEventHandler? _smokeLayerClickHandler;
+
     public ContentDialog Dialog { get; }
 
     /// <summary>设置分类（与 mac 壳 SettingsSheet.Tab 一一对应）。</summary>
@@ -243,10 +248,80 @@ internal sealed class SettingsDialog : IDisposable
         // VerticalContentAlignment 对齐，默认 Top，内容会按自然高度排、底部留一大块空白。
         Dialog.VerticalContentAlignment = VerticalAlignment.Stretch;
 
+        // 点弹窗外关闭（对齐 mac 壳 SettingsSheet 的 SheetOutsideClickMonitor）：
+        // WinUI 的 ContentDialog 遮罩层（SmokeLayerBackground）没有自带 light-dismiss，
+        // 点空白只会被吞掉。弹窗打开后从 XamlRoot 的打开 popup 里找到这层 Rectangle 挂 PointerPressed。
+        Dialog.Opened += OnDialogOpened;
+        Dialog.Closed += OnDialogClosed;
+
         SelectTab(Tab.General);
 
         _state.PropertyChanged += OnStateChanged;
         FillFromConfig();
+    }
+
+    /// <summary>打开后给遮罩层挂点外关闭（弹窗的 popup 由 ContentDialog 内部创建，只能经 OpenPopups 找）</summary>
+    private void OnDialogOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
+    {
+        if (!TryHookSmokeLayer())
+        {
+            // 遮罩 popup 由 DeferredOpenPopup 打开，极端情况下晚一帧才出现在 OpenPopups 里
+            _dispatcher.TryEnqueue(() => TryHookSmokeLayer());
+        }
+    }
+
+    private bool TryHookSmokeLayer()
+    {
+        if (_smokeLayer is not null)
+        {
+            return true;
+        }
+        var xamlRoot = Dialog.XamlRoot;
+        if (xamlRoot is null)
+        {
+            return false;
+        }
+        var popups = VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot);
+        // 必须按索引访问，不能 foreach：WinRT 集合的 IReadOnlyList 投影在 unpackaged 下枚举会抛
+        for (var i = 0; i < popups.Count; i++)
+        {
+            // 遮罩 popup 的 Child 是模板里的 SmokeLayerBackground 矩形（与卡片主 popup 分开）
+            if (popups[i]?.Child is Microsoft.UI.Xaml.Shapes.Rectangle rect
+                && rect.Name == "SmokeLayerBackground")
+            {
+                _smokeLayer = rect;
+                _smokeLayerClickHandler ??= OnSmokeLayerPressed;
+                rect.AddHandler(UIElement.PointerPressedEvent, _smokeLayerClickHandler, true);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void OnSmokeLayerPressed(object sender,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        // 点在卡外（遮罩）上：关闭设置弹窗（对齐 mac 的 onClose）
+        e.Handled = true;
+        Dialog.Hide();
+    }
+
+    private void UnhookSmokeLayer()
+    {
+        if (_smokeLayer is null)
+        {
+            return;
+        }
+        if (_smokeLayerClickHandler is not null)
+        {
+            _smokeLayer.RemoveHandler(UIElement.PointerPressedEvent, _smokeLayerClickHandler);
+        }
+        _smokeLayer = null;
+    }
+
+    private void OnDialogClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    {
+        UnhookSmokeLayer();
     }
 
     /// <summary>
