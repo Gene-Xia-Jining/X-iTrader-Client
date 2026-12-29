@@ -113,7 +113,7 @@ private struct EntryMoreAnchorKey: PreferenceKey {
 }
 
 /// 页顶入口行「⋯」浮层：锚定在「⋯」按钮下方，放「统计分析 / 当日委托」两项。
-/// 无遮罩变暗（对齐成交明细浮层），点浮层外空白收起。
+/// 带遮罩变暗（同所有弹窗），点浮层外空白收起。
 struct EntryMoreOverlay: View {
     let anchor: CGRect
     let onStats: () -> Void
@@ -132,11 +132,9 @@ struct EntryMoreOverlay: View {
         GeometryReader { proxy in
             let layout = popupLayout(in: proxy)
             ZStack(alignment: .topLeading) {
-                Button { onClose() } label: {
-                    Color.black.opacity(0.0001)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 遮罩顶边让出入口行，避免挡住「⋯」按钮本身（与 WinUI EntryMoreScrim 同口径）
+                PopupScrimButton(onClose: onClose)
+                    .padding(.top, layout.top)
 
                 card
                     .padding(.leading, layout.left)
@@ -539,7 +537,7 @@ final class EntryBarOrderStore: ObservableObject {
 }
 
 /// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）。
-/// 成交明细不走这里：它照 server 做成贴按钮下方弹出的浮层（无遮罩、无标题行）。
+/// 成交明细不走这里：它做成贴按钮下方弹出的浮层（带遮罩变暗、无标题行）。
 /// 当日委托入口在当前页面打开，由页顶入口行「⋯」按钮的浮层进入（SimDialog.more）。
 enum SimDialog: String, Identifiable {
     case start, account, trades, orders
@@ -652,7 +650,7 @@ struct SimulationView: View {
     /// Token 申请记录弹窗开关（第 3 步「点这里」打开；审批状态只在这个弹窗里看）
     @State private var showTokenRecords = false
     // 第 1 步注册 / 下载浮层（官网注册地址 + 手机端 / App Store / Windows 三个链接）：
-    // 锚定在「点这里」链接下方弹出，无遮罩变暗、无标题行（对齐快速开始弹窗）
+    // 锚定在「点这里」链接下方弹出，带遮罩变暗、无标题行（对齐快速开始弹窗）
     @State private var showDownloadLinks = false
     /// 第 1 步「点这里」链接的屏幕坐标（由 preference 上报），供下载浮层锚定到链接下方
     @State private var downloadLinkAnchor: CGRect = .zero
@@ -812,7 +810,7 @@ struct SimulationView: View {
                 tradeDetailOverlay()
             }
         }
-        // 页顶入口「⋯」浮层：锚定到「⋯」按钮下方（无遮罩变暗，点浮层外空白收起）
+        // 页顶入口「⋯」浮层：锚定到「⋯」按钮下方（带遮罩变暗，点浮层外空白收起）
         .overlay {
             if showEntryMore {
                 EntryMoreOverlay(
@@ -837,7 +835,7 @@ struct SimulationView: View {
             }
         }
         // 注册 / 下载浮层：从快速开始弹窗里打开的二级浮层，必须盖在它之上，
-        // 所以声明在入口弹窗之后；锚定第 1 步「点这里」链接下方，无遮罩变暗、无标题行
+        // 所以声明在入口弹窗之后；锚定第 1 步「点这里」链接下方，带遮罩变暗、无标题行
         .overlay {
             if showDownloadLinks {
                 downloadLinksOverlay()
@@ -1008,11 +1006,7 @@ struct SimulationView: View {
         GeometryReader { proxy in
             let layout = tradeDetailPanelLayout(in: proxy.size, anchor: tradeDetailLocalAnchor(in: proxy))
             ZStack(alignment: .topLeading) {
-                Button { closeTradeDetail() } label: {
-                    Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PopupScrimButton { closeTradeDetail() }
                 tradeDetailPanel(maxHeight: layout.maxHeight)
                     .padding(.leading, layout.leading)
                     .padding(.top, layout.top)
@@ -1384,13 +1378,9 @@ struct SimulationView: View {
     // 用自绘弹层而非 sheet：快速开始弹窗里还要再开品种弹层 / 账号编辑 sheet，
     // sheet 套 sheet 的呈现冲突在 macOS 上不可靠
 
-    /// 入口弹窗遮罩：点空白处关闭
+    /// 入口弹窗遮罩：点空白处关闭（所有弹窗统一口径见 PopupScrim）
     private var dialogMask: some View {
-        Button { self.dialog = nil } label: {
-            Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        PopupScrimButton { self.dialog = nil }
     }
 
     @ViewBuilder
@@ -2217,7 +2207,7 @@ struct SimulationView: View {
     private static let downloadLinksEdge: CGFloat = 16
 
     /// 注册 / 下载浮层：锚定在第 1 步「点这里」链接下方弹出（同页顶入口浮层形态），
-    /// 无遮罩变暗、无标题行，点浮层外空白收起。
+    /// 带遮罩变暗、无标题行，点浮层外空白收起。
     private func downloadLinksOverlay() -> some View {
         GeometryReader { proxy in
             // anchor 是 .global 坐标，换算到浮层（overlay）本地坐标
@@ -2230,12 +2220,8 @@ struct SimulationView: View {
             let layout = Self.downloadLinksLayout(size: proxy.size, anchor: local,
                                                  contentHeight: downloadContentHeight)
             ZStack(alignment: .topLeading) {
-                // 点浮层外空白收起：与成交明细浮层同款——无遮罩变暗，只用极淡色 Button 捕获点击
-                Button { showDownloadLinks = false } label: {
-                    Color.black.opacity(0.0001)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 遮罩覆盖整页（含下层快速开始弹窗），点空白收起
+                PopupScrimButton { showDownloadLinks = false }
 
                 downloadLinksCard
                     .frame(width: layout.width, alignment: .leading)

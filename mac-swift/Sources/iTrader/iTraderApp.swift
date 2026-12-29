@@ -547,13 +547,13 @@ struct RootView: View {
             page
             StatusBar(appState: appState)
         }
-        // 常见问题浮层：锚定顶栏「常见问题」胶囊下方弹出，点浮层外空白收起
+        // 常见问题浮层：锚定顶栏「常见问题」胶囊下方弹出，带遮罩变暗、点空白收起
         .overlay {
             if showFaq {
                 FaqPopupOverlay(anchor: faqAnchor) { showFaq = false }
             }
         }
-        // 「⋯」浮层：锚定「⋯」胶囊下方；已收纳的顶栏药丸在这里可直接拖回顶栏
+        // 「⋯」浮层：锚定「⋯」胶囊下方；带遮罩变暗，已收纳的顶栏药丸在这里可直接拖回顶栏
         .overlay {
             if showMore {
                 MoreMenuOverlay(

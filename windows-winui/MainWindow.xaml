@@ -386,12 +386,13 @@
         </Grid>
 
         <!-- 常见问题浮层：锚定顶栏「常见问题」胶囊下方弹出，无标题栏/关闭按钮，
-             点浮层外空白收起（照 mac FaqPopupOverlay）。卡片宽高由代码按内容设置。
-             根 Grid 不设 Background（null 背景的面板本身不参与命中），**不能**在根上设
-             IsHitTestVisible=False：WinUI 里该属性沿子树向下传递，整棵子树（含 scrim
-             与卡片里的按钮）都会点不到。命中只由 scrim 与卡片承担。 -->
+             带遮罩变暗（同 DialogOverlay 的 #33000000），点浮层外空白收起（照 mac FaqPopupOverlay）。
+             卡片宽高由代码按内容设置。根 Grid 不设 Background（null 背景的面板本身不参与命中），
+             **不能**在根上设 IsHitTestVisible=False：WinUI 里该属性沿子树向下传递，整棵子树
+             （含 scrim 与卡片里的按钮）都会点不到。命中只由 scrim 与卡片承担。 -->
         <Grid x:Name="FaqOverlay" Grid.RowSpan="3" Visibility="Collapsed">
-            <Grid x:Name="FaqScrim" Background="Transparent" IsHitTestVisible="True"
+            <!-- 遮罩顶边让出顶栏胶囊行，避免压暗顶栏按钮 -->
+            <Grid x:Name="FaqScrim" Background="#33000000" IsHitTestVisible="True"
                   Tapped="OnFaqScrimTapped" />
             <Border x:Name="FaqCard" BorderThickness="1" CornerRadius="14"
                     HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -404,12 +405,13 @@
             </Border>
         </Grid>
 
-        <!-- 「⋯」浮层：锚定「⋯」胶囊下方，无标题栏/关闭按钮，点浮层外空白收起
-             （照 mac MoreMenuOverlay）。顶部是拖进来的顶栏药丸（可直接拖回顶栏），
-             下方是窗口级入口。根 Grid 不能设 IsHitTestVisible=False（会沿子树向下
-             传递，整个菜单都点不到），命中只交给 scrim 与卡片。 -->
+        <!-- 「⋯」浮层：锚定「⋯」胶囊下方，无标题栏/关闭按钮，带遮罩变暗（同 DialogOverlay
+             的 #33000000），点浮层外空白收起（照 mac MoreMenuOverlay）。顶部是拖进来的
+             顶栏药丸（可直接拖回顶栏，遮罩顶边让出顶栏胶囊行），下方是窗口级入口。
+             根 Grid 不能设 IsHitTestVisible=False（会沿子树向下传递，整个菜单都点不到），
+             命中只交给 scrim 与卡片。 -->
         <Grid x:Name="MoreOverlay" Grid.RowSpan="3" Visibility="Collapsed">
-            <Grid x:Name="MoreScrim" Background="Transparent" IsHitTestVisible="True"
+            <Grid x:Name="MoreScrim" Background="#33000000" IsHitTestVisible="True"
                   Tapped="OnMoreScrimTapped" />
             <Border x:Name="MoreCard" BorderThickness="1" CornerRadius="14"
                     HorizontalAlignment="Left" VerticalAlignment="Top"

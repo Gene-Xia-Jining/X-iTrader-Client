@@ -2579,13 +2579,9 @@ struct KlineSymbolPickerOverlay: View {
             )
 
             ZStack(alignment: .topLeading) {
-                // 点弹层外空白收起：与成交明细浮层同款——无遮罩变暗，只用极淡色 Button 捕获点击
-                // （用 Button 而不是 onTapGesture：遮罩盖在 ScrollView 上，手势会被滚动视图吞掉）
-                Button { onClose() } label: {
-                    Color.black.opacity(0.0001)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 遮罩变暗并点空白收起（用 Button 而不是 onTapGesture：遮罩盖在 ScrollView 上，
+                // 手势会被滚动视图吞掉）
+                PopupScrimButton(onClose: onClose)
 
                 symbolPickerDialog(maxListHeight: layout.maxList)
                     .padding(.leading, layout.cardLeft)
@@ -2781,7 +2777,7 @@ private struct StrategyCardHeightKey: PreferenceKey {
 }
 
 /// 交易策略选择弹层（锚定到页顶策略按钮）：可选策略胶囊 + 仓位乘数调整。
-/// 无遮罩变暗（对齐品种/成交明细浮层），点弹层外空白收起。
+/// 带遮罩变暗，点弹层外空白收起。
 struct StrategyPickerOverlay: View {
     let anchor: CGRect
     let strategies: [StrategyInfo]
@@ -2814,12 +2810,7 @@ struct StrategyPickerOverlay: View {
             let layout = Self.overlayLayout(size: proxy.size, anchor: local, cardHeight: cardHeight)
 
             ZStack(alignment: .topLeading) {
-                // 点弹层外空白收起：无遮罩变暗，只用极淡色 Button 捕获点击
-                Button { onClose() } label: {
-                    Color.black.opacity(0.0001)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PopupScrimButton(onClose: onClose)
 
                 card
                     .frame(width: Self.cardWidth, alignment: .leading)

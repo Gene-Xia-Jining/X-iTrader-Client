@@ -1328,6 +1328,8 @@ public sealed partial class SimulationPage : Page
         var left = PopupAnchorLayout.Left(button, cardWidth, hostSize.Width, margin);
         var top = button.Bottom + gap;
         EntryMoreCard.Margin = new Thickness(left, top, 0, 0);
+        // 遮罩顶边让出入口行，避免挡住「⋯」按钮本身（同 DetailScrim）
+        EntryMoreScrim.Margin = new Thickness(0, top, 0, 0);
     }
 
     /// <summary>重建「⋯」浮层内容：统计分析 / 当日委托两项（彩色图标 + 文字，悬停浅底）。</summary>

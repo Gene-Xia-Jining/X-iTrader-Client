@@ -12,7 +12,8 @@ import iTraderCore
 /// 浮层宽度：已收纳项与菜单项共用，取两者里较宽的那个自然宽度（写死上限便于排版）
 private let moreCardWidth: CGFloat = 240
 
-/// 「⋯」浮层：铺满页面的透明捕获层 + 锚定在「⋯」胶囊下方的卡片。
+/// 「⋯」浮层：铺满窗口的遮罩 + 锚定在「⋯」胶囊下方的卡片。
+/// 遮罩顶边让出顶栏胶囊行，不压暗顶栏按钮（拖回顶栏时仍可命中）。
 struct MoreMenuOverlay: View {
     /// 「⋯」胶囊的屏幕坐标
     let anchor: CGRect
@@ -47,11 +48,9 @@ struct MoreMenuOverlay: View {
         GeometryReader { proxy in
             let layout = popupLayout(in: proxy)
             ZStack(alignment: .topLeading) {
-                Button { onClose() } label: {
-                    Color.black.opacity(0.0001)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 遮罩顶边让出顶栏胶囊行，保证已收纳药丸可拖回顶栏
+                PopupScrimButton(onClose: onClose)
+                    .padding(.top, layout.top)
 
                 card(in: proxy)
                     .padding(.leading, layout.left)

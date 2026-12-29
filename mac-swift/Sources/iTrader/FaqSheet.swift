@@ -147,8 +147,8 @@ struct FaqAnchorKey: PreferenceKey {
     }
 }
 
-/// 常见问题浮层：铺满页面的透明捕获层 + 锚定在「常见问题」胶囊下方的卡片。
-/// 点浮层外空白收起（照成交明细浮层的写法：Button + 极淡色底，不用 onTapGesture）。
+/// 常见问题浮层：铺满窗口的遮罩 + 锚定在「常见问题」胶囊下方的卡片。
+/// 点浮层外空白收起（遮罩顶边让出顶栏胶囊行，不压暗顶栏按钮）。
 struct FaqPopupOverlay: View {
     let anchor: CGRect
     let onClose: () -> Void
@@ -160,11 +160,8 @@ struct FaqPopupOverlay: View {
         GeometryReader { proxy in
             let layout = popupLayout(in: proxy)
             ZStack(alignment: .topLeading) {
-                Button { onClose() } label: {
-                    Color.black.opacity(0.0001)
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PopupScrimButton(onClose: onClose)
+                    .padding(.top, layout.top)
 
                 FaqPopup(maxListHeight: layout.listCap)
                     .padding(.leading, layout.left)
