@@ -276,9 +276,10 @@
         <!--
           页顶入口「⋯」浮层（对齐 mac EntryMoreOverlay）：锚定到「⋯」按钮下方 6pt，
           无遮罩变暗，点浮层外空白收起；放「统计分析 / 当日委托」两项。
-          根 Grid 不参与命中（透明 Grid 默认可命中，会拦住入口行按钮），命中只交给 scrim 与卡片。
+          根 Grid 没有 Background（null 背景的面板本身不参与命中），命中只交给 scrim 与卡片；
+          不能设 IsHitTestVisible=False——该属性沿子树向下传递，整棵子树都会点不到。
         -->
-        <Grid x:Name="EntryMoreOverlay" Visibility="Collapsed" IsHitTestVisible="False">
+        <Grid x:Name="EntryMoreOverlay" Visibility="Collapsed">
             <Grid x:Name="EntryMoreScrim" Background="Transparent" IsHitTestVisible="True"
                   Tapped="OnEntryMoreScrimTapped" />
             <Border x:Name="EntryMoreCard" BorderThickness="1" CornerRadius="14"
@@ -294,10 +295,11 @@
           点浮层外空白收起。宽度 660（表格 636 + 内边距 12×2）。
         -->
         <!--
-          IsHitTestVisible=False：浮层根 Grid 铺满页面，若参与命中会拦住入口行按钮的点击
-          （WinUI 里透明 Grid 默认可命中），导致工具条点不动。命中只交给下面的 scrim 与卡片。
+          浮层根 Grid 没有 Background（null 背景的面板本身不参与命中），不会拦住入口行按钮；
+          不能设 IsHitTestVisible=False——该属性沿子树向下传递（WinUI HWWalk 把子树全部标成
+          不可命中），卡片里的表格行/过滤条也会跟着点不到。命中只交给下面的 scrim 与卡片。
         -->
-        <Grid x:Name="DetailOverlay" Visibility="Collapsed" IsHitTestVisible="False">
+        <Grid x:Name="DetailOverlay" Visibility="Collapsed">
             <!-- 捕获层：覆盖卡片以下区域，点浮层外空白收起（无遮罩变暗，照 server） -->
             <Grid x:Name="DetailScrim" Background="Transparent" IsHitTestVisible="True" />
             <Border x:Name="DetailCard" BorderThickness="1" CornerRadius="14"
@@ -409,9 +411,10 @@
         <!--
           注册 / 下载浮层（对齐 mac downloadLinksOverlay）：从快速开始弹窗第 1 步「点这里」打开，
           锚定在该链接下方 8pt，无遮罩变暗、无标题行；字号与行距取快速开始引导正文（14 / 12）。
-          声明在最后，盖住快速开始弹窗本身。根 Grid 不参与命中，命中只交给 scrim 与卡片。
+          声明在最后，盖住快速开始弹窗本身。根 Grid 没有 Background、不参与命中，
+          命中只交给 scrim 与卡片（不能设 IsHitTestVisible=False，会沿子树向下传递）。
         -->
-        <Grid x:Name="DownloadLinksOverlay" Visibility="Collapsed" IsHitTestVisible="False">
+        <Grid x:Name="DownloadLinksOverlay" Visibility="Collapsed">
             <Grid x:Name="DownloadLinksScrim" Background="Transparent" IsHitTestVisible="True"
                   Tapped="OnDownloadLinksScrimTapped" />
             <Border x:Name="DownloadLinksCard" BorderThickness="1" CornerRadius="14"
