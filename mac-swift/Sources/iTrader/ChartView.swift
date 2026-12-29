@@ -2591,7 +2591,7 @@ struct KlineSymbolPickerOverlay: View {
     }
 
     /// 弹层几何量：卡片顶边、列表上限、卡片左边、是否向上翻转（翻转时底边对齐）。
-    /// 竖直与 server SymbolPickerOverlay.overlayLayout 同口径；横向走中点折中。
+    /// 竖直与 server SymbolPickerOverlay.overlayLayout 同口径；横向按按钮所在半区决定展开方向。
     private static func overlayLayout(
         size: CGSize, anchor: CGRect, measuredMaxListHeight: CGFloat, chromeHeight: CGFloat
     ) -> (topInset: CGFloat, maxList: CGFloat, cardLeft: CGFloat, flipsUp: Bool) {
@@ -2829,7 +2829,7 @@ struct StrategyPickerOverlay: View {
         .transition(.opacity)
     }
 
-    /// 锚定几何量：横向取按钮中心与窗口中心的中点并钳回视口；
+    /// 锚定几何量：横向按按钮所在半区决定展开方向（左半区向右展开、右半区向左展开）并钳回视口；
     /// 竖直优先挂锚点下方，下方放不下且上方空间更大时翻到锚点上方。
     private static func overlayLayout(
         size: CGSize, anchor: CGRect, cardHeight: CGFloat

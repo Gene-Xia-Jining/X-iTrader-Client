@@ -1486,7 +1486,7 @@ struct SimulationView: View {
     /// 账户信息说明文案的折行宽度：弹窗宽度达不到它时才折行，避免长文案把卡片撑宽
     private static let accountHelpWrapWidth: CGFloat = 420
 
-    /// 锚定弹窗的几何量：贴按钮下方，水平取按钮中心与窗口中心的中点并钳进视口；
+    /// 锚定弹窗的几何量：贴按钮下方，水平按按钮所在半区决定展开方向（左半区向右展开、右半区向左展开）并钳进视口；
     /// 窗口矮时收缩卡片高度，至少保留最小可见高度
     private func anchoredDialogLayout(
         in proxy: GeometryProxy, dialog: SimDialog, anchor: CGRect
@@ -2243,7 +2243,7 @@ struct SimulationView: View {
         }
     }
 
-    /// 浮层几何量：贴链接下方 8pt，水平取链接中心与窗口中心的中点并钳进视口；
+    /// 浮层几何量：贴链接下方 8pt，水平按链接所在半区决定展开方向（左半区向右展开、右半区向左展开）并钳进视口；
     /// 下方空间不足时上收，保证整张卡片留在视口内。
     private static func downloadLinksLayout(
         size: CGSize, anchor: CGRect, contentHeight: CGFloat

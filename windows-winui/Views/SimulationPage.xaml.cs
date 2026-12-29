@@ -423,7 +423,7 @@ public sealed partial class SimulationPage : Page
 
     /// <summary>
     /// 把行情品种弹层锚定到入口行品种按钮下方（竖直对齐 server SymbolPickerOverlay.overlayLayout）：
-    /// 横向取按钮中心与窗口中心的中点并钳回视口内；
+    /// 横向按按钮所在半区决定展开方向（左半区向右展开、右半区向左展开）并钳回视口内；
     /// 竖直优先挂按钮下方，下方装不下整张卡片且上方空间更大时翻到按钮上方。
     /// 卡片高度随胶囊内容收缩（不再固定 480），只有超出可用空间才由列表内滚动。
     /// </summary>
@@ -446,7 +446,7 @@ public sealed partial class SimulationPage : Page
         var hostSize = KlineSymbolOverlay.XamlRoot?.Size ?? new Windows.Foundation.Size(
             KlineSymbolOverlay.ActualWidth, KlineSymbolOverlay.ActualHeight);
 
-        // 横向：按钮中心与窗口中心取中点后钳回视口内
+        // 横向：左半区向右展开、右半区向左展开，贴住按钮朝窗口中间
         var left = PopupAnchorLayout.Left(button, cardWidth, hostSize.Width, margin);
 
         // 内容高度：先放开 MaxHeight 量一次胶囊列表的自然高度
@@ -1312,7 +1312,7 @@ public sealed partial class SimulationPage : Page
         EntryMoreBody.Children.Clear();
     }
 
-    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平取按钮中心与窗口中心的中点并钳回视口
+    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平按按钮所在半区决定展开方向（左半区向右展开、右半区向左展开）并钳回视口
     /// （与 mac EntryMoreOverlay.popupLayout 同口径）。</summary>
     private void PositionEntryMorePopup()
     {
@@ -2038,7 +2038,7 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 入口弹窗卡片定位：账户信息 / 快速开始 / 当日委托锚定到入口按钮下方（横向取按钮中心与窗口中心的中点，
+    /// 入口弹窗卡片定位：账户信息 / 快速开始 / 当日委托锚定到入口按钮下方（横向按按钮所在半区决定展开方向（左半区向右展开、右半区向左展开），
     /// 窗口矮时收缩卡片高度，不把顶边上推到按钮上方），统计分析内容高且宽，维持水平居中靠上。
     /// 与 mac 壳 anchoredDialogLayout 同口径。
     /// </summary>
@@ -2083,7 +2083,7 @@ public sealed partial class SimulationPage : Page
         var button = transform.TransformBounds(
             new Windows.Foundation.Rect(0, 0, anchorButton.ActualWidth, anchorButton.ActualHeight));
 
-        // 按钮中心与窗口中心取中点后钳回视口内
+        // 左半区向右展开、右半区向左展开，贴住按钮朝窗口中间
         var left = PopupAnchorLayout.Left(button, cardWidth, hostSize.Width, margin);
 
         // 顶边贴按钮下方；窗口矮到连最小高度都放不下时上收，保证卡片整块留在视口内
@@ -3016,7 +3016,7 @@ public sealed partial class SimulationPage : Page
     }
 
     /// <summary>
-    /// 浮层定位：锚定第 1 步「点这里」链接下方 8pt，水平取链接中心与窗口中心的中点并钳回视口；
+    /// 浮层定位：锚定第 1 步「点这里」链接下方 8pt，水平按链接所在半区决定展开方向（左半区向右展开、右半区向左展开）并钳回视口；
     /// 下方空间不足时上收，保证整张卡片留在视口内（与 mac downloadLinksLayout 同口径）。
     /// </summary>
     private void PositionDownloadLinksOverlay()

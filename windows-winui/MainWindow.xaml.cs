@@ -1190,7 +1190,7 @@ public sealed partial class MainWindow : Window
     private void HideFaqPopup() => FaqOverlay.Visibility = Visibility.Collapsed;
 
     /// <summary>
-    /// 浮层定位：锚定「常见问题」胶囊下方 8pt，水平取按钮中心与窗口中心的中点并钳回视口；
+    /// 浮层定位：锚定「常见问题」胶囊下方 8pt，水平按按钮所在半区决定展开方向（左半区向右展开、右半区向左展开）并钳回视口；
     /// 列表高度上限 = 卡片下方剩余空间与 MaxListHeight 的较小值。
     /// </summary>
     private void PositionFaqPopup()
@@ -1773,7 +1773,7 @@ public sealed partial class MainWindow : Window
         ApplyTopBarButtonState(MoreButton);
     }
 
-    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平取按钮中心与窗口中心的中点并钳回视口
+    /// <summary>浮层定位：锚定「⋯」胶囊下方 6pt，水平按按钮所在半区决定展开方向（左半区向右展开、右半区向左展开）并钳回视口
     /// （与 mac MoreMenuOverlay.popupLayout 同口径）。</summary>
     private void PositionMorePopup()
     {
