@@ -130,7 +130,9 @@ internal sealed class TradeDetailTable : Grid
         Children.Add(_header);
 
         _scroll.Content = _body;
-        _scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+        // 与 mac 的 ScrollView(.vertical) 一致：只纵向滚动，不显示横向滚动条
+        _scroll.HorizontalScrollMode = ScrollMode.Disabled;
+        _scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
         _scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         Grid.SetRow(_scroll, 1);
         Children.Add(_scroll);
