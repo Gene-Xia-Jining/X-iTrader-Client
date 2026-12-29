@@ -1948,7 +1948,7 @@ public sealed partial class MainWindow : Window
     private (string Title, string Glyph, Windows.UI.Color Color) TopBarPillAppearance(string key) => key switch
     {
         "server" => ("服务器", "\uE86F", ThemeTokens.StatusRed),          // SignalBars4（mac: cellularbars）
-        "autoTrade" => ("自动交易", "\uE945", ThemeTokens.Success(IsDark)), // LightningBolt（mac: bolt.fill）
+        "autoTrade" => ("自动交易", "\uE945", ThemeTokens.For(IsDark).Success), // LightningBolt（mac: bolt.fill）
         "faq" => ("常见问题", "\uE897", ThemeTokens.IconTheme(IsDark)),   // Help（mac: questionmark.circle）
         "version" => ("版本", "\uE946", ThemeTokens.IconSim(IsDark)),      // Info（mac: info.circle）
         "theme" => ("主题", "\uE706", ThemeTokens.IconTheme(IsDark)),      // Brightness（mac: sun.max）
@@ -2784,7 +2784,7 @@ public sealed partial class MainWindow : Window
         var redAlpha = IsDark ? TradingHoursRedAlphaDark : TradingHoursRedAlphaLight;
         var greenAlpha = IsDark ? TradingHoursGreenAlphaDark : TradingHoursGreenAlphaLight;
 
-        StatusBarTradingHoursBase.Background = new SolidColorBrush(Windows.UI.Colors.Transparent);
+        StatusBarTradingHoursBase.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         StatusBarTradingHoursPointer.Fill = new SolidColorBrush(WithAlpha(palette.Ink, (byte)(IsDark ? 235 : 217)));
 
         var (width, height) = TradingHoursSize;
@@ -2874,7 +2874,7 @@ public sealed partial class MainWindow : Window
                         Width = TradingHoursLabelWidth,
                         TextAlignment = TextAlignment.Center,
                         TextWrapping = TextWrapping.NoWrap,
-                        FontWeight = Windows.UI.Text.FontWeights.SemiBold,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                         Foreground = new SolidColorBrush(palette.Ink),
                         FontFamily = new FontFamily("Consolas"),
                     };

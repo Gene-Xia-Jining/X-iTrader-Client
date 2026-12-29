@@ -1274,14 +1274,14 @@ internal sealed class KlineChart : Grid
         var key = e.Key;
         // 加减键：主键盘 OemPlus（= 键，Shift 后即 +）/ OemMinus，以及数字键盘 Add / Subtract
         if (key == Windows.System.VirtualKey.Up || key == Windows.System.VirtualKey.Add
-            || key == Windows.System.VirtualKey.OemPlus)
+            || key == (Windows.System.VirtualKey)0xBB) // VK_OEM_PLUS：主键盘 + 键（WinRT 枚举无命名成员）
         {
             e.Handled = true;
             ZoomByKeyboard(1);
             return;
         }
         if (key == Windows.System.VirtualKey.Down || key == Windows.System.VirtualKey.Subtract
-            || key == Windows.System.VirtualKey.OemMinus)
+            || key == (Windows.System.VirtualKey)0xBD) // VK_OEM_MINUS：主键盘 - 键（WinRT 枚举无命名成员）
         {
             e.Handled = true;
             ZoomByKeyboard(-1);
