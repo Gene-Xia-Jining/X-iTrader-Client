@@ -2233,6 +2233,12 @@ struct TradeDetailTable: View {
         }
 
         let work = DispatchWorkItem {
+            pendingSingleTap = nil
+            // 再点已选中的行 → 取消选中（清双行高亮与三角形 hover 态），双击仍在 300ms 窗口内优先弹详情
+            if selectedId == trade.id {
+                clearSelection()
+                return
+            }
             let related = relatedTradeIds(for: trade, in: trades)
             selectedId = trade.id
             relatedSelectedId = related.first

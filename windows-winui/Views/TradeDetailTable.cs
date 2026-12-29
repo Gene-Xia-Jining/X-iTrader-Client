@@ -637,6 +637,12 @@ internal sealed class TradeDetailTable : Grid
         _singleTapTimer.Stop();
         if (_pendingSingleTap is not { } trade) return;
         _pendingSingleTap = null;
+        // 再点已选中的行 → 取消选中（清双行高亮与三角形 hover 态），双击仍在 300ms 窗口内优先弹详情
+        if (_selectedId == trade.Id)
+        {
+            ClearSelection();
+            return;
+        }
         var related = RelatedTrades(trade);
         _selectedId = trade.Id;
         _relatedSelectedId = related.FirstOrDefault()?.Id;
