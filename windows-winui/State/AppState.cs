@@ -1620,13 +1620,17 @@ public sealed class AppState : INotifyPropertyChanged
     public IReadOnlyList<FailedSignalRecord> ActiveFailedSignals =>
         ActiveKlineKind == "live" ? LiveFailedSignals : SimFailedSignals;
 
-    /// <summary>进入模拟 / 实盘页时调用：切换行情数据所属账户类别并补拉该类别的全历史成交。
-    /// K 线订阅目标与账户类别无关（恒为用户所选品种），故类别切换不重订阅行情。</summary>
+    /// <summary>进入模拟 / 实盘页时调用：切换行情数据所属账户类别并补拉该类别的全历史成交，
+    /// 并补订阅 K 线（对齐 mac ChartView 的 onAppear / connState 变化时补订阅）。
+    /// 0.8.74 把 K 线改回按所选品种显示后去掉了订阅调用，而冷启动时页面进入早于后端连接建立、
+    /// 首次订阅会被跳过，之后又没有持仓变化再触发重订阅，界面就一直停在「暂无行情数据」。
+    /// 重复订阅同请求在后端是幂等的。</summary>
     internal void ActivateKline(string kind)
     {
         ActiveKlineKind = kind;
         FetchActiveTradeHistory();
         FetchFailedSignals(kind);
+        SubscribeKlines();
     }
 
     internal void FetchActiveTradeHistory()
