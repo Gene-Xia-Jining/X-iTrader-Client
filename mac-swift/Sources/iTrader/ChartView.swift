@@ -865,10 +865,17 @@ struct MarketChartView: View {
                     canvas(size: geo.size)
                 }
                 if let overlay = overlayText {
-                    Text(overlay)
-                        .font(AppTheme.dimFont)
-                        .foregroundColor(ChartPalette.dimText(scheme))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if klineStore.isWaitingForQuotes {
+                        TunnelLoadingView(startedAt: klineStore.waitStartedAt ?? Date(),
+                                          title: KlineStore.connectingText,
+                                          tint: ChartPalette.failedMark(scheme))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        Text(overlay)
+                            .font(AppTheme.dimFont)
+                            .foregroundColor(ChartPalette.dimText(scheme))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
                 // 周期 / 全景 / 重置已移到页顶入口行（与「成交明细」同一行）；+ / − 留在左标注区，
                 // 在可见区最高价与最低价标注线之间垂直居中
@@ -884,9 +891,12 @@ struct MarketChartView: View {
 
     /// 错误 / 空态文案：优先订阅错误（如未配置模拟账户），其次加载中
     private var overlayText: String? {
-        if !klineStore.error.isEmpty { return klineStore.error }
+        // 后端回报的「正在连接天勤获取行情…」不是错误，走加载动画分支
+        if !klineStore.error.isEmpty && klineStore.error != KlineStore.connectingText {
+            return klineStore.error
+        }
         if klineStore.bars.isEmpty {
-            return klineStore.loading ? "正在连接天勤获取行情…" : "暂无行情数据"
+            return klineStore.isWaitingForQuotes ? KlineStore.connectingText : "暂无行情数据"
         }
         return nil
     }

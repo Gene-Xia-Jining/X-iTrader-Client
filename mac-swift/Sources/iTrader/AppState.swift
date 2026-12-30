@@ -302,6 +302,8 @@ enum UpdatePhase: Equatable {
 @MainActor
 final class AppState: ObservableObject {
     @Published var connState: ConnState = .starting
+    /// 首次连上后端后置 true（粘性：之后断线重连仍留在主界面，不再回启动页）
+    @Published private(set) var hasConnectedOnce = false
     @Published var backendVersion = ""
     /// 运行环境（Python 解释器 + 依赖）的准备状态。必须先于后端就绪：
     /// 运行时与依赖都在包外，首次启动需安装。
@@ -493,6 +495,7 @@ final class AppState: ObservableObject {
                 try await rpc.connect()
                 client = rpc
                 connState = .connected
+                hasConnectedOnce = true
                 appendLog(level: "SUCCESS", message: "已连接后端 \(info.version) (pid \(info.pid))")
                 // 版本号由壳自身读 bundle，不再依赖后端握手
                 backendVersion = UpdateService.appVersion()

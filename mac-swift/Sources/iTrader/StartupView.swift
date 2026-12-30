@@ -51,16 +51,12 @@ private struct EnvironmentStatusSection: View {
     var body: some View {
         switch environment.phase {
         case .ready:
-            ProgressView().controlSize(.regular)
-            Text("运行环境就绪，正在启动…")
-                .font(.system(size: 12))
-                .foregroundColor(AppTheme.dim(scheme))
+            StageLoadingView(title: "运行环境就绪，正在启动…",
+                             tint: AppTheme.iconDashboard(scheme))
 
         case .idle, .checking:
-            ProgressView().controlSize(.regular)
-            Text(environment.detail.isEmpty ? "正在检查运行环境…" : environment.detail)
-                .font(.system(size: 12))
-                .foregroundColor(AppTheme.dim(scheme))
+            StageLoadingView(title: environment.detail.isEmpty ? "正在检查运行环境…" : environment.detail,
+                             tint: AppTheme.iconManual(scheme))
 
         case .needsSetup(let runtimeBytes, let depSummary):
             Text("需要安装运行环境")

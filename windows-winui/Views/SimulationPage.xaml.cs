@@ -1061,6 +1061,12 @@ public sealed partial class SimulationPage : Page
             {
                 _klineChart?.Redraw();
             }
+            // K 线等待状态变化（开始订阅 / 等待起点变化 / 后端回报连接中 / 错误）→ 重绘覆盖层
+            else if (args.PropertyName is nameof(AppState.KlineLoading)
+                or nameof(AppState.KlineWaitStartedAt) or nameof(AppState.KlineError))
+            {
+                _klineChart?.Redraw();
+            }
             // 品种/周期切换即数据换血：视口回跟随最新并清掉旧选中态。
             // 监听有效合约（跟随持仓合约）：用户选的品种不变但持仓合约变了也要重置
             else if (args.PropertyName is nameof(AppState.EffectiveKlineSymbol) or nameof(AppState.KlineDuration))

@@ -13,8 +13,30 @@ import SwiftUI
 @MainActor
 final class KlineStore: ObservableObject {
     @Published var bars: [KlineBar] = []
-    @Published var error: String = ""
-    @Published var loading = false
+    @Published var error: String = "" {
+        didSet { if error == Self.connectingText { markWaitingIfNeeded() } }
+    }
+    @Published var loading = false {
+        didSet { if loading { markWaitingIfNeeded() } }
+    }
+    /// 等待行情的起点：切品种/周期、首次订阅时记下，首帧 bars 到齐后置 nil。
+    /// 图表中央的加载动画按它读秒；不在模型里每秒改值，避免带动页面重算。
+    @Published var waitStartedAt: Date?
+
+    /// 后端未就绪时 error 字段给的就是这句等待文案（不是错误）
+    static let connectingText = "正在连接天勤获取行情…"
+
+    /// 是否处于等待行情状态：bars 为空且正在加载或后端回报连接中
+    var isWaitingForQuotes: Bool {
+        bars.isEmpty && (loading || error == Self.connectingText)
+    }
+
+    /// 进入等待：已有起点则保留（不重置读秒），没有才记下当前时刻
+    func markWaitingIfNeeded() {
+        if bars.isEmpty && waitStartedAt == nil {
+            waitStartedAt = Date()
+        }
+    }
 
     /// 当前订阅基准（非 @Published：驱动 UI 的品种/周期在 AppState 上，
     /// 这里只用于迟到事件过滤，不需要再发一次 objectWillChange）。
@@ -27,6 +49,7 @@ final class KlineStore: ObservableObject {
         expectedDuration = duration
         bars = []
         error = ""
+        waitStartedAt = Date()
     }
 
     /// 迟到事件过滤：K 线可能订阅实际合约（跟随持仓，如 CZCE.SA701）或主连
@@ -69,5 +92,8 @@ final class KlineStore: ObservableObject {
             bars = Array((bars.prefix(idx) + incoming).suffix(4000))
         }
         error = ""
+        if !bars.isEmpty {
+            waitStartedAt = nil
+        }
     }
 }

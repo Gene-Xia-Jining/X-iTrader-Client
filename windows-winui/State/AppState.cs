@@ -326,6 +326,14 @@ public sealed class AppState : INotifyPropertyChanged
         private set => Set(ref _connState, value);
     }
 
+    /// <summary>首次连上后端后置 true（粘性：之后断线重连仍留在主界面，不再回启动页）</summary>
+    private bool _hasConnectedOnce;
+    public bool HasConnectedOnce
+    {
+        get => _hasConnectedOnce;
+        private set => Set(ref _hasConnectedOnce, value);
+    }
+
     private string _backendVersion = "";
     public string BackendVersion
     {
@@ -708,6 +716,7 @@ public sealed class AppState : INotifyPropertyChanged
                 Post(() =>
                 {
                     ConnState = ConnState.Connected;
+                    HasConnectedOnce = true;
                     // 版本号由壳自身程序集读取，不再依赖后端握手
                     BackendVersion = UpdateService.AppVersion;
                     AppendLog("SUCCESS", $"已连接后端 {info.Version} (pid {info.Pid})");
@@ -942,6 +951,10 @@ public sealed class AppState : INotifyPropertyChanged
                     }
                     KlineError = "";
                     KlineTradingTime = TradingTimeTable.From(data["trading_time"] as JsonObject);
+                    if (KlineBars.Count > 0)
+                    {
+                        KlineWaitStartedAt = null;
+                    }
                     KlinesUpdated?.Invoke();
                 }
                 break;
@@ -1537,6 +1550,7 @@ public sealed class AppState : INotifyPropertyChanged
         KlineBars = [];
         KlineTradingTime = TradingTimeTable.Empty;
         KlineError = "";
+        KlineWaitStartedAt = DateTime.UtcNow;
         KlinesUpdated?.Invoke();
         SubscribeKlines();
         // 换品种后失败标记要换成新物种的记录（trades.failed 按当前品种查）
@@ -1576,6 +1590,31 @@ public sealed class AppState : INotifyPropertyChanged
     {
         get => _klineLoading;
         private set => Set(ref _klineLoading, value);
+    }
+
+    /// <summary>等待行情的起点（切品种/周期、首次订阅时记下，首帧 bars 到齐后置 null）。
+    /// 图表中央的加载动画按它读秒；不在状态里每秒改值，避免带动整页刷新。</summary>
+    private DateTime? _klineWaitStartedAt;
+    public DateTime? KlineWaitStartedAt
+    {
+        get => _klineWaitStartedAt;
+        private set => Set(ref _klineWaitStartedAt, value);
+    }
+
+    /// <summary>后端未就绪时 error 字段给的就是这句等待文案（不是错误）</summary>
+    internal const string KlineConnectingText = "正在连接天勤获取行情…";
+
+    /// <summary>是否处于等待行情状态：bars 为空且正在加载或后端回报连接中</summary>
+    internal bool IsWaitingForQuotes =>
+        KlineBars.Count == 0 && (KlineLoading || KlineError == KlineConnectingText);
+
+    /// <summary>进入等待：已有起点则保留（不重置读秒），没有才记下当前时刻</summary>
+    internal void MarkKlineWaitingIfNeeded()
+    {
+        if (KlineBars.Count == 0 && KlineWaitStartedAt is null)
+        {
+            KlineWaitStartedAt = DateTime.UtcNow;
+        }
     }
 
     /// <summary>当前订阅品种的交易时段（状态栏时间条用）。K 线 tick 不碰它，
@@ -1863,6 +1902,7 @@ public sealed class AppState : INotifyPropertyChanged
         KlineBars = [];
         KlineTradingTime = TradingTimeTable.Empty;
         KlineError = "";
+        KlineWaitStartedAt = DateTime.UtcNow;
         KlinesUpdated?.Invoke();
         SubscribeKlines();
     }
@@ -1912,7 +1952,11 @@ public sealed class AppState : INotifyPropertyChanged
         var requestedDuration = KlineDuration;
         _ = Task.Run(async () =>
         {
-            Post(() => KlineLoading = true);
+            Post(() =>
+            {
+                MarkKlineWaitingIfNeeded();
+                KlineLoading = true;
+            });
             try
             {
                 var resp = await CallAsync("klines.subscribe", new JsonObject
@@ -1933,6 +1977,14 @@ public sealed class AppState : INotifyPropertyChanged
                     KlineBars = JsonHelpers.ObjectList(resp["bars"]).Select(KlineBar.From).OfType<KlineBar>().ToList();
                     KlineTradingTime = TradingTimeTable.From(resp["trading_time"] as JsonObject);
                     KlineError = resp["error"]?.GetValue<string>() ?? "";
+                    if (KlineBars.Count > 0)
+                    {
+                        KlineWaitStartedAt = null;
+                    }
+                    else
+                    {
+                        MarkKlineWaitingIfNeeded();
+                    }
                     KlinesUpdated?.Invoke();
                 });
             }

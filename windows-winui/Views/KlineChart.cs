@@ -74,6 +74,13 @@ internal sealed class KlineChart : Grid
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
+    /// <summary>行情等待时的跃迁隧道动画（bars 为空且无错误时显示）</summary>
+    private readonly TunnelLoadingView _loadingView = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        IsHitTestVisible = false,
+    };
 
     private double _candleWidth = ReadSavedCandleWidth();
     // 成交标记叠加层显隐：以顶栏开关为准，每次重绘读存档，切换时由顶栏触发重绘
@@ -204,6 +211,7 @@ internal sealed class KlineChart : Grid
 
         var chartArea = new Grid();
         chartArea.Children.Add(_plot);
+        chartArea.Children.Add(_loadingView);
         chartArea.Children.Add(_overlayText);
         chartArea.Children.Add(_zoomHost);
         // 透明画刷保证画布空白区也参与指针命中（悬停 + 拖拽平移）
@@ -339,13 +347,15 @@ internal sealed class KlineChart : Grid
     {
         _plot.Children.Clear();
         _overlayText.Visibility = Visibility.Collapsed;
+        _loadingView.Visibility = Visibility.Collapsed;
         // 无几何（错误/空数据）时缩放组回落到价格区高度中点
         UpdateZoomHostTop(
             (_plotHeight - (_plotHeight - TimeAxisHeight) * 0.24 - TimeAxisHeight) / 2,
             _plotHeight - (_plotHeight - TimeAxisHeight) * 0.24 - TimeAxisHeight);
 
-        if (!string.IsNullOrEmpty(_state.KlineError))
+        if (!string.IsNullOrEmpty(_state.KlineError) && _state.KlineError != AppState.KlineConnectingText)
         {
+            _loadingView.Stop();
             _overlayText.Text = _state.KlineError;
             _overlayText.Visibility = Visibility.Visible;
             return;
@@ -355,10 +365,21 @@ internal sealed class KlineChart : Grid
         var duration = KlineDuration.FromCode(_state.KlineDuration);
         if (bars.Count == 0)
         {
-            _overlayText.Text = _state.KlineLoading ? "正在连接天勤获取行情…" : "暂无行情数据";
-            _overlayText.Visibility = Visibility.Visible;
+            if (_state.IsWaitingForQuotes)
+            {
+                _loadingView.Refresh(_dark, ChartPalette.FailedMark(_dark));
+                _loadingView.SetTitle(AppState.KlineConnectingText);
+                _loadingView.Start(_state.KlineWaitStartedAt ?? DateTime.UtcNow);
+            }
+            else
+            {
+                _loadingView.Stop();
+                _overlayText.Text = "暂无行情数据";
+                _overlayText.Visibility = Visibility.Visible;
+            }
             return;
         }
+        _loadingView.Stop();
 
         var plotLeft = PlotLeft;
         var plotRight = PlotRight;

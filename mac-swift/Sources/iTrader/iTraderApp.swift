@@ -446,7 +446,9 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if appState.environment.phase == .ready {
+            // 运行环境就绪后仍停留在启动页等后端首次连上：
+            // 与服务端壳「检查运行环境 → 启动后端 → 连接天勤」三阶段读秒一致
+            if appState.environment.phase == .ready && appState.hasConnectedOnce {
                 mainView
             } else {
                 StartupView(appState: appState)

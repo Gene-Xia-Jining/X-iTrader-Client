@@ -646,6 +646,10 @@ public sealed partial class MainWindow : Window
             {
                 NotifyUpdatePhase(_state.UpdatePhase);
             }
+            if (e.PropertyName == nameof(AppState.HasConnectedOnce))
+            {
+                RefreshEnvironmentOverlay();
+            }
             RefreshStatus();
         };
         RefreshStatus();
@@ -2396,13 +2400,25 @@ public sealed partial class MainWindow : Window
     private void RefreshEnvironmentOverlay()
     {
         var env = _state.Environment;
-        var ready = env.Phase is EnvPhase.Ready;
+        // 环境就绪后仍停在启动页等后端首次连上：
+        // 与服务端壳「检查运行环境 → 启动后端 → 连接天勤」三阶段读秒一致
+        var ready = env.Phase is EnvPhase.Ready && _state.HasConnectedOnce;
         EnvironmentOverlay.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
         TopBar.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         ContentArea.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         StatusBar.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         if (ready)
         {
+            EnvLoadingView.Stop();
+            return;
+        }
+        if (env.Phase is EnvPhase.Ready)
+        {
+            EnvProgressBar.Visibility = Visibility.Collapsed;
+            EnvActionButton.Visibility = Visibility.Collapsed;
+            EnvTitleText.Text = "";
+            EnvDetailText.Text = "";
+            StartStageLoading("ready", "运行环境就绪，正在启动…", ThemeTokens.IconDashboard(IsDark));
             return;
         }
 
@@ -2414,15 +2430,16 @@ public sealed partial class MainWindow : Window
         switch (env.Phase)
         {
             case EnvPhase.Idle or EnvPhase.Checking:
-                EnvProgressBar.IsIndeterminate = true;
-                EnvProgressBar.Visibility = Visibility.Visible;
-                if (string.IsNullOrEmpty(EnvDetailText.Text))
-                {
-                    EnvDetailText.Text = "正在检查运行环境…";
-                }
+                // 等待阶段统一用跃迁隧道读秒：读秒从进入该阶段起算，阶段切换时重建视图归零
+                EnvDetailText.Text = "";
+                StartStageLoading(
+                    "checking",
+                    env.Detail.Length > 0 ? env.Detail : "正在检查运行环境…",
+                    ThemeTokens.IconManual(IsDark));
                 break;
 
             case EnvPhase.NeedsSetup setup:
+                StopStageLoading();
                 EnvTitleText.Text = "需要安装运行环境";
                 var parts = new List<string>();
                 if (setup.RuntimeBytes is { } bytes)
@@ -2444,6 +2461,7 @@ public sealed partial class MainWindow : Window
                 break;
 
             case EnvPhase.Installing:
+                StopStageLoading();
                 EnvTitleText.Text = "";
                 if (env.Progress is { } pct)
                 {
@@ -2458,6 +2476,7 @@ public sealed partial class MainWindow : Window
                 break;
 
             case EnvPhase.Failed failed:
+                StopStageLoading();
                 EnvTitleText.Text = "运行环境准备失败";
                 EnvDetailText.Text = failed.Message;
                 EnvActionButton.Content = "重试";
@@ -2465,6 +2484,33 @@ public sealed partial class MainWindow : Window
                 EnvActionButton.Visibility = Visibility.Visible;
                 break;
         }
+    }
+
+    /// <summary>当前正在用隧道动画展示的启动阶段（阶段切换时才重置读秒）</summary>
+    private string? _stageLoadingKey;
+
+    /// <summary>启动页等待阶段：进入新阶段时重置动画起点（从 0 读秒），同阶段内只更新文案与配色。</summary>
+    private void StartStageLoading(string phaseKey, string title, Windows.UI.Color tint)
+    {
+        if (_stageLoadingKey == phaseKey)
+        {
+            EnvLoadingView.SetTitle(title);
+            EnvLoadingView.Refresh(IsDark, tint);
+            EnvLoadingView.Start();
+            return;
+        }
+        _stageLoadingKey = phaseKey;
+        EnvLoadingView.Reset();
+        EnvLoadingView.SetTitle(title);
+        EnvLoadingView.Refresh(IsDark, tint);
+        EnvLoadingView.Start();
+    }
+
+    private void StopStageLoading()
+    {
+        _stageLoadingKey = null;
+        EnvLoadingView.Stop();
+        EnvLoadingView.Visibility = Visibility.Collapsed;
     }
 
     private void OnEnvActionClick(object sender, RoutedEventArgs e)
@@ -2597,6 +2643,11 @@ public sealed partial class MainWindow : Window
             : palette.WindowBase);
         // 环境遮罩：不透明底，盖住主界面；主题切换时同步重设
         EnvironmentOverlay.Background = new SolidColorBrush(WithAlpha(palette.WindowBase, (byte)(IsDark ? 246 : 244)));
+        // 启动页隧道动画随主题重刷配色（当前阶段色也要跟着变）
+        if (EnvironmentOverlay.Visibility == Visibility.Visible)
+        {
+            RefreshEnvironmentOverlay();
+        }
         TopBar.Background = new SolidColorBrush(IsGlass
             ? WithAlpha(palette.TitleBar, (byte)(IsDark ? 102 : 140))
             : palette.TitleBar);
