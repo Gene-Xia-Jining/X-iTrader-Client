@@ -523,6 +523,71 @@ public sealed class ChartTradeLine
     public double ClosePrice { get; init; }
 }
 
+/// <summary>
+/// 历史交易三角并入 K 线图纵轴值域时，只算「视口内实际画出来的部分」。
+/// 与服务端 0.4.125 / mac 端 iTraderCore.ChartTradeRange 同口径：三角横贯视口
+/// （开仓根在视口左外）时，开仓价常远离当前 K 线区间；若把视口外的开仓价并入
+/// 值域，纵轴会被撑大数倍、K 线被压扁。斜边按视口根下标区间裁剪取价格范围——
+/// 竖边与底边从视口外的开仓价出发，超出值域的部分由绘图区 clip 掉，不参与值域。
+/// </summary>
+public static class ChartTradeRange
+{
+    /// <summary>
+    /// 一条线段 (ix1, p1) → (ix2, p2) 裁到视口根下标区间 [lo, hi] 后的价格范围
+    /// （Low, High）；与视口无交返回 null。竖边（ix1 == ix2）在视口内时返回两端价。
+    /// </summary>
+    public static (double Low, double High)? SegmentRange(
+        double ix1, double p1, double ix2, double p2, double lo, double hi)
+    {
+        if (ix1 == ix2)
+        {
+            return ix1 >= lo && ix1 <= hi ? (Math.Min(p1, p2), Math.Max(p1, p2)) : null;
+        }
+        var left = Math.Min(ix1, ix2);
+        var right = Math.Max(ix1, ix2);
+        var clipLo = Math.Max(left, lo);
+        var clipHi = Math.Min(right, hi);
+        if (clipLo > clipHi) return null;
+        double PriceAt(double x) => p1 + (p2 - p1) * (x - ix1) / (ix2 - ix1);
+        var a = PriceAt(clipLo);
+        var b = PriceAt(clipHi);
+        return (Math.Min(a, b), Math.Max(a, b));
+    }
+
+    /// <summary>
+    /// 视口左/右边界换算成根下标坐标：第 start 根蜡烛左沿在 start-0.5，
+    /// 第 end-1 根蜡烛右沿在 end-0.5（与 XGlobal 的 +candleWidth/2 口径一致）。
+    /// </summary>
+    private static (double Lo, double Hi) ClipLimits(int start, int end) =>
+        (start - 0.5, end - 0.5);
+
+    /// <summary>
+    /// 已配对三角在视口内画出来的价格范围（值域并入用）。
+    /// 斜边按视口根下标区间裁剪后取价格范围；竖边不并入：它的一端就是开仓价，
+    /// 并入等于把视口外的开仓价又撑回值域。
+    /// </summary>
+    public static (double Low, double High)? TradeRange(
+        int openIdx, double openPrice, int closeIdx, double closePrice, int start, int end)
+    {
+        var (lo, hi) = ClipLimits(start, end);
+        return SegmentRange(openIdx, openPrice, closeIdx, closePrice, lo, hi);
+    }
+
+    /// <summary>
+    /// 本单持仓三角（开仓根 → 最新根）在视口内画出来的价格范围。
+    /// 绘制语义：开仓根在视口左外时三角从视口左缘以开仓价起笔（x 钳到视口左缘、
+    /// 价格仍是开仓价），不是按斜边插值，所以价格范围就是两端价的 min/max；
+    /// 开仓根在视口右外（视口平移到开仓之前的历史）时不画三角，不并入值域。
+    /// </summary>
+    public static (double Low, double High)? PositionRange(
+        int openIdx, double openPrice, int lastIdx, double? lastClose, int start, int end)
+    {
+        if (lastClose is not { } close) return null;
+        if (openIdx >= end) return null;
+        return (Math.Min(openPrice, close), Math.Max(openPrice, close));
+    }
+}
+
 /// <summary>行情区图表与明细表共用的工具（品种码对齐 / 格式化）</summary>
 public static class ChartTool
 {

@@ -458,13 +458,25 @@ internal sealed class KlineChart : Grid
                 if (old.Low is { } ol) priceLow = Math.Min(priceLow, ol);
             }
         }
-        // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
-        if (_showTradeMarks)
+        // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开。
+        // 本单持仓三角：开仓根在视口左外时从视口左缘以开仓价起笔（不是插值），
+        // 两端价（开仓价 / 最新收盘）都要并入，故用 ChartTradeRange.PositionRange 同口径；
+        // 开仓根在视口右外（平移到开仓之前的历史）时不画三角，也不撑值域。
+        if (_showTradeMarks && bars[^1].Close is { } posLastClose)
         {
             foreach (var pos in openPositions)
             {
-                priceHigh = Math.Max(priceHigh, pos.OpenPrice);
-                priceLow = Math.Min(priceLow, pos.OpenPrice);
+                if (pos.OpenTimeMs is not { } openMs)
+                {
+                    continue;
+                }
+                var openIdx = ChartTool.GlobalBarIndex(bars, openMs);
+                if (ChartTradeRange.PositionRange(
+                        openIdx, pos.OpenPrice, bars.Count - 1, posLastClose, start, end) is { } r)
+                {
+                    priceHigh = Math.Max(priceHigh, r.High);
+                    priceLow = Math.Min(priceLow, r.Low);
+                }
             }
         }
         // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
@@ -473,10 +485,9 @@ internal sealed class KlineChart : Grid
             priceHigh = Math.Max(priceHigh, newestClose);
             priceLow = Math.Min(priceLow, newestClose);
         }
-        // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断。
-        // 视口过滤按「交易区间与视口相交」而非端点在视口内：持仓区间横贯视口（两端点都在
-        // 视口外）时也要画，否则视口末端左移跨过端点根的瞬间三角形整笔消失；
-        // 与本单三角形语义对齐（左外照画、右外不画）
+        // 已配对三角并入值域：只算视口内实际画出来的斜边部分（ChartTradeRange，与服务端
+        // 0.4.125 同口径）。开仓根在视口外时不再把它的开仓价并入——否则横贯视口的老仓会把
+        // 纵轴撑高数倍、K 线被压扁；竖边与底边越出视口的部分由绘图区 clip 掉。
         var lines = ChartTool.LinesFrom(_state.ActiveTradeHistory, KlineVarietyCode, bars, duration.Seconds, KlineContractSymbol)
             .Where(l => l.OpenIdx < end && l.CloseIdx >= start)
             .ToList();
@@ -484,8 +495,12 @@ internal sealed class KlineChart : Grid
         {
             foreach (var line in lines)
             {
-                priceHigh = Math.Max(priceHigh, Math.Max(line.OpenPrice, line.ClosePrice));
-                priceLow = Math.Min(priceLow, Math.Min(line.OpenPrice, line.ClosePrice));
+                if (ChartTradeRange.TradeRange(
+                        line.OpenIdx, line.OpenPrice, line.CloseIdx, line.ClosePrice, start, end) is { } r)
+                {
+                    priceHigh = Math.Max(priceHigh, r.High);
+                    priceLow = Math.Min(priceLow, r.Low);
+                }
             }
         }
         // 失败标记：只在「显示交易」开着时出现（与成交标记同一个开关），价位也纳入值域，
@@ -846,8 +861,9 @@ internal sealed class KlineChart : Grid
                 }
                 // 图外段：与最新价指示线完全同款——从视口最后一根起笔，连到标注文字前留一点距离；
                 // 最新一根不在视口（平移/跳转历史）时，标注与这段线都不画（水平线/三角形保留）；
-                // 十字光标开启时隐藏静态标注，避免与光标读数叠在一处
-                if (end == bars.Count && !_crosshairOn)
+                // 十字光标开启时隐藏静态标注，避免与光标读数叠在一处；
+                // 开仓根在视口右外时三角不画、开仓价未并入值域，y 落在绘图区外：该 tail 与价签也不画。
+                if (end == bars.Count && !_crosshairOn && y >= PriceTopInset && y <= priceAreaBottom)
                 {
                     var lastVisibleX = X(visible.Count - 1);
                     _plot.Children.Add(new Line
@@ -916,7 +932,9 @@ internal sealed class KlineChart : Grid
         // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前
         // （不裁进绘图区，与最新价指示线一样一直连到文字前）；
         // 右缘标注只放价格（避免中文前缀超出 58pt 右标注区）。
-        // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；开仓点 xO 可在视口左外，起点钳到绘图区左缘。
+        // 命中已要求收口点 C 在绘图区内；开仓点 xO 可在视口左外，起点钳到绘图区左缘。
+        // 开仓根在视口外时它的价格未并入值域，y 会落在绘图区外：该端点的指示线、价签
+        // 与价差文字都不画，免得横穿别的区域或叠在界面外（与服务端 0.4.125 同口径）。
         if (_showTradeMarks && HighlightedLineId is { } hoverId && lines.FirstOrDefault(l => l.Id == hoverId) is { } hoveredLine)
         {
             var endpoints = new[]
@@ -928,6 +946,10 @@ internal sealed class KlineChart : Grid
             };
             foreach (var (x, y, price) in endpoints)
             {
+                if (y < PriceTopInset || y > priceAreaBottom)
+                {
+                    continue;
+                }
                 _plot.Children.Add(new Line
                 {
                     X1 = Math.Max(x, plotLeft), Y1 = y,
@@ -949,13 +971,16 @@ internal sealed class KlineChart : Grid
             var closeX = XGlobal(hoveredLine.CloseIdx);
             var spreadW = LabelW(spreadText);
             var spreadX = Math.Clamp(closeX + 4, plotLeft, Math.Max(plotLeft, plotRight - spreadW));
-            _plot.Children.Add(new TextBlock
+            if (midY >= PriceTopInset && midY <= priceAreaBottom)
             {
-                Text = spreadText,
-                FontSize = 11,
-                Foreground = new SolidColorBrush(spread >= 0 ? ChartPalette.Up : ChartPalette.Down),
-                RenderTransform = new TranslateTransform { X = spreadX, Y = midY - 7 },
-            });
+                _plot.Children.Add(new TextBlock
+                {
+                    Text = spreadText,
+                    FontSize = 11,
+                    Foreground = new SolidColorBrush(spread >= 0 ? ChartPalette.Up : ChartPalette.Down),
+                    RenderTransform = new TranslateTransform { X = spreadX, Y = midY - 7 },
+                });
+            }
         }
 
         // ---- 成交量副图 ----
@@ -1635,7 +1660,10 @@ internal sealed class KlineChart : Grid
         {
             bool InPlot(Point q)
                 => q.X >= PlotLeft && q.X <= PlotRight && q.Y >= PriceTopInset && q.Y <= _crossPriceAreaBottom;
-            if (!InPlot(r) || !InPlot(c)) continue;
+            // 只要求收口点 c 在绘图区内且鼠标点在绘图区；不再要求直角点 r 的 y 也在绘图区内：
+            // 开仓根在视口外时开仓价不并入值域，r.y（=开仓价 y）会落在绘图区外，
+            // 而该三角在视口内画出的部分依然可点（与服务端 0.4.125 同口径）。
+            if (!InPlot(c) || !InPlot(p)) continue;
             var d1 = Sign(o, c, p);
             var d2 = Sign(c, r, p);
             var d3 = Sign(r, o, p);

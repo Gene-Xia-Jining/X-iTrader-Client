@@ -1,4 +1,5 @@
 import SwiftUI
+import iTraderCore
 
 // MARK: - 行情区（模拟页主体）：K 线图 + 成交明细弹窗
 //
@@ -761,11 +762,26 @@ struct MarketChartView: View {
                 if let l = old.low { priceLow = min(priceLow, CGFloat(l)) }
             }
         }
-        // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
-        if showTradeMarks {
+        // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开。
+        // 本单持仓三角：开仓根在视口左外时从视口左缘以开仓价起笔（不是插值），
+        // 两端价（开仓价 / 最新收盘）都要并入，故用 ChartTradeRange.positionRange 同口径；
+        // 开仓根在视口右外（平移到开仓之前的历史）时不画三角，也不撑值域。
+        if showTradeMarks, let lastClose = bars.last?.close {
             for pos in openPositions {
-                priceHigh = max(priceHigh, CGFloat(pos.openPrice))
-                priceLow = min(priceLow, CGFloat(pos.openPrice))
+                let openIdx: Int
+                if let openTimeMs = pos.openTimeMs,
+                   let oi = Self.barIndex(ofTimeMs: openTimeMs, in: bars) {
+                    openIdx = oi
+                } else {
+                    continue  // 配不到开仓时间就不画三角（绘制侧同样 continue）
+                }
+                guard let r = ChartTradeRange.positionRange(
+                    openIdx: openIdx, openPrice: pos.openPrice,
+                    lastIdx: bars.count - 1, lastClose: lastClose,
+                    start: start, end: end
+                ) else { continue }
+                priceHigh = max(priceHigh, CGFloat(r.high))
+                priceLow = min(priceLow, CGFloat(r.low))
             }
         }
         // 最新一根的收盘纳入值域（右缘最新价标注用）；平移/跳转历史时它在视口外、标注不画，也不撑值域
@@ -773,10 +789,9 @@ struct MarketChartView: View {
             priceHigh = max(priceHigh, CGFloat(lastClose))
             priceLow = min(priceLow, CGFloat(lastClose))
         }
-        // 连线端点也纳入值域：一端在视口外时，线才能伸出边界不被截断。
-        // 视口过滤按「交易区间与视口相交」而非端点在视口内：持仓区间横贯视口（两端点都在
-        // 视口外）时也要画，否则视口末端左移跨过端点根的瞬间三角形整笔消失；
-        // 与本单三角形语义对齐（左外照画、右外不画）
+        // 已配对三角并入值域：只算视口内实际画出来的斜边部分（ChartTradeRange，与服务端
+        // 0.4.125 同口径）。开仓根在视口外时不再把它的开仓价并入——否则横贯视口的老仓会把
+        // 纵轴撑高数倍、K 线被压扁；竖边与底边越出视口的部分由绘图区 clip 掉。
         let lines = ChartTradeLine.lines(
             from: appState.activeTradeHistory, varietyCode: varietyCode, bars: bars,
             contractSymbol: klineContractSymbol,
@@ -785,8 +800,14 @@ struct MarketChartView: View {
             .filter { $0.openIdx < end && $0.closeIdx >= start }
         if showTradeMarks {
             for line in lines {
-                priceHigh = max(priceHigh, CGFloat(line.openPrice), CGFloat(line.closePrice))
-                priceLow = min(priceLow, CGFloat(line.openPrice), CGFloat(line.closePrice))
+                if let r = ChartTradeRange.tradeRange(
+                    openIdx: line.openIdx, openPrice: line.openPrice,
+                    closeIdx: line.closeIdx, closePrice: line.closePrice,
+                    start: start, end: end
+                ) {
+                    priceHigh = max(priceHigh, CGFloat(r.high))
+                    priceLow = min(priceLow, CGFloat(r.low))
+                }
             }
         }
         // 失败标记：只在「显示交易」开着时出现（与成交标记同一个开关），
@@ -954,7 +975,10 @@ struct MarketChartView: View {
             func inPlot(_ p: CGPoint) -> Bool {
                 p.x >= geo.plotLeft && p.x <= geo.plotRight && p.y >= priceTop && p.y <= geo.priceAreaBottom
             }
-            guard inPlot(r), inPlot(c) else { continue }
+            // 只要求收口点 c 在绘图区内且鼠标点在绘图区；不再要求直角点 r 的 y 也在绘图区内：
+            // 开仓根在视口外时开仓价不并入值域，r.y（=开仓价 y）会落在绘图区外，
+            // 而该三角在视口内画出的部分依然可点（与服务端 0.4.125 同口径）。
+            guard inPlot(c), inPlot(point) else { continue }
             if inside(point.x, point.y, o, c, r) {
                 let area = abs(xC - xO) * abs(yC - yO) / 2
                 if area < hitArea { hitArea = area; hit = line }
@@ -1330,7 +1354,8 @@ struct MarketChartView: View {
                     // 否则底边会被描两遍而更深。只有图外段 tail（中性色，通向价格标注）独立保留。
                     // tail 与最新价指示线完全同款：从视口最后一根起笔，连到标注文字前留一点距离；
                     // 最新一根不在视口（平移/跳转历史）时，标注与 tail 都不画（水平线/三角形保留）。
-                    if end == bars.count && !crosshairOn {
+                    // 开仓根在视口右外时三角不画、开仓价未并入值域，y 落在绘图区外：该 tail 与价签也不画。
+                    if end == bars.count && !crosshairOn, y >= priceTop, y <= priceAreaBottom {
                         var tail = Path()
                         tail.move(to: CGPoint(x: xIndex(visible.count - 1), y: y))
                         tail.addLine(to: CGPoint(x: guideEndX(ChartTool.formatPrice(openPrice)), y: y))
@@ -1381,7 +1406,9 @@ struct MarketChartView: View {
             // 中性轴文字色 0.5 透明度 1pt 实线，从对应端点连到右缘标注文字左缘前 1pt
             // （不裁进绘图区，与最新价指示线一样一直连到文字前）；
             // 右缘标注用轴文字色 11pt 等宽数字右对齐（只放价格，避免中文前缀超出 58pt 右标注区）。
-            // 命中已要求直角点 R 与平仓点 C 都落在绘图区内；开仓点 xO 可在视口左外，起点钳到绘图区左缘。
+            // 命中已要求收口点 C 在绘图区内；开仓点 xO 可在视口左外，起点钳到绘图区左缘。
+            // 开仓根在视口外时它的价格未并入值域，y 会落在绘图区外：该端点的指示线、价签
+            // 与价差文字都不画，免得横穿别的区域或叠在界面外（与服务端 0.4.125 同口径）。
             if showTradeMarks, let hoverId = highlightedLineId, let line = lines.first(where: { $0.id == hoverId }) {
                 let xO = xGlobal(line.openIdx), xC = xGlobal(line.closeIdx)
                 let yO = yPrice(line.openPrice), yC = yPrice(line.closePrice)
@@ -1389,6 +1416,7 @@ struct MarketChartView: View {
                     (xO, yO, ChartTool.formatPrice(line.openPrice)),
                     (xC, yC, ChartTool.formatPrice(line.closePrice)),
                 ] {
+                    guard y >= priceTop, y <= priceAreaBottom else { continue }
                     var guide = Path()
                     guide.move(to: CGPoint(x: max(x, plotLeft), y: y))
                     guide.addLine(to: CGPoint(x: guideEndX(price), y: y))
@@ -1399,7 +1427,7 @@ struct MarketChartView: View {
                 for (y, price) in [
                     (yO, ChartTool.formatPrice(line.openPrice)),
                     (yC, ChartTool.formatPrice(line.closePrice)),
-                ] {
+                ] where y >= priceTop && y <= priceAreaBottom {
                     ctx.draw(
                         Text(price)
                             .font(.system(size: 11).monospacedDigit())
@@ -1416,13 +1444,15 @@ struct MarketChartView: View {
                 let spreadColor = spread >= 0 ? ChartPalette.up : ChartPalette.down
                 let w = labelWidth(spreadText)
                 let labelX = min(max(xC + 4, plotLeft), max(plotLeft, plotRight - w))
-                ctx.draw(
-                    Text(spreadText)
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundColor(spreadColor),
-                    at: CGPoint(x: labelX, y: midY),
-                    anchor: .leading
-                )
+                if midY >= priceTop, midY <= priceAreaBottom {
+                    ctx.draw(
+                        Text(spreadText)
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(spreadColor),
+                        at: CGPoint(x: labelX, y: midY),
+                        anchor: .leading
+                    )
+                }
             }
 
             // ---- 成交量副图 ----
