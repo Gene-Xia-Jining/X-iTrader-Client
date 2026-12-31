@@ -104,18 +104,21 @@ public sealed partial class SimulationPage : Page
     private TradeDetailTable? _tradeDetail;
     /// <summary>「显示交易」文字开关当前状态（与 K 线图共用 kline.showTradeMarks 偏好）</summary>
     private bool _showTradeOn;
+    /// <summary>「非主力合约」文字开关当前状态（与 K 线图共用 kline.showOldContract 偏好，默认开）</summary>
+    private bool _showOldContractOn;
 
     // -------- 页顶入口行：整行可拖动重排，顺序持久化到 ShellPrefs（对齐 mac 的 EntryBarOrderStore）--------
 
     /// <summary>入口项键：与 XAML 里的 Tag、mac 壳 EntryBarItem.rawValue 一致</summary>
     private string EntryOrderPrefKey => _tag == "live" ? "live.entryOrder.v3" : "sim.entryOrder.v10";
-    // 默认分区：左=成交明细/行情品种/交易策略/账户信息/⋯，中=周期，右=快速开始/全景/重置/显示交易（与 mac 壳默认一致）
+    // 默认分区：左=成交明细/行情品种/交易策略/账户信息/⋯，中=周期，右=快速开始/全景/重置/显示交易/非主力合约（与 mac 壳默认一致）
     // 0.8.6 起常见问题入口移到顶栏，旧存档里的 faq 由 LoadEntryOrder 的 Where(EntryKeys.Contains) 丢弃；
     // 0.8.25 起历史成交移到「⋯」浮层并更名「统计分析」，旧存档里的 trades 同样被丢弃；
-    // v10 新增「strategy」入口项（品种与策略按钮分开）
+    // v10 新增「strategy」入口项（品种与策略按钮分开）；
+    // 0.8.19 新增「oldContract」入口项（非主力合约，默认开）。
     private static readonly string[] EntryLeadKeys = ["detail", "symbol", "strategy", "account", "more"];
     private static readonly string[] EntryCenterKeys = ["period"];
-    private static readonly string[] EntryTrailingKeys = ["start", "fitAll", "reset", "showTrade"];
+    private static readonly string[] EntryTrailingKeys = ["start", "fitAll", "reset", "showTrade", "oldContract"];
     private string[] EntryKeys => [.. EntryLeadKeys, .. EntryCenterKeys, .. EntryTrailingKeys];
     /// <summary>当前入口全局序；配合两个分界决定控件落在哪个区</summary>
     private readonly List<string> _entryOrder = [];
@@ -183,6 +186,7 @@ public sealed partial class SimulationPage : Page
     {
         InitializeComponent();
         _showTradeOn = KlineChart.ReadSavedShowTradeMarks();
+        _showOldContractOn = KlineChart.ReadSavedShowOldContract();
         _theme = new ThemedPage(this, ApplyPalette, OnStateChanged);
         LoadEntryOrder();   // 只恢复顺序与分界；行情区的周期/全景/重置控件建成后再 ApplyEntryOrder
         ApplyEntryOrder();
@@ -196,7 +200,7 @@ public sealed partial class SimulationPage : Page
 
         // 页顶入口行按钮：无描边，仅悬停淡底（默认模板的 PointerOver 会盖掉主题灰底，这里自己管）
         foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, StrategyEntryButton, AccountEntryButton,
-                                       EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle })
+                                       EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle, OldContractToggle })
         {
             SetupEntryButtonHover(button);
         }
@@ -1278,6 +1282,22 @@ public sealed partial class SimulationPage : Page
         ShowTradeLabel.Foreground = Brush(Palette.Ink);
     }
 
+    /// <summary>「非主力合约」文字开关：点一下切换，写偏好并通知图表按新显隐重绘</summary>
+    private void OnOldContractClick(object sender, RoutedEventArgs e)
+    {
+        HideTradeDetailPanel();
+        _showOldContractOn = !_showOldContractOn;
+        KlineChart.SetOldContractVisibility(_showOldContractOn);
+        RefreshOldContractLabel();
+    }
+
+    /// <summary>「非主力合约」文字开关文案（普通文字色，不做开/关着色）</summary>
+    private void RefreshOldContractLabel()
+    {
+        OldContractLabel.Text = _showOldContractOn ? "非主力合约：开" : "非主力合约：关";
+        OldContractLabel.Foreground = Brush(Palette.Ink);
+    }
+
     private void OnStartDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Start);
 
     private void OnAccountDialogClick(object sender, RoutedEventArgs e) => ShowDialog(DialogKind.Account);
@@ -1421,7 +1441,20 @@ public sealed partial class SimulationPage : Page
         {
             foreach (var key in EntryKeys)
             {
-                if (!clean.Contains(key)) clean.Add(key);
+                if (!clean.Contains(key))
+                {
+                    // 0.8.19 新增的「非主力合约」插在「显示交易」之后（与 mac sanitized 同规则）
+                    if (key == "oldContract")
+                    {
+                        var anchor = clean.IndexOf("showTrade");
+                        if (anchor >= 0)
+                        {
+                            clean.Insert(anchor + 1, key);
+                            continue;
+                        }
+                    }
+                    clean.Add(key);
+                }
             }
         }
         _entryOrder.Clear();
@@ -1430,6 +1463,21 @@ public sealed partial class SimulationPage : Page
         // 分界按原序里保留下来的项数；播种（无存档）时用默认分界
         var lead = seeded ? EntryLeadKeys.Length : keptLead;
         var center = seeded ? EntryLeadKeys.Length + EntryCenterKeys.Length : keptCenter;
+        // 「非主力合约」是旧档不存在的新项：若插入点在分区内，分界右移让它留在原分区
+        // （紧邻「显示交易」）；与 mac EntryBarOrderStore.init 同规则
+        if (!seeded && !saved.Contains("oldContract") && clean.IndexOf("oldContract") is var oldIdx && oldIdx > 0 && clean[oldIdx - 1] == "showTrade")
+        {
+            var insertAt = oldIdx;
+            if (insertAt <= lead)
+            {
+                lead += 1;
+                center += 1;
+            }
+            else if (insertAt <= center)
+            {
+                center += 1;
+            }
+        }
         _entryLeadEnd = Math.Clamp(lead, 0, clean.Count);
         _entryCenterEnd = Math.Clamp(center, _entryLeadEnd, clean.Count);
         if (seeded)
@@ -2205,7 +2253,7 @@ public sealed partial class SimulationPage : Page
         this.RequestedTheme = Host.IsDark ? ElementTheme.Dark : ElementTheme.Light;
 
         // 页顶入口胶囊：无描边（只有悬停淡底，同 mac）
-        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, StrategyEntryButton, AccountEntryButton, EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle })
+        foreach (var button in new[] { StartEntryButton, KlineSymbolEntryButton, StrategyEntryButton, AccountEntryButton, EntryMoreButton, TradeDetailRevealButton, ShowTradeToggle, OldContractToggle })
         {
             button.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             button.BorderThickness = new Thickness(0);
@@ -2219,6 +2267,7 @@ public sealed partial class SimulationPage : Page
         // 「⋯」只有图标，配色对齐顶栏「⋯」（dim 中性色）
         EntryMoreIcon.Foreground = Brush(Palette.Dim);
         ShowTradeIcon.Foreground = Brush(ThemeTokens.IconManual(Host.IsDark));
+        OldContractIcon.Foreground = Brush(ThemeTokens.IconManual(Host.IsDark));
         TradeDetailRevealIcon.Foreground = Brush(ThemeTokens.IconDesign(Host.IsDark));
         // 胶囊内的文字显式上色：Content 换成自绘 StackPanel 后不再从 Button.Foreground 继承
         foreach (var label in new[] { StartEntryLabel, AccountEntryLabel,
@@ -2226,8 +2275,9 @@ public sealed partial class SimulationPage : Page
         {
             label.Foreground = Brush(Palette.Ink);
         }
-        // 显示交易：文字开关文案与开/关配色随主题刷新
+        // 显示交易 / 非主力合约：文字开关文案与开/关配色随主题刷新
         RefreshShowTradeLabel();
+        RefreshOldContractLabel();
 
         // 入口弹窗卡片：外观随主题
         DialogCard.Background = Brush(Palette.Card);

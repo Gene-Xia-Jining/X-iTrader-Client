@@ -316,7 +316,7 @@ final class TopBarNavRectStore {
 /// 页顶入口行的可拖项：入口胶囊 + 「成交明细」+ 周期组 + 全景/重置。
 /// 整行所有按钮都能拖动、都能记住顺序（rawValue 直接落 JSON，新增项由 sanitized 补齐）。
 enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
-    case detail, period, fitAll, reset, start, symbol, strategy, showTrade, account, more
+    case detail, period, fitAll, reset, start, symbol, strategy, showTrade, oldContract, account, more
 
     var id: String { rawValue }
 
@@ -330,6 +330,7 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         case .symbol: return "行情品种"
         case .strategy: return "交易策略"
         case .showTrade: return "显示交易"
+        case .oldContract: return "非主力合约"
         case .account: return "账户信息"
         case .more: return "更多"
         }
@@ -349,6 +350,8 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         // 策略图标同样沿用底部状态栏的策略图标（wand.and.stars）
         case .strategy: return "wand.and.stars"
         case .showTrade: return "eye"
+        // 与服务端「非主力合约」同一枚图标（square.2.layers.3d）
+        case .oldContract: return "square.2.layers.3d"
         case .account: return "person.crop.circle"
         case .more: return "ellipsis"
         }
@@ -366,28 +369,36 @@ enum EntryBarItem: String, CaseIterable, Codable, Identifiable {
         // 策略图标配色与底部状态栏一致（手动青）
         case .strategy: return AppTheme.iconManual(s)
         case .showTrade: return AppTheme.iconManual(s)
+        case .oldContract: return AppTheme.iconManual(s)
         case .account: return AppTheme.iconLive(s)
         // 「⋯」只有图标，配色对齐顶栏「⋯」（dim 中性色）
         case .more: return AppTheme.dim(s)
         }
     }
 
-    /// 默认分区：左「成交明细 / 行情品种 / 交易策略 / 账户信息 / ⋯」，中「周期」，右「快速开始 / 全景 / 重置 / 显示交易」。
+    /// 默认分区：左「成交明细 / 行情品种 / 交易策略 / 账户信息 / ⋯」，中「周期」，右「快速开始 / 全景 / 重置 / 显示交易 / 非主力合约」。
     /// 「历史成交」自 0.8.25 起移入「⋯」浮层并更名「统计分析」，不再是入口行可拖项。
     static let defaultLead: [EntryBarItem] = [.detail, .symbol, .strategy, .account, .more]
     static let defaultCenter: [EntryBarItem] = [.period]
-    static let defaultTrailing: [EntryBarItem] = [.start, .fitAll, .reset, .showTrade]
+    static let defaultTrailing: [EntryBarItem] = [.start, .fitAll, .reset, .showTrade, .oldContract]
 
     static var defaultArrangement: (order: [EntryBarItem], leadEnd: Int, centerEnd: Int) {
         (defaultLead + defaultCenter + defaultTrailing,
          defaultLead.count, defaultLead.count + defaultCenter.count)
     }
 
-    /// 去重 + 补缺失：旧档缺项追加到尾部（与顶栏 TopBarPill.sanitized 同规则）。
+    /// 去重 + 补缺失：旧档缺项追加到尾部；「非主力合约」是 0.8.19 新增项，
+    /// 紧跟「显示交易」之后补入（之后仍可正常拖动重排）。
     static func sanitized(_ order: [EntryBarItem], allowed: [EntryBarItem] = allCases) -> [EntryBarItem] {
         var seen = Set<EntryBarItem>()
         var clean = order.filter { allowed.contains($0) && seen.insert($0).inserted }
-        for item in allowed where !seen.contains(item) { clean.append(item) }
+        for item in allowed where !seen.contains(item) {
+            if item == .oldContract, let anchor = clean.firstIndex(of: .showTrade) {
+                clean.insert(item, at: anchor + 1)
+            } else {
+                clean.append(item)
+            }
+        }
         return clean
     }
 }
@@ -433,13 +444,30 @@ final class EntryBarOrderStore: ObservableObject {
             seeded = true
         }
         let clean = EntryBarItem.sanitized(restored.order, allowed: allowed)
-        let lead = min(max(restored.leadEnd, 0), clean.count)
-        let center = min(max(restored.centerEnd, lead), clean.count)
+        var lead = min(max(restored.leadEnd, 0), clean.count)
+        var center = min(max(restored.centerEnd, lead), clean.count)
+        // 0.8.19 新增「非主力合约」项：旧存档缺该项时 sanitized 把它插在「显示交易」
+        // 之后；若插入点在分区内，分界同步右移，让它留在原分区里紧邻「显示交易」。
+        if clean != restored.order, !restored.order.contains(.oldContract),
+           let t = clean.firstIndex(of: .showTrade), t + 1 < clean.count,
+           clean[t + 1] == .oldContract {
+            let insertAt = t + 1
+            if insertAt <= lead {
+                lead += 1
+                center += 1
+            } else if insertAt <= center {
+                center += 1
+            }
+            lead = min(max(lead, 0), clean.count)
+            center = min(max(center, lead), clean.count)
+        }
         order = clean
         leadEnd = lead
         centerEnd = center
-        // 首次播种立即落盘：不拖动也留下存档
-        if seeded { save() }
+        // 首次播种 / 旧档补齐或分界被钳正后写回，后续启动按新快照读取
+        if seeded || clean != restored.order || lead != restored.leadEnd || center != restored.centerEnd {
+            save()
+        }
     }
 
     func zoneItems(_ zone: ToolbarZone) -> [EntryBarItem] {
@@ -615,6 +643,8 @@ struct SimulationView: View {
     }
     /// 成交标记显隐：与 K 线图共用偏好键，入口工具条开关即时生效
     @AppStorage("kline.showTradeMarks") private var showTradeMarks: Bool = true
+    /// 非主力合约叠加显隐（换月后旧合约 K 线底层淡色显示 1 个月）：与 K 线图共用偏好键，默认开
+    @AppStorage("kline.showOldContract") private var showOldContract: Bool = true
 
     // 表单
     @State private var phone = ""
@@ -1142,9 +1172,15 @@ struct SimulationView: View {
             }
         case .showTrade:
             // 文字开关：图标+「显示交易：开/关」，普通文字色、无描边
-            ShowTradeToggle(scheme: scheme, isOn: $showTradeMarks,
-                            systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme),
-                            onTap: { closeTradeDetail() })
+            EntryColonToggle(scheme: scheme, title: item.title, isOn: $showTradeMarks,
+                             systemImage: item.systemImage ?? "eye", iconTint: item.tint(scheme),
+                             onTap: { closeTradeDetail() })
+        case .oldContract:
+            // 非主力合约叠加开关（默认开）：换月后旧合约 K 线底层淡色显示 1 个月
+            EntryColonToggle(scheme: scheme, title: item.title, isOn: $showOldContract,
+                             systemImage: item.systemImage ?? "square.2.layers.3d",
+                             iconTint: item.tint(scheme),
+                             onTap: { closeTradeDetail() })
         case .symbol:
             // 行情品种：与入口胶囊同款高度，文案只显示当前订阅品种（代码 | 中文名），悬停淡底
             Button {
@@ -1965,9 +2001,11 @@ struct SimulationView: View {
         }
     }
 
-    /// 「显示交易」文字开关：图标+文字（开/关），普通文字色、无描边、无系统 Toggle。
-    private struct ShowTradeToggle: View {
+    /// 入口行文字开关：图标+「<title>：开/关」，普通文字色、无描边、无系统 Toggle。
+    /// 「显示交易」「非主力合约」共用同一样式。
+    private struct EntryColonToggle: View {
         let scheme: ColorScheme
+        let title: String
         @Binding var isOn: Bool
         /// 彩色图标（与其他入口胶囊同款 12 号 SF Symbol）
         let systemImage: String
@@ -1985,7 +2023,7 @@ struct SimulationView: View {
                     Image(systemName: systemImage)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(iconTint)
-                    Text("显示交易：\(isOn ? "开" : "关")")
+                    Text("\(title)：\(isOn ? "开" : "关")")
                         .font(AppTheme.dimFont)
                         .foregroundColor(AppTheme.primary(scheme))
                         .lineLimit(1)

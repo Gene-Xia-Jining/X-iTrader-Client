@@ -250,6 +250,162 @@ def _save_sim(service: BackendService, tq_account="user", tq_password="pass"):
     )
 
 
+def _make_cont_frame(rows, symbol="KQ.m@CZCE.SA"):
+    """构造 query_his_cont_quotes 的返回表：rows = [(date_str, underlying), ...]"""
+    import pandas as pd
+
+    dates = pd.to_datetime([r[0] for r in rows])
+    return pd.DataFrame({"date": dates, symbol: [r[1] for r in rows]})
+
+
+class _FakeApi:
+    def __init__(self, cont=None, raise_on_query=False):
+        self._cont = cont
+        self._raise_on_query = raise_on_query
+
+    def query_his_cont_quotes(self, symbol, n=40):
+        if self._raise_on_query:
+            raise RuntimeError("query failed")
+        return self._cont
+
+
+def _utc_ms(y, m, d, hh=0, mm=0):
+    """UTC 时间 → 毫秒时间戳（测试断言边界用）。"""
+    from datetime import datetime, timezone
+
+    return int(datetime(y, m, d, hh, mm, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+class OldContractForTest(unittest.TestCase):
+    """换月旧合约发现（主连日历 → 旧合约 + 换月点毫秒）。"""
+
+    def test_recent_rollover_returns_old_contract_and_boundary(self):
+        from src.infrastructure.trading.tqsdk_klines import old_contract_for
+        # 当前主力 SA705；2026-12-02 切换（最后一天 SA701 → 首日 SA705）
+        cont = _make_cont_frame([
+            ("2026-11-28", "CZCE.SA701"),
+            ("2026-11-29", "CZCE.SA701"),
+            ("2026-12-01", "CZCE.SA701"),
+            ("2026-12-02", "CZCE.SA705"),
+            ("2026-12-03", "CZCE.SA705"),
+        ])
+        now_ms = _utc_ms(2026, 12, 3, 4)
+        # 无夜盘品种：2026-12-02 09:00 北京时间 = 2026-12-02 01:00 UTC
+        old, boundary = old_contract_for(_FakeApi(cont), "KQ.m@CZCE.SA", now_ms, {})
+        self.assertEqual(old, "CZCE.SA701")
+        self.assertEqual(boundary, _utc_ms(2026, 12, 2, 1))
+
+    def test_night_session_boundary_is_previous_day_2100_cst(self):
+        from src.infrastructure.trading.tqsdk_klines import old_contract_for
+        cont = _make_cont_frame([
+            ("2026-12-01", "CZCE.SA701"),
+            ("2026-12-02", "CZCE.SA705"),
+        ])
+        # 有夜盘：换月交易日的夜盘在前一交易日 21:00 开始 = 2026-12-01 13:00 UTC
+        now_ms = _utc_ms(2026, 12, 3, 4)
+        _, boundary = old_contract_for(
+            _FakeApi(cont), "KQ.m@CZCE.SA", now_ms,
+            {"night": [["21:00:00", "23:00:00"]]},
+        )
+        self.assertEqual(boundary, _utc_ms(2026, 12, 1, 13))
+
+    def test_rollover_older_than_a_month_returns_empty(self):
+        from src.infrastructure.trading.tqsdk_klines import old_contract_for
+        cont = _make_cont_frame([
+            ("2026-09-01", "CZCE.SA701"),
+            ("2026-09-02", "CZCE.SA705"),
+        ])
+        now_ms = _utc_ms(2026, 12, 3, 4)
+        self.assertEqual(
+            old_contract_for(_FakeApi(cont), "KQ.m@CZCE.SA", now_ms, {}), ("", 0),
+        )
+
+    def test_no_rollover_in_window_returns_empty(self):
+        from src.infrastructure.trading.tqsdk_klines import old_contract_for
+        cont = _make_cont_frame([("2026-12-01", "CZCE.SA701"), ("2026-12-02", "CZCE.SA701")])
+        self.assertEqual(
+            old_contract_for(_FakeApi(cont), "KQ.m@CZCE.SA", _utc_ms(2026, 12, 3, 4), {}),
+            ("", 0),
+        )
+
+    def test_concrete_contract_and_query_error_return_empty(self):
+        from src.infrastructure.trading.tqsdk_klines import old_contract_for
+        cont = _make_cont_frame([("2026-12-01", "CZCE.SA701"), ("2026-12-02", "CZCE.SA705")])
+        # 具体合约没有「旧合约」概念
+        self.assertEqual(
+            old_contract_for(_FakeApi(cont), "CZCE.SA705", _utc_ms(2026, 12, 3, 4), {}),
+            ("", 0),
+        )
+        # 查询异常只退化为没有旧合约，不抛出
+        self.assertEqual(
+            old_contract_for(
+                _FakeApi(raise_on_query=True), "KQ.m@CZCE.SA", _utc_ms(2026, 12, 3, 4), {},
+            ),
+            ("", 0),
+        )
+
+
+class OldContractOverlayTest(unittest.TestCase):
+    """KlineWatcher 的旧合约叠加：快照与事件均带 old_contract / old_bars。"""
+
+    def test_old_bars_only_after_rollover_boundary(self):
+        from src.infrastructure.trading.tqsdk_klines import _filter_after
+        bars = [
+            {"datetime": 1000, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0},
+            {"datetime": 2000, "open": 2.0, "high": 2.0, "low": 2.0, "close": 2.0, "volume": 1.0},
+            {"datetime": 3000, "open": 3.0, "high": 3.0, "low": 3.0, "close": 3.0, "volume": 1.0},
+        ]
+        self.assertEqual([b["datetime"] for b in _filter_after(bars, 2000)], [2000, 3000])
+        # 没有换月点（0）不裁剪
+        self.assertEqual(len(_filter_after(bars, 0)), 3)
+
+    def test_publish_carries_old_contract_fields_in_snapshot_and_events(self):
+        watcher = KlineWatcher(("user", "pass"))
+        try:
+            updates = []
+            watcher._on_update = updates.append
+            watcher.set_request("KQ.m@CZCE.SA", "15m")
+            bars = [
+                {"datetime": 1, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0},
+            ]
+            old_bars = [
+                {"datetime": 2, "open": 9.0, "high": 9.0, "low": 9.0, "close": 9.0, "volume": 1.0},
+            ]
+            watcher._publish(
+                "KQ.m@CZCE.SA", "15m", bars, full=True,
+                old_contract="CZCE.SA701", old_bars=old_bars,
+            )
+            snap = watcher.get_snapshot(0.01)
+            self.assertEqual(snap["old_contract"], "CZCE.SA701")
+            self.assertEqual(snap["old_bars"], old_bars)
+            self.assertEqual(updates[-1]["old_contract"], "CZCE.SA701")
+            self.assertEqual(updates[-1]["old_bars"], old_bars)
+
+            # 增量发布同样带旧合约字段（换月点后旧合约根可能更新）
+            old_bars2 = [
+                {"datetime": 2, "open": 9.0, "high": 9.5, "low": 9.0, "close": 9.5, "volume": 2.0},
+            ]
+            watcher._publish(
+                "KQ.m@CZCE.SA", "15m",
+                [{"datetime": 1, "open": 1.0, "high": 2.0, "low": 1.0, "close": 2.0, "volume": 3.0}],
+                old_contract="CZCE.SA701", old_bars=old_bars2,
+            )
+            snap = watcher.get_snapshot(0.01)
+            self.assertEqual(snap["old_bars"], old_bars2)
+            self.assertEqual(updates[-1]["old_bars"], old_bars2)
+        finally:
+            watcher.stop()
+
+    def test_placeholder_snapshot_has_empty_old_fields(self):
+        watcher = KlineWatcher(("user", "pass"))
+        try:
+            snap = watcher.get_snapshot(0.01)
+            self.assertEqual(snap["old_contract"], "")
+            self.assertEqual(snap["old_bars"], [])
+        finally:
+            watcher.stop()
+
+
 class KlinesSubscribeTest(unittest.TestCase):
     def test_requires_configured_account(self):
         service = _make_service()

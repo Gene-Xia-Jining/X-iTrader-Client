@@ -13,6 +13,10 @@ import SwiftUI
 @MainActor
 final class KlineStore: ObservableObject {
     @Published var bars: [KlineBar] = []
+    /// 换月旧合约叠加（与服务端 0.4.122 同口径）：主连换月后旧合约 K 线继续
+    /// 底层淡色显示 1 个月；old_contract 为空表示当前没有可叠加的旧合约。
+    @Published var oldContract: String = ""
+    @Published var oldBars: [KlineBar] = []
     @Published var error: String = "" {
         didSet { if error == Self.connectingText { markWaitingIfNeeded() } }
     }
@@ -48,6 +52,8 @@ final class KlineStore: ObservableObject {
         expectedSymbol = symbol
         expectedDuration = duration
         bars = []
+        oldContract = ""
+        oldBars = []
         error = ""
         waitStartedAt = Date()
     }
@@ -80,7 +86,14 @@ final class KlineStore: ObservableObject {
     /// 应用 klines 数据：全量替换，或尾部增量替换（窗口上限与后端 KLINE_COUNT 一致）。
     /// 增量只带尾部几根且按时间递增，从末尾向前找第一根 datetime >= 新数据首根的索引，
     /// 直接替换尾部，不再每轮全量去重排序。
-    func apply(symbol: String, duration: String, bars barsDict: [[String: Any]], full: Bool) {
+    ///
+    /// oldContract / oldBars 为换月旧合约叠加（与服务端 0.4.122 同口径）：
+    /// 每次事件都带当前旧合约与换月点之后的段，旧合约不变时按 datetime 合并、
+    /// 换合约时整体替换（旧合约段短、量小，合并成本可忽略）。
+    func apply(
+        symbol: String, duration: String, bars barsDict: [[String: Any]], full: Bool,
+        oldContract: String = "", oldBars oldBarsDict: [[String: Any]] = []
+    ) {
         guard accepts(symbol, duration) else { return }
         let incoming = barsDict.compactMap(KlineBar.from)
         if full {
@@ -91,9 +104,38 @@ final class KlineStore: ObservableObject {
             while idx > 0 && bars[idx - 1].datetime >= start { idx -= 1 }
             bars = Array((bars.prefix(idx) + incoming).suffix(4000))
         }
+        let incomingOld = oldBarsDict.compactMap(KlineBar.from)
+        if oldContract != self.oldContract {
+            // 换合约（或从无到有 / 变为无）：整体替换，不混入上一合约的旧根
+            self.oldContract = oldContract
+            self.oldBars = incomingOld
+        } else if !incomingOld.isEmpty {
+            // 同合约：按 datetime 线性覆盖合并（两条序列都按 datetime 升序），
+            // 旧合约段最多 1 个月（5m 约两千根），O(n) 合并每轮开销可忽略
+            oldBars = Self.mergeByDatetime(oldBars, incomingOld)
+        }
         error = ""
         if !bars.isEmpty {
             waitStartedAt = nil
         }
+    }
+
+    /// 按 datetime 升序合并两条 K 线序列：同 datetime 以 incoming 覆盖
+    private static func mergeByDatetime(_ existing: [KlineBar], _ incoming: [KlineBar]) -> [KlineBar] {
+        var out: [KlineBar] = []
+        out.reserveCapacity(existing.count + incoming.count)
+        var i = 0, j = 0
+        while i < existing.count && j < incoming.count {
+            if existing[i].datetime < incoming[j].datetime {
+                out.append(existing[i]); i += 1
+            } else if existing[i].datetime > incoming[j].datetime {
+                out.append(incoming[j]); j += 1
+            } else {
+                out.append(incoming[j]); i += 1; j += 1
+            }
+        }
+        while i < existing.count { out.append(existing[i]); i += 1 }
+        while j < incoming.count { out.append(incoming[j]); j += 1 }
+        return out
     }
 }

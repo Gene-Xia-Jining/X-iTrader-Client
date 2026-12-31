@@ -28,6 +28,11 @@ DEFAULT_DURATION = "15m"
 # TqSdk 单订阅上限 8964 根，首次订阅全量返回、之后事件只带尾部两根
 KLINE_COUNT = 4000
 
+# 换月后旧合约 K 线继续叠加显示多久（秒）：1 个月（按 30 天，与服务端 0.4.122 同口径）
+OLD_CONTRACT_KEEP_SECONDS = 30 * 24 * 3600
+# 主连换月检查间隔（秒）：不必每轮行情都拉主连表
+_OLD_CHECK_INTERVAL = 60.0
+
 # 裸品种码 → 天勤规范品种码（按交易所分组：上期/能源/大商/广期小写，郑商/中金大写）。
 # 服务器品种列表下发裸码（如 SA），直接喂给天勤会报 non-existent instrument，
 # 必须拼上交易所变成主连 KQ.m@CZCE.SA 才是可订阅的行情符号。
@@ -137,6 +142,96 @@ def bars_from_frame(klines) -> list[dict]:
     return bars
 
 
+def _rollover_boundary_ms(prev_day, day, trading_time: dict) -> int:
+    """换月交易日 → 换月点毫秒（真实 epoch，与服务端 effective_time 同口径）。
+
+    主连日历的 date 列是交易日零点（无时区的 pd.Timestamp，按东八区理解为该日
+    00:00）。主连在换月交易日所属的交易时段开始时切到新主力：有夜盘的品种在
+    前一交易日 21:00（北京时间，夜盘归属下一交易日）切换，无夜盘的品种在当日
+    09:00 切换。tqsdk 主连 K 线的 datetime 是真实 UTC epoch 纳秒，这里产出
+    真实 epoch 毫秒。
+    """
+
+    def bj_midnight_ms(ts) -> int:
+        # pd.Timestamp.value 把「朴素时间」当 UTC 毫秒；北京时间的零点比它早 8 小时
+        return int(ts.value // 1_000_000) - 8 * 3600 * 1000
+
+    if trading_time.get("night"):
+        # 换月交易日的夜盘从前一交易日 21:00 开始（周一的夜盘在周五晚）
+        return bj_midnight_ms(prev_day) + 21 * 3600 * 1000
+    # 无夜盘：当日 09:00（北京时间）
+    return bj_midnight_ms(day) + 9 * 3600 * 1000
+
+
+def old_contract_for(
+    api, symbol: str, now_ms: int, trading_time: dict, n: int = 40,
+) -> tuple[str, int]:
+    """主连最近一次换月（近 1 个月内）的旧合约与换月点毫秒；没有返回 ("", 0)。
+
+    用 tqsdk 的 query_his_cont_quotes 拉主连日历（交易日 → 主合约映射），
+    取末尾相邻两行映射变化处：倒数第二行的主合约即换月前旧合约，最后一行
+    为新主力。只在换月点距今 1 个月内返回——与服务器 0.4.122 同口径，
+    更早的换月不再叠加显示。
+
+    只支持主连（KQ.m@…）符号：具体合约（CZCE.SA701）没有「旧合约」概念。
+    任何异常（拉不到日历、字段缺失）都返回 ("", 0)：旧合约叠加是展示增强，
+    失败不能让主图报错。
+    """
+    if not symbol.startswith("KQ.m@"):
+        return "", 0
+    try:
+        cont = api.query_his_cont_quotes(symbol, n=n)
+    except Exception as e:
+        _logger.warning("主连日历查询失败 (%s): %s", symbol, e)
+        return "", 0
+    if cont is None or len(cont) < 2 or symbol not in cont.columns:
+        return "", 0
+    # 最后一行是当前主力；往前找最后一次映射变化
+    try:
+        last = str(cont[symbol].iloc[-1]).strip()
+    except Exception:
+        return "", 0
+    if not last:
+        return "", 0
+    idx = len(cont) - 1
+    while idx > 0 and str(cont[symbol].iloc[idx - 1]).strip() == last:
+        idx -= 1
+    if idx == 0:
+        return "", 0  # 整个窗口都是同一主力：窗口内没有换月
+    old_contract = str(cont[symbol].iloc[idx - 1]).strip()
+    if not old_contract:
+        return "", 0
+    try:
+        boundary_ms = _rollover_boundary_ms(cont["date"].iloc[idx - 1], cont["date"].iloc[idx], trading_time)
+    except Exception:
+        return "", 0
+    if boundary_ms <= 0 or now_ms - boundary_ms > OLD_CONTRACT_KEEP_SECONDS * 1000:
+        return "", 0
+    return old_contract, boundary_ms
+
+
+def _filter_after(bars: list[dict], boundary_ms: int) -> list[dict]:
+    """旧合约 K 线只保留换月点之后的段（换月前旧合约就是主连本身）。"""
+    if boundary_ms <= 0:
+        return bars
+    return [b for b in bars if b["datetime"] >= boundary_ms]
+
+
+def _subscribe_old_contract(
+    api, contract: str, duration: str, data_length: int,
+):
+    """订阅旧合约 K 线；失败返回 None（旧合约叠加是展示增强，不影响主图）。"""
+    try:
+        return api.get_kline_serial(
+            contract,
+            DURATIONS.get(duration, DURATIONS[DEFAULT_DURATION]),
+            data_length=data_length,
+        )
+    except Exception as e:
+        _logger.warning("旧合约 K 线订阅失败 (%s): %s", contract, e)
+        return None
+
+
 class KlineWatcher:
     """单个订阅请求的 K 线常驻监听会话。
 
@@ -144,7 +239,9 @@ class KlineWatcher:
     - 内存中维护当前品种 + 周期的 K 线序列；
     - 有变化时节流广播（on_update 回调），每次带最后两根（覆盖当前根更新与新根出现）；
     - 品种 / 周期切换由 set_request 记录新请求，线程检测到后重建会话；
-    - 断线后台退避重试，不影响主流程。
+    - 断线后台退避重试，不影响主流程；
+    - 换月旧合约叠加：主连换月后（近 1 个月内）额外订阅旧合约 K 线，
+      只下发换月点之后的段（与服务端 0.4.122 同口径）。
     """
 
     def __init__(
@@ -168,6 +265,13 @@ class KlineWatcher:
         self._snapshot_lock = threading.Lock()
         self._snapshot: Optional[dict] = None
         self._error = ""
+        # 换月旧合约叠加：主连换月后（近 1 个月内）旧合约 K 线继续叠加显示。
+        # 只在守护线程内读写，发布到快照时才持 _snapshot_lock。
+        self._old_contract: str = ""
+        self._old_start_ms: int = 0
+        self._old_checked_at: float = 0.0
+        self._old_bars: list[dict] = []
+        self._old_frame = None  # 旧合约 K 线序列（tqsdk DataFrame），无换月时为 None
 
         self._thread = threading.Thread(target=self._run, name="kline-watcher", daemon=True)
 
@@ -196,6 +300,12 @@ class KlineWatcher:
             # 而不是把旧品种数据当响应返回（否则壳端以为没反应）
             with self._snapshot_lock:
                 self._snapshot = None
+            # 旧合约叠加跟着请求走：上一品种的换月信息作废，重建会话时重查
+            self._old_contract = ""
+            self._old_start_ms = 0
+            self._old_bars = []
+            self._old_frame = None
+            self._old_checked_at = 0.0
             self._ready_event.clear()
             self._wake_event.set()
 
@@ -217,6 +327,8 @@ class KlineWatcher:
                 "bars": [],
                 "trading_time": {},
                 "error": self._error or "正在连接天勤获取行情…",
+                "old_contract": "",
+                "old_bars": [],
             }
 
     # -------- 守护线程 --------
@@ -228,6 +340,8 @@ class KlineWatcher:
         while not self._stopped:
             api = None
             switched = False
+            symbol = ""
+            duration = ""
             try:
                 with self._request_lock:
                     symbol = self._symbol
@@ -259,12 +373,36 @@ class KlineWatcher:
                 if self._stopped:
                     break
 
+                # 首帧先发主连（不等旧合约探测：query_his_cont_quotes 是网络请求，
+                # 不能拖慢图打开）；探测成功后带旧合约再发一次增量
                 self._error = ""
                 self._publish(
                     symbol, duration, bars_from_frame(klines),
                     full=True, trading_time=trading_time_dict(quote),
                 )
                 self._ready_event.set()
+
+                # 换月旧合约叠加：按主连日历发现最近换月（1 个月内），额外订阅
+                # 旧合约 K 线，只下发换月点之后的段。发现失败不影响主图。
+                self._old_contract = ""
+                self._old_start_ms = 0
+                self._old_bars = []
+                self._old_frame = None
+                self._old_checked_at = time.time()
+                try:
+                    self._sync_old_contract(
+                        api, symbol, duration, trading_time_dict(quote),
+                    )
+                except Exception as e:
+                    _logger.warning("旧合约换月探测失败 (%s): %s", symbol, e)
+                if self._old_contract:
+                    # 增量发布：主连只带尾部两根（快照已建立），旧合约段全量带出
+                    self._publish(
+                        symbol, duration, bars_from_frame(klines.tail(2)),
+                        trading_time=trading_time_dict(quote),
+                        old_contract=self._old_contract,
+                        old_bars=self._old_bars,
+                    )
 
                 # 常驻收包推进循环：有变化时节流广播
                 last_push = 0.0
@@ -280,10 +418,29 @@ class KlineWatcher:
                     now = time.time()
                     if changed and now - last_push >= _PUSH_INTERVAL:
                         last_push = now
+                        # 主连换月可能在会话中途发生：按 _OLD_CHECK_INTERVAL 轮询重查
+                        # （服务端同样节流查 contract_rollovers）；发现同一合约不重订
+                        if now - self._old_checked_at >= _OLD_CHECK_INTERVAL:
+                            self._old_checked_at = now
+                            try:
+                                self._sync_old_contract(
+                                    api, symbol, duration, trading_time_dict(quote),
+                                )
+                            except Exception as e:
+                                _logger.debug("旧合约重查失败: %s", e)
+                        old_bars = self._old_bars
+                        if self._old_frame is not None:
+                            try:
+                                old_bars = self._read_old_bars()
+                                self._old_bars = old_bars
+                            except Exception as e:
+                                _logger.debug("旧合约 K 线读取失败: %s", e)
                         # 最后两根：覆盖「当前根更新」与「刚出现的新根」两种情形
                         self._publish(
                             symbol, duration, bars_from_frame(klines.tail(2)),
                             trading_time=trading_time_dict(quote),
+                            old_contract=self._old_contract,
+                            old_bars=old_bars,
                         )
 
             except Exception as e:
@@ -307,6 +464,49 @@ class KlineWatcher:
                     break
                 time.sleep(0.5)
 
+    # -------- 换月旧合约叠加（主连换月后底层淡色显示 1 个月，与服务端 0.4.122 同口径） --------
+
+    def _sync_old_contract(self, api, symbol: str, duration: str, trading_time: dict) -> None:
+        """按主连日历发现最近一次换月（1 个月内）并订阅旧合约 K 线。
+
+        只在守护线程里调用。任何失败都只记日志并保持「无旧合约」，
+        不能影响主连 K 线的发布。会话中途按 60s 重查：旧合约与换月点都没变
+        时直接返回，保留已有订阅与序列（不重复发 set_chart）。
+        """
+        if not symbol.startswith("KQ.m@"):
+            return
+        now_ms = int(time.time() * 1000)
+        old_contract, boundary_ms = old_contract_for(
+            api, symbol, now_ms, trading_time,
+        )
+        if old_contract == self._old_contract and boundary_ms == self._old_start_ms:
+            return  # 同名同点：保留已有订阅与序列
+        # 换月点变了（或刚发现 / 过期失效）：清掉旧订阅，按新合约重建
+        self._old_contract = old_contract
+        self._old_start_ms = boundary_ms
+        self._old_frame = None
+        self._old_bars = []
+        if not old_contract:
+            return
+        old_frame = _subscribe_old_contract(api, old_contract, duration, KLINE_COUNT)
+        if old_frame is None:
+            # 订阅失败：当作「没有旧合约」，下次重查会重新尝试
+            self._old_contract = ""
+            self._old_start_ms = 0
+            return
+        self._old_frame = old_frame
+        self._old_bars = self._filter_old(bars_from_frame(old_frame))
+
+    def _filter_old(self, bars: list[dict]) -> list[dict]:
+        """旧合约 K 线只保留换月点之后的段（换月前旧合约就是主连本身）。"""
+        return _filter_after(bars, self._old_start_ms)
+
+    def _read_old_bars(self) -> list[dict]:
+        """读取当前旧合约订阅的 K 线（换月点之后），无订阅时返回空列表。"""
+        if self._old_frame is None:
+            return []
+        return self._filter_old(bars_from_frame(self._old_frame))
+
     def _publish(
         self,
         symbol: str,
@@ -314,6 +514,8 @@ class KlineWatcher:
         bars: list[dict],
         full: bool = False,
         trading_time: Optional[dict] = None,
+        old_contract: str = "",
+        old_bars: Optional[list[dict]] = None,
     ) -> None:
         """更新内存快照并触发广播回调。"""
         if (symbol, duration) != self.current_request():
@@ -322,6 +524,8 @@ class KlineWatcher:
             return
         if trading_time is None:
             trading_time = {}
+        if old_bars is None:
+            old_bars = []
         with self._snapshot_lock:
             if full:
                 self._snapshot = {
@@ -330,6 +534,8 @@ class KlineWatcher:
                     "bars": bars,
                     "trading_time": trading_time,
                     "error": "",
+                    "old_contract": old_contract,
+                    "old_bars": old_bars,
                 }
             else:
                 # 增量广播只带尾部两根（按时间递增），直接替换快照末尾，
@@ -344,6 +550,8 @@ class KlineWatcher:
                     snapshot["bars"] = (existing[:idx] + bars)[-KLINE_COUNT:]
                     snapshot["trading_time"] = trading_time
                     snapshot["error"] = ""
+                    snapshot["old_contract"] = old_contract
+                    snapshot["old_bars"] = old_bars
 
         if self._on_update is not None and not self._stopped:
             try:
@@ -353,6 +561,8 @@ class KlineWatcher:
                     "full": full,
                     "bars": bars,
                     "trading_time": trading_time,
+                    "old_contract": old_contract,
+                    "old_bars": old_bars,
                 })
             except Exception as e:
                 _logger.error("K 线更新广播回调异常: %s", e)

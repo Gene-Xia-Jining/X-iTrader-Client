@@ -597,6 +597,8 @@ struct MarketChartView: View {
     private let maxCandleWidth: CGFloat = 16
     // 成交标记叠加层显隐：与顶栏「显示交易」开关共用偏好键，任一端切换即时生效
     @AppStorage("kline.showTradeMarks") private var showTradeMarks: Bool = true
+    // 非主力合约叠加显隐（换月后旧合约 K 线底层淡色显示 1 个月）：默认开，跨启动记住
+    @AppStorage("kline.showOldContract") private var showOldContract: Bool = true
     // 十字光标显隐：单击图表切换，跨启动记住
     @AppStorage("kline.crosshair") private var crosshairOn: Bool = false
     // 视口偏移：右端往左移的根数（0 = 跟随最新）；跳转历史位置或拖拽平移后 > 0
@@ -747,6 +749,18 @@ struct MarketChartView: View {
         // 价格轴标注取可见 K 线本身的裸高低（不含开仓价与连线端点，与 server 回测图一致）
         let candleHigh = priceHigh
         let candleLow = priceLow
+        // 旧合约叠加的可见段也并入价格值域：否则旧合约价格跑出新合约区间时
+        // 会被裁到图外（淡色线看不见）
+        if showOldContract, !klineStore.oldBars.isEmpty {
+            let oldBars = klineStore.oldBars
+            let firstBarTime = bars.first?.datetime ?? Int64.min
+            for old in oldBars where old.datetime >= firstBarTime {
+                guard let gidx = Self.barIndex(ofTimeMs: old.datetime, in: bars),
+                      gidx >= start, gidx < end else { continue }
+                if let h = old.high { priceHigh = max(priceHigh, CGFloat(h)) }
+                if let l = old.low { priceLow = min(priceLow, CGFloat(l)) }
+            }
+        }
         // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
         if showTradeMarks {
             for pos in openPositions {
@@ -1118,6 +1132,43 @@ struct MarketChartView: View {
                 )
             }
             ctx.stroke(gridPath, with: .color(ChartPalette.grid(scheme)), lineWidth: 1)
+
+            // 换月旧合约叠加：在底层用淡色蜡烛把旧合约走势画出来（若隐若现），
+            // 画在网格之后、一切其它元素之前，作为背景；新合约 K 线盖在上面。
+            // 与服务端 LiveChartView（0.4.122）同一做法：旧合约根按 datetime
+            // 对齐到主连时间轴（找最后一个 datetime <= 旧根时刻的主连根位），
+            // 窗口外的旧根不画（barIndex 会把越界时刻钳到端点）。
+            if showOldContract, !klineStore.oldBars.isEmpty {
+                let oldBars = klineStore.oldBars
+                let firstBarTime = bars.first?.datetime ?? Int64.min
+                let oldOpacity: CGFloat = 0.28
+                let oldBodyWidth = max(1, candleWidth * 0.66)
+                ctx.drawLayer { layer in
+                    layer.clip(to: Path(CGRect(x: plotLeft, y: priceTop, width: plotWidth, height: priceHeight)))
+                    for old in oldBars {
+                        guard let o = old.open, let c = old.close else { continue }
+                        guard old.datetime >= firstBarTime else { continue }
+                        guard let gidx = Self.barIndex(ofTimeMs: old.datetime, in: bars),
+                              gidx >= start, gidx < end else { continue }
+                        let x = xGlobal(gidx)
+                        let color = (c >= o ? ChartPalette.up : ChartPalette.down)
+                            .opacity(oldOpacity)
+                        if let h = old.high, let l = old.low {
+                            var wick = Path()
+                            wick.move(to: CGPoint(x: x, y: yPrice(h)))
+                            wick.addLine(to: CGPoint(x: x, y: yPrice(l)))
+                            layer.stroke(wick, with: .color(color), lineWidth: 1)
+                        }
+                        let top = yPrice(max(o, c))
+                        let bottom = yPrice(min(o, c))
+                        layer.fill(
+                            Path(CGRect(x: x - oldBodyWidth / 2, y: top,
+                                        width: oldBodyWidth, height: max(1, bottom - top))),
+                            with: .color(color)
+                        )
+                    }
+                }
+            }
 
             // 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一由一条闭合路径描边，
             // 保证三边颜色/深浅完全一致。画在蜡烛之前让 K 线盖在上层保证可读。

@@ -623,7 +623,9 @@ final class AppState: ObservableObject {
                 symbol: incomingSymbol,
                 duration: incomingDuration,
                 bars: data["bars"] as? [[String: Any]] ?? [],
-                full: data["full"] as? Bool == true
+                full: data["full"] as? Bool == true,
+                oldContract: data["old_contract"] as? String ?? "",
+                oldBars: data["old_bars"] as? [[String: Any]] ?? []
             )
             // 交易时段随快照更新（仅当该事件属于当前订阅，避免迟到事件覆盖）
             if klineStore.acceptsRequest(symbol: incomingSymbol, duration: incomingDuration) {
@@ -1031,7 +1033,9 @@ final class AppState: ObservableObject {
                     symbol: resp["symbol"] as? String ?? "",
                     duration: resp["duration"] as? String ?? "",
                     bars: resp["bars"] as? [[String: Any]] ?? [],
-                    full: true
+                    full: true,
+                    oldContract: resp["old_contract"] as? String ?? "",
+                    oldBars: resp["old_bars"] as? [[String: Any]] ?? []
                 )
                 if klineStore.acceptsRequest(
                     symbol: resp["symbol"] as? String ?? "",

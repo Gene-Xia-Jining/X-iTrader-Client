@@ -160,6 +160,15 @@
                             <TextBlock x:Name="ShowTradeLabel" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <!-- 非主力合约：换月后旧合约 K 线底层淡色显示 1 个月，默认开（与 mac 壳同款文字开关） -->
+                    <Button x:Name="OldContractToggle" Tag="oldContract" Click="OnOldContractClick"
+                            Style="{StaticResource SymbolEntryButtonStyle}"
+                            CornerRadius="16" MinHeight="32" Padding="14,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="OldContractIcon" Glyph="&#xE81E;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="OldContractLabel" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
                     <!-- 周期中区 / 全景重置右区：控件由 ApplyEntryOrder 按存档分配 -->
                     <StackPanel x:Name="EntryCenterPanel" Grid.Column="1" Orientation="Horizontal" Spacing="6"

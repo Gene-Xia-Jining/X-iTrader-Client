@@ -85,8 +85,12 @@ internal sealed class KlineChart : Grid
     private double _candleWidth = ReadSavedCandleWidth();
     // 成交标记叠加层显隐：以顶栏开关为准，每次重绘读存档，切换时由顶栏触发重绘
     private bool _showTradeMarks = ReadSavedShowTradeMarks();
+    // 非主力合约叠加显隐（换月后旧合约 K 线底层淡色显示 1 个月）：默认开，每次重绘读存档
+    private bool _showOldContract = ReadSavedShowOldContract();
     /// 顶栏「显示交易」切换后触发，让所有图表实例按新偏好重绘
     public static event Action? TradeMarksVisibilityChanged;
+    /// 入口行「非主力合约」切换后触发，让所有图表实例按新偏好重绘
+    public static event Action? OldContractVisibilityChanged;
     /// 右键菜单「回到最新」：页面据此清掉明细表选中（照 server 的 onBackToLatest）
     public event Action? BackToLatestRequested;
     /// 右键菜单「品种」：页面据此打开页顶行情品种弹层（复用页顶弹层，锚在页顶按钮附近）
@@ -165,6 +169,15 @@ internal sealed class KlineChart : Grid
         };
         TradeMarksVisibilityChanged += onMarksChanged;
         Unloaded += (_, _) => TradeMarksVisibilityChanged -= onMarksChanged;
+
+        // 入口行「非主力合约」切换 → 按新偏好重绘（与显示交易同款订阅模式）
+        Action onOldContractChanged = () =>
+        {
+            _showOldContract = ReadSavedShowOldContract();
+            Redraw();
+        };
+        OldContractVisibilityChanged += onOldContractChanged;
+        Unloaded += (_, _) => OldContractVisibilityChanged -= onOldContractChanged;
 
         // 全景 / 重置与周期组：按钮构建与配色留在本类，控件本身交给页顶入口行
         // （整行可拖拽排序，见 PeriodItem / FitAllItem / ResetItem）。
@@ -329,6 +342,19 @@ internal sealed class KlineChart : Grid
         return bool.TryParse(ShellPrefs.Get("kline.showTradeMarks"), out var show) ? show : true;
     }
 
+    /// <summary>读取非主力合约叠加显隐偏好；无存档按显示（默认开）</summary>
+    internal static bool ReadSavedShowOldContract()
+    {
+        return bool.TryParse(ShellPrefs.Get("kline.showOldContract"), out var show) ? show : true;
+    }
+
+    /// <summary>入口行切换「非主力合约」：写存档并通知所有图表实例重绘</summary>
+    internal static void SetOldContractVisibility(bool show)
+    {
+        ShellPrefs.Set("kline.showOldContract", show.ToString());
+        OldContractVisibilityChanged?.Invoke();
+    }
+
     /// <summary>读取十字光标显隐偏好；无存档按隐藏</summary>
     private static bool ReadSavedCrosshair()
     {
@@ -412,6 +438,26 @@ internal sealed class KlineChart : Grid
         }
         // 价格轴标注取可见 K 线本身的裸高低（不含开仓价与连线端点，与 server 回测图一致）
         double candleHigh = priceHigh, candleLow = priceLow;
+        // 旧合约叠加的可见段也并入价格值域：否则旧合约价格跑出新合约区间时
+        // 会被裁到图外（淡色线看不见）
+        if (_showOldContract && _state.OldBars.Count > 0)
+        {
+            var firstBarTime = bars[0].Datetime;
+            foreach (var old in _state.OldBars)
+            {
+                if (old.Datetime < firstBarTime)
+                {
+                    continue;
+                }
+                var gidx = ChartTool.GlobalBarIndex(bars, old.Datetime);
+                if (gidx < start || gidx >= end)
+                {
+                    continue;
+                }
+                if (old.High is { } oh) priceHigh = Math.Max(priceHigh, oh);
+                if (old.Low is { } ol) priceLow = Math.Min(priceLow, ol);
+            }
+        }
         // 标记层隐藏时纵轴只按可见 K 线 + 最新价标注走，不被标记端点撑开
         if (_showTradeMarks)
         {
@@ -487,6 +533,55 @@ internal sealed class KlineChart : Grid
                 Foreground = new SolidColorBrush(ChartPalette.AxisText(_dark)),
                 RenderTransform = new TranslateTransform { X = 4, Y = y - 7 },
             });
+        }
+
+        // ---- 换月旧合约叠加：在底层用淡色蜡烛把旧合约走势画出来（若隐若现），
+        //      画在网格之后、一切其它元素之前，作为背景；新合约 K 线盖在上面。
+        //      与服务端 LiveChartView（0.4.122）同一做法：旧合约根按 datetime 对齐
+        //      到主连时间轴（GlobalBarIndex），窗口外的旧根不画（钳制会把它们堆在左缘）。
+        //      形状裁进绘图区（同交易三角形）。 ----
+        if (_showOldContract && _state.OldBars.Count > 0)
+        {
+            const double oldOpacity = 0.28;
+            var oldBodyWidth = Math.Max(1, _candleWidth * 0.66);
+            var firstBarTime = bars[0].Datetime;
+            var oldClip = new RectangleGeometry { Rect = new Rect(plotLeft, PriceTopInset, plotWidth, priceAreaBottom - PriceTopInset * 2) };
+            foreach (var old in _state.OldBars)
+            {
+                if (old.Open is not { } oo || old.Close is not { } oc)
+                {
+                    continue;
+                }
+                if (old.Datetime < firstBarTime)
+                {
+                    continue;
+                }
+                var gidx = ChartTool.GlobalBarIndex(bars, old.Datetime);
+                if (gidx < start || gidx >= end)
+                {
+                    continue;
+                }
+                var x = plotLeft + (gidx - start) * _candleWidth + _candleWidth / 2;
+                var color = new SolidColorBrush(oc >= oo ? ChartPalette.Up : ChartPalette.Down) { Opacity = oldOpacity };
+                if (old.High is { } oh && old.Low is { } ol)
+                {
+                    _plot.Children.Add(new Line
+                    {
+                        X1 = x, Y1 = PriceY(oh), X2 = x, Y2 = PriceY(ol),
+                        Stroke = color, StrokeThickness = 1, Clip = oldClip,
+                    });
+                }
+                var top = PriceY(Math.Max(oo, oc));
+                var bottom = PriceY(Math.Min(oo, oc));
+                _plot.Children.Add(new Rectangle
+                {
+                    Width = oldBodyWidth,
+                    Height = Math.Max(1, bottom - top),
+                    Fill = color,
+                    RenderTransform = new TranslateTransform { X = x - oldBodyWidth / 2, Y = top },
+                    Clip = oldClip,
+                });
+            }
         }
 
         // 历史三角形三边：斜边（配对开仓价→平仓价）+ 底边 + 竖边，统一用同一画笔描边，

@@ -949,6 +949,9 @@ public sealed class AppState : INotifyPropertyChanged
                         while (idx > 0 && KlineBars[idx - 1].Datetime >= start) { idx--; }
                         KlineBars = KlineBars.Take(idx).Concat(bars).TakeLast(4000).ToList();
                     }
+                    ApplyOldContract(
+                        data["old_contract"]?.GetValue<string>() ?? "",
+                        JsonHelpers.ObjectList(data["old_bars"]).Select(KlineBar.From).OfType<KlineBar>().ToList());
                     KlineError = "";
                     KlineTradingTime = TradingTimeTable.From(data["trading_time"] as JsonObject);
                     if (KlineBars.Count > 0)
@@ -1548,6 +1551,8 @@ public sealed class AppState : INotifyPropertyChanged
         }
         EffectiveKlineSymbol = KlineSymbol;
         KlineBars = [];
+        OldContract = "";
+        OldBars = [];
         KlineTradingTime = TradingTimeTable.Empty;
         KlineError = "";
         KlineWaitStartedAt = DateTime.UtcNow;
@@ -1576,6 +1581,61 @@ public sealed class AppState : INotifyPropertyChanged
     {
         get => _klineBars;
         private set => Set(ref _klineBars, value);
+    }
+
+    /// <summary>换月旧合约叠加（与服务端 0.4.122 同口径）：主连换月后旧合约 K 线继续
+    /// 底层淡色显示 1 个月；OldContract 为空表示当前没有可叠加的旧合约。</summary>
+    private string _oldContract = "";
+    public string OldContract
+    {
+        get => _oldContract;
+        private set => Set(ref _oldContract, value);
+    }
+
+    private IReadOnlyList<KlineBar> _oldBars = [];
+    public IReadOnlyList<KlineBar> OldBars
+    {
+        get => _oldBars;
+        private set => Set(ref _oldBars, value);
+    }
+
+    /// <summary>合并换月旧合约 K 线：换合约整体替换，同合约按 datetime 线性覆盖合并
+    /// （两条序列都按 datetime 升序）。旧合约段最多 1 个月，O(n) 合并开销可忽略。</summary>
+    private void ApplyOldContract(string contract, IReadOnlyList<KlineBar> incoming)
+    {
+        if (contract != OldContract)
+        {
+            OldContract = contract;
+            OldBars = incoming;
+            return;
+        }
+        if (incoming.Count == 0)
+        {
+            return;
+        }
+        var existing = OldBars;
+        var merged = new List<KlineBar>(existing.Count + incoming.Count);
+        int i = 0, j = 0;
+        while (i < existing.Count && j < incoming.Count)
+        {
+            if (existing[i].Datetime < incoming[j].Datetime)
+            {
+                merged.Add(existing[i++]);
+            }
+            else if (existing[i].Datetime > incoming[j].Datetime)
+            {
+                merged.Add(incoming[j++]);
+            }
+            else
+            {
+                merged.Add(incoming[j]);
+                i++;
+                j++;
+            }
+        }
+        while (i < existing.Count) merged.Add(existing[i++]);
+        while (j < incoming.Count) merged.Add(incoming[j++]);
+        OldBars = merged;
     }
 
     private string _klineError = "";
@@ -1900,6 +1960,8 @@ public sealed class AppState : INotifyPropertyChanged
         EffectiveKlineSymbol = KlineSymbol;
         // 切换即清空旧数据：旧品种 K 线不该继续显示，图表立即转加载态
         KlineBars = [];
+        OldContract = "";
+        OldBars = [];
         KlineTradingTime = TradingTimeTable.Empty;
         KlineError = "";
         KlineWaitStartedAt = DateTime.UtcNow;
@@ -1975,6 +2037,9 @@ public sealed class AppState : INotifyPropertyChanged
                         return;
                     }
                     KlineBars = JsonHelpers.ObjectList(resp["bars"]).Select(KlineBar.From).OfType<KlineBar>().ToList();
+                    ApplyOldContract(
+                        resp["old_contract"]?.GetValue<string>() ?? "",
+                        JsonHelpers.ObjectList(resp["old_bars"]).Select(KlineBar.From).OfType<KlineBar>().ToList());
                     KlineTradingTime = TradingTimeTable.From(resp["trading_time"] as JsonObject);
                     KlineError = resp["error"]?.GetValue<string>() ?? "";
                     if (KlineBars.Count > 0)
@@ -1993,6 +2058,8 @@ public sealed class AppState : INotifyPropertyChanged
                 Post(() =>
                 {
                     KlineBars = [];
+                    OldContract = "";
+                    OldBars = [];
                     KlineTradingTime = TradingTimeTable.Empty;
                     KlineError = ex.Message;
                     KlinesUpdated?.Invoke();
