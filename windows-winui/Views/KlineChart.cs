@@ -545,7 +545,7 @@ internal sealed class KlineChart : Grid
             const double oldOpacity = 0.28;
             var oldBodyWidth = Math.Max(1, _candleWidth * 0.66);
             var firstBarTime = bars[0].Datetime;
-            var oldClip = new RectangleGeometry { Rect = new Rect(plotLeft, PriceTopInset, plotWidth, priceAreaBottom - PriceTopInset * 2) };
+            // Clip 依赖对象不可共享给多个 Shape（0.7.115 曾因此让整个 Redraw 中断）：每根旧蜡烛各建一个
             foreach (var old in _state.OldBars)
             {
                 if (old.Open is not { } oo || old.Close is not { } oc)
@@ -568,7 +568,8 @@ internal sealed class KlineChart : Grid
                     _plot.Children.Add(new Line
                     {
                         X1 = x, Y1 = PriceY(oh), X2 = x, Y2 = PriceY(ol),
-                        Stroke = color, StrokeThickness = 1, Clip = oldClip,
+                        Stroke = color, StrokeThickness = 1,
+                        Clip = new RectangleGeometry { Rect = new Rect(plotLeft, PriceTopInset, plotWidth, priceAreaBottom - PriceTopInset * 2) },
                     });
                 }
                 var top = PriceY(Math.Max(oo, oc));
@@ -579,7 +580,7 @@ internal sealed class KlineChart : Grid
                     Height = Math.Max(1, bottom - top),
                     Fill = color,
                     RenderTransform = new TranslateTransform { X = x - oldBodyWidth / 2, Y = top },
-                    Clip = oldClip,
+                    Clip = new RectangleGeometry { Rect = new Rect(plotLeft, PriceTopInset, plotWidth, priceAreaBottom - PriceTopInset * 2) },
                 });
             }
         }
