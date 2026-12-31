@@ -1657,7 +1657,7 @@ public sealed partial class SimulationPage : Page
 
     private void OnDialogCloseClick(object sender, RoutedEventArgs e) => HideDialog();
 
-    /// <summary>点「成交明细」按钮：贴按钮下方弹出明细浮层（带遮罩变暗、无标题行）</summary>
+    /// <summary>点「成交明细」按钮：贴按钮下方弹出明细浮层（带全透明遮罩（只拦点击、不压暗）、无标题行）</summary>
     private void OnTradeDetailDialogClick(object sender, RoutedEventArgs e) => ToggleTradeDetailPanel();
 
     /// <summary>入口弹窗宽度：与 mac 壳 SimulationView.dialogWidth 逐项一致。</summary>

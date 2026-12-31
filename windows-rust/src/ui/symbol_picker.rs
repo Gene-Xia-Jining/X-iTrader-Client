@@ -79,7 +79,7 @@ pub fn render(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElement {
         .child(list);
 
     div().id("symbol-overlay").absolute().inset_0()
-        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .bg(crate::theme::rgba(0x000000, 0.0001))
         .flex().items_center().justify_center().child(card)
 }
 
@@ -129,6 +129,6 @@ pub fn render_kline(state: &AppState, ui: &UiState, dark: bool) -> impl IntoElem
         .child(div().h(px(1.)).bg(p.divider))
         .child(list);
     div().id("kline-symbol-overlay").absolute().inset_0()
-        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .bg(crate::theme::rgba(0x000000, 0.0001))
         .flex().items_start().justify_start().child(card)
 }

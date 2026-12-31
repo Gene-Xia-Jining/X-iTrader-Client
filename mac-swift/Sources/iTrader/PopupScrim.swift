@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// 所有自绘弹窗 / 浮层共用的遮罩变暗色：深色 0.45 / 浅色 0.2（对齐入口弹窗原 dialogMask）。
+/// 所有自绘弹窗 / 浮层共用的遮罩：全透明，只起拦截下层点击的作用（不压暗画面）。
+/// 对齐服务端 0.4.121 起的交易明细浮层遮罩口径。
 enum PopupScrim {
     static func color(_ scheme: ColorScheme) -> Color {
-        Color.black.opacity(scheme == .dark ? 0.45 : 0.2)
+        Color.black.opacity(0.0001)
     }
 }
 

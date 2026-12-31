@@ -2589,7 +2589,7 @@ struct KlineSymbolPickerOverlay: View {
             )
 
             ZStack(alignment: .topLeading) {
-                // 遮罩变暗并点空白收起（用 Button 而不是 onTapGesture：遮罩盖在 ScrollView 上，
+                // 全透明遮罩拦截点击并点空白收起（用 Button 而不是 onTapGesture：遮罩盖在 ScrollView 上，
                 // 手势会被滚动视图吞掉）
                 PopupScrimButton(onClose: onClose)
 
@@ -2787,7 +2787,7 @@ private struct StrategyCardHeightKey: PreferenceKey {
 }
 
 /// 交易策略选择弹层（锚定到页顶策略按钮）：可选策略胶囊 + 仓位乘数调整。
-/// 带遮罩变暗，点弹层外空白收起。
+/// 带全透明遮罩（只拦点击、不压暗），点弹层外空白收起。
 struct StrategyPickerOverlay: View {
     let anchor: CGRect
     let strategies: [StrategyInfo]

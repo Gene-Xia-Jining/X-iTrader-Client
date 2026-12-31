@@ -93,7 +93,7 @@ fn faq_dialog(state: &AppState, ui: &crate::ui_state::UiState, dark: bool) -> im
         .child(crate::ui::common::divider(p.divider))
         .child(div().max_h(px(540.)).overflow_hidden().child(body));
     div().id("faq-overlay").absolute().inset_0()
-        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .bg(crate::theme::rgba(0x000000, 0.0001))
         .flex().items_center().justify_center().child(card)
 }
 
@@ -114,7 +114,7 @@ fn faq_detail(ui: &crate::ui_state::UiState, dark: bool, i: usize) -> impl IntoE
         .child(crate::ui::common::divider(p.divider))
         .child(div().text_size(px_v(FS_12)).text_color(p.ink).line_height(px(26.)).child(item.answer));
     div().id("faqd-overlay").absolute().inset_0()
-        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .bg(crate::theme::rgba(0x000000, 0.0001))
         .flex().items_center().justify_center().child(card)
 }
 

@@ -98,7 +98,7 @@ pub fn render(state: &AppState, ui: &UiState, inputs: &Inputs, dark: bool) -> im
                 .on_click(move |_e, _w, _c| ui_close.close_dialog()).child("关闭")));
 
     div().id("account-editor-overlay").absolute().inset_0()
-        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .bg(crate::theme::rgba(0x000000, 0.0001))
         .flex().items_center().justify_center().child(card)
 }
 

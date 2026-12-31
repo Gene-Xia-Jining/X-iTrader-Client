@@ -356,7 +356,7 @@
         <!-- 系统日志弹窗：覆盖整窗，点遮罩空白处关闭。
              原页面本体放进 PopupFrame，仍走 OnNavigatedTo 订阅状态与主题。 -->
         <Grid x:Name="TopBarDialogOverlay" Grid.RowSpan="3" Visibility="Collapsed"
-              Background="#33000000"
+              Background="#00000000"
               PointerPressed="OnTopBarDialogOverlayPointerPressed">
             <Border x:Name="TopBarDialogCard" HorizontalAlignment="Center"
                     VerticalAlignment="Center" Width="920" Height="620"
@@ -387,13 +387,13 @@
         </Grid>
 
         <!-- 常见问题浮层：锚定顶栏「常见问题」胶囊下方弹出，无标题栏/关闭按钮，
-             带遮罩变暗（同 DialogOverlay 的 #33000000），点浮层外空白收起（照 mac FaqPopupOverlay）。
+             带全透明遮罩（同 DialogOverlay 的 #00000000，只拦点击、不压暗），点浮层外空白收起（照 mac FaqPopupOverlay）。
              卡片宽高由代码按内容设置。根 Grid 不设 Background（null 背景的面板本身不参与命中），
              **不能**在根上设 IsHitTestVisible=False：WinUI 里该属性沿子树向下传递，整棵子树
              （含 scrim 与卡片里的按钮）都会点不到。命中只由 scrim 与卡片承担。 -->
         <Grid x:Name="FaqOverlay" Grid.RowSpan="3" Visibility="Collapsed">
             <!-- 遮罩顶边让出顶栏胶囊行，避免压暗顶栏按钮 -->
-            <Grid x:Name="FaqScrim" Background="#33000000" IsHitTestVisible="True"
+            <Grid x:Name="FaqScrim" Background="#00000000" IsHitTestVisible="True"
                   Tapped="OnFaqScrimTapped" />
             <Border x:Name="FaqCard" BorderThickness="1" CornerRadius="14"
                     HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -406,13 +406,13 @@
             </Border>
         </Grid>
 
-        <!-- 「⋯」浮层：锚定「⋯」胶囊下方，无标题栏/关闭按钮，带遮罩变暗（同 DialogOverlay
-             的 #33000000），点浮层外空白收起（照 mac MoreMenuOverlay）。顶部是拖进来的
+        <!-- 「⋯」浮层：锚定「⋯」胶囊下方，无标题栏/关闭按钮，带全透明遮罩（同 DialogOverlay
+             的 #00000000），点浮层外空白收起（照 mac MoreMenuOverlay）。顶部是拖进来的
              顶栏药丸（可直接拖回顶栏，遮罩顶边让出顶栏胶囊行），下方是窗口级入口。
              根 Grid 不能设 IsHitTestVisible=False（会沿子树向下传递，整个菜单都点不到），
              命中只交给 scrim 与卡片。 -->
         <Grid x:Name="MoreOverlay" Grid.RowSpan="3" Visibility="Collapsed">
-            <Grid x:Name="MoreScrim" Background="#33000000" IsHitTestVisible="True"
+            <Grid x:Name="MoreScrim" Background="#00000000" IsHitTestVisible="True"
                   Tapped="OnMoreScrimTapped" />
             <Border x:Name="MoreCard" BorderThickness="1" CornerRadius="14"
                     HorizontalAlignment="Left" VerticalAlignment="Top"

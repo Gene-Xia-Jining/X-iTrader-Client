@@ -113,7 +113,7 @@ private struct EntryMoreAnchorKey: PreferenceKey {
 }
 
 /// 页顶入口行「⋯」浮层：锚定在「⋯」按钮下方，放「统计分析 / 当日委托」两项。
-/// 带遮罩变暗（同所有弹窗），点浮层外空白收起。
+/// 带全透明遮罩（同所有弹窗，只拦点击、不压暗），点浮层外空白收起。
 struct EntryMoreOverlay: View {
     let anchor: CGRect
     let onStats: () -> Void
@@ -537,7 +537,7 @@ final class EntryBarOrderStore: ObservableObject {
 }
 
 /// 当前打开的入口弹窗（页顶胶囊对应各类；一次只开一个）。
-/// 成交明细不走这里：它做成贴按钮下方弹出的浮层（带遮罩变暗、无标题行）。
+/// 成交明细不走这里：它做成贴按钮下方弹出的浮层（带全透明遮罩、无标题行）。
 /// 当日委托入口在当前页面打开，由页顶入口行「⋯」按钮的浮层进入（SimDialog.more）。
 enum SimDialog: String, Identifiable {
     case start, account, trades, orders
@@ -650,7 +650,7 @@ struct SimulationView: View {
     /// Token 申请记录弹窗开关（第 3 步「点这里」打开；审批状态只在这个弹窗里看）
     @State private var showTokenRecords = false
     // 第 1 步注册 / 下载浮层（官网注册地址 + 手机端 / App Store / Windows 三个链接）：
-    // 锚定在「点这里」链接下方弹出，带遮罩变暗、无标题行（对齐快速开始弹窗）
+    // 锚定在「点这里」链接下方弹出，带全透明遮罩、无标题行（对齐快速开始弹窗）
     @State private var showDownloadLinks = false
     /// 第 1 步「点这里」链接的屏幕坐标（由 preference 上报），供下载浮层锚定到链接下方
     @State private var downloadLinkAnchor: CGRect = .zero
@@ -804,13 +804,13 @@ struct SimulationView: View {
         .sheet(isPresented: $showTokenRecords) {
             tokenRecordsDialog
         }
-        // 成交明细浮层：贴「成交明细」按钮下方弹出（带遮罩变暗、无标题行）
+        // 成交明细浮层：贴「成交明细」按钮下方弹出（带全透明遮罩、无标题行）
         .overlay {
             if showTradeDetail {
                 tradeDetailOverlay()
             }
         }
-        // 页顶入口「⋯」浮层：锚定到「⋯」按钮下方（带遮罩变暗，点浮层外空白收起）
+        // 页顶入口「⋯」浮层：锚定到「⋯」按钮下方（带全透明遮罩（只拦点击、不压暗），点浮层外空白收起）
         .overlay {
             if showEntryMore {
                 EntryMoreOverlay(
@@ -835,7 +835,7 @@ struct SimulationView: View {
             }
         }
         // 注册 / 下载浮层：从快速开始弹窗里打开的二级浮层，必须盖在它之上，
-        // 所以声明在入口弹窗之后；锚定第 1 步「点这里」链接下方，带遮罩变暗、无标题行
+        // 所以声明在入口弹窗之后；锚定第 1 步「点这里」链接下方，带全透明遮罩、无标题行
         .overlay {
             if showDownloadLinks {
                 downloadLinksOverlay()
@@ -939,7 +939,7 @@ struct SimulationView: View {
         tradeDetailClickMonitor.install(in: window)
     }
 
-    // ---- 成交明细浮层：贴按钮下方弹出、带遮罩变暗（对齐入口弹窗 dialogMask） ----
+    // ---- 成交明细浮层：贴按钮下方弹出、带全透明遮罩（对齐入口弹窗遮罩口径） ----
 
     /// 浮层最小宽度（server signalPanelWidth）：表格内容更窄时按这个兜底
     private static let tradeDetailPanelWidth: CGFloat = 660
@@ -1000,7 +1000,7 @@ struct SimulationView: View {
             )
     }
 
-    /// 成交明细浮层：贴「成交明细」按钮下方弹出，带遮罩变暗（同入口弹窗 dialogMask）、无标题行。
+    /// 成交明细浮层：贴「成交明细」按钮下方弹出，带全透明遮罩（同入口弹窗遮罩口径）、无标题行。
     /// 遮罩覆盖整页并点空白收起；窗口级 TradeDetailClickMonitor 负责顶栏 / 入口行 / 状态栏的点外收起。
     private func tradeDetailOverlay() -> some View {
         GeometryReader { proxy in
@@ -2207,7 +2207,7 @@ struct SimulationView: View {
     private static let downloadLinksEdge: CGFloat = 16
 
     /// 注册 / 下载浮层：锚定在第 1 步「点这里」链接下方弹出（同页顶入口浮层形态），
-    /// 带遮罩变暗、无标题行，点浮层外空白收起。
+    /// 带全透明遮罩、无标题行，点浮层外空白收起。
     private func downloadLinksOverlay() -> some View {
         GeometryReader { proxy in
             // anchor 是 .global 坐标，换算到浮层（overlay）本地坐标

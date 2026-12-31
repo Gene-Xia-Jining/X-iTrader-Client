@@ -169,7 +169,7 @@ fn detail_table(state: &AppState, p: &Palette) -> impl IntoElement {
         .child(row.text_size(px_v(FS_12)).text_color(p.dim))
 }
 
-/// 7 步弹窗（DialogOverlay：#33000000 遮罩，卡片 860×700）。
+/// 7 步弹窗（DialogOverlay：全透明遮罩，卡片 860×700）。
 pub fn quick_start_dialog(state: &AppState, ui: &UiState, inputs: &super::inputs::Inputs, dark: bool) -> impl IntoElement {
     let p = Palette::for_dark(dark);
     let close_ui = ui.clone();
@@ -192,8 +192,8 @@ pub fn quick_start_dialog(state: &AppState, ui: &UiState, inputs: &super::inputs
         )
         .child(crate::ui::common::divider(p.divider))
         .child(quick_start_card(state, &ui, inputs, &p));
-    // 遮罩 alpha 对齐 mac：深色 0.45、浅色 0.2。卡片自带实色背景，不受遮罩透明度影响。
-    overlay_scrim(card, crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+    // 遮罩全透明，只拦点击、不压暗（对齐 mac 与 server）。卡片自带实色背景，不受遮罩透明度影响。
+    overlay_scrim(card, crate::theme::rgba(0x000000, 0.0001))
 }
 
 /// 7 步卡片（Border CornerRadius=18 Padding=20，内层 StackPanel Spacing=12）。

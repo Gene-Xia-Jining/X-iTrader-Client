@@ -99,6 +99,6 @@ pub fn render(ui: &UiState, dark: bool) -> impl IntoElement {
             .child(detail));
 
     div().id("doc-overlay").absolute().inset_0()
-        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .bg(crate::theme::rgba(0x000000, 0.0001))
         .flex().items_center().justify_center().child(card)
 }

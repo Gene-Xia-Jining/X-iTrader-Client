@@ -56,7 +56,7 @@ pub fn render(state: &AppState, inputs: &super::inputs::Inputs, dark: bool) -> i
             .child(div().flex_1().min_h(px(0.)).p(px(20.)).overflow_hidden().child(content)));
 
     div().id("settings-overlay").absolute().inset_0()
-        .bg(crate::theme::rgba(0x000000, if dark { 0.45 } else { 0.2 }))
+        .bg(crate::theme::rgba(0x000000, 0.0001))
         .flex().items_center().justify_center().child(card)
 }
 
