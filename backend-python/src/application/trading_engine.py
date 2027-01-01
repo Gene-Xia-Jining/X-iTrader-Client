@@ -1,5 +1,7 @@
 import asyncio
 import datetime
+import math
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -118,8 +120,11 @@ class TradingEngine:
         self._breakeven_reopen = bool(deps.breakeven_reopen)
         # 常驻行情推进（保本逐 tick 驱动）投递到引擎事件循环用的 loop；无则不注册
         self._loop: Optional[asyncio.AbstractEventLoop] = None
-        # 保本浮盈回调的最近一次处理过的浮盈（按品种）：高频推进时避免重复判定
-        self._breakeven_last_float: dict = {}
+        # 保本回调的最新浮盈与「判定任务在跑」标记（推进线程与事件循环共享，用锁
+        # 保护）：每笔行情到达都立即投递，判定期间再来行情只覆盖最新值、不积压队列。
+        self._breakeven_latest_float: dict = {}
+        self._breakeven_judging: set[str] = set()
+        self._breakeven_cb_lock = threading.Lock()
         # 查当前方向连续失败的退避
         self._direction_failures = 0
         self._direction_retry_at = 0.0
@@ -219,30 +224,43 @@ class TradingEngine:
         self._loop = None
 
     def _on_float_profit(self, symbol: str, float_profit: Optional[float]) -> None:
-        """常驻行情推进的浮盈变化回调（在推进线程里调用）。
+        """常驻行情推进的浮盈变化回调（在推进线程里调用，每收到一笔行情且浮盈变化即触发）。
 
-        投递到引擎事件循环做保本判定；同浮盈值不重复判定（推进线程已按变化回调，
-        这里再挡一层同值）。引擎不在运行 / 无 loop 时直接忽略。
+        立即投递到引擎事件循环做保本判定（与服务器 tq_hub 每轮分发即判 _check_breakeven
+        同口径）。判定本身要走网络（读状态 + 问服务器 resolve_sizing），耗时可能超过
+        行情间隔：这里按品种「单任务 + 最新值覆盖」，正在判定时来的新浮盈只记录最新值，
+        当前这轮结束后立刻用最新值再判，既紧跟每笔行情又不会把 HTTP 请求排队积压。
+        引擎不在运行 / 无 loop 时直接忽略。
         """
         loop = self._loop
         if loop is None or loop.is_closed() or not self._running:
             return
-        if self._breakeven_last_float.get(symbol) == float_profit:
-            return
-        self._breakeven_last_float[symbol] = float_profit
+        with self._breakeven_cb_lock:
+            self._breakeven_latest_float[symbol] = float_profit
+            if symbol in self._breakeven_judging:
+                return
+            self._breakeven_judging.add(symbol)
 
         async def _judge() -> None:
-            if not self._running:
-                return
             try:
-                await self._reconcile_breakeven(symbol, float_profit=float_profit)
-            except Exception as e:
-                self._log(f"保本判定失败 {symbol}: {e}", LogLevel.WARNING)
+                while self._running:
+                    with self._breakeven_cb_lock:
+                        if symbol not in self._breakeven_latest_float:
+                            break
+                        latest = self._breakeven_latest_float.pop(symbol)
+                    try:
+                        await self._reconcile_breakeven(symbol, float_profit=latest)
+                    except Exception as e:
+                        self._log(f"保本判定失败 {symbol}: {e}", LogLevel.WARNING)
+            finally:
+                with self._breakeven_cb_lock:
+                    self._breakeven_judging.discard(symbol)
 
         try:
             asyncio.run_coroutine_threadsafe(_judge(), loop)
         except RuntimeError:
-            pass
+            with self._breakeven_cb_lock:
+                self._breakeven_judging.discard(symbol)
 
     async def _rollover_loop(self) -> None:
         """周期巡检：容错对账（持仓与策略方向不一致就平仓）+ 换月残仓迁移。
@@ -292,7 +310,11 @@ class TradingEngine:
         判定与动作都在 _signal_lock 内，避免与信号执行 / 容错对账互相撤单。
 
         float_profit 非 None 时直接用这个浮盈（常驻行情推进的回调路径已带最新值，
-        不再走执行器读一次）；None 时自己读（30 秒周期巡检路径）。
+        不再走执行器读一次）；None 时自己读（周期巡检路径）。
+
+        回调路径先做本地预筛（与服务器 breakeven_reopen_reached 同一不等式）：
+        累计 + 当前浮盈还没回到高水位时不碰锁、不发 HTTP——这样「每笔行情都判」
+        的成本只是一次本地 SQLite 读（亚毫秒），只有接近/回到保本线才真正请求服务器。
         """
         if not self._breakeven_reopen:
             return
@@ -300,6 +322,17 @@ class TradingEngine:
             return
         if not hasattr(self.trading_executor, "float_profit"):
             return
+        if float_profit is not None:
+            if not math.isfinite(float_profit):
+                return
+            pre = await self._position_state_repo.get(self.account_id, symbol)
+            if pre.pending_profits:
+                return
+            if not (
+                pre.total_profit < pre.high_water
+                and pre.total_profit + float_profit >= pre.high_water
+            ):
+                return
         # 纯手动、从未被策略交易过的品种不碰（与容错 / 换月对账同一个保护）
         if await self.trade_repo.latest_executed(self.account_id, symbol) is None:
             return

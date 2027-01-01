@@ -362,18 +362,21 @@ class TqSdkTradingExecutor(TradingExecutor):
             self._stop_session(session)
 
     def start_quote_watch(
-        self, account_id: str, symbols, on_float, interval: float = 0.5,
+        self, account_id: str, symbols, on_float, interval: float = 1.0,
     ) -> None:
-        """常驻行情推进（方案 A）：短超时反复 wait_update，浮盈变化回调 on_float。
+        """常驻行情推进（逐笔行情驱动）：wait_update 一返回就推进下一轮、回调浮盈变化。
 
         保本平仓重开的逐 tick 驱动。tqsdk 的持仓浮盈只在 wait_update 时从服务端
-        刷新——原先只有调仓时才推进，浮盈可能长时间不动。这里起一个守护线程，
-        每轮拿 op_lock 调一次 wait_update(deadline=now+interval)，与调仓串行推进
-        （同一 api 不能并发 wait_update），并把各品种的浮盈变化交给回调。
+        刷新。这里起一个守护线程反复调 wait_update(deadline=now+interval)：
+        - 收到任何行情/账户数据更新（返回 True）→ 立即进入下一轮，不等固定间隔；
+          与服务器 tq_hub 每轮行情分发就触发 _check_breakeven 同一语义。
+        - 无行情超时返回 False → 短暂退避（stop.wait），让调仓/读持仓有机会拿到
+          op_lock，避免在锁外紧循环空转。
+        单次 wait_update 带超时上界 interval（默认 1s）才返回，调仓不会被无限期卡住。
+        回调在守护线程里调用（释放 op_lock 后），不在持锁期间做网络判定。
 
         symbols: 要监视的品种（主连规范键，如 KQ.m@CZCE.SA）。
-        on_float(symbol, float_profit): 回调（在守护线程中调用，调用方自行切线程）；
-            浮盈与上次相同则不重复回调。
+        on_float(symbol, float_profit): 回调；浮盈与上次相同则不重复回调。
         失败只记日志、不退出循环（行情异常不应停掉推送）；会话关闭时自动停止。
         """
         session = self._sessions.get(account_id)
@@ -383,13 +386,14 @@ class TqSdkTradingExecutor(TradingExecutor):
         stop = threading.Event()
         session.watch_stop = stop
         session._watch_float_by_symbol = {}
+        idle_wait = min(0.2, interval)
 
         def run() -> None:
             while not stop.is_set() and not self._closed:
                 try:
                     def _tick():
                         api = session.api
-                        api.wait_update(deadline=time.time() + interval)
+                        updated = api.wait_update(deadline=time.time() + interval)
                         result = {}
                         for symbol in symbols:
                             try:
@@ -398,11 +402,14 @@ class TqSdkTradingExecutor(TradingExecutor):
                                 )
                             except Exception:
                                 continue
-                        return result
+                        return updated, result
 
-                    profits = self._submit(
+                    updated, profits = self._submit(
                         account_id, _tick, timeout=max(60.0, interval * 10)
                     )
+                    if not updated:
+                        # 无新行情（超时返回 False）：退避一下再拿 op_lock，让调仓优先
+                        stop.wait(idle_wait)
                 except Exception:
                     # 会话已关闭 / 未知账户 / 行情异常：退避后重试，不退出
                     if stop.is_set() or self._closed:

@@ -367,30 +367,70 @@ class _BreakevenTest(unittest.TestCase):
         )
         self.assertEqual(resolver.float_calls[0], 120.0)
 
-    def test_quote_watch_float_callback_dedups_same_value(self):
-        """同一浮盈值重复回调不重复判定（推进线程与回调两层去重）。"""
+    def test_quote_watch_callback_prefilters_below_high_water_locally(self):
+        """回调每笔行情都投递，但本地预筛未回高水位的浮盈不发 HTTP、不碰调仓。"""
         executor = _StubExecutor(position=3, float_pnl=50.0)
         resolver = _StubSizingResolver(script=[_result(3, -100.0, 2)])
         engine = self._engine(executor, resolver)
         engine._breakeven_reopen = True
-        self._seed(units=3, total_profit=-100.0)
+        self._seed(units=3, total_profit=-100.0, high_water=0.0)
         self._seed_executed(actual_target=3)
 
         async def scenario():
             engine._running = True
             engine._loop = asyncio.get_running_loop()
-            engine._on_float_profit(SYMBOL, 50.0)
-            engine._on_float_profit(SYMBOL, 50.0)  # 同值：跳过
-            await asyncio.sleep(0.2)
+            for value in (50.0, 50.0, 99.99):  # 累计 -100 + 浮盈均 < 高水位 0
+                engine._on_float_profit(SYMBOL, value)
+                await asyncio.sleep(0.02)
+            engine._on_float_profit(SYMBOL, 100.0)  # 恰好回到高水位
+            deadline = asyncio.get_running_loop().time() + 2.0
+            while not resolver.float_calls and asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(0.02)
             engine._running = False
 
         asyncio.run(scenario())
 
-        self.assertEqual(len(resolver.float_calls), 1, "同浮盈值只判定一次")
+        self.assertEqual(resolver.float_calls, [100.0], "只有回到高水位的浮盈才问服务器")
+        self.assertEqual(executor.calls, [], "预筛未命中不触发平仓重开")
+
+    def test_quote_watch_callback_coalesces_to_latest_without_backlog(self):
+        """判定在跑时连来多笔行情：不排队积压，判完立刻用最新一笔浮盈再判。"""
+        executor = _StubExecutor(position=3, float_pnl=120.0)
+        resolver = _StubSizingResolver()
+        engine = self._engine(executor, resolver)
+        engine._breakeven_reopen = True
+        self._seed(units=3, total_profit=-100.0, high_water=0.0)
+        self._seed_executed(actual_target=3)
+
+        async def slow_resolve(strategy_id, symbol, state, multiplier, float_profit=None):
+            resolver.float_calls.append(float_profit)
+            if len(resolver.float_calls) == 1:
+                await asyncio.sleep(0.15)
+            return _result(3, -100.0, 2, breakeven=True, high_water=0.0)
+
+        resolver.resolve = slow_resolve
+
+        async def scenario():
+            engine._running = True
+            engine._loop = asyncio.get_running_loop()
+            engine._on_float_profit(SYMBOL, 100.0)
+            await asyncio.sleep(0.02)
+            for value in (105.0, 110.0, 120.0):  # 第一轮判定尚未结束时连来
+                engine._on_float_profit(SYMBOL, value)
+            deadline = asyncio.get_running_loop().time() + 2.0
+            while len(resolver.float_calls) < 2 and asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.1)
+            engine._running = False
+
+        asyncio.run(scenario())
+
+        self.assertEqual(resolver.float_calls, [100.0, 120.0],
+                         "中间值被合并，判完第一轮立即用最新值判第二轮，共 2 次而非 4 次")
 
 
 class _FakeQuoteApi:
-    """假 TqApi：wait_update 每次推进一格浮盈。"""
+    """假 TqApi：wait_update 每次推进一格浮盈；script 中 None 代表超时返回 False。"""
 
     def __init__(self, script):
         self.script = list(script)
@@ -403,7 +443,11 @@ class _FakeQuoteApi:
 
     def wait_update(self, deadline=None):
         self.updates += 1
-        self.index = min(self.index + 1, len(self.script) - 1)
+        nxt = min(self.index + 1, len(self.script) - 1)
+        item = self.script[nxt]
+        if item is None:
+            return False  # 无行情更新（超时返回 False）：浮盈不动
+        self.index = nxt
         self._profit = self.script[self.index]
         return True
 
@@ -457,10 +501,54 @@ class QuoteWatchExecutorTest(unittest.TestCase):
             self.assertIn(120.0, received)
             self.assertIn(150.0, received)
             self.assertEqual(received.count(120.0), 1, "浮盈不变不重复回调")
-            self.assertGreaterEqual(api.updates, 3)
+            self.assertGreaterEqual(api.updates, 4)
             count_after_stop = len(received)
             time.sleep(0.2)
             self.assertEqual(len(received), count_after_stop, "停止后不再回调")
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            loop_thread.join(timeout=2)
+
+    def test_quote_watch_drains_pending_updates_without_sleeping(self):
+        """有行情（wait_update 返回 True）时连续推进不等超时，无行情返回 False 才退避。"""
+        import threading
+
+        from src.infrastructure.trading.tqsdk_executor import (
+            TqSdkTradingExecutor, _AccountSession,
+        )
+
+        # 先给 4 笔有数据更新，再一直返回 False（无行情）；若 4 笔都靠超时推进，
+        # interval=1s 下 0.5s 内绝不可能收满 4 笔不同浮盈。
+        api = _FakeQuoteApi(script=[100.0, 101.0, 102.0, 103.0] + [None] * 100000)
+        loop = asyncio.new_event_loop()
+
+        def run_loop():
+            asyncio.set_event_loop(loop)
+            loop.run_forever()
+
+        loop_thread = threading.Thread(target=run_loop, daemon=True)
+        loop_thread.start()
+        session = _AccountSession(
+            account_id="acc", account_obj=object(), api=api, loop=loop,
+            thread=loop_thread,
+        )
+        executor = TqSdkTradingExecutor.__new__(TqSdkTradingExecutor)
+        executor._close_timeout = 2.0
+        executor._closed = False
+        executor._closing = False
+        executor._sessions = {"acc": session}
+        received = []
+        try:
+            start = time.time()
+            executor.start_quote_watch("acc", [SYMBOL], lambda s, v: received.append(v),
+                                       interval=1.0)
+            deadline = time.time() + 0.5
+            while time.time() < deadline and len(received) < 4:
+                time.sleep(0.005)
+            elapsed = time.time() - start
+            executor.stop_quote_watch("acc")
+            self.assertEqual(received[:4], [100.0, 101.0, 102.0, 103.0])
+            self.assertLess(elapsed, 0.4, "有行情更新应立即连续推进，不等 interval 超时")
         finally:
             loop.call_soon_threadsafe(loop.stop)
             loop_thread.join(timeout=2)
