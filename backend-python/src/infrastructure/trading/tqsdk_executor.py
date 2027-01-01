@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import math
 import threading
 import time
@@ -7,6 +8,8 @@ from typing import Optional
 
 from ...domain.entities import Account, PositionChange
 from ...domain.services import TradingExecutor
+
+logger = logging.getLogger(__name__)
 
 
 def test_tq_auth_connection(account: str, password: str) -> None:
@@ -212,9 +215,15 @@ class _AccountSession:
     loop: asyncio.AbstractEventLoop
     thread: threading.Thread
     _tasks: dict[str, object] = field(default_factory=dict)
-    # 同一账户上的调仓 / 换月巡检串行化：巡检 roll 与信号调仓并发动手会对
-    # 同一品种的 TargetPosTask 相互撤单重下，必须排队执行
+    # 同一账户上的调仓 / 换月巡检 / 行情推进串行化：巡检 roll 与信号调仓并发动手
+    # 会对同一品种的 TargetPosTask 相互撤单重下；行情推进（常驻 wait_update）与
+    # 调仓覆盖等待也共用同一个 api，必须排队推进
     op_lock: threading.Lock = field(default_factory=threading.Lock)
+    # 常驻行情推进（保本平仓重开的逐 tick 驱动）：watch_stop 置位则循环退出；
+    # _watch_float_by_symbol 记各品种上次回调的浮盈，变化才回调（去重）
+    watch_stop: threading.Event = field(default_factory=threading.Event)
+    _watch_float_by_symbol: dict = field(default_factory=dict)
+    _watch_thread: Optional[threading.Thread] = None
 
 
 # 服务器绑定的移仓模式（目录在服务器 sizing_strategies）。空串按自动移仓处理，
@@ -335,6 +344,8 @@ class TqSdkTradingExecutor(TradingExecutor):
         session = self._sessions.get(account_id)
         if session is None:
             return
+        # 先停常驻行情推进，否则它仍在拿 op_lock 调 wait_update，api.close() 会排队等
+        self.stop_quote_watch(account_id)
         try:
             # 必须在移除会话之前投递：_submit 是按 account_id 查 _sessions 取
             # loop 的，先 pop 会让它抛「未知账户」，api.close() 静默不执行，
@@ -349,6 +360,105 @@ class TqSdkTradingExecutor(TradingExecutor):
         finally:
             self._sessions.pop(account_id, None)
             self._stop_session(session)
+
+    def start_quote_watch(
+        self, account_id: str, symbols, on_float, interval: float = 0.5,
+    ) -> None:
+        """常驻行情推进（方案 A）：短超时反复 wait_update，浮盈变化回调 on_float。
+
+        保本平仓重开的逐 tick 驱动。tqsdk 的持仓浮盈只在 wait_update 时从服务端
+        刷新——原先只有调仓时才推进，浮盈可能长时间不动。这里起一个守护线程，
+        每轮拿 op_lock 调一次 wait_update(deadline=now+interval)，与调仓串行推进
+        （同一 api 不能并发 wait_update），并把各品种的浮盈变化交给回调。
+
+        symbols: 要监视的品种（主连规范键，如 KQ.m@CZCE.SA）。
+        on_float(symbol, float_profit): 回调（在守护线程中调用，调用方自行切线程）；
+            浮盈与上次相同则不重复回调。
+        失败只记日志、不退出循环（行情异常不应停掉推送）；会话关闭时自动停止。
+        """
+        session = self._sessions.get(account_id)
+        if session is None:
+            return
+        self.stop_quote_watch(account_id)
+        stop = threading.Event()
+        session.watch_stop = stop
+        session._watch_float_by_symbol = {}
+
+        def run() -> None:
+            while not stop.is_set() and not self._closed:
+                try:
+                    def _tick():
+                        api = session.api
+                        api.wait_update(deadline=time.time() + interval)
+                        result = {}
+                        for symbol in symbols:
+                            try:
+                                result[symbol] = self._float_profit_for(
+                                    api, symbol
+                                )
+                            except Exception:
+                                continue
+                        return result
+
+                    profits = self._submit(
+                        account_id, _tick, timeout=max(60.0, interval * 10)
+                    )
+                except Exception:
+                    # 会话已关闭 / 未知账户 / 行情异常：退避后重试，不退出
+                    if stop.is_set() or self._closed:
+                        return
+                    stop.wait(1.0)
+                    continue
+                for symbol, value in (profits or {}).items():
+                    if session._watch_float_by_symbol.get(symbol) == value:
+                        continue
+                    session._watch_float_by_symbol[symbol] = value
+                    try:
+                        on_float(symbol, value)
+                    except Exception:
+                        logger.exception(
+                            "quote_watch_callback_failed account=%s symbol=%s",
+                            account_id, symbol,
+                        )
+
+        thread = threading.Thread(
+            target=run, name=f"tq-quote-watch-{account_id}", daemon=True
+        )
+        session._watch_thread = thread
+        thread.start()
+
+    def stop_quote_watch(self, account_id: str) -> None:
+        """停掉该账户的常驻行情推进线程（幂等）。"""
+        session = self._sessions.get(account_id)
+        if session is None:
+            return
+        stop = getattr(session, "watch_stop", None)
+        if stop is not None:
+            stop.set()
+        thread = getattr(session, "_watch_thread", None)
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=self._close_timeout)
+        session._watch_thread = None
+        if hasattr(session, "_watch_float_by_symbol"):
+            session._watch_float_by_symbol = {}
+
+    @staticmethod
+    def _float_profit_for(api, symbol: str) -> Optional[float]:
+        """读某品种当前持仓浮盈（主连按品种汇总，实际合约只看自身）。"""
+        order_symbol = TqSdkTradingExecutor._tradable_symbol(api, symbol)
+        if not symbol.startswith("KQ."):
+            pos_obj = api.get_position(order_symbol)
+            return TqSdkTradingExecutor._position_float_profit(pos_obj)
+        variety = _variety_of(order_symbol or symbol)
+        positions = api.get_position()
+        total: Optional[float] = None
+        for contract_symbol in list(positions.keys()):
+            if _variety_of(contract_symbol) != variety:
+                continue
+            profit = TqSdkTradingExecutor._position_float_profit(positions[contract_symbol])
+            if profit is not None:
+                total = (total or 0.0) + profit
+        return total
 
     def _start_session(
         self, account: Account, auth: tuple[Optional[str], Optional[str]]
@@ -825,21 +935,7 @@ class TqSdkTradingExecutor(TradingExecutor):
 
         def _read() -> Optional[float]:
             session = self._sessions[account_id]
-            api = session.api
-            order_symbol = self._tradable_symbol(api, symbol)
-            if not symbol.startswith("KQ."):
-                pos_obj = api.get_position(order_symbol)
-                return self._position_float_profit(pos_obj)
-            variety = _variety_of(order_symbol or symbol)
-            positions = api.get_position()
-            total: Optional[float] = None
-            for contract_symbol in list(positions.keys()):
-                if _variety_of(contract_symbol) != variety:
-                    continue
-                profit = self._position_float_profit(positions[contract_symbol])
-                if profit is not None:
-                    total = (total or 0.0) + profit
-            return total
+            return self._float_profit_for(session.api, symbol)
 
         return await asyncio.to_thread(self._submit, account_id, _read, 10)
 

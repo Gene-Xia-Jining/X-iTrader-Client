@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Optional
+from typing import Callable, Optional
 
 from .entities import PositionChange, StrategySignal
 
@@ -46,5 +46,21 @@ class TradingExecutor(ABC):
         返回 None 时调用方不做判定（不把未知浮盈当成 0 去触发平仓）。默认实现
         只照顾测试桩，真实执行器覆盖。
         """
+        return None
+
+    def start_quote_watch(
+        self, account_id: str, symbols, on_float: Callable[[str, Optional[float]], None],
+        interval: float = 0.5,
+    ) -> None:
+        """常驻行情推进（保本平仓重开的逐 tick 驱动）。
+
+        实现方周期性地推进行情（如 tqsdk 的 wait_update），浮盈变化时回调
+        on_float(symbol, float_profit)。回调可能在实现方的线程里调用，调用方自行
+        切到自己的事件循环。默认空实现（测试桩不驱动行情，靠显式巡检）。
+        """
+        return None
+
+    def stop_quote_watch(self, account_id: str) -> None:
+        """停掉该账户的常驻行情推进（幂等）；默认空实现。"""
         return None
 

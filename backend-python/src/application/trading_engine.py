@@ -116,6 +116,10 @@ class TradingEngine:
         self._rollover_mode_name = deps.rollover_mode_name
         # 该策略绑定的仓位策略是否开启持仓保本平仓重开（来自服务器绑定下发）
         self._breakeven_reopen = bool(deps.breakeven_reopen)
+        # 常驻行情推进（保本逐 tick 驱动）投递到引擎事件循环用的 loop；无则不注册
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        # 保本浮盈回调的最近一次处理过的浮盈（按品种）：高频推进时避免重复判定
+        self._breakeven_last_float: dict = {}
         # 查当前方向连续失败的退避
         self._direction_failures = 0
         self._direction_retry_at = 0.0
@@ -162,6 +166,7 @@ class TradingEngine:
         if self._symbols:
             self._rollover_wake.set()
             self._rollover_task = asyncio.create_task(self._rollover_loop())
+        self._start_quote_watch()
         try:
             await self._run_loop()
         finally:
@@ -172,6 +177,7 @@ class TradingEngine:
         if self._rollover_task is not None:
             self._rollover_task.cancel()
             self._rollover_task = None
+        self._stop_quote_watch()
 
     async def _shutdown(self) -> None:
         self._running = False
@@ -179,9 +185,64 @@ class TradingEngine:
         if self._rollover_task is not None:
             self._rollover_task.cancel()
             self._rollover_task = None
+        self._stop_quote_watch()
         self.event_bus.publish(TradingStoppedEvent(account_id=self.account_id))
         self._log("自动交易已停止", LogLevel.INFO)
         self._publish_status()
+
+    def _start_quote_watch(self) -> None:
+        """开启常驻行情推进（保本平仓重开的逐 tick 驱动）。
+
+        只有绑定了保本平仓重开策略、且有品种时才开启：靠 tqsdk 的常驻
+        wait_update 让持仓浮盈随行情刷新，浮盈一变就回调做保本判定（不必等
+        30 秒巡检周期）。执行器不支持该方法时静默跳过（退回周期巡检）。
+        """
+        if not self._breakeven_reopen or not self._symbols:
+            return
+        starter = getattr(self.trading_executor, "start_quote_watch", None)
+        if starter is None:
+            return
+        try:
+            self._loop = asyncio.get_running_loop()
+            starter(self.account_id, self._symbols, self._on_float_profit)
+        except Exception as e:
+            self._loop = None
+            self._log(f"开启保本行情推进失败（退回周期巡检）: {e}", LogLevel.WARNING)
+
+    def _stop_quote_watch(self) -> None:
+        stopper = getattr(self.trading_executor, "stop_quote_watch", None)
+        if stopper is not None:
+            try:
+                stopper(self.account_id)
+            except Exception:
+                pass
+        self._loop = None
+
+    def _on_float_profit(self, symbol: str, float_profit: Optional[float]) -> None:
+        """常驻行情推进的浮盈变化回调（在推进线程里调用）。
+
+        投递到引擎事件循环做保本判定；同浮盈值不重复判定（推进线程已按变化回调，
+        这里再挡一层同值）。引擎不在运行 / 无 loop 时直接忽略。
+        """
+        loop = self._loop
+        if loop is None or loop.is_closed() or not self._running:
+            return
+        if self._breakeven_last_float.get(symbol) == float_profit:
+            return
+        self._breakeven_last_float[symbol] = float_profit
+
+        async def _judge() -> None:
+            if not self._running:
+                return
+            try:
+                await self._reconcile_breakeven(symbol, float_profit=float_profit)
+            except Exception as e:
+                self._log(f"保本判定失败 {symbol}: {e}", LogLevel.WARNING)
+
+        try:
+            asyncio.run_coroutine_threadsafe(_judge(), loop)
+        except RuntimeError:
+            pass
 
     async def _rollover_loop(self) -> None:
         """周期巡检：容错对账（持仓与策略方向不一致就平仓）+ 换月残仓迁移。
@@ -217,8 +278,10 @@ class TradingEngine:
         await self._reconcile_rollover(symbol)
         await self._reconcile_breakeven(symbol)
 
-    async def _reconcile_breakeven(self, symbol: str) -> None:
-        """持仓保本平仓重开：绑定「亏损加仓·保本平仓」策略时，逐轮用浮盈判定。
+    async def _reconcile_breakeven(
+        self, symbol: str, float_profit: Optional[float] = None
+    ) -> None:
+        """持仓保本平仓重开：绑定「亏损加仓·保本平仓」策略时，按浮盈判定。
 
         口径（用户拍板）：累计已实现盈亏 + 当前浮动盈亏 ≥ 高水位（保本或盈利）→
         主动平掉当前在途仓，随后同向按 1 个单位重开（先保命、再重新加码）。
@@ -227,6 +290,9 @@ class TradingEngine:
         - 无持仓 / 浮盈读不到（None）/ 非交易时段 → 本轮不判定；
         - 服务器返回 action == close_reopen → 平到 0，再用返回的 1 单位同向重开。
         判定与动作都在 _signal_lock 内，避免与信号执行 / 容错对账互相撤单。
+
+        float_profit 非 None 时直接用这个浮盈（常驻行情推进的回调路径已带最新值，
+        不再走执行器读一次）；None 时自己读（30 秒周期巡检路径）。
         """
         if not self._breakeven_reopen:
             return
@@ -241,15 +307,18 @@ class TradingEngine:
             held = await self.trading_executor.current_position(symbol, self.account_id)
             if held == 0:
                 return
-            try:
-                float_pnl = await self.trading_executor.float_profit(
-                    symbol, self.account_id
-                )
-            except Exception as e:
-                self._log(
-                    f"保本巡检读取浮盈失败，跳过本轮: {symbol} {e}", LogLevel.WARNING
-                )
-                return
+            if float_profit is None:
+                try:
+                    float_pnl = await self.trading_executor.float_profit(
+                        symbol, self.account_id
+                    )
+                except Exception as e:
+                    self._log(
+                        f"保本巡检读取浮盈失败，跳过本轮: {symbol} {e}", LogLevel.WARNING
+                    )
+                    return
+            else:
+                float_pnl = float_profit
             if float_pnl is None:
                 return
             if not await self._in_trading_period(symbol):
