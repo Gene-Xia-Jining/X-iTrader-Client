@@ -39,3 +39,12 @@ class TradingExecutor(ABC):
         """
         return None
 
+    async def float_profit(self, symbol: str, account_id: str = "") -> Optional[float]:
+        """当前持仓的浮动盈亏（相对开仓价），无持仓或拿不到时返回 None。
+
+        供「持仓保本平仓重开」策略逐 tick 判定「累计已实现 + 浮盈 ≥ 高水位」：
+        返回 None 时调用方不做判定（不把未知浮盈当成 0 去触发平仓）。默认实现
+        只照顾测试桩，真实执行器覆盖。
+        """
+        return None
+

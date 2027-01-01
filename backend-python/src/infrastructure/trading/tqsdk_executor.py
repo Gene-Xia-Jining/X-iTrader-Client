@@ -811,6 +811,49 @@ class TqSdkTradingExecutor(TradingExecutor):
 
         return await asyncio.to_thread(self._submit, account_id, _read, 10)
 
+    async def float_profit(self, symbol: str, account_id: str = "") -> Optional[float]:
+        """当前持仓的浮动盈亏（相对开仓价），供持仓保本平仓重开策略判定。
+
+        与 current_position 同口径：主连按品种汇总所有合约（含换月残仓），
+        实际合约只看该合约本身。读多头用 float_profit_long、空头用
+        float_profit_short（tqsdk 的 float_profit 即「相对开仓价」的盈亏，
+        与平仓时记 closed_profit 同一口径）。无持仓返回 None；读不到（未知账户 /
+        执行器已关闭）抛异常，由调用方跳过本轮判定（不把未知当成 0 触发平仓）。
+        """
+        if not account_id:
+            raise ValueError("account_id 不能为空")
+
+        def _read() -> Optional[float]:
+            session = self._sessions[account_id]
+            api = session.api
+            order_symbol = self._tradable_symbol(api, symbol)
+            if not symbol.startswith("KQ."):
+                pos_obj = api.get_position(order_symbol)
+                return self._position_float_profit(pos_obj)
+            variety = _variety_of(order_symbol or symbol)
+            positions = api.get_position()
+            total: Optional[float] = None
+            for contract_symbol in list(positions.keys()):
+                if _variety_of(contract_symbol) != variety:
+                    continue
+                profit = self._position_float_profit(positions[contract_symbol])
+                if profit is not None:
+                    total = (total or 0.0) + profit
+            return total
+
+        return await asyncio.to_thread(self._submit, account_id, _read, 10)
+
+    @staticmethod
+    def _position_float_profit(pos_obj) -> Optional[float]:
+        """一个持仓对象的浮动盈亏：有净多头取 float_profit_long、净空头取
+        float_profit_short，无持仓返回 None。"""
+        pos = _int_field(pos_obj, "pos")
+        if pos > 0:
+            return _float_field(pos_obj, "float_profit_long")
+        if pos < 0:
+            return _float_field(pos_obj, "float_profit_short")
+        return None
+
     def trading_time(self, symbol: str, account_id: str = "") -> Optional[dict]:
         """取该合约的交易时段表，供上层做非交易时段门控。
 

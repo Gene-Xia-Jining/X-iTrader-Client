@@ -92,9 +92,15 @@ class SizingResolver(ABC):
 
     @abstractmethod
     async def resolve(
-        self, strategy_id: str, symbol: str, state: PositionState, multiplier: int
+        self, strategy_id: str, symbol: str, state: PositionState, multiplier: int,
+        float_profit: Optional[float] = None,
     ) -> SizingResult:
-        """按 state（含待结算盈亏）结算并返回下一单手数；拿不到就抛异常，不回落。"""
+        """按 state（含待结算盈亏）结算并返回下一单手数；拿不到就抛异常，不回落。
+
+        float_profit 是持仓期间的当前浮动盈亏（可选，用于「保本平仓重开」策略）：
+        非 None 且策略绑定了该触发时，服务器可能返回 action=close_reopen（应
+        平掉当前仓后同向按 1 单位重开；此时 units/lots 已复位为 1）。
+        """
 
     async def current_targets(self, strategy_id: str, symbols: tuple[str, ...]) -> CurrentSignals:
         """查各品种在该策略上的当前方向。测试桩不必实现；真实实现覆盖。"""

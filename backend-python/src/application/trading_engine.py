@@ -78,6 +78,9 @@ class TradingEngineDeps:
     rollover_mode_id: str = ""
     rollover_mode_name: str = ""
     sizing_name: str = ""
+    # 装配方从策略目录带入的「保本平仓重开」开关初值（取手数 / 查方向时会以服务器
+    # 返回刷新）；启动后第一轮巡检前也能知道是否要做持仓保本判定
+    breakeven_reopen: bool = False
 
 
 class TradingEngine:
@@ -111,6 +114,8 @@ class TradingEngine:
         self._fault_tolerance_name = deps.fault_tolerance_name
         self._rollover_mode_id = deps.rollover_mode_id
         self._rollover_mode_name = deps.rollover_mode_name
+        # 该策略绑定的仓位策略是否开启持仓保本平仓重开（来自服务器绑定下发）
+        self._breakeven_reopen = bool(deps.breakeven_reopen)
         # 查当前方向连续失败的退避
         self._direction_failures = 0
         self._direction_retry_at = 0.0
@@ -207,9 +212,159 @@ class TradingEngine:
                 raise
 
     async def _reconcile_symbol(self, symbol: str) -> None:
-        """一个品种的一轮巡检：先对方向，再对合约。"""
+        """一个品种的一轮巡检：先对方向，再对合约，最后看持仓保本平仓重开。"""
         await self._reconcile_direction(symbol)
         await self._reconcile_rollover(symbol)
+        await self._reconcile_breakeven(symbol)
+
+    async def _reconcile_breakeven(self, symbol: str) -> None:
+        """持仓保本平仓重开：绑定「亏损加仓·保本平仓」策略时，逐轮用浮盈判定。
+
+        口径（用户拍板）：累计已实现盈亏 + 当前浮动盈亏 ≥ 高水位（保本或盈利）→
+        主动平掉当前在途仓，随后同向按 1 个单位重开（先保命、再重新加码）。
+        判定在服务器（resolve_sizing 的 float_profit 分支），客户端只执行动作：
+        - 仅在该策略绑定开启了 breakeven_reopen 时执行；
+        - 无持仓 / 浮盈读不到（None）/ 非交易时段 → 本轮不判定；
+        - 服务器返回 action == close_reopen → 平到 0，再用返回的 1 单位同向重开。
+        判定与动作都在 _signal_lock 内，避免与信号执行 / 容错对账互相撤单。
+        """
+        if not self._breakeven_reopen:
+            return
+        if self._sizing_resolver is None or not self._strategy_id:
+            return
+        if not hasattr(self.trading_executor, "float_profit"):
+            return
+        # 纯手动、从未被策略交易过的品种不碰（与容错 / 换月对账同一个保护）
+        if await self.trade_repo.latest_executed(self.account_id, symbol) is None:
+            return
+        async with self._signal_lock:
+            held = await self.trading_executor.current_position(symbol, self.account_id)
+            if held == 0:
+                return
+            try:
+                float_pnl = await self.trading_executor.float_profit(
+                    symbol, self.account_id
+                )
+            except Exception as e:
+                self._log(
+                    f"保本巡检读取浮盈失败，跳过本轮: {symbol} {e}", LogLevel.WARNING
+                )
+                return
+            if float_pnl is None:
+                return
+            if not await self._in_trading_period(symbol):
+                return
+            state = await self._position_state_repo.get(self.account_id, symbol)
+            try:
+                result = await self._resolve(symbol, state, float_profit=float_pnl)
+            except Exception as e:
+                # 查询失败（服务器不可达等）：本轮跳过，下一轮再试，不刷屏
+                self._log(
+                    f"保本巡检取手数失败，跳过本轮: {symbol} {e}", LogLevel.WARNING
+                )
+                return
+            if result.action != "close_reopen":
+                return
+            signal = await self._current_signal_for(symbol)
+            command_id = await self._record_breakeven_command(signal)
+            self._log(
+                f"持仓保本平仓重开: {symbol} 浮盈 {float_pnl:+.2f} 回到高水位"
+                f"（累计 {state.total_profit:+.2f} / 高水位 {state.high_water:+.2f}），"
+                f"平掉 {held} 手后同向按 1 单位重开",
+                LogLevel.SUCCESS,
+            )
+            # 1) 平掉当前在途仓（不动方向）
+            close_change = await self.trading_executor.set_target_position(
+                symbol, 0, self.account_id, self._rollover_mode_id
+            )
+            # 2) 平仓盈亏进待结算：executor 未回报时用触发判定时的浮盈兜底（同价口径）
+            closed = (
+                close_change.closed_profit
+                if close_change is not None and close_change.closed_profit is not None
+                else float_pnl
+            )
+            state.pending_profits.append(float(closed))
+            await self._save_state(state)
+            # 3) 正常结算：平仓后累计 ≥ 高水位 → 复位 1 单位、高水位抬升
+            #    （结算失败则盈亏留在待结算，下次补；用触发结果给的单位数重开兜底）
+            reopen_lots = result.lots
+            try:
+                settle_result = await self._resolve(symbol, state)
+                apply_sizing_result(state, settle_result)
+                await self._save_state(state)
+                reopen_lots = settle_result.lots
+            except Exception as e:
+                self._log(
+                    f"保本平仓后结算未完成（盈亏已留存，下一轮补结算）: {e}",
+                    LogLevel.WARNING,
+                )
+                state.units = result.units
+                state.high_water = max(state.high_water, result.high_water)
+                await self._save_state(state)
+            # 4) 同向按结算后的单位数重开（保本复位后即 1 单位）
+            direction = 1 if held > 0 else -1
+            reopen_target = signed_volume(reopen_lots, direction)
+            open_change = await self.trading_executor.set_target_position(
+                symbol, reopen_target, self.account_id, self._rollover_mode_id
+            )
+            await self.trade_repo.set_status(
+                self.account_id, command_id, TradeCommandStatus.EXECUTED,
+                actual_target=reopen_target,
+            )
+            self.event_bus.publish(
+                TradeExecutedEvent(symbol=symbol, target_position=reopen_target)
+            )
+            self._log(
+                f"保本平仓重开完成: {symbol} 已同向重开 {reopen_target} 手"
+                f"（{reopen_lots} 单位 × 乘数 {self._lot_multiplier}）",
+                LogLevel.SUCCESS,
+            )
+            await self._record_roll(symbol, state, open_change)
+
+    async def _current_signal_for(self, symbol: str) -> Optional[CurrentSignal]:
+        """取该品种在策略上的当前信号（保本重开留痕用）；查询失败返回 None。"""
+        if self._sizing_resolver is None or not self._strategy_id:
+            return None
+        try:
+            current = await self._sizing_resolver.current_targets(
+                self._strategy_id, (symbol,)
+            )
+        except Exception:
+            return None
+        self._remember_bindings(current)
+        return current.signals.get(symbol)
+
+    async def _record_breakeven_command(self, signal: Optional[CurrentSignal]) -> str:
+        """保本重开留痕：以当前信号 id 落一条记录（或新建一条），动作是平后重开。
+
+        与容错平仓留痕同一思路：本地已有该信号（上次没执行成）沿用同一条；
+        没有则新起一条（保本重开可能发生在一根 K 线之内，那时没有新信号）。
+        """
+        if signal is not None and signal.signal_id:
+            command_id = signal.signal_id
+        else:
+            command_id = f"breakeven-{self._strategy_id}-{int(time.time())}"
+        existing = await self.trade_repo.get(self.account_id, command_id)
+        if existing is None:
+            await self.trade_repo.add(
+                TradeCommand(
+                    account_id=self.account_id,
+                    id=command_id,
+                    symbol=signal.symbol if signal else "",
+                    side=signal.side if signal else None,
+                    price=signal.price if signal else 0.0,
+                    target_position=signal.target_position if signal else 0,
+                    received_at=(
+                        (signal.signal_updated_at if signal else 0) or int(time.time())
+                    ),
+                    status=TradeCommandStatus.EXECUTING,
+                )
+            )
+        else:
+            await self.trade_repo.set_status(
+                self.account_id, command_id, TradeCommandStatus.EXECUTING
+            )
+        return command_id
 
     async def _reconcile_direction(self, symbol: str) -> None:
         """容错对账。查询失败（服务器不可达、旧服务器没有该接口）时按 30 秒起翻倍、
@@ -597,13 +752,25 @@ class TradingEngine:
         # 开仓 / 调仓也可能顺带迁移旧合约残仓
         await self._record_roll(symbol, state, open_change)
 
-    async def _resolve(self, symbol: str, state: PositionState) -> SizingResult:
-        """向服务器取手数：传自己的情况，换回结算后的状态与下一单手数。"""
+    async def _resolve(
+        self, symbol: str, state: PositionState, float_profit: Optional[float] = None
+    ) -> SizingResult:
+        """向服务器取手数：传自己的情况，换回结算后的状态与下一单手数。
+
+        float_profit 非 None 时用于持仓保本平仓重开判定（服务器据此可能返回
+        action=close_reopen）；取手数 / 开仓时传 None，不做该判定。
+        """
         if self._sizing_resolver is None or not self._strategy_id:
             raise RuntimeError("未选择交易策略或取手数通道不可用，无法确定手数")
-        result = await self._sizing_resolver.resolve(
-            self._strategy_id, symbol, state, self._lot_multiplier
-        )
+        if float_profit is None:
+            result = await self._sizing_resolver.resolve(
+                self._strategy_id, symbol, state, self._lot_multiplier
+            )
+        else:
+            result = await self._sizing_resolver.resolve(
+                self._strategy_id, symbol, state, self._lot_multiplier,
+                float_profit=float_profit,
+            )
         self._remember_bindings(result)
         for item in result.settlements:
             self._log(
@@ -623,6 +790,9 @@ class TradingEngine:
             self._rollover_mode_name = source.rollover_mode_name
         if getattr(source, "sizing_id", ""):
             self._sizing_name = source.sizing_name
+        # 保本平仓重开开关：每次取手数 / 查方向都刷新（管理页改绑后自动生效）
+        if hasattr(source, "breakeven_reopen"):
+            self._breakeven_reopen = bool(source.breakeven_reopen)
 
     async def _save_state(self, state: PositionState) -> None:
         await self._position_state_repo.save(state)

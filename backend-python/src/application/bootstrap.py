@@ -276,6 +276,7 @@ class Bootstrap:
                     fault_tolerance_name=str(fault_tolerance.get("name") or ""),
                     rollover_mode_id=str(rollover.get("id") or ""),
                     rollover_mode_name=str(rollover.get("name") or ""),
+                    breakeven_reopen=bool(sizing.get("breakeven_reopen")),
                 )
             )
         # 命中缓存也要确认会话在：会话可能已被单独关闭（按类型停启、重置执行器），

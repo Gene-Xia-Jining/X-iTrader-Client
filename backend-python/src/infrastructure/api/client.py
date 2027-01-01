@@ -325,14 +325,21 @@ async def fetch_server_strategies(
 
 
 def _binding_payload(item) -> Optional[dict]:
-    """仓位管理策略 / 容错模式 / 移仓模式在接口里的描述，只留展示要用的三个字段。"""
+    """仓位管理策略 / 容错模式 / 移仓模式在接口里的描述，只留展示要用的三个字段。
+
+    sizing 绑定额外带 breakeven_reopen（是否开启持仓保本平仓重开），客户端据此
+    决定要不要做持仓浮盈巡检；服务器的规则表本身仍不下发。
+    """
     if not isinstance(item, dict) or not item.get("id"):
         return None
-    return {
+    payload = {
         "id": str(item.get("id") or ""),
         "name": str(item.get("name") or item.get("id") or ""),
         "description": str(item.get("description") or ""),
     }
+    if "breakeven_reopen" in item:
+        payload["breakeven_reopen"] = bool(item.get("breakeven_reopen"))
+    return payload
 
 
 async def submit_server_symbol(
@@ -604,23 +611,28 @@ class ServerSizingResolver(SizingResolver):
         symbol: str,
         state: PositionState,
         multiplier: int,
+        float_profit: Optional[float] = None,
         timeout: float = DEFAULT_API_TIMEOUT,
     ) -> SizingResult:
         """把自己的情况传上去，换回结算后的状态与下一单手数。"""
+        body = {
+            "symbol": symbol,
+            "units": max(1, int(state.units)),
+            "total_profit": float(state.total_profit),
+            # 高水位（最高余额，只增不减）：服务器据此判断「总体盈利」（累计 ≥ 高水位）
+            "high_water": float(state.high_water),
+            # 待结算盈亏逐笔补上；没有就不结算、只取手数
+            "closed_profits": list(state.pending_profits) or None,
+            "multiplier": max(1, int(multiplier)),
+        }
+        # 持仓期间的当前浮动盈亏：仅「保本平仓重开」策略用到；不传 = 不做该判定
+        if float_profit is not None:
+            body["float_profit"] = float(float_profit)
         payload = await self._json(
             "POST",
             f"/api/strategies/{quote(strategy_id, safe='')}/sizing/resolve",
             timeout,
-            json={
-                "symbol": symbol,
-                "units": max(1, int(state.units)),
-                "total_profit": float(state.total_profit),
-                # 高水位（最高余额，只增不减）：服务器据此判断「总体盈利」（累计 ≥ 高水位）
-                "high_water": float(state.high_water),
-                # 待结算盈亏逐笔补上；没有就不结算、只取手数
-                "closed_profits": list(state.pending_profits) or None,
-                "multiplier": max(1, int(multiplier)),
-            },
+            json=body,
         )
         try:
             sizing = _binding_payload(payload.get("sizing")) or {}
@@ -635,6 +647,7 @@ class ServerSizingResolver(SizingResolver):
                 action=str(payload.get("action") or ""),
                 sizing_id=str(sizing.get("id") or ""),
                 sizing_name=str(sizing.get("name") or ""),
+                breakeven_reopen=bool(sizing.get("breakeven_reopen")),
                 fault_tolerance_id=str(fault.get("id") or ""),
                 fault_tolerance_name=str(fault.get("name") or ""),
                 rollover_mode_id=str(rollover.get("id") or ""),
@@ -688,6 +701,7 @@ class ServerSizingResolver(SizingResolver):
             signals=signals,
             sizing_id=str(sizing.get("id") or ""),
             sizing_name=str(sizing.get("name") or ""),
+            breakeven_reopen=bool(sizing.get("breakeven_reopen")),
             fault_tolerance_id=str(fault.get("id") or ""),
             fault_tolerance_name=str(fault.get("name") or ""),
             rollover_mode_id=str(rollover.get("id") or ""),

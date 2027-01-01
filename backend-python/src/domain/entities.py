@@ -134,6 +134,9 @@ class SizingResult:
     fault_tolerance_name: str
     rollover_mode_id: str = ""
     rollover_mode_name: str = ""
+    # 该策略绑定的仓位策略是否开启「持仓保本平仓重开」：引擎据此决定要不要做
+    # 持仓浮盈巡检（服务器规则本体仍不下发，只传这一个开关）
+    breakeven_reopen: bool = False
     # 结算后的高水位（最高余额，只增不减）；旧服务器不返回时按 0（判据退化为累计 ≥ 0）
     high_water: float = 0.0
     target_position: Optional[int] = None
@@ -165,6 +168,7 @@ class CurrentSignals:
     signals: dict[str, CurrentSignal]
     sizing_id: str = ""
     sizing_name: str = ""
+    breakeven_reopen: bool = False
     fault_tolerance_id: str = ""
     fault_tolerance_name: str = ""
     rollover_mode_id: str = ""
